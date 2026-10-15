@@ -5,8 +5,9 @@ import ArcaVoiceKit
 enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
     /// Apple's on-device engine. Free, offline, no diarization.
     case localFree
-    /// Whisper through ARCA Cloud (or the user's own OpenAI key), with speakers
-    /// worked out from the conversation. The raw value predates both.
+    /// ElevenLabs Scribe through ARCA Cloud (whisper with the user's own OpenAI
+    /// key, or as the fallback), with speakers worked out from voices and the
+    /// conversation. The raw value predates both.
     case cloudDiarized
 
     var id: String { rawValue }
@@ -24,8 +25,8 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
             return L("애플 온디바이스 엔진. 비용 0원, 와이파이 없어도 되고 오디오가 기기 밖으로 나가지 않아요. 마이크와 상대 소리를 따로 녹음하니 '나 / 상대'는 그대로 구분돼요. 상대가 여러 명일 때 그들끼리 나누지는 못해요.",
                      "Apple's on-device engine. Costs nothing, needs no network, and the audio never leaves the Mac. Mic and system audio are recorded separately, so you still get \"me / them\" — it just can't split several remote speakers from each other.")
         case .cloudDiarized:
-            return L("녹음이 끝나면 오디오를 ARCA 클라우드(OpenAI 음성 인식)로 보내 한국어와 영어를 더 정확하게 받아적어요. 누가 말했는지는 대화 맥락으로 나눠요. 인터넷이 없으면 기기에서 만든 전사를 먼저 쓰고, 연결되면 다시 시도해요.",
-                     "When a recording ends, ARCA sends the audio to ARCA Cloud (OpenAI speech recognition) for a more accurate Korean and English transcript, and works out who said what from the conversation. Offline, the on-device transcript is used first and the cloud pass retries once you're connected.")
+            return L("녹음이 끝나면 오디오를 ARCA 클라우드로 보내 더 정확하게 받아적어요. 한국어·영어·일본어·중국어가 섞여도 말한 언어 그대로 적고, 누가 말했는지는 목소리와 대화 맥락으로 나눠요. 인터넷이 없으면 기기에서 만든 전사를 먼저 쓰고, 연결되면 다시 시도해요.",
+                     "When a recording ends, ARCA sends the audio to ARCA Cloud for a more accurate transcript. Korean, English, Japanese and Chinese are each written in the language spoken, and who said what is worked out from voices and the conversation. Offline, the on-device transcript is used first and the cloud pass retries once you're connected.")
         }
     }
 }
@@ -33,6 +34,8 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
 /// Builds the processing engines from user-owned keys (BYOK, Keychain-stored).
 enum EngineFactory {
     static let engineDefaultsKey = "transcriptionEngine"
+    /// Off switch for the spelling pass over cloud transcripts (on by default).
+    static let correctionDefaultsKey = "transcriptCorrection"
 
     /// Whether the cloud pass can run: the user's own OpenAI key, or an ARCA
     /// Cloud grant (an invite, or the free tier every install enrolls in).
@@ -58,17 +61,40 @@ enum EngineFactory {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: engineDefaultsKey) }
     }
 
-    /// Whisper with the user's own key, else through ARCA Cloud on the invite
-    /// code. nil when neither exists.
-    static func cloudTranscriber() -> OpenAIDiarizedTranscriber? {
+    static var transcriptCorrectionEnabled: Bool {
+        UserDefaults.standard.object(forKey: correctionDefaultsKey) as? Bool ?? true
+    }
+
+    /// The cloud chain: Scribe through ARCA Cloud on the invite code, then
+    /// whisper through ARCA Cloud when Scribe fails. Someone with their own
+    /// OpenAI key keeps whisper on that key, as before — their audio never
+    /// went through ARCA Cloud. nil when neither an invite nor a key exists.
+    static func cloudTranscriber() -> (any FinalTranscriber)? {
+        let whisper = whisperTranscriber()
+        if KeychainStore.get(.openAI)?.isEmpty == false { return whisper }
+        guard let invite = ArcaCloud.inviteToken else { return whisper }
+        var scribe: any FinalTranscriber = OpenAIDiarizedTranscriber(
+            apiKey: invite, endpoint: arcaCloudTranscribeURL, auth: .arcaCloud, backend: .scribe)
+        if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {
+            scribe = CorrectingTranscriber(base: scribe, corrector: ClaudeTranscriptCorrector(apiKey: key),
+                                           log: { DebugTrace.log($0) })
+        }
+        guard let whisper else { return scribe }
+        return FallbackTranscriber(primary: scribe, fallback: whisper, fallbackOnEmpty: false,
+                                   log: { DebugTrace.log($0) })
+    }
+
+    private static var arcaCloudTranscribeURL: URL {
+        ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe")
+    }
+
+    /// Whisper with the user's own key, else through ARCA Cloud on the invite.
+    private static func whisperTranscriber() -> OpenAIDiarizedTranscriber? {
         if let key = KeychainStore.get(.openAI), !key.isEmpty {
             return OpenAIDiarizedTranscriber(apiKey: key)
         }
         if let invite = ArcaCloud.inviteToken {
-            return OpenAIDiarizedTranscriber(
-                apiKey: invite,
-                endpoint: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
-                auth: .arcaCloud)
+            return OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudTranscribeURL, auth: .arcaCloud)
         }
         return nil
     }

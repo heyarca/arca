@@ -22,7 +22,7 @@ let package = Package(
         // Body + focus domain: pure scoring and profiling, no HealthKit, so it
         // compiles and unit-tests on the Mac where HealthKit doesn't exist.
         .target(name: "Vitals", dependencies: ["ArcaVoiceCore"]),
-        .target(name: "Intelligence", dependencies: ["ArcaVoiceCore", "Store", "Vitals"]),
+        .target(name: "Intelligence", dependencies: ["ArcaVoiceCore", "Store", "Vitals", "Transcribe"]),
         .target(
             name: "ArcaVoiceKit",
             dependencies: ["ArcaVoiceCore", "Capture", "Calling", "Transcribe", "Diarize", "Intelligence", "Store", "Vitals"]

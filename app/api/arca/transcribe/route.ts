@@ -5,7 +5,8 @@ import { authorizeInvite } from "@/lib/cloud";
 import { meterCloud } from "@/lib/cloud-meter";
 import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
 import { record } from "@/lib/arca/usage";
-import { openAiKey } from "@/lib/config";
+import { elevenLabsKey, elevenLabsModel, openAiKey } from "@/lib/config";
+import { sanitizeKeyterms, scribeSegments, type AppSegment, type ScribeWord } from "@/lib/transcription/scribe-segments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ const MAX_BYTES = 4 * 1024 * 1024;
  *
  * Meters against the caller's plan (Phase 4) — a signed-in tenant against
  * their organization's monthly quota, an anonymous device against the free
- * tier's. It exists for two reasons beyond that: the OpenAI key stays
+ * tier's. It exists for two reasons beyond that: the provider keys stay
  * server-side, and every clip that passes through becomes a usage record —
  * which is how "time spent with ARCA", the traction metric, gets counted at all.
  *
@@ -30,10 +31,11 @@ const MAX_BYTES = 4 * 1024 * 1024;
  * no ffmpeg, and the app already has AVFoundation, so the client sends
  * already-prepared clips and this forwards one at a time.
  *
- * The default model is `whisper-1`, not the diarizing model. On far-field
- * Korean room audio, `gpt-4o-transcribe-diarize` measured 9% Hangul and looped
- * on hallucinated English; whisper-1 with a language hint measured 95–99% on
- * the same recordings. Diarization is not worth losing the transcript.
+ * Two engines. `engine=scribe` (ElevenLabs Scribe v2, the app's default) and
+ * the whisper-1 fallback — not the diarizing OpenAI model: on far-field Korean
+ * room audio `gpt-4o-transcribe-diarize` measured 9% Hangul and looped on
+ * hallucinated English. Both answer in the same `{text, segments}` shape;
+ * Scribe segments also carry `speaker`.
  */
 export async function POST(request: NextRequest) {
   // The iPhone/Mac app's beta testers hold an invite code (`x-api-key`), the
@@ -56,14 +58,6 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const key = openAiKey();
-  if (!key) {
-    return NextResponse.json(
-      { error: "ARCA Cloud has no transcription key configured." },
-      { status: 503 },
-    );
-  }
-
   let form: FormData;
   try {
     form = await request.formData();
@@ -82,10 +76,24 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const language = asString(form.get("language")) ?? "ko";
-  const prompt = asString(form.get("prompt"));
+  // `engine=scribe` is the app's default since 2026-10 (bench/asr/RESULTS-v2.md):
+  // whisper-1 pinned to Korean transcribed Japanese, Chinese and English
+  // speech as Korean, while Scribe v2 with language auto-detect kept every
+  // script and diarizes. Whisper stays as the app's fallback path.
+  const scribe = asString(form.get("engine")) === "scribe";
   const audioSeconds = Number(asString(form.get("audioSeconds")) ?? "") || undefined;
-  const model = process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
+  const model = scribe
+    ? elevenLabsModel()
+    : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
+  const key = scribe ? elevenLabsKey() : openAiKey();
+  if (!key) {
+    // A missing Scribe key answers 501, which the app doesn't retry: it goes
+    // straight to its whisper fallback instead of waiting out four retries.
+    return NextResponse.json(
+      { error: "ARCA Cloud has no transcription key configured." },
+      { status: scribe ? 501 : 503 },
+    );
+  }
 
   // Invite and free-tier callers ride the same spend brake as the other cloud
   // proxies; that call is also their usage record, so the ones below skip them.
@@ -93,6 +101,89 @@ export async function POST(request: NextRequest) {
     const limited = await meterCloud(invite.email, "transcribe", { model, audioSeconds });
     if (limited) return limited;
   }
+
+  try {
+    const result = scribe
+      ? await transcribeScribe(file, key, model, form)
+      : await transcribeWhisper(file, key, model, form);
+
+    if (!result.ok) {
+      if (!invite) {
+        await record({
+          deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
+          error: `HTTP ${result.status}: ${result.detail}`,
+        });
+      }
+      // A 4xx (bad or too-short audio) will fail the same way on retry, so it
+      // passes through as-is; only upstream trouble becomes a retryable 502.
+      const status = result.status >= 400 && result.status < 500 && result.status !== 429 ? 400 : 502;
+      return NextResponse.json({ error: result.detail }, { status });
+    }
+
+    if (!invite) {
+      await record({
+        deviceId, userId, organizationId, kind: "transcribe", model,
+        audioSeconds: audioSeconds ?? result.body.duration,
+        ok: true,
+      });
+    }
+    return NextResponse.json(result.body);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!invite) {
+      await record({
+        deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
+        error: message.slice(0, 200),
+      });
+    }
+    return NextResponse.json({ error: message }, { status: 502 });
+  }
+}
+
+type Upstream =
+  | {
+      ok: true;
+      body: { text: string; duration?: number; language?: string; segments: AppSegment[] };
+    }
+  | { ok: false; status: number; detail: string };
+
+/** ElevenLabs Scribe: no `language_code` (auto-detect, so a sentence in
+ *  Japanese stays Japanese), diarized, word timestamps, and the meeting's
+ *  names and product words as `keyterms`. */
+async function transcribeScribe(file: File, key: string, model: string, form: FormData): Promise<Upstream> {
+  const upstream = new FormData();
+  upstream.set("model_id", model);
+  upstream.set("file", file, file.name || "clip.m4a");
+  upstream.set("diarize", "true");
+  upstream.set("timestamps_granularity", "word");
+  upstream.set("tag_audio_events", "false");
+  for (const term of sanitizeKeyterms(form.getAll("keyterms"))) upstream.append("keyterms", term);
+
+  const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+    method: "POST",
+    headers: { "xi-api-key": key },
+    body: upstream,
+  });
+  if (!response.ok) {
+    return { ok: false, status: response.status, detail: (await response.text()).slice(0, 300) };
+  }
+  const payload = (await response.json()) as { language_code?: string; text?: string; words?: ScribeWord[] };
+  const words = payload.words ?? [];
+  const segments = scribeSegments(words);
+  return {
+    ok: true,
+    body: {
+      text: payload.text ?? segments.map((s) => s.text).join(" "),
+      duration: words.at(-1)?.end,
+      language: payload.language_code,
+      segments,
+    },
+  };
+}
+
+async function transcribeWhisper(file: File, key: string, model: string, form: FormData): Promise<Upstream> {
+  const language = asString(form.get("language")) ?? "ko";
+  const prompt = asString(form.get("prompt"));
 
   const upstream = new FormData();
   upstream.set("file", file, file.name || "clip.mp3");
@@ -107,64 +198,30 @@ export async function POST(request: NextRequest) {
   upstream.set("temperature", "0");
   if (prompt) upstream.set("prompt", prompt);
 
-  try {
-    const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}` },
-      body: upstream,
-    });
-
-    if (!response.ok) {
-      const detail = (await response.text()).slice(0, 300);
-      if (!invite) {
-        await record({
-          deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
-          error: `HTTP ${response.status}: ${detail}`,
-        });
-      }
-      // A 4xx (bad or too-short audio) will fail the same way on retry, so it
-      // passes through as-is; only upstream trouble becomes a retryable 502.
-      const status = response.status >= 400 && response.status < 500 && response.status !== 429 ? 400 : 502;
-      return NextResponse.json({ error: detail }, { status });
-    }
-
-    const payload = (await response.json()) as {
-      text?: string;
-      duration?: number;
-      segments?: { text?: string; start?: number; end?: number }[];
-    };
-
-    const segments = (payload.segments ?? [])
-      .map((s) => ({
-        text: (s.text ?? "").trim(),
-        start: s.start ?? 0,
-        end: s.end ?? s.start ?? 0,
-      }))
-      .filter((s) => s.text.length > 0);
-
-    if (!invite) {
-      await record({
-        deviceId, userId, organizationId, kind: "transcribe", model,
-        audioSeconds: audioSeconds ?? payload.duration,
-        ok: true,
-      });
-    }
-
-    return NextResponse.json({
-      text: payload.text ?? segments.map((s) => s.text).join(" "),
-      duration: payload.duration,
-      segments,
-    });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (!invite) {
-      await record({
-        deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
-        error: message.slice(0, 200),
-      });
-    }
-    return NextResponse.json({ error: message }, { status: 502 });
+  const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}` },
+    body: upstream,
+  });
+  if (!response.ok) {
+    return { ok: false, status: response.status, detail: (await response.text()).slice(0, 300) };
   }
+  const payload = (await response.json()) as {
+    text?: string;
+    duration?: number;
+    segments?: { text?: string; start?: number; end?: number }[];
+  };
+  const segments = (payload.segments ?? [])
+    .map((s) => ({
+      text: (s.text ?? "").trim(),
+      start: s.start ?? 0,
+      end: s.end ?? s.start ?? 0,
+    }))
+    .filter((s) => s.text.length > 0);
+  return {
+    ok: true,
+    body: { text: payload.text ?? segments.map((s) => s.text).join(" "), duration: payload.duration, segments },
+  };
 }
 
 function asString(value: FormDataEntryValue | null): string | undefined {

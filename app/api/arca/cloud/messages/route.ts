@@ -33,8 +33,9 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ type: "error", error: { type: "invalid_request_error", message: "model not allowed" } }, { status: 400 });
   }
   body.max_tokens = Math.min(Number(body.max_tokens ?? 4096), MAX_TOKENS_CAP);
-  // Free-tier devices ride THE ZONE's key on Sonnet, whatever the app asked for.
-  if (isFreeTier(auth.email)) body.model = "claude-sonnet-5";
+  // Free-tier devices ride THE ZONE's key on Sonnet, whatever the app asked for
+  // — except Haiku (the transcript correction pass), which already costs less.
+  if (isFreeTier(auth.email) && !model.startsWith("claude-haiku-")) body.model = "claude-sonnet-5";
   // Anthropic wants an opaque id here, not an email — reuse the entity hash.
   body.metadata = { user_id: composioEntity(auth.email) };
 

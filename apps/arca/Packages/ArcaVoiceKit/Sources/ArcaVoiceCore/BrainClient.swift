@@ -96,6 +96,17 @@ public struct BrainContext: Codable, Sendable, Equatable {
         """
     }
 
+    /// Names worth spelling right in a transcript: titles of the people,
+    /// object and topic pages (`people/…`, `objects/…`, unprefixed). Event
+    /// (`arcs/`) and rule (`procs/`) pages are titled with sentences, not names.
+    public var glossary: [String] {
+        let named = pages.filter { !$0.slug.hasPrefix("arcs/") && !$0.slug.hasPrefix("procs/") }
+        let people = named.filter { $0.slug.hasPrefix("people/") }
+        let rest = named.filter { !$0.slug.hasPrefix("people/") }
+        return (people + rest).map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     static func stamp(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")

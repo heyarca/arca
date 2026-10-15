@@ -62,9 +62,15 @@ public struct TranscriptHints: Sendable {
     /// Vocabulary likely to appear: attendee names, product terms, company jargon.
     public var vocabulary: [String]
     public var languageCodes: [String]
+    /// The user's memory glossary (people, organizations, products). Spelling
+    /// help for the recognizer and the correction pass — unlike `vocabulary`,
+    /// never treated as the people in the room.
+    public var keyterms: [String]
 
-    public init(vocabulary: [String] = [], languageCodes: [String] = ["ko", "en"]) {
+    public init(vocabulary: [String] = [], languageCodes: [String] = ["ko", "en"],
+                keyterms: [String] = []) {
         self.vocabulary = vocabulary
         self.languageCodes = languageCodes
+        self.keyterms = keyterms
     }
 }

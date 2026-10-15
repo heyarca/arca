@@ -2,13 +2,20 @@ import AVFoundation
 import Foundation
 import ArcaVoiceCore
 
-/// Final-pass transcriber backed by OpenAI speech-to-text.
+/// Final-pass transcriber: ElevenLabs Scribe v2 through ARCA Cloud, or OpenAI
+/// whisper-1 (the type name predates both and is kept for source compatibility).
 ///
-/// Uploads one channel's audio file to `POST /v1/audio/transcriptions` and maps
-/// the returned segments into a `Transcript`.
+/// `.scribe` is the default cloud engine (bench/asr/RESULTS-v2.md: CER 10.6%
+/// vs whisper's 18–20%, and Japanese/Chinese/English kept in their own script
+/// where whisper pinned to Korean translated all of it). It sends no language
+/// (Scribe auto-detects, per word), diarizes, and takes the meeting's names
+/// and the user's memory glossary as `keyterms`. Speaker ids come back per
+/// chunk, so they're tagged with the chunk number: "speaker_0" in chunk 1 and
+/// in chunk 2 are not known to be the same voice. Speaker attribution links
+/// them from the conversation.
 ///
-/// The model is `whisper-1`, not `gpt-4o-transcribe-diarize`, despite the type
-/// name (kept for source compatibility). On far-field Korean room audio the
+/// `.whisper` is the fallback path. The model is `whisper-1`, not
+/// `gpt-4o-transcribe-diarize`. On far-field Korean room audio the
 /// diarizing model measured 9% Hangul and looped on hallucinated English, while
 /// `whisper-1` with an explicit `language` hint measured 95–99% on the same
 /// recordings — the same finding that made the web backend
@@ -26,6 +33,13 @@ import ArcaVoiceCore
 /// (`app/api/arca/transcribe`) with the tester's invite code, which is how the
 /// beta gets cloud accuracy without anyone owning a key.
 public struct OpenAIDiarizedTranscriber: FinalTranscriber {
+    public enum Backend: Sendable {
+        /// ElevenLabs Scribe via ARCA Cloud (`engine=scribe`). ARCA Cloud only.
+        case scribe
+        /// OpenAI whisper-1, directly or via ARCA Cloud.
+        case whisper
+    }
+
     public enum Auth: Sendable {
         /// `Authorization: Bearer <OpenAI key>`.
         case openAIKey
@@ -50,6 +64,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     private let model: String
     private let endpoint: URL
     private let auth: Auth
+    private let backend: Backend
     private let urlSession: URLSession
 
     public init(
@@ -57,12 +72,14 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         model: String = "whisper-1",
         endpoint: URL = URL(string: "https://api.openai.com/v1/audio/transcriptions")!,
         auth: Auth = .openAIKey,
+        backend: Backend = .whisper,
         urlSession: URLSession = .shared
     ) {
         self.apiKey = apiKey
-        self.model = model
+        self.model = backend == .scribe ? "scribe_v2" : model
         self.endpoint = endpoint
         self.auth = auth
+        self.backend = backend
         self.urlSession = urlSession
     }
 
@@ -85,14 +102,20 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             let done = try await withThrowingTaskGroup(of: (SpeechChunker.Chunk, Transcript).self) { group in
                 for chunk in batch {
                     group.addTask {
+                        let scribe = backend == .scribe
                         var transcript = try await withTransientRetry(delays: Self.retryDelays) {
                             try await transcribeSingle(fileURL: chunk.url, channel: channel,
-                                                       language: Self.resolvedLanguage(hints),
-                                                       prompt: Self.promptHint(hints),
+                                                       language: scribe ? nil : Self.resolvedLanguage(hints),
+                                                       prompt: scribe ? nil : Self.promptHint(hints),
+                                                       keyterms: scribe ? Self.keyterms(hints) : [],
                                                        seconds: chunk.duration)
                         }
-                        transcript.segments = await fillGaps(in: transcript.segments, chunk: chunk,
-                                                             channel: channel)
+                        // The gap pass exists to recover what a Korean-pinned
+                        // whisper drops; Scribe never pins a language.
+                        if !scribe {
+                            transcript.segments = await fillGaps(in: transcript.segments, chunk: chunk,
+                                                                 channel: channel)
+                        }
                         return (chunk, transcript)
                     }
                 }
@@ -112,7 +135,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                     start: start,
                     end: max(start, SpeechChunker.recordingTime(segment.end, in: piece.chunk)),
                     confidence: segment.confidence,
-                    speakerLabel: segment.speakerLabel))
+                    speakerLabel: segment.speakerLabel.map { "\(piece.chunk.index + 1)/\($0)" }))
             }
         }
         let language = pieces.first { !($0.transcript.languageCode ?? "").isEmpty }?.transcript.languageCode
@@ -148,7 +171,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             guard (try? SpeechChunker.extractClip(from: chunk, start: clipStart, end: clipEnd, to: clip)) != nil,
                   let found = try? await withTransientRetry(delays: [.seconds(2), .seconds(6)], {
                       try await transcribeSingle(fileURL: clip, channel: channel, language: nil, prompt: nil,
-                                                 seconds: clipEnd - clipStart)
+                                                 keyterms: [], seconds: clipEnd - clipStart)
                   }) else { continue }
             for segment in found.segments {
                 let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -169,7 +192,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     }
 
     private func transcribeSingle(fileURL: URL, channel: CaptureChannel,
-                                  language: String?, prompt: String?,
+                                  language: String?, prompt: String?, keyterms: [String],
                                   seconds: TimeInterval) async throws -> Transcript {
         let boundary = "arca-\(UUID().uuidString)"
 
@@ -192,9 +215,11 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             model: model,
             language: language,
             prompt: prompt,
+            engine: backend == .scribe ? "scribe" : nil,
+            keyterms: keyterms,
             // ARCA Cloud defaults a missing language to Korean; "auto" is how
             // the gap pass asks it to detect instead.
-            autoLanguageToken: auth == .arcaCloud ? "auto" : nil,
+            autoLanguageToken: auth == .arcaCloud && backend == .whisper ? "auto" : nil,
             // ARCA Cloud's usage record ("time spent with ARCA"); OpenAI
             // itself rejects fields it doesn't know.
             audioSeconds: auth == .arcaCloud ? seconds : nil
@@ -249,6 +274,22 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         return parts.isEmpty ? nil : parts.joined(separator: ". ")
     }
 
+    /// Scribe `keyterms`: the meeting's names first, then the memory glossary.
+    /// Scribe rejects the whole request over 100 terms, or a term of 50+
+    /// characters or more than 5 words, so the list is cut to fit.
+    public static func keyterms(_ hints: TranscriptHints) -> [String] {
+        var seen = Set<String>()
+        var terms: [String] = []
+        for raw in hints.vocabulary + hints.keyterms {
+            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty, term.count < 50, term.split(separator: " ").count <= 5,
+                  seen.insert(term).inserted else { continue }
+            terms.append(term)
+            if terms.count == 100 { break }
+        }
+        return terms
+    }
+
     public static let koreanStyleSeed = "네, 그럼 다음 주 미팅 전에 TestFlight 빌드랑 API 문서 정리해서 Slack에 공유할게요."
 
     /// Form fields sent alongside the audio part.
@@ -256,8 +297,19 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// `temperature=0` matters as much as the model choice: sampling is what
     /// produces whisper's repetition loops on quiet passages.
     public static func formFields(model: String, language: String?, prompt: String?,
+                                  engine: String? = nil, keyterms: [String] = [],
                                   autoLanguageToken: String? = nil,
                                   audioSeconds: TimeInterval? = nil) -> [(String, String)] {
+        if let engine {
+            // ARCA Cloud's Scribe path: language, prompt and decoding knobs
+            // are whisper's; Scribe gets the terms instead.
+            var fields: [(String, String)] = [("model", model), ("engine", engine)]
+            if let audioSeconds {
+                fields.append(("audioSeconds", String(format: "%.1f", audioSeconds)))
+            }
+            fields += keyterms.map { ("keyterms", $0) }
+            return fields
+        }
         var fields: [(String, String)] = [
             ("model", model),
             ("response_format", "verbose_json"),
@@ -289,12 +341,15 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         model: String,
         language: String?,
         prompt: String?,
+        engine: String? = nil,
+        keyterms: [String] = [],
         autoLanguageToken: String? = nil,
         audioSeconds: TimeInterval? = nil
     ) throws -> URL {
         let fileName = audioURL.lastPathComponent
         var prologue = Data()
         for (name, value) in formFields(model: model, language: language, prompt: prompt,
+                                        engine: engine, keyterms: keyterms,
                                         autoLanguageToken: autoLanguageToken, audioSeconds: audioSeconds) {
             prologue.appendString("--\(boundary)\r\n")
             prologue.appendString("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
@@ -482,13 +537,13 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
     public var description: String {
         switch self {
         case .transport(let error):
-            return "Network error contacting OpenAI: \(error.localizedDescription)"
+            return "Network error contacting cloud transcription: \(error.localizedDescription)"
         case .invalidResponse:
-            return "OpenAI returned a response that was not HTTP."
+            return "Cloud transcription returned a response that was not HTTP."
         case .api(let status, let message):
-            return "OpenAI transcription failed (HTTP \(status)): \(message)"
+            return "Cloud transcription failed (HTTP \(status)): \(message)"
         case .decoding(let error):
-            return "Could not parse the OpenAI transcription response: \(error.localizedDescription)"
+            return "Could not parse the cloud transcription response: \(error.localizedDescription)"
         case .chunking(let message):
             return "Could not split the recording for transcription: \(message)"
         }
