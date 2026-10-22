@@ -1,7 +1,7 @@
 // Consolidation: buffer entries -> wiki pages + aggregate views, one forced
 // tool call per owner. docs/ARCA-BRAIN.md §5.
 
-import Anthropic from "@anthropic-ai/sdk";
+import { compatClient } from "@/lib/anthropic-compat";
 import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
@@ -20,7 +20,7 @@ const MAX_RECENT_PAGES_CHARS = 40_000;
 // at once and let the rest wait for the next hour rather than time out.
 export const MAX_OWNERS_PER_CRON_RUN = 5;
 
-const WRITE_MEMORY_TOOL: Anthropic.Tool = {
+const WRITE_MEMORY_TOOL = {
   name: "write_memory",
   description:
     "Rewrite ARCA's concept pages and aggregate views from the current buffer of memory entries.",
@@ -110,7 +110,7 @@ async function dueOwners(client: DbClient, now: Date): Promise<string[]> {
     .map((row) => row.owner);
 }
 
-async function consolidateOwner(client: DbClient, anthropic: Anthropic, owner: string): Promise<ConsolidateResult> {
+async function consolidateOwner(client: DbClient, anthropic: ReturnType<typeof compatClient>, owner: string): Promise<ConsolidateResult> {
   const pending = await client
     .select({
       id: memoryEntries.id,
@@ -186,7 +186,7 @@ async function consolidateOwner(client: DbClient, anthropic: Anthropic, owner: s
     if (response.stop_reason === "max_tokens") {
       throw new Error("write_memory output truncated at max_tokens; batch left pending");
     }
-    const toolUse = response.content.find((block) => block.type === "tool_use");
+    const toolUse = response.content.find((block: { type: string }) => block.type === "tool_use");
     if (!toolUse || toolUse.type !== "tool_use") {
       throw new Error("Anthropic response had no write_memory tool_use block");
     }
@@ -284,13 +284,13 @@ async function consolidateOwner(client: DbClient, anthropic: Anthropic, owner: s
 }
 
 /** Cron entry point: every due owner, capped at MAX_OWNERS_PER_CRON_RUN. */
-export async function consolidateDueOwners(client: DbClient, anthropic: Anthropic): Promise<ConsolidateResult[]> {
+export async function consolidateDueOwners(client: DbClient, anthropic: ReturnType<typeof compatClient>): Promise<ConsolidateResult[]> {
   const owners = (await dueOwners(client, new Date())).slice(0, MAX_OWNERS_PER_CRON_RUN);
   return Promise.all(owners.map((owner) => consolidateOwner(client, anthropic, owner)));
 }
 
 /** Run-now entry point: this owner only, due-ness ignored. */
-export async function consolidateOwnerNow(client: DbClient, anthropic: Anthropic, owner: string): Promise<ConsolidateResult> {
+export async function consolidateOwnerNow(client: DbClient, anthropic: ReturnType<typeof compatClient>, owner: string): Promise<ConsolidateResult> {
   return consolidateOwner(client, anthropic, owner);
 }
 

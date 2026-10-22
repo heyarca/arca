@@ -557,7 +557,7 @@ final class AmbientOps {
         User's direction: \(direction)
         """
         do {
-            var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            var request = URLRequest(url: ArcaCloud.anthropicMessagesURL)
             request.httpMethod = "POST"
             request.setValue(key, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
