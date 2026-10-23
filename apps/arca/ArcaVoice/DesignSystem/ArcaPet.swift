@@ -177,7 +177,7 @@ enum PetLife {
             look = CGPoint(x: k < 0.5 ? 0.75 : -0.6, y: -0.85)
             p.tilt = sin(t * 1.3) * 4
         case .working:
-            p.lid = max(p.lid, 0.42)
+            p.lid = max(p.lid, 0.25)
             look = CGPoint(x: sin(t * 2.2) * 0.8, y: 0.55)
         case .done:
             p.happyEyes = true
@@ -186,7 +186,8 @@ enum PetLife {
             p.closedEyes = true
             p.squash += 0.05
         case .excited:
-            p.happyEyes = true
+            p.pupil = 1.1
+            look = CGPoint(x: look.x * 0.3, y: -0.2)
             if p.height > 0.2 { p.sprite = .hop }
         }
         if p.happyEyes || p.closedEyes { p.lid = 0 }
@@ -250,66 +251,75 @@ struct ArcaPetFrame: View {
     private func eyes(_ s: CGFloat) -> some View {
         Canvas { ctx, _ in
             let boxes = pose.sprite.eyes
-            for f in [boxes.l, boxes.r] {
+            for (f, side) in [(boxes.l, -1.0), (boxes.r, 1.0)] {
                 let r = CGRect(x: f.minX * s, y: f.minY * s, width: f.width * s, height: f.height * s)
-                drawEye(&ctx, r)
+                // Baby schema: beads sit a little lower and wider apart than the art's eye sockets.
+                drawEye(&ctx, r.offsetBy(dx: side * r.width * 0.12, dy: r.height * 0.18), side: side)
             }
         }
         .frame(width: s, height: s)
     }
 
-    private func drawEye(_ ctx: inout GraphicsContext, _ r: CGRect) {
-        let w = r.width, h = r.height
-        let white = Color(red: 1, green: 0.98, blue: 0.95)
+    /// Plain warm-white glyph eyes (the arca-eyes look): no pupils, all expression
+    /// comes from shape. A soft glow makes them read as lit from inside the jelly.
+    private func drawEye(_ ctx: inout GraphicsContext, _ r: CGRect, side: Double) {
+        let white = Color(red: 1, green: 0.97, blue: 0.9)
+        var glow = ctx
+        glow.addFilter(.blur(radius: r.height * 0.16))
+        func paint(_ path: Path, stroke: CGFloat? = nil) {
+            if let lw = stroke {
+                let st = StrokeStyle(lineWidth: lw, lineCap: .round)
+                glow.stroke(path, with: .color(Color(red: 1, green: 0.85, blue: 0.6).opacity(0.7)), style: st)
+                ctx.stroke(path, with: .color(white), style: st)
+            } else {
+                glow.fill(path, with: .color(Color(red: 1, green: 0.85, blue: 0.6).opacity(0.7)))
+                ctx.fill(path, with: .color(white))
+            }
+        }
+
         if pose.happyEyes {
             var arc = Path()
-            arc.move(to: CGPoint(x: r.minX + w * 0.08, y: r.maxY - h * 0.15))
-            arc.addQuadCurve(to: CGPoint(x: r.maxX - w * 0.08, y: r.maxY - h * 0.15),
-                             control: CGPoint(x: r.midX, y: r.minY - h * 0.55))
-            ctx.stroke(arc, with: .color(white), style: StrokeStyle(lineWidth: h * 0.34, lineCap: .round))
+            arc.move(to: CGPoint(x: r.midX - r.width * 0.28, y: r.midY + r.height * 0.3))
+            arc.addQuadCurve(to: CGPoint(x: r.midX + r.width * 0.28, y: r.midY + r.height * 0.3),
+                             control: CGPoint(x: r.midX, y: r.midY - r.height * 0.75))
+            paint(arc, stroke: r.height * 0.24)
             return
         }
-        if pose.closedEyes || pose.lid > 0.9 {
+        if pose.closedEyes || pose.lid > 0.85 {
+            // Sleepy ‿, or the bottom of a blink: a line.
             var arc = Path()
-            arc.move(to: CGPoint(x: r.minX + w * 0.06, y: r.midY))
-            arc.addQuadCurve(to: CGPoint(x: r.maxX - w * 0.06, y: r.midY),
-                             control: CGPoint(x: r.midX, y: r.maxY + h * 0.15))
-            ctx.stroke(arc, with: .color(white.opacity(0.92)),
-                       style: StrokeStyle(lineWidth: h * 0.2, lineCap: .round))
+            arc.move(to: CGPoint(x: r.midX - r.width * 0.28, y: r.midY))
+            arc.addQuadCurve(to: CGPoint(x: r.midX + r.width * 0.28, y: r.midY),
+                             control: CGPoint(x: r.midX, y: r.midY + r.height * (pose.closedEyes ? 0.45 : 0.1)))
+            paint(arc, stroke: r.height * 0.18)
             return
         }
-        // v2_A's half-dome: flat top, round bottom. Listening widens it.
-        let grow = pose.pupil > 1 ? 1.12 : 1.0
-        let e = r.insetBy(dx: -w * (grow - 1) / 2, dy: -h * (grow - 1) / 2)
-        var dome = Path()
-        dome.move(to: CGPoint(x: e.minX, y: e.minY))
-        dome.addLine(to: CGPoint(x: e.maxX, y: e.minY))
-        dome.addCurve(to: CGPoint(x: e.midX, y: e.maxY),
-                      control1: CGPoint(x: e.maxX, y: e.minY + e.height * 0.9),
-                      control2: CGPoint(x: e.midX + e.width * 0.36, y: e.maxY))
-        dome.addCurve(to: CGPoint(x: e.minX, y: e.minY),
-                      control1: CGPoint(x: e.midX - e.width * 0.36, y: e.maxY),
-                      control2: CGPoint(x: e.minX, y: e.minY + e.height * 0.9))
-        dome.closeSubpath()
 
-        var c = ctx
-        // The lid comes down from the flat top.
-        c.clip(to: Path(CGRect(x: e.minX - 2, y: e.minY + e.height * pose.lid,
-                               width: e.width + 4, height: e.height * (1 - pose.lid) + 2)))
-        c.fill(dome, with: .linearGradient(Gradient(colors: [white, Color(red: 0.95, green: 0.9, blue: 0.86)]),
-                                           startPoint: CGPoint(x: e.midX, y: e.minY),
-                                           endPoint: CGPoint(x: e.midX, y: e.maxY)))
-        c.clip(to: dome)
-        let pr = e.height * 0.44 * pose.pupil
-        let pc = CGPoint(x: e.midX + pose.look.x * e.width * 0.22,
-                         y: e.minY + e.height * 0.5 + pose.look.y * e.height * 0.16)
-        c.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)),
-               with: .color(Color(red: 0.05, green: 0.04, blue: 0.04)))
-        let sr = pr * 0.3
-        c.fill(Path(ellipseIn: CGRect(x: pc.x + pr * 0.22 - sr, y: pc.y - pr * 0.42 - sr, width: sr * 2, height: sr * 2)),
-               with: .color(.white))
-        // A thin rim so the eye sits *in* the jelly rather than on it.
-        ctx.stroke(dome, with: .color(Color(red: 0.75, green: 0.25, blue: 0).opacity(0.35)), lineWidth: max(0.5, h * 0.05))
+        let bright = pose.pupil > 1                    // listening / excited: taller, brighter
+        let w = r.width * 0.46
+        var h = w * (bright ? 1.75 : 1.5)
+        if mood == .thinking { h *= 0.8 }              // slight squint
+        h *= 1 - pose.lid                              // blink squashes to a line
+        // Gaze moves the whole shape; feet stay put.
+        let c = CGPoint(x: r.midX + pose.look.x * r.width * 0.12, y: r.midY + pose.look.y * r.height * 0.14)
+        // A soft capsule; squashes cleanly into the blink line.
+        let e = CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
+        let pill = Path(roundedRect: e, cornerRadius: min(w, h) / 2)
+        if bright { glow.fill(pill, with: .color(.white.opacity(0.5))) }
+        paint(pill)
+
+        if mood == .excited, side > 0 {
+            // A twinkle beside the eye.
+            let k = 0.6 + 0.4 * sin(t * 9)
+            let sc = CGPoint(x: e.maxX + w * 0.55, y: e.minY - h * 0.05), a = w * 0.45 * k, b = w * 0.08 * k
+            var star = Path()
+            star.move(to: CGPoint(x: sc.x, y: sc.y - a))
+            star.addQuadCurve(to: CGPoint(x: sc.x + a, y: sc.y), control: CGPoint(x: sc.x + b, y: sc.y - b))
+            star.addQuadCurve(to: CGPoint(x: sc.x, y: sc.y + a), control: CGPoint(x: sc.x + b, y: sc.y + b))
+            star.addQuadCurve(to: CGPoint(x: sc.x - a, y: sc.y), control: CGPoint(x: sc.x - b, y: sc.y + b))
+            star.addQuadCurve(to: CGPoint(x: sc.x, y: sc.y - a), control: CGPoint(x: sc.x - b, y: sc.y - b))
+            paint(star)
+        }
     }
 
     private func rings(_ s: CGFloat) -> some View {
