@@ -24,6 +24,13 @@ struct ChatTabView: View {
                     .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
                 if voice.isListening {
                     listeningBar
+                } else if let notice = voice.notice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .transition(.opacity)
                 }
                 inputBar
             }
@@ -95,21 +102,33 @@ struct ChatTabView: View {
             }
             inputFocused = true
         }
-        // Voice failures used to be swallowed — the mic button just did
-        // nothing. Permission denials land here with a way to fix them.
-        .alert(L("음성 기능에 도움이 조금 필요해요", "Voice needs a little help"), isPresented: Binding(
-            get: { voice.error != nil },
-            set: { if !$0 { voice.error = nil } }
+        // Only a permission problem gets an alert, because only the user can
+        // fix it, in Settings. Cancels and silence end quietly; everything
+        // else is one line above the composer.
+        .alert(L("설정에서 켜주세요", "Turn it on in Settings"), isPresented: Binding(
+            get: { voice.permissionProblem != nil },
+            set: { if !$0 { voice.permissionProblem = nil } }
         )) {
             Button(L("설정 열기", "Open Settings")) {
-                voice.error = nil
+                voice.permissionProblem = nil
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
             }
-            Button(L("확인", "OK"), role: .cancel) { voice.error = nil }
+            Button(L("닫기", "Close"), role: .cancel) { voice.permissionProblem = nil }
         } message: {
-            Text(voice.error ?? "")
+            Text(voice.permissionProblem ?? "")
+        }
+        .task(id: voice.notice) {
+            guard voice.notice != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            voice.notice = nil
+        }
+        .onAppear {
+            voice.onAutoFinish = { text in
+                chat.draftText = text
+                chat.send()
+            }
         }
     }
 

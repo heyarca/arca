@@ -9,10 +9,13 @@
 /* Begin PBXBuildFile section */
 		0112BC917961D27794B1D5A1 /* RecordingActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8813ADC9AB95B6982790C7CC /* RecordingActivityController.swift */; };
 		015EF5966CA5EF443795CFCF /* ParticipantPrep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80718C2481B20CF410C64A36 /* ParticipantPrep.swift */; };
+		020A9014487A372B05C33BAE /* WikiLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */; };
 		0362EF4669D047F9D82042FF /* ArcaEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B94B6BF8FC0AF92C49C3B621 /* ArcaEmptyState.swift */; };
 		04EDBCB9B2E22FD136ED4521 /* FocusRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C0C6801229E35633259326 /* FocusRing.swift */; };
 		059A055C3247CBCFDC13E4D8 /* MeetingRosterWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDE576032F6A653F04F32AC7 /* MeetingRosterWatcher.swift */; };
 		060CAEF2921DAFE944676E2B /* TodoTriage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E47AEFBFA90C7C1B778FD7 /* TodoTriage.swift */; };
+		081DAE58119388F801DCB143 /* AIAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E841908447784DC1D91F05B1 /* AIAccountView.swift */; };
+		09D8FCD54FB913CF89B39C32 /* WikiLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */; };
 		09E4EB92F8B681714B2CDC3A /* ArcaVoiceWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64DC3EBEA6736025A0FFAE93 /* ArcaVoiceWidgetsBundle.swift */; };
 		09FE18A010B9AF50B4B39575 /* ArcaShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D332B736B216C92F9A7082 /* ArcaShortcuts.swift */; };
 		0BA6B4B26E4010E08C2A9E74 /* TodoColumn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80C9B515768F69F1D21F6D2 /* TodoColumn.swift */; };
@@ -38,6 +41,7 @@
 		1E176E2D8C6CFEFCAC5A3911 /* VitalsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AF49E49651BBE466E45012 /* VitalsEngine.swift */; };
 		1ECB9FEBD66AAE8BC7CA2521 /* ZoneSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4D8DCE930FE2F4A70415494 /* ZoneSources.swift */; };
 		1FBD7E6F7531639BD4B0C00C /* ZoneReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD9AE86205742C95B982086 /* ZoneReportView.swift */; };
+		2001A96891D8377F8C2F8073 /* AIAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E841908447784DC1D91F05B1 /* AIAccountView.swift */; };
 		205A3B96E3E33A4201AA81DF /* WatchSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F4BCF223BBD9E7947283A45 /* WatchSettingsView.swift */; };
 		2148DA949AB84FB8392F1DAB /* ArcaVoiceKit in Frameworks */ = {isa = PBXBuildFile; productRef = 6214BB03BF1DE4EC38C39C93 /* ArcaVoiceKit */; };
 		21912877959F3E63A51EF6C0 /* HotkeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69B74064D232506B6F096FF /* HotkeyMonitor.swift */; };
@@ -83,6 +87,7 @@
 		3909C5ECED3BC4C3AD04F21D /* CompanionTodoRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5603962CB07B510CA77A1607 /* CompanionTodoRail.swift */; };
 		394B9692633691F9A20FC7A4 /* GoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3032A2E637E47889988C282 /* GoogleSignIn.swift */; };
 		3A4166CF0B0BF34BED219BB2 /* ImageDownscaler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0141182B1EC364988D1301EE /* ImageDownscaler.swift */; };
+		3B5D09ABE4716D6CC1F237E2 /* ArcaManual.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */; };
 		3C35580E2C4A4BD3FB268B8C /* BrainEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB356FCDCAA7ACF45363761F /* BrainEngine.swift */; };
 		3E12935886E50568B39D6104 /* ShopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CAC9D8D176F80F0CFD86D7B /* ShopView.swift */; };
 		3EC4A0508B690429C9911FC2 /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2295B2F2A54A71248802D0A1 /* SessionListView.swift */; };
@@ -243,6 +248,7 @@
 		8E9E40BE070352D33A860653 /* CompanionGenesis.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC41829B6BEE8B993A3C5FC0 /* CompanionGenesis.swift */; };
 		8EA96F69337862888B31A362 /* CalendarEventCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA024F3A5A5113B70C6C446 /* CalendarEventCreator.swift */; };
 		8F0DBA040CC02B982A6D7CB7 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D040B49523067F15BC91CA7 /* ChatTabView.swift */; };
+		90696955372F173BAF4C9A68 /* ArcaManual.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */; };
 		91233AFF7C31C69206965542 /* ArcaVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A33D78D5CB16004B3F0AFE2 /* ArcaVault.swift */; };
 		912EA03264205C4834487276 /* ChatPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC278547B59354CA3624B45D /* ChatPanel.swift */; };
 		9132F83BF6262069C17A4561 /* CalendarEventCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA024F3A5A5113B70C6C446 /* CalendarEventCreator.swift */; };
@@ -286,6 +292,7 @@
 		A6FD42E60BAB114271DE66D7 /* ArcaEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B94B6BF8FC0AF92C49C3B621 /* ArcaEmptyState.swift */; };
 		A71A9CB69DA9A02920073F49 /* FinalPassRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A791969313C6DC8730BABA5 /* FinalPassRunner.swift */; };
 		A7E568DBA52765B84E8DE21A /* AsideBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1645C01E93CC9717B1F0EC /* AsideBridge.swift */; };
+		A8C7047665FF118276E61756 /* WikiLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */; };
 		A8F968B50847620BF10146A7 /* ObsidianAutoImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9F4A10CE0D04110189D99C /* ObsidianAutoImport.swift */; };
 		A9ABA645516A7134E2BDC255 /* WatchSummaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D6291756FA4FC9D1833A08 /* WatchSummaryStore.swift */; };
 		A9B49BBFEFE96460C3890046 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00A8BD7E8A8EFAE6C8B0A82C /* OnboardingView.swift */; };
@@ -377,6 +384,8 @@
 		D86438E55D509DB70F3E420A /* NotchWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 081ACFF31D1E38D75F7443B5 /* NotchWindowController.swift */; };
 		D96E26C4C34BD84085FF4959 /* FocusRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C0C6801229E35633259326 /* FocusRing.swift */; };
 		D9E9F969F6196BB8D0F1F738 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9908E22F15766999C2B7DD2B /* RecordingCoordinator.swift */; };
+		DA5734FDF5B7528A059808A2 /* AIAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E841908447784DC1D91F05B1 /* AIAccountView.swift */; };
+		DAFBC0BF0466741E8DFF3FEC /* ArcaManual.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */; };
 		DBD984802091724B3C097A09 /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
 		DC4A25D9832A91BE21AAF6FA /* NotificationBell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54488392E83C5D2F055F1BF /* NotificationBell.swift */; };
 		DCAEEBEB8BBA40678F030042 /* WatchLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD2C83E58AEB77B8852236DB /* WatchLocalization.swift */; };
@@ -483,6 +492,7 @@
 		080812F94A60EA101F0EB2BB /* IntentTagger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentTagger.swift; sourceTree = "<group>"; };
 		081ACFF31D1E38D75F7443B5 /* NotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWindowController.swift; sourceTree = "<group>"; };
 		08C67787A4026B8F5719B5BB /* WatchRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRecorder.swift; sourceTree = "<group>"; };
+		092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaManual.swift; sourceTree = "<group>"; };
 		0965856119018122EAA4BBDC /* ArcaEdition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaEdition.swift; sourceTree = "<group>"; };
 		0AA434C8AF00098C130A7852 /* SessionPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPaths.swift; sourceTree = "<group>"; };
 		0DF842C8DFF404FC80539511 /* MeetingDelegation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingDelegation.swift; sourceTree = "<group>"; };
@@ -519,6 +529,7 @@
 		3C72D6C67FF4E97FD1414728 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
 		3EEEF947D0CEDC84F37C7F8D /* VitalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VitalsView.swift; sourceTree = "<group>"; };
 		3FA024F3A5A5113B70C6C446 /* CalendarEventCreator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEventCreator.swift; sourceTree = "<group>"; };
+		454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiLibraryView.swift; sourceTree = "<group>"; };
 		455508D2F1E7E4283B429942 /* ArcaVoiceWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ArcaVoiceWatch.entitlements; sourceTree = "<group>"; };
 		45667ADF4278F8378B7393B0 /* BrainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainView.swift; sourceTree = "<group>"; };
 		45CA137F6F45E228FF0612F1 /* ArcaVoiceWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaVoiceWatchApp.swift; sourceTree = "<group>"; };
@@ -629,6 +640,7 @@
 		E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingCompanion.swift; sourceTree = "<group>"; };
 		E73E085FACD8737E55E64D84 /* Analytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Analytics.swift; sourceTree = "<group>"; };
 		E7EDE2779A0CC4CC9D5DADF3 /* NotionDBAutoSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionDBAutoSync.swift; sourceTree = "<group>"; };
+		E841908447784DC1D91F05B1 /* AIAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIAccountView.swift; sourceTree = "<group>"; };
 		E84B636D05D23DB68E5F839D /* ARCA-Beta.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ARCA-Beta.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		E9761DED7F3249BF6EBC3063 /* ActionItemsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionItemsCard.swift; sourceTree = "<group>"; };
 		EB2BBCB0EF5ECC4481A98E4D /* HealthVitals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthVitals.swift; sourceTree = "<group>"; };
@@ -973,6 +985,7 @@
 			isa = PBXGroup;
 			children = (
 				17C7A0ED63FEA2911217C441 /* AccountSwitcher.swift */,
+				E841908447784DC1D91F05B1 /* AIAccountView.swift */,
 				1A1D09BE388A76F083A1E795 /* ArcaCloudSection.swift */,
 				EE3D17BAB77EB7A2054C849E /* SettingsView.swift */,
 				D4641A269CC7CD4159C61976 /* StorageSettingsView.swift */,
@@ -1039,6 +1052,7 @@
 				1BE75340E0AD5143C9876E8A /* HomeView.swift */,
 				7A4C00383FB29966B078A2AF /* MemoryRemarkProvider.swift */,
 				AC9A9AED04BB6EA962518D23 /* UserWikiView.swift */,
+				454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */,
 			);
 			path = Home;
 			sourceTree = "<group>";
@@ -1089,6 +1103,7 @@
 		C434109B3684D151749A0B61 /* Chat */ = {
 			isa = PBXGroup;
 			children = (
+				092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */,
 				7C1645C01E93CC9717B1F0EC /* AsideBridge.swift */,
 				D7C41EE7D1BF8EBD222BF745 /* ChatBubbleView.swift */,
 				4A507775C5099D33DEF92A0E /* ChatSession.swift */,
@@ -1332,11 +1347,11 @@
 			targets = (
 				4198F00CF610372E4D469F75 /* ARCA */,
 				AA7BCFCA4F20736AD9AFC131 /* ARCA-Beta */,
-				BEB38118D64A46CA93C377C1 /* ARCA-CallLab */,
 				AAEA9CBEA1E826DEB167B4D9 /* ARCA-Test */,
+				BEB38118D64A46CA93C377C1 /* ARCA-CallLab */,
+				2D37175D7CF4D57539D49BDE /* ArcaVoiceWidgets */,
 				D033CFF376733706A1D56D11 /* ArcaVoiceShare */,
 				310CF35C6A7E2CA054FF05FE /* ArcaVoiceWatch */,
-				2D37175D7CF4D57539D49BDE /* ArcaVoiceWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -1387,6 +1402,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				081DAE58119388F801DCB143 /* AIAccountView.swift in Sources */,
 				33D7BD22F21FD3DEBF62CE92 /* AccountSwitcher.swift in Sources */,
 				61963EE7F217ED4FBB78BC6F /* ActionItemsCard.swift in Sources */,
 				35D7CAEF66CBDFDA74642857 /* AmbientOps.swift in Sources */,
@@ -1397,6 +1413,7 @@
 				B411D228C6EB91621320182B /* ArcaEdition.swift in Sources */,
 				A6FD42E60BAB114271DE66D7 /* ArcaEmptyState.swift in Sources */,
 				587B3698CDE73F54CDA387CB /* ArcaLanguage.swift in Sources */,
+				3B5D09ABE4716D6CC1F237E2 /* ArcaManual.swift in Sources */,
 				7F1ABD8255735C9C66A719D8 /* ArcaMarkdown.swift in Sources */,
 				D15B3BBB53917611EFD193F5 /* ArcaSection.swift in Sources */,
 				AB46DD9B63F867D5DD5694F0 /* ArcaShortcuts.swift in Sources */,
@@ -1509,6 +1526,7 @@
 				61389DF50DFDB212E16AA032 /* VitalsStore.swift in Sources */,
 				BA0DBDCBB35D99F55F08FD3F /* VitalsView.swift in Sources */,
 				B4862408CD8D517265C1DAE0 /* VoiceTalk.swift in Sources */,
+				A8C7047665FF118276E61756 /* WikiLibraryView.swift in Sources */,
 				225496038B58E3099EB410B0 /* ZoneEngine.swift in Sources */,
 				65E68F6D13325971BFD3FB4E /* ZoneReportView.swift in Sources */,
 				80D20DE45431D7ED588D4175 /* ZoneSources.swift in Sources */,
@@ -1530,6 +1548,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2001A96891D8377F8C2F8073 /* AIAccountView.swift in Sources */,
 				29C617BF860550A479D20379 /* AccountSwitcher.swift in Sources */,
 				A3C8A637CBF3D17816618F86 /* ActionItemsCard.swift in Sources */,
 				F336100BAB08C31DD593C25F /* AmbientOps.swift in Sources */,
@@ -1540,6 +1559,7 @@
 				23508B446043F29680AC05FD /* ArcaEdition.swift in Sources */,
 				0362EF4669D047F9D82042FF /* ArcaEmptyState.swift in Sources */,
 				10BE6349CD3B3EC0D122D986 /* ArcaLanguage.swift in Sources */,
+				90696955372F173BAF4C9A68 /* ArcaManual.swift in Sources */,
 				2B68D00D73DECB51BCB675E6 /* ArcaMarkdown.swift in Sources */,
 				816ABA846AA793CC5178F403 /* ArcaSection.swift in Sources */,
 				69027D761CE5C84ACEDB8475 /* ArcaShortcuts.swift in Sources */,
@@ -1652,6 +1672,7 @@
 				2493E4003B27898955F20AA9 /* VitalsStore.swift in Sources */,
 				D470D8A3A70E7B441C9E5D8B /* VitalsView.swift in Sources */,
 				42450C3683B96B76393291B1 /* VoiceTalk.swift in Sources */,
+				020A9014487A372B05C33BAE /* WikiLibraryView.swift in Sources */,
 				E4F94193460A48D6F66E8B29 /* ZoneEngine.swift in Sources */,
 				1FBD7E6F7531639BD4B0C00C /* ZoneReportView.swift in Sources */,
 				1ECB9FEBD66AAE8BC7CA2521 /* ZoneSources.swift in Sources */,
@@ -1662,6 +1683,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DA5734FDF5B7528A059808A2 /* AIAccountView.swift in Sources */,
 				68B8FE1F5770DE4242C18347 /* AccountSwitcher.swift in Sources */,
 				875E14D09F06A687C82DE18E /* ActionItemsCard.swift in Sources */,
 				786B1AC912D50EF59A2C67A5 /* AmbientOps.swift in Sources */,
@@ -1672,6 +1694,7 @@
 				DBD984802091724B3C097A09 /* ArcaEdition.swift in Sources */,
 				74A66672981A8BB0C8BD3561 /* ArcaEmptyState.swift in Sources */,
 				D4BAE0F2AEFCFB38C767664A /* ArcaLanguage.swift in Sources */,
+				DAFBC0BF0466741E8DFF3FEC /* ArcaManual.swift in Sources */,
 				56F7E007A00D1DEB56DD25D7 /* ArcaMarkdown.swift in Sources */,
 				BE0B01AB120BA8117E65483C /* ArcaSection.swift in Sources */,
 				09FE18A010B9AF50B4B39575 /* ArcaShortcuts.swift in Sources */,
@@ -1784,6 +1807,7 @@
 				0C61FE1EF50879DB5BC6DCDD /* VitalsStore.swift in Sources */,
 				9A4DFEEFFC30FC2048B189C9 /* VitalsView.swift in Sources */,
 				70B2250CDFD252FBC510FBB0 /* VoiceTalk.swift in Sources */,
+				09D8FCD54FB913CF89B39C32 /* WikiLibraryView.swift in Sources */,
 				548BE58CF8197F8FFEBFF57D /* ZoneEngine.swift in Sources */,
 				A1703BCDD18B663C8C9AE0D9 /* ZoneReportView.swift in Sources */,
 				8BDDB066604A00B0DB7C3BB3 /* ZoneSources.swift in Sources */,

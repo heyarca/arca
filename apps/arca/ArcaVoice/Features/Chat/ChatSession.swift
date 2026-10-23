@@ -162,6 +162,9 @@ final class ChatSession {
         // Today's measured body rides every turn, so "지금 컨디션 어때?" is answered
         // from Apple Health instead of guessed at. Empty when nothing's measured.
         memoryBlock += VitalsEngine.shared.chatContextBlock()
+        // How ARCA itself works + the user's real settings, so "통화도
+        // 자동 녹음돼?" gets the app's answer, not generic advice.
+        memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()
         if let contextBlock {
             memoryBlock = "\n\n" + contextBlock + memoryBlock
         }
@@ -182,7 +185,7 @@ final class ChatSession {
                         DebugTrace.log("chat: claude failed — \(error)")
                         guard let apiKey = openAIKey, !apiKey.isEmpty else { throw error }
                         do {
-                            raw = try await OpenAIChat(apiKey: apiKey).reply(to: history)
+                            raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
                         } catch let fallbackError {
                             // The user asked Claude; when the fallback also dies,
                             // the Claude failure is the one worth reading.
@@ -191,7 +194,7 @@ final class ChatSession {
                         }
                     }
                 } else if let apiKey = openAIKey, !apiKey.isEmpty {
-                    raw = try await OpenAIChat(apiKey: apiKey).reply(to: history)
+                    raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
                 } else {
                     raw = L("OpenAI 또는 Anthropic 키가 필요해요.", "An OpenAI or Anthropic key is required.")
                 }

@@ -14,15 +14,28 @@ final class VoiceTalk: NSObject {
     private(set) var isListening = false
     private(set) var isSpeaking = false
     private(set) var liveTranscript = ""
-    var error: String?
+    /// A real permission problem — the only failure that gets the Settings alert.
+    var permissionProblem: String?
+    /// Anything else worth a word: one short line, no Settings button.
+    var notice: String?
     /// While on, assistant replies are spoken aloud.
     var voiceRepliesOn = false
+    /// Recognition ended on its own (pause after speaking, server time limit)
+    /// with words in hand — the chat sends them instead of dropping them.
+    var onAutoFinish: ((String) -> Void)?
 
     private let engine = AVAudioEngine()
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private let synthesizer = AVSpeechSynthesizer()
+    /// Bumped on every start and stop. A recognizer callback carrying an older
+    /// value belongs to a session that's already over and is ignored — the
+    /// cancel our own stop triggers used to land after the message was sent
+    /// and raise "음성 인식을 시작하지 못했어요".
+    private var generation = 0
+    private var retriedThisTurn = false
+    private var forceServer = false
 
     override init() {
         super.init()
@@ -52,88 +65,143 @@ final class VoiceTalk: NSObject {
 
     nonisolated private static func recognize(
         _ recognizer: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest,
-        update: @escaping @Sendable (String?, Bool, String?) -> Void
+        update: @escaping @Sendable (String?, Bool, SpeechErrorKind?) -> Void
     ) -> SFSpeechRecognitionTask {
         recognizer.recognitionTask(with: request) { result, error in
-            if let error { DebugTrace.log("voice: recognizer ended — \(error.localizedDescription)") }
-            update(result?.bestTranscription.formattedString, error != nil || (result?.isFinal ?? false),
-                   error?.localizedDescription)
+            var kind: SpeechErrorKind?
+            if let error {
+                let ns = error as NSError
+                kind = SpeechErrorKind.classify(ns)
+                DebugTrace.log("voice: recognizer ended — \(ns.domain) \(ns.code) \(kind.map { "\($0)" } ?? "") \(ns.localizedDescription)")
+            }
+            update(result?.bestTranscription.formattedString, error != nil || (result?.isFinal ?? false), kind)
         }
     }
 
     /// Starts listening; live text lands in `liveTranscript`.
     func startListening() async {
+        retriedThisTurn = false
+        forceServer = false
+        await begin()
+    }
+
+    private func begin() async {
         DebugTrace.log("voice: start (listening=\(isListening), recordingClaimed=\(AudioSessionArbiter.isRecordingClaimed))")
         guard !isListening else { return }
-        // There is one AVAudioSession per process. Claiming it here with
-        // `.measurement` mode reconfigures the session under the recording's live
-        // AVAudioEngine, which stops the tap — the meeting keeps "recording" with
-        // no audio reaching disk. A recording in progress wins.
+        // There is one AVAudioSession per process. Claiming it here
+        // reconfigures the session under the recording's live AVAudioEngine,
+        // which stops the tap — the meeting keeps "recording" with no audio
+        // reaching disk. A recording in progress wins.
         guard !AudioSessionArbiter.isRecordingClaimed else {
-            error = "녹음 중에는 음성 대화를 쓸 수 없어요. 녹음을 멈춘 뒤 다시 시도해 주세요."
+            notice = L("녹음 중에는 음성 대화를 못 써요. 녹음을 멈추고 다시 눌러주세요.",
+                       "Voice chat is off while recording. Stop the recording, then try again.")
             return
         }
-        error = nil
+        permissionProblem = nil
+        notice = nil
         liveTranscript = ""
 
         let speechStatus = await Self.speechAuthorization()
         DebugTrace.log("voice: speech auth \(speechStatus.rawValue)")
         guard speechStatus == .authorized else {
-            error = L("음성 인식을 허용해 주세요. 설정 › ARCA에서 켤 수 있어요.",
-                      "Allow speech recognition in Settings › ARCA.")
+            permissionProblem = L("음성 인식이 꺼져 있어요. 설정에서 켜주세요.",
+                                  "Speech recognition is off. Turn it on in Settings.")
             return
         }
         guard await AVAudioApplication.requestRecordPermission() else {
-            error = L("마이크를 허용해 주세요. 설정 › ARCA에서 켤 수 있어요.",
-                      "Allow the microphone in Settings › ARCA.")
+            permissionProblem = L("마이크가 꺼져 있어요. 설정에서 켜주세요.",
+                                  "The microphone is off. Turn it on in Settings.")
             return
         }
 
         stopSpeaking()
-        // The language recordings turned out to be in, not the phone's.
-        recognizer = SFSpeechRecognizer(locale: TranscriptionPrefs.liveLocale)
-            ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-        DebugTrace.log("voice: recognizer \(recognizer?.locale.identifier ?? "nil") available=\(recognizer?.isAvailable ?? false)")
-        guard let recognizer, recognizer.isAvailable else {
-            error = L("지금은 음성 인식을 쓸 수 없어요. 잠시 뒤 다시 해 주세요.", "Speech recognition isn't available right now.")
+        // The language recordings turned out to be in, not the phone's. A
+        // locale the recognizer can't do (nil, or not available right now)
+        // falls back to Korean, then English, instead of failing.
+        let candidates = [TranscriptionPrefs.liveLocale, Locale(identifier: "ko-KR"), Locale(identifier: "en-US")]
+        recognizer = candidates.lazy.compactMap { SFSpeechRecognizer(locale: $0) }.first { $0.isAvailable }
+        DebugTrace.log("voice: recognizer \(recognizer?.locale.identifier ?? "nil") onDevice=\(recognizer?.supportsOnDeviceRecognition ?? false)")
+        guard let recognizer else {
+            notice = L("지금은 음성 인식을 쓸 수 없어요. 잠시 후 다시 눌러주세요.",
+                       "Speech recognition isn't available right now. Try again in a moment.")
             return
         }
 
+        // A tap left behind by a session that died before `engine.start()`
+        // makes the next `installTap` throw — always clear the bus first.
+        engine.inputNode.removeTap(onBus: 0)
+        generation += 1
+        let turn = generation
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .measurement,
+            // `.measurement` switches off the mic's automatic gain: quiet
+            // speech arrived as near-silence and ended in 1110 "no speech".
+            try session.setCategory(.playAndRecord, mode: .default,
                                     options: [.duckOthers, .defaultToSpeaker])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
+            // On-device when the phone has the model: no network, no Siri
+            // server round trip, and none of its 1101/1107 drops.
+            request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition && !forceServer
             self.request = request
 
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                throw NSError(domain: "ArcaVoice", code: 1, userInfo: [NSLocalizedDescriptionKey: "no input route"])
+            }
             Self.feed(input, format: format, into: request)
             engine.prepare()
             try engine.start()
             isListening = true
-            DebugTrace.log("voice: listening")
+            DebugTrace.log("voice: listening (onDevice=\(request.requiresOnDeviceRecognition))")
 
             task = Self.recognize(recognizer, request) { [weak self] text, ended, failure in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, turn == self.generation else { return }
                     if let text { self.liveTranscript = text }
                     guard ended else { return }
-                    // Dying before a single word used to just switch the mic
-                    // off — say so, so it isn't read as "tapping does nothing".
-                    if failure != nil, self.liveTranscript.isEmpty {
-                        self.error = L("음성 인식을 시작하지 못했어요. 잠시 뒤 다시 눌러 주세요.",
-                                       "Couldn't start listening. Try again in a moment.")
-                    }
-                    self.teardownAudio()
+                    await self.finish(failure: failure)
                 }
             }
         } catch {
-            self.error = L("듣기를 시작하지 못했어요: \(error.localizedDescription)", "Couldn't start listening: \(error.localizedDescription)")
+            let ns = error as NSError
+            DebugTrace.log("voice: start failed — \(ns.domain) \(ns.code) \(ns.localizedDescription)")
             teardownAudio()
+            notice = L("마이크를 열지 못했어요. 다시 눌러주세요.", "Couldn't open the microphone. Tap again.")
+        }
+    }
+
+    /// The recognizer ended this session by itself (we didn't call stop).
+    private func finish(failure: SpeechErrorKind?) async {
+        let heard = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        teardownAudio()
+        if !heard.isEmpty {
+            liveTranscript = ""
+            onAutoFinish?(heard)
+            return
+        }
+        switch failure {
+        case nil, .silent?:
+            return
+        case .transient?, .onDeviceUnavailable?:
+            guard !retriedThisTurn else {
+                notice = L("음성 인식이 잠깐 안 돼요. 다시 눌러주세요.",
+                           "Speech recognition dropped. Tap the mic again.")
+                return
+            }
+            retriedThisTurn = true
+            if failure == .onDeviceUnavailable { forceServer = true }
+            DebugTrace.log("voice: retrying once")
+            try? await Task.sleep(for: .milliseconds(300))
+            await begin()
+        case .permission?:
+            permissionProblem = L("받아쓰기가 꺼져 있어요. 설정 › 일반 › 키보드에서 받아쓰기를 켜주세요.",
+                                  "Dictation is off. Turn it on in Settings › General › Keyboard.")
+        case .other?:
+            notice = L("음성 인식이 멈췄어요. 다시 눌러주세요.", "Listening stopped. Tap the mic again.")
         }
     }
 
@@ -148,10 +216,11 @@ final class VoiceTalk: NSObject {
     }
 
     private func teardownAudio() {
-        if engine.isRunning {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-        }
+        // Late callbacks from this session (the cancel below among them) are
+        // now stale and dropped.
+        generation += 1
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
         task?.cancel()
         task = nil
         request = nil
