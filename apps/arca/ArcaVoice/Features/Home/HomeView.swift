@@ -59,24 +59,26 @@ struct HomeView: View {
     private var delegationCard: some View {
         Button { showingTasks = true } label: {
             HStack(spacing: 12) {
-                ArcaFace(mood: .idle, size: 34, halo: false)
-                    .frame(width: 38, height: 38)
-                VStack(alignment: .leading, spacing: 3) {
+                Image(ArcaMascot.avatar.rawValue)
+                    .resizable().scaledToFill()
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
                     Text(L("제가 대신 처리할 수 있는 일 \(askingTasks.count)개", "\(askingTasks.count) things I can handle for you"))
-                        .font(.headline)
-                        .foregroundStyle(.white)
+                        .arcaText(.headline)
+                        .foregroundStyle(ArcaTheme.ink)
                     Text(askingTasks.first?.title ?? "")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .arcaText(.sub)
+                        .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(ArcaTheme.mute)
             }
-            .padding(16)
+            .padding(.horizontal, 16).padding(.vertical, 15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 20))
+            .arcaCard()
             .analyticsPrivate()
         }
         .buttonStyle(.plain)
@@ -93,7 +95,7 @@ struct HomeView: View {
 
     var body: some View {
         ZStack {
-            ArcaTheme.spiritNight.ignoresSafeArea()
+            ArcaBackground(glow: .init(x: 0.5, y: 0.34), intensity: 0.55)
 
             // Scrolls now that the home carries the morning card and the section
             // list. The hero still owns the first screenful; the cards peeking
@@ -114,8 +116,16 @@ struct HomeView: View {
                             .frame(width: 250, height: 250)
                             .allowsHitTesting(false)
                     }
-                    SpiritFace(mood: mood, size: 190, activities: true,
-                               onActivity: { a in withAnimation(.easeInOut(duration: 0.3)) { activity = a } })
+                    // v5: the rendered mascot is the idle hero; the pixel face keeps
+                    // the live states (listening / thinking) it animates well.
+                    Group {
+                        if mood == .idle {
+                            ArcaMascot.hero.image(width: 168)
+                        } else {
+                            SpiritFace(mood: mood, size: 190, activities: true,
+                                       onActivity: { a in withAnimation(.easeInOut(duration: 0.3)) { activity = a } })
+                        }
+                    }
                         .scaleEffect(tapBounce ? 0.88 : 1.0)
                         // The whole face is the button, not only its painted pixels.
                         .contentShape(Circle())
@@ -139,8 +149,9 @@ struct HomeView: View {
 
                 if phase == .idle, !togetherLine.isEmpty {
                     Text(togetherLine)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .arcaText(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(ArcaTheme.mute)
                 }
 
                 Spacer(minLength: 10)
@@ -270,11 +281,17 @@ struct HomeView: View {
                 .foregroundStyle(.secondary)
         case .idle:
             VStack(spacing: 4) {
-                Text(readingShot
-                     ? L("스크린샷을 읽고 있어요…", "Reading your screenshot…")
-                     : L("누르면 녹음, 꾹 누르면 대화", "Tap to record, hold to talk"))
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.9))
+                if readingShot {
+                    Text(L("스크린샷을 읽고 있어요…", "Reading your screenshot…"))
+                        .arcaText(.headline)
+                        .foregroundStyle(ArcaTheme.ink)
+                } else {
+                    // One screen, one strong line.
+                    (Text(L("누르면 녹음,\n", "Tap to record,\n")).foregroundStyle(ArcaTheme.ink)
+                     + Text(L("꾹 누르면 대화.", "hold to talk.")).foregroundStyle(ArcaTheme.ember))
+                        .arcaText(.display)
+                        .multilineTextAlignment(.center)
+                }
                 if let activity, !readingShot {
                     Text(activity.caption)
                         .font(.subheadline)
@@ -290,17 +307,10 @@ struct HomeView: View {
     @ViewBuilder private var conditionChip: some View {
         if let score = vitals.ringScore {
             Button { openSection = .condition } label: {
-                HStack(spacing: 6) {
-                    Circle().fill(FocusRing.tint(for: score)).frame(width: 8, height: 8)
-                    Text(vitals.ringIsLive
+                ArcaChip(text: vitals.ringIsLive
                          ? L("몰입 깊이 \(score) · \(vitals.ringLabel)", "Focus depth \(score) · \(vitals.ringLabel)")
-                         : L("오늘 컨디션 \(score) · \(vitals.ringLabel)", "Today's condition \(score) · \(vitals.ringLabel)"))
-                    Image(systemName: "chevron.right").font(.caption2.weight(.bold))
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.8))
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.white.opacity(0.08), in: Capsule())
+                         : L("오늘 컨디션 \(score) · \(vitals.ringLabel)", "Today's condition \(score) · \(vitals.ringLabel)"),
+                         dot: FocusRing.tint(for: score), chevron: true)
             }
             .buttonStyle(.plain)
         } else if vitals.needsPermissionPrompt {

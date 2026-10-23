@@ -41,63 +41,33 @@ struct SessionListView: View {
                 }
                 .padding(.vertical, 6)
             }
-            ForEach(sessions) { session in
-                VStack(alignment: .leading, spacing: 4) {
+            // v5: grouped by day like a document index; each row carries the
+            // note's own first paragraph (TL;DR) so the list reads, not just lists.
+            ForEach(Self.days(sessions), id: \.day) { group in
+                Section {
+                    ForEach(group.items) { session in
+                        row(session)
+                            .tag(session)
+                            .listRowBackground(ArcaTheme.surface)
+                            .listRowSeparatorTint(ArcaTheme.line)
+                    }
+                    .onDelete { indexSet in
+                        for index in indexSet { delete(group.items[index]) }
+                    }
+                } header: {
                     HStack {
-                        Text(session.title)
-                            .font(.headline)
-                            .lineLimit(1)
-                        if session.state == .processing {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
+                        Text(group.day, format: .dateTime.month().day().weekday(.wide))
+                        Spacer()
+                        Text(L("\(group.items.count)개", "\(group.items.count)")).monospacedDigit()
                     }
-                    HStack(spacing: 6) {
-                        Text(session.createdAt, format: .dateTime.month().day())
-                        Text(Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
-                            .monospacedDigit()
-                        if session.source == .macMeeting {
-                            Image(systemName: "video.fill")
-                        } else if session.source == .watchMemo {
-                            Image(systemName: "applewatch")
-                        } else if session.source == .dayLog {
-                            Image(systemName: "sun.horizon.fill")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .tag(session)
-                // Copy without opening the record — the library is where you go
-                // when you already know which note you want.
-                .contextMenu {
-                    Button {
-                        ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
-                    } label: {
-                        Label(L("회의록 복사", "Copy notes"), systemImage: "doc.on.doc")
-                    }
-                    Button {
-                        ArcaClipboard.copy(SessionClipboardText.transcript(for: session))
-                    } label: {
-                        Label(L("전사 복사", "Copy transcript"), systemImage: "text.alignleft")
-                    }
-                    .disabled(session.segments.isEmpty)
-                }
-            }
-            .onDelete { indexSet in
-                for index in indexSet {
-                    let session = sessions[index]
-                    try? FileManager.default.removeItem(
-                        at: SessionPaths.directory(for: session.directoryName))
-                    modelContext.delete(session)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Calendar.current.isDateInToday(group.day) ? ArcaTheme.o1 : ArcaTheme.mute)
+                    .textCase(nil)
                 }
             }
         }
-        #if os(iOS)
         // The list rides the same night as every other tab, not system black.
         .scrollContentBackground(.hidden)
-        .background(ArcaTheme.spiritNight.ignoresSafeArea())
-        #endif
         .overlay {
             if sessions.isEmpty && recoverable.isEmpty {
                 ArcaEmptyState(
@@ -107,6 +77,89 @@ struct SessionListView: View {
                     AppServices.shared.startRecording()
                 }
             }
+        }
+    }
+
+    private struct DayGroup { let day: Date; let items: [RecordingSession] }
+
+    /// Newest day first; sessions already arrive newest-first from the query.
+    private static func days(_ sessions: [RecordingSession]) -> [DayGroup] {
+        let cal = Calendar.current
+        var out: [DayGroup] = []
+        for session in sessions {
+            let day = cal.startOfDay(for: session.createdAt)
+            if let last = out.last, last.day == day {
+                out[out.count - 1] = DayGroup(day: day, items: last.items + [session])
+            } else {
+                out.append(DayGroup(day: day, items: [session]))
+            }
+        }
+        return out
+    }
+
+    private func delete(_ session: RecordingSession) {
+        try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
+        modelContext.delete(session)
+    }
+
+    /// The note's TL;DR — its first paragraph — when it has one.
+    private static func excerpt(_ session: RecordingSession) -> String? {
+        guard let summary = session.note?.summaryMarkdown, !summary.isEmpty else { return nil }
+        let first = summary.components(separatedBy: "\n\n").first ?? summary
+        return first.hasPrefix("**") ? nil : first.replacingOccurrences(of: "**", with: "")
+    }
+
+    private func row(_ session: RecordingSession) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(session.title)
+                .arcaText(.headline)
+                .foregroundStyle(ArcaTheme.ink)
+                .lineLimit(1)
+            if let excerpt = Self.excerpt(session) {
+                Text(excerpt)
+                    .font(.system(size: 13.5)).lineSpacing(3)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 6) {
+                if session.source == .macMeeting {
+                    Image(systemName: "video")
+                } else if session.source == .watchMemo {
+                    Image(systemName: "applewatch")
+                } else if session.source == .dayLog {
+                    Image(systemName: "sun.horizon")
+                } else {
+                    Image(systemName: "mic")
+                }
+                Text(session.createdAt, format: .dateTime.hour().minute())
+                Text("·")
+                Text(Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
+                if let app = session.meetingApp { Text("· \(app)") }
+                if session.state == .processing {
+                    Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
+                    Text(L("정리하는 중", "Writing it up")).foregroundStyle(ArcaTheme.o1)
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(ArcaTheme.mute)
+            .padding(.top, 5)
+        }
+        .padding(.vertical, 6)
+        // Copy without opening the record — the library is where you go
+        // when you already know which note you want.
+        .contextMenu {
+            Button {
+                ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
+            } label: {
+                Label(L("회의록 복사", "Copy notes"), systemImage: "doc.on.doc")
+            }
+            Button {
+                ArcaClipboard.copy(SessionClipboardText.transcript(for: session))
+            } label: {
+                Label(L("전사 복사", "Copy transcript"), systemImage: "text.alignleft")
+            }
+            .disabled(session.segments.isEmpty)
         }
     }
 

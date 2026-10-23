@@ -677,6 +677,11 @@ struct SettingsView: View {
         }
         Section {
             NavigationLink {
+                AIAccountView()
+            } label: {
+                Label(L("AI 계정", "AI account"), systemImage: "sparkles")
+            }
+            NavigationLink {
                 ConnectorsView()
             } label: {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")

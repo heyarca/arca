@@ -27,6 +27,11 @@ struct RecordView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // v5: the ember brightens while ARCA is listening.
+        .background {
+            ArcaBackground(glow: .init(x: 0.5, y: 0.2),
+                           intensity: coordinator.phase == .idle ? 0.5 : 0.85, grain: 0.34)
+        }
         .alert(L("녹음 오류", "Recording error"), isPresented: .constant(coordinator.errorMessage != nil)) {
             Button(L("확인", "OK")) { coordinator.errorMessage = nil }
         } message: {
@@ -40,7 +45,7 @@ struct RecordView: View {
             recordButton
             VStack(spacing: 6) {
                 Text(L("회의를 시작할까요?", "Ready to record?"))
-                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .arcaText(.title1)
                 Text(L("ARCA를 누르면 바로 듣기 시작해요. 끝나면 요약·결정·액션 아이템이 정리돼요.",
                        "Tap ARCA and it starts listening. When you stop, you get the summary, decisions and action items."))
                     .font(.callout)
@@ -153,7 +158,8 @@ struct RecordView: View {
                         Text("일시중지")
                     }
                 }
-                .font(.system(.title3, design: .monospaced, weight: .medium))
+                .font(.system(size: 34, weight: .light))
+                .monospacedDigit()
                 .foregroundStyle(isAudioFlowing ? .primary : .secondary)
             }
 

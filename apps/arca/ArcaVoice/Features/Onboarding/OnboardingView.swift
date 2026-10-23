@@ -48,7 +48,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            ArcaTheme.spiritNight.ignoresSafeArea()
+            ArcaBackground(glow: .init(x: 0.5, y: 0.3), intensity: 0.78, grain: 0.34)
 
             TabView(selection: $page) {
                 MeetPage(action: advance).tag(0)
@@ -142,16 +142,15 @@ private struct MeetPage: View {
     var body: some View {
         VStack(spacing: 28) {
             Spacer()
-            ArcaIgnition(size: 200) {
-                withAnimation(.easeOut(duration: 0.45)) { arrived = true }
-            }
-            VStack(spacing: 12) {
-                Text(L("저는 ARCA예요", "I'm ARCA"))
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(L("말한 걸 기억하고, 할 일은 대신 해 드려요.", "I remember what you say and handle the to-dos."))
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.7))
+            // v5: the rendered mascot replaces the ignition flame on the first page.
+            ArcaMascot.tada.image(width: 232)
+                .scaleEffect(arrived ? 1 : 0.92)
+                .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.35).delay(0.15)) { arrived = true } }
+            VStack(spacing: 14) {
+                ArcaHeadline(plain: L("저는 ", "I'm "), ember: L("ARCA예요.", "ARCA."), style: .display)
+                Text(L("말한 걸 기억하고,\n할 일은 대신 해 드려요.", "I remember what you say\nand handle the to-dos."))
+                    .arcaText(.body)
+                    .foregroundStyle(ArcaTheme.dim)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
@@ -411,14 +410,9 @@ private struct OnboardingCTA: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.headline)
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(accent, in: Capsule())
-                .shadow(color: accent.opacity(0.5), radius: prominent ? 20 : 10, y: 4)
         }
-        .padding(.horizontal, 32)
+        .buttonStyle(.arcaPrimary)
+        .padding(.horizontal, 20)
     }
 }
 

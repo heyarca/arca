@@ -154,8 +154,15 @@ struct SessionDetailView: View {
                 notesSection.analyticsPrivate()
                 transcriptSection(model: model).analyticsPrivate()
             }
-            .padding()
+            .padding(.horizontal, 22)
+            .padding(.top, 24)
+            .padding(.bottom, 40)
+            // v5: the note is a document — one paper sheet over the grained night.
+            .arcaPaperSheet()
+            .padding(.top, 8)
         }
+        .scrollContentBackground(.hidden)
+        .background { ArcaBackground(glow: .init(x: 0.15, y: 0), intensity: 0.45) }
         .navigationTitle(session.title)
         .toolbar {
             // Re-runs only the summarizer over the transcript already on disk —
@@ -389,6 +396,16 @@ struct SessionDetailView: View {
         }
     }
 
+    /// TL;DR = the first paragraph, when it's a plain paragraph (not a section header).
+    static func splitLead(_ markdown: String) -> (lead: String?, rest: String) {
+        guard let range = markdown.range(of: "\n\n") else {
+            return markdown.hasPrefix("**") ? (nil, markdown) : (markdown, "")
+        }
+        let first = String(markdown[..<range.lowerBound])
+        guard !first.hasPrefix("**"), !first.hasPrefix("#"), !first.hasPrefix("- ") else { return (nil, markdown) }
+        return (first, String(markdown[range.upperBound...]))
+    }
+
     @ViewBuilder
     private var notesSection: some View {
         if let note = session.note {
@@ -400,15 +417,21 @@ struct SessionDetailView: View {
                     NoteCard(title: L("내 노트", "My Notes"),
                              icon: "square.and.pencil", markdown: note.roughMarkdown)
                 }
+                // v5: the summary reads as a wiki page — TL;DR block first, then
+                // the topic sections as a document. Same stored markdown.
                 if let summary = note.summaryMarkdown, !summary.isEmpty {
-                    NoteCard(title: L("회의 요약", "Meeting Summary"),
-                             icon: "doc.text.fill", markdown: summary, collapsible: true)
+                    let parts = Self.splitLead(summary)
+                    if let lead = parts.lead { TLDRBlock(text: lead) }
+                    if !parts.rest.isEmpty {
+                        WikiRule(title: L("논의", "Discussion"))
+                        WikiDocument(markdown: parts.rest)
+                    }
                 }
                 if let data = note.decisionsJSON,
                    let decisions = try? JSONDecoder().decode([String].self, from: data),
                    !decisions.isEmpty {
-                    NoteCard(title: L("결정사항", "Decisions"), icon: "checkmark.seal.fill",
-                             markdown: decisions.map { "• \($0)" }.joined(separator: "\n"))
+                    WikiRule(title: L("결정", "Decisions"))
+                    NumberedList(items: decisions)
                 }
                 if let data = note.actionItemsJSON,
                    let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),

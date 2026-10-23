@@ -198,7 +198,7 @@ struct RootView: View {
 
     private var library: some View {
         NavigationSplitView {
-            SessionListView(selection: $selectedSession)
+            LibraryRoot(selection: $selectedSession)
                 .navigationTitle(L("라이브러리", "Library"))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
