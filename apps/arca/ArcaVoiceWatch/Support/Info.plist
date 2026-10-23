@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>29</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>ARCA reads your heart rate while you measure a focus session, so it can tell you how deep you actually got.</string>
 	<key>NSHealthUpdateUsageDescription</key>
@@ -28,9 +28,6 @@
 	<string>ARCA records voice notes from your wrist.</string>
 	<key>UIBackgroundModes</key>
 	<array>
-		<!-- Primary mechanism: an audio session started in the foreground
-		     keeps running after the app backgrounds, so lowering your wrist
-		     no longer kills the recording. -->
 		<string>audio</string>
 	</array>
 	<key>WKApplication</key>
