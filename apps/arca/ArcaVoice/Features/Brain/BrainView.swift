@@ -366,7 +366,7 @@ struct BrainView: View {
         let r = radius(for: node)
         let point = CGPoint(x: node.position.x, y: node.position.y + r + 6)
         let label = node.label.count > 22 ? String(node.label.prefix(22)) + "…" : node.label
-        ctx.draw(Text(label).font(.system(.caption2, design: .rounded, weight: .semibold))
+        ctx.draw(Text(label).font(.system(.caption, design: .rounded, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.75)), at: point, anchor: .top)
     }
 
@@ -438,14 +438,14 @@ struct BrainView: View {
                         .background(Circle().fill(.white.opacity(0.08)))
                 }
                 .buttonStyle(.arcaPress)
-                .help(L("다시 정리", "Re-layout"))
+                .help(L("다시 배치하기", "Rearrange"))
 
                 Button {
                     Task { await engine.weaveInsights(context: context) }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
-                        Text(engine.isWeaving ? L("정리하는 중…", "Connecting…") : L("기억 정리하기", "Connect the dots"))
+                        Text(engine.isWeaving ? L("정리하는 중이에요", "Connecting") : L("기억 정리하기", "Connect the dots"))
                             .font(.system(.caption, design: .rounded, weight: .semibold))
                     }
                     .padding(.horizontal, 14).padding(.vertical, 8)
@@ -458,7 +458,7 @@ struct BrainView: View {
             }
             if let error = engine.lastError {
                 Text(error)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Capsule().fill(Color.black.opacity(0.55)))
@@ -497,7 +497,7 @@ struct BrainView: View {
                             .font(.system(.caption, design: .rounded, weight: .bold))
                             .foregroundStyle(tint)
                         Text(node.createdAt, format: .dateTime.year().month().day())
-                            .font(.caption2).foregroundStyle(.white.opacity(0.45))
+                            .font(.caption).foregroundStyle(.white.opacity(0.45))
                     }
                 }
                 Spacer()
@@ -522,7 +522,7 @@ struct BrainView: View {
 
                     if !insightLines.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(L("엮인 인사이트", "Woven insights"))
+                            Text(L("이어진 인사이트", "Linked insights"))
                                 .font(.system(.caption, design: .rounded, weight: .bold))
                                 .foregroundStyle(Color(hex: BrainEngine.NodeKind.insight.hex))
                             ForEach(Array(insightLines.enumerated()), id: \.offset) { _, line in
@@ -612,8 +612,8 @@ struct BrainView: View {
             Text(L("아직 기억이 없어요", "No memories yet"))
                 .font(.system(.title3, design: .rounded, weight: .bold))
                 .foregroundStyle(.white)
-            Text(L("녹음하거나 대화하면 ARCA가 배운 것들이 여기에 캐릭터로 살아요.",
-                   "Record or chat, and what ARCA learns lives here as characters."))
+            Text(L("녹음하거나 대화하면 여기에 기억이 생겨요.",
+                   "Record or chat, and your memories show up here."))
                 .font(.system(.subheadline, design: .rounded))
                 .foregroundStyle(.white.opacity(0.72))
                 .multilineTextAlignment(.center)
@@ -621,7 +621,7 @@ struct BrainView: View {
             Button {
                 engine.load(context: context)
             } label: {
-                Label(L("새로고침", "Refresh"), systemImage: "arrow.clockwise")
+                Label(L("새로고침하기", "Refresh"), systemImage: "arrow.clockwise")
                     .font(.caption.weight(.semibold))
             }
             .buttonStyle(.arcaPress)

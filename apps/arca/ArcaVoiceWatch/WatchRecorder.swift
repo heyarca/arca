@@ -44,7 +44,7 @@ final class WatchRecorder {
         self.kind = kind
 
         guard await AVAudioApplication.requestRecordPermission() else {
-            errorMessage = L("마이크 권한이 필요해요", "Microphone permission is required")
+            errorMessage = L("설정에서 마이크를 켜면 녹음할 수 있어요", "Turn on the microphone in Settings to record")
             return
         }
 
@@ -91,7 +91,7 @@ final class WatchRecorder {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
 
         if !userInitiated {
-            errorMessage = L("워치가 잠들어 녹음을 저장했어요", "Watch runtime ended — recording saved")
+            errorMessage = L("워치 화면이 꺼져서 녹음을 저장했어요", "The Watch went to sleep, so I saved the recording")
         }
         WKInterfaceDevice.current().play(userInitiated ? .click : .notification)
         WatchSync.shared.send(file: fileURL, duration: duration, createdAt: started, kind: kind.rawValue)

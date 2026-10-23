@@ -13,7 +13,7 @@ struct ArcaEmptyState: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ArcaMascot.tada.image(width: 104)
+            ArcaMascot.full.image(width: 104)
                 .padding(.bottom, 4)
             Text(title)
                 .arcaText(.title2)

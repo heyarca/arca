@@ -55,11 +55,11 @@ struct UserWikiView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(L("\(ownerName) 위키", "\(ownerName)'s Wiki"))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                Text(L("ARCA가 기록한 당신의 이야기", "Your story, as ARCA remembers it"))
+                Text(L("ARCA가 기록한 내 이야기", "Your story, as ARCA recorded it"))
                     .font(.system(.callout, design: .rounded))
                     .foregroundStyle(.white.opacity(0.55))
                 if let generatedDate {
-                    Text(L("마지막 생성 \(generatedDate.formatted(date: .abbreviated, time: .shortened))",
+                    Text(L("\(generatedDate.formatted(date: .abbreviated, time: .shortened))에 만들었어요",
                            "Last generated \(generatedDate.formatted(date: .abbreviated, time: .shortened))"))
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.38))
@@ -69,7 +69,7 @@ struct UserWikiView: View {
             Button {
                 generate()
             } label: {
-                Label(markdown.isEmpty ? L("생성", "Generate") : L("다시 생성", "Regenerate"), systemImage: "sparkles")
+                Label(markdown.isEmpty ? L("위키 만들기", "Create wiki") : L("다시 만들기", "Rebuild"), systemImage: "sparkles")
                     .font(.system(.callout, design: .rounded, weight: .semibold))
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
@@ -84,11 +84,11 @@ struct UserWikiView: View {
     private var emptyState: some View {
         VStack(spacing: 16) {
             Spacer()
-            ArcaFace(mood: isGenerating ? .thinking : .idle, size: 118, halo: true)
+            ArcaMascot.full.image(width: 118)
             Text(isGenerating
-                 ? L("당신의 이야기를 엮는 중이에요…", "Weaving your story together…")
-                 : L("아직 위키가 없어요. ARCA가 당신에 대해 알게 된 것들로 첫 페이지를 만들어볼까요?",
-                     "No wiki yet. Want ARCA to write the first page from what it knows about you?"))
+                 ? L("위키를 만드는 중이에요", "Writing your wiki")
+                 : L("ARCA가 알게 된 내용으로 여기에 위키를 만들어요.",
+                     "Your wiki appears here, built from what ARCA knows about you."))
                 .font(.system(.title3, design: .rounded, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.84))
                 .multilineTextAlignment(.center)
@@ -96,7 +96,7 @@ struct UserWikiView: View {
             Button {
                 generate()
             } label: {
-                Label(L("생성", "Generate"), systemImage: "book.closed.fill")
+                Label(L("위키 만들기", "Create wiki"), systemImage: "book.closed.fill")
                     .font(.system(.callout, design: .rounded, weight: .bold))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
@@ -112,7 +112,7 @@ struct UserWikiView: View {
     private func generate() {
         guard !isGenerating else { return }
         guard let apiKey = ArcaCloud.anthropicKey, !apiKey.isEmpty else {
-            errorText = L("Anthropic 키를 Settings에 추가하면 위키를 생성할 수 있어요.",
+            errorText = L("설정에서 Anthropic 키를 넣으면 위키를 만들 수 있어요.",
                           "Add your Anthropic key in Settings to generate your wiki.")
             return
         }

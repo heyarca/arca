@@ -179,8 +179,8 @@ final class MicCapture: @unchecked Sendable {
             CaptureTrace.log("mic: audio write failing — \(writer.writeError.map { "\($0)" } ?? "?")")
             queue.async { [self] in
                 report(.interrupted(reason: L(
-                    "저장 공간이 부족해 소리를 저장하지 못하고 있어요. 공간을 비우면 이어서 저장해요.",
-                    "Storage is full, so the audio isn't being saved. Free up space and recording continues.")))
+                    "저장 공간이 부족해서 녹음이 저장되지 않고 있어요. 공간을 비우면 이어서 저장해요.",
+                    "Storage is full, so audio isn't being saved. Free up space to keep recording.")))
             }
         } else {
             CaptureTrace.log("mic: audio writes recovered")
@@ -226,7 +226,7 @@ final class MicCapture: @unchecked Sendable {
             let previousName = Self.currentDefaultInput().map(Self.deviceName) ?? "?"
             CaptureTrace.log("mic: \(Int(Self.silenceGrace))s of digital silence from '\(previousName)' — switching to built-in")
             report(.interrupted(
-                reason: "'\(previousName)'에서 소리가 전혀 안 들어와서 내장 마이크로 바꿨어요"))
+                reason: "'\(previousName)'에서 소리가 안 들어와서 내장 마이크로 바꿨어요"))
             engine.inputNode.removeTap(onBus: 0)
             if engine.isRunning { engine.stop() }
             pinToBuiltIn()
@@ -242,7 +242,7 @@ final class MicCapture: @unchecked Sendable {
         silenceEscalated = false
         CaptureTrace.log("mic: still digital silence on the active input — notifying")
         report(.interrupted(
-            reason: "마이크에서 소리가 들어오지 않아요 — 시스템 설정 › 사운드 › 입력을 확인해주세요"))
+            reason: "마이크에서 소리가 들어오지 않아요. 시스템 설정 › 사운드 › 입력을 확인해주세요."))
     }
 
     #if os(macOS)
@@ -337,7 +337,7 @@ final class MicCapture: @unchecked Sendable {
         ) { [weak self] _ in
             // Everything — session, engine, graph — is invalid after this.
             self?.scheduleRecovery(
-                reason: "오디오 시스템이 재시작됐어요 — 녹음을 다시 연결하는 중이에요",
+                reason: "오디오가 다시 시작돼서 녹음을 다시 연결하고 있어요",
                 resetEngine: true)
         })
         #endif
@@ -347,7 +347,7 @@ final class MicCapture: @unchecked Sendable {
             // The engine drops its render graph when the hardware format changes;
             // the tap installed against the old format never fires again.
             self?.scheduleRecovery(
-                reason: "오디오 장치가 바뀌었어요 — 녹음을 다시 연결하는 중이에요",
+                reason: "오디오 장치가 바뀌어서 녹음을 다시 연결하고 있어요",
                 resetEngine: true)
         })
     }
@@ -360,7 +360,7 @@ final class MicCapture: @unchecked Sendable {
                 CaptureTrace.log("mic: interruption began")
                 engine.pause()
                 report(.interrupted(
-                    reason: "다른 앱이 마이크를 쓰고 있어요 (통화·Siri 등). 끝나면 같은 파일에 이어서 녹음해요."))
+                    reason: "통화나 Siri가 마이크를 쓰고 있어요. 끝나면 이어서 녹음해요."))
             } else {
                 // `.shouldResume` is advisory for playback; a recording always
                 // tries, because the cost of not trying is losing the meeting.
@@ -391,7 +391,7 @@ final class MicCapture: @unchecked Sendable {
         case .oldDeviceUnavailable, .newDeviceAvailable, .override,
              .categoryChange, .routeConfigurationChange:
             scheduleRecovery(
-                reason: "오디오 경로가 바뀌었어요 — 녹음을 다시 연결하는 중이에요",
+                reason: "오디오 출력이 바뀌어서 녹음을 다시 연결하고 있어요",
                 resetEngine: false)
         default:
             break
@@ -446,7 +446,7 @@ final class MicCapture: @unchecked Sendable {
         guard recoveryAttempts <= Self.maxRecoveryAttempts else {
             CaptureTrace.log("mic: recovery gave up after \(recoveryAttempts) tries — \(error)")
             report(.stopped(
-                reason: "마이크를 다시 열 수 없어 녹음을 여기서 마무리했어요 (\(error.localizedDescription))"))
+                reason: "마이크를 다시 열지 못해서 여기까지 녹음했어요 (\(error.localizedDescription))"))
             return
         }
         let delay = min(Self.maxRetryDelay, pow(2, Double(recoveryAttempts - 1)) * 0.5)

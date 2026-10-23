@@ -301,12 +301,12 @@ final class AmbientOps {
             #if os(macOS)
             if let first = pendingQuestions.first {
                 let question = first.question
-                    ?? L("Reply to \(first.author)?", ko: "\(first.author)에게 회신할까요?")
+                    ?? L("Reply to \(first.author)?", ko: "\(first.author)님에게 답장할까요?")
                 let suffix = pendingQuestions.count > 1
                     ? L(" (+\(pendingQuestions.count - 1) more)",
                         ko: " 외 \(pendingQuestions.count - 1)건")
                     : ""
-                AppServices.shared.notch.showNotice("💌 \(question)\(suffix)", seconds: 8)
+                AppServices.shared.notch.showNotice("\(question)\(suffix)", seconds: 8)
             }
             #endif
         } catch {
@@ -495,8 +495,8 @@ final class AmbientOps {
                 L(" with \($0)", ko: " (\($0) 첨부)")
             } ?? ""
             AppServices.shared.notch.celebrate(auto
-                ? L("Handled it — replied to \(target)\(what)", ko: "처리했어요 — \(target)에 회신\(what)")
-                : L("Replied to \(target)\(what)", ko: "\(target)에 회신 보냈어요\(what)"))
+                ? L("Replied to \(target)\(what) for you", ko: "\(target)에 대신 답장했어요\(what)")
+                : L("Replied to \(target)\(what)", ko: "\(target)에 답장했어요\(what)"))
             #endif
         } catch {
             proposal.stateRaw = "failed"
@@ -519,7 +519,7 @@ final class AmbientOps {
     @discardableResult
     func revise(_ proposal: ReplyProposal, direction: String, context: ModelContext) async -> Bool {
         guard let key = anthropicKey else {
-            lastError = "Anthropic key needed."
+            lastError = "Add an Anthropic key in Settings."
             return false
         }
         let vaultListing = DocumentVault.entries().map(\.name)
@@ -587,8 +587,8 @@ final class AmbientOps {
                         // The rewritten draft would promise a file we don't
                         // have — apply NOTHING rather than pair a new draft
                         // with the stale attachment.
-                        lastError = L("Couldn't find \"\(attachmentFile)\" in the document vault — nothing changed.",
-                                      ko: "문서함에서 \"\(attachmentFile)\"을(를) 못 찾았어요 — 아무것도 바꾸지 않았어요.")
+                        lastError = L("Couldn't find \"\(attachmentFile)\" in your documents. Nothing was changed.",
+                                      ko: "문서함에서 \"\(attachmentFile)\" 파일을 찾지 못했어요. 아무것도 바꾸지 않았어요.")
                         try? context.save()
                         return false
                     }
@@ -618,9 +618,9 @@ final class AmbientOps {
         var errorDescription: String? {
             switch self {
             case .gmailNotConnected:
-                return "Gmail이 연결돼 있지 않아요 — 커넥터에서 연결해 주세요."
+                return "Gmail이 연결돼 있지 않아요. 커넥터에서 연결해주세요."
             case .attachmentMissing(let name):
-                return "첨부할 파일을 찾을 수 없어요: \(name)"
+                return "첨부할 파일을 찾지 못했어요: \(name)"
             }
         }
     }
@@ -655,7 +655,7 @@ final class AmbientOps {
         await generateBriefing(context: context)
         #if os(macOS)
         if briefing != nil {
-            AppServices.shared.notch.showNotice("☀️ 아침 브리핑 준비됐어요 — 대시보드에서 확인", seconds: 8)
+            AppServices.shared.notch.showNotice("아침 브리핑이 준비됐어요. 대시보드에서 볼 수 있어요.", seconds: 8)
         }
         #endif
     }
@@ -776,10 +776,10 @@ final class AmbientOps {
 
         var errorDescription: String? {
             switch self {
-            case .notConnected(let toolkit): return "\(toolkit) isn't connected yet — check Settings → Connectors."
-            case .noKey: return "Anthropic key needed."
+            case .notConnected(let toolkit): return "\(toolkit) isn't connected. Connect it in Settings › Connectors."
+            case .noKey: return "Add an Anthropic key in Settings."
             case .api(let slug, let status): return "\(slug) failed (HTTP \(status))."
-            case .badTriage: return "Couldn't parse the triage response."
+            case .badTriage: return "Couldn't read the response. Try again."
             }
         }
     }

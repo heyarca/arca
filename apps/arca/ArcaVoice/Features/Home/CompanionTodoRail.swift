@@ -43,7 +43,7 @@ struct CompanionTodoRail: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if humanTasks.isEmpty {
-                        emptyLine(L("확인할 일이 없어요 ✨", "Nothing needs you right now ✨"))
+                        emptyLine(L("지금 확인할 일이 없어요", "Nothing needs you right now"))
                     } else {
                         ForEach(humanTasks) { task in
                             TodoTaskRow(task: task, level: level)
@@ -69,7 +69,7 @@ struct CompanionTodoRail: View {
                     withAnimation(.spring(duration: 0.25)) { showSuggestions.toggle() }
                 } label: {
                     HStack {
-                        Label(L("ARCA 제안 \(suggestions.count)",
+                        Label(L("제안 \(suggestions.count)개",
                                 suggestions.count == 1
                                     ? "1 ARCA suggestion"
                                     : "\(suggestions.count) ARCA suggestions"),
@@ -93,7 +93,7 @@ struct CompanionTodoRail: View {
 
     private var quickAdd: some View {
         HStack(spacing: 8) {
-            TextField(L("빠르게 맡길 일…", "Something to hand off…"), text: $draft)
+            TextField(L("맡길 일을 적어주세요", "Add something to hand off"), text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(.callout, design: .rounded))
                 .padding(.horizontal, 12)
@@ -116,7 +116,7 @@ struct CompanionTodoRail: View {
                 withAnimation(.spring(duration: 0.25)) { showProcessed.toggle() }
             } label: {
                 HStack {
-                    Label(L("자동 처리됨", "Handled for you"), systemImage: "checkmark.seal.fill")
+                    Label(L("대신 처리했어요", "Handled for you"), systemImage: "checkmark.seal.fill")
                     Spacer()
                     Image(systemName: showProcessed ? "chevron.down" : "chevron.right")
                 }
@@ -127,11 +127,11 @@ struct CompanionTodoRail: View {
 
             if showProcessed {
                 if processed.isEmpty {
-                    emptyLine(L("아직 자동 처리 내역이 없어요.", "Nothing handled for you yet."))
+                    emptyLine(L("대신 처리한 일이 생기면 여기에 보여요.", "Tasks I handle for you show up here."))
                 } else {
                     ForEach(processed) { task in
                         DisclosureGroup {
-                            Text(task.resultMarkdown ?? L("결과 내용이 비어 있어요.",
+                            Text(task.resultMarkdown ?? L("결과가 비어 있어요.",
                                                           "The result came back empty."))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.68))
@@ -146,7 +146,7 @@ struct CompanionTodoRail: View {
                                     .lineLimit(1)
                                 Spacer()
                                 Text(task.updatedAt, style: .relative)
-                                    .font(.caption2)
+                                    .font(.caption)
                                     .foregroundStyle(.white.opacity(0.42))
                             }
                         }
@@ -160,11 +160,11 @@ struct CompanionTodoRail: View {
 
     private var proposalsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(L("답장 대기", "Replies waiting"), systemImage: "bubble.left.and.text.bubble.right")
+            Label(L("답장 확인", "Replies to review"), systemImage: "bubble.left.and.text.bubble.right")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(ArcaSkins.current.hi)
             if proposals.isEmpty {
-                emptyLine(L("승인을 기다리는 답장이 없어요.", "No replies waiting on your approval."))
+                emptyLine(L("확인할 답장이 생기면 여기에 보여요.", "Replies that need your OK show up here."))
             } else {
                 ForEach(proposals) { proposal in
                     ReplyApprovalRow(proposal: proposal)

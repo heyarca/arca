@@ -21,14 +21,14 @@ struct BriefingCard: View {
                 Spacer()
                 if let generated = ops.briefing?.generatedAt {
                     Text(generated, style: .time)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Button {
                     Task { await ops.generateBriefing(context: context) }
                 } label: {
-                    Label(ops.briefing == nil ? L("브리핑 받기", "Brief me")
-                                             : L("새로고침", "Refresh"),
+                    Label(ops.briefing == nil ? L("하루 정리하기", "Brief me")
+                                             : L("다시 정리하기", "Refresh"),
                           systemImage: "sparkles")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
@@ -43,22 +43,22 @@ struct BriefingCard: View {
                 HStack(spacing: 8) {
                     ArcaFace(mood: .working, size: 18, halo: false)
                         .frame(width: 20, height: 20)
-                    Text(L("하루를 살펴보고 있어요…", "Reading your day…"))
+                    Text(L("하루를 정리하는 중이에요", "Reading your day"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             } else if let briefing = ops.briefing {
                 briefingBody(briefing)
             } else {
-                Text(L("캘린더, 남은 할 일, 오늘의 세션 — 한 번만 누르면 하루를 정리해 드릴게요.",
-                       "Calendar, open quests, today's sessions — one tap and I'll lay out your day."))
+                Text(L("누르면 캘린더, 남은 할 일, 오늘 녹음으로 하루를 정리해요.",
+                       "Tap to lay out your day from your calendar, open to-dos and today's recordings."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             if let error = ops.lastError {
                 Text(error)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.orange)
                     .lineLimit(2)
             }
@@ -87,7 +87,7 @@ struct BriefingCard: View {
                          tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Label(title, systemImage: symbol)
-                .font(.caption2.weight(.bold))
+                .font(.caption.weight(.bold))
                 .foregroundStyle(tint)
             ForEach(items.prefix(compact ? 4 : 6), id: \.self) { item in
                 HStack(alignment: .top, spacing: 6) {
@@ -119,7 +119,7 @@ struct ReplyApprovalRow: View {
         if let question = proposal.question, !question.isEmpty { return question }
         let who = proposal.author.isEmpty ? proposal.channel : proposal.author
         return proposal.sourceRaw == "gmail"
-            ? L("Reply to \(who)?", ko: "\(who)에게 회신할까요?")
+            ? L("Reply to \(who)?", ko: "\(who)에게 답장할까요?")
             : L("Reply to \(who.isEmpty ? "Slack" : who)?", ko: "\(who.isEmpty ? "Slack" : who)에 답장할까요?")
     }
 
@@ -135,37 +135,37 @@ struct ReplyApprovalRow: View {
                     .lineLimit(3)
                 Spacer()
                 Text(proposal.createdAt, style: .relative)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             if proposal.stateRaw == "failed" {
                 Text(AmbientOps.shared.failureReasons[proposal.uid]
-                     ?? L("Couldn't send — tap Yes to try again.", ko: "보내지 못했어요. '네'를 누르면 다시 보내요."))
-                    .font(.caption2.weight(.semibold))
+                     ?? L("Couldn't send. Tap Send to try again.", ko: "보내지 못했어요. '보내기'를 누르면 다시 보내요."))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.orange)
             }
             if proposal.sourceRaw == "gmail" {
                 // The literal send target — the question above is model text,
                 // this is what actually goes on the envelope.
                 Label(proposal.channel, systemImage: "arrow.turn.up.right")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             if let subject = proposal.subject, !subject.isEmpty {
                 Text(subject)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Text(proposal.original)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
             if let attachmentName = proposal.attachmentName {
                 Label(attachmentName, systemImage: "paperclip")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(ArcaSkins.current.mid.opacity(0.16), in: Capsule())
                     .foregroundStyle(ArcaSkins.current.mid)
@@ -179,7 +179,7 @@ struct ReplyApprovalRow: View {
                     Image(systemName: showDraft ? "chevron.down" : "chevron.right")
                         .font(.system(size: 8, weight: .bold))
                     Text(L("Draft", ko: "답장 초안"))
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.secondary)
             }
@@ -201,7 +201,7 @@ struct ReplyApprovalRow: View {
 
             if showDirection {
                 HStack(spacing: 6) {
-                    TextField(L("Tell ARCA what to change…", ko: "어떻게 할지 알려주세요…"),
+                    TextField(L("Tell ARCA what to change", ko: "바꿀 내용을 알려주세요"),
                               text: $direction, axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.caption)
@@ -229,7 +229,7 @@ struct ReplyApprovalRow: View {
                 Button {
                     withAnimation(.spring(duration: 0.22)) { showDirection.toggle() }
                 } label: {
-                    Text(L("Other…", ko: "기타…"))
+                    Text(L("Change", ko: "바꾸기"))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.white.opacity(0.08), in: Capsule())
@@ -264,7 +264,7 @@ struct ReplyApprovalRow: View {
                             Image(systemName: "paperplane.fill")
                                 .font(.system(size: 9, weight: .bold))
                         }
-                        Text(L("Yes, send it", ko: "네, 보내줘"))
+                        Text(L("Send", ko: "보내기"))
                             .font(.caption.weight(.bold))
                     }
                     .padding(.horizontal, 12).padding(.vertical, 5)

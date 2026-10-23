@@ -93,8 +93,8 @@ final class VoiceTalk: NSObject {
         // which stops the tap — the meeting keeps "recording" with no audio
         // reaching disk. A recording in progress wins.
         guard !AudioSessionArbiter.isRecordingClaimed else {
-            notice = L("녹음 중에는 음성 대화를 못 써요. 녹음을 멈추고 다시 눌러주세요.",
-                       "Voice chat is off while recording. Stop the recording, then try again.")
+            notice = L("녹음을 멈추면 음성 대화를 쓸 수 있어요.",
+                       "Stop recording to use voice chat.")
             return
         }
         permissionProblem = nil
@@ -104,13 +104,13 @@ final class VoiceTalk: NSObject {
         let speechStatus = await Self.speechAuthorization()
         DebugTrace.log("voice: speech auth \(speechStatus.rawValue)")
         guard speechStatus == .authorized else {
-            permissionProblem = L("음성 인식이 꺼져 있어요. 설정에서 켜주세요.",
-                                  "Speech recognition is off. Turn it on in Settings.")
+            permissionProblem = L("설정에서 음성 인식을 켜면 말로 대화할 수 있어요.",
+                                  "Turn on Speech Recognition in Settings to talk by voice.")
             return
         }
         guard await AVAudioApplication.requestRecordPermission() else {
-            permissionProblem = L("마이크가 꺼져 있어요. 설정에서 켜주세요.",
-                                  "The microphone is off. Turn it on in Settings.")
+            permissionProblem = L("설정에서 마이크를 켜면 말로 대화할 수 있어요.",
+                                  "Turn on the microphone in Settings to talk by voice.")
             return
         }
 
@@ -122,8 +122,8 @@ final class VoiceTalk: NSObject {
         recognizer = candidates.lazy.compactMap { SFSpeechRecognizer(locale: $0) }.first { $0.isAvailable }
         DebugTrace.log("voice: recognizer \(recognizer?.locale.identifier ?? "nil") onDevice=\(recognizer?.supportsOnDeviceRecognition ?? false)")
         guard let recognizer else {
-            notice = L("지금은 음성 인식을 쓸 수 없어요. 잠시 후 다시 눌러주세요.",
-                       "Speech recognition isn't available right now. Try again in a moment.")
+            notice = L("음성 인식을 시작하지 못했어요. 잠시 후 다시 눌러주세요.",
+                       "Couldn't start speech recognition. Try again in a moment.")
             return
         }
 
@@ -170,7 +170,7 @@ final class VoiceTalk: NSObject {
             let ns = error as NSError
             DebugTrace.log("voice: start failed — \(ns.domain) \(ns.code) \(ns.localizedDescription)")
             teardownAudio()
-            notice = L("마이크를 열지 못했어요. 다시 눌러주세요.", "Couldn't open the microphone. Tap again.")
+            notice = L("마이크를 열지 못했어요. 다시 눌러주세요.", "Couldn't open the microphone. Tap to try again.")
         }
     }
 
@@ -188,7 +188,7 @@ final class VoiceTalk: NSObject {
             return
         case .transient?, .onDeviceUnavailable?:
             guard !retriedThisTurn else {
-                notice = L("음성 인식이 잠깐 안 돼요. 다시 눌러주세요.",
+                notice = L("음성 인식이 끊겼어요. 다시 눌러주세요.",
                            "Speech recognition dropped. Tap the mic again.")
                 return
             }
@@ -198,8 +198,8 @@ final class VoiceTalk: NSObject {
             try? await Task.sleep(for: .milliseconds(300))
             await begin()
         case .permission?:
-            permissionProblem = L("받아쓰기가 꺼져 있어요. 설정 › 일반 › 키보드에서 받아쓰기를 켜주세요.",
-                                  "Dictation is off. Turn it on in Settings › General › Keyboard.")
+            permissionProblem = L("설정 › 일반 › 키보드에서 받아쓰기를 켜면 말로 대화할 수 있어요.",
+                                  "Turn on Dictation in Settings › General › Keyboard to talk by voice.")
         case .other?:
             notice = L("음성 인식이 멈췄어요. 다시 눌러주세요.", "Listening stopped. Tap the mic again.")
         }

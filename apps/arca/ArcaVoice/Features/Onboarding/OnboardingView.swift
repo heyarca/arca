@@ -11,14 +11,8 @@ import ArcaVoiceKit
 /// what to call them, grant the microphone, and get a trial balance ARCA
 /// spends on their behalf. No keys, no account setup, no trip to Settings.
 ///
-/// Four pages is the ceiling. Each one either collects something the app
+/// One message, one button per page (OneJobPage). Each one collects something the app
 /// genuinely needs or earns the next tap; none of them is a tour.
-
-/// ARCA's accent is whatever coat the spirit is currently wearing — Ember
-/// (`#f75b2b`) out of the box. These screens used to hardcode `ArcaTheme.pixel`
-/// (cyan), which fought the orange face right above the button. Reading the
-/// live skin keeps the CTA matched to the character and follows a skin change.
-private var accent: Color { ArcaSkins.current.mid }
 
 struct OnboardingView: View {
     var onDone: () -> Void
@@ -65,11 +59,14 @@ struct OnboardingView: View {
                 CreditPage(action: finish).tag(5)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .padding(.top, 16)
 
             VStack {
-                Spacer()
                 PageDots(count: pageCount, current: page)
-                    .padding(.bottom, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, ArcaSpacing.gutter)
+                    .padding(.top, 8)
+                Spacer()
             }
         }
         .preferredColorScheme(.dark)
@@ -134,33 +131,16 @@ struct OnboardingView: View {
 
 private struct MeetPage: View {
     let action: () -> Void
-
-    /// Copy and CTA wait for the flame to finish so the arrival isn't
-    /// competing with text for attention.
     @State private var arrived = false
 
     var body: some View {
-        VStack(spacing: 28) {
-            Spacer()
-            // v5: the rendered mascot replaces the ignition flame on the first page.
-            ArcaMascot.tada.image(width: 232)
+        OneJobPage(title: L("저는 ARCA예요", "I'm ARCA"),
+                   sub: L("회의와 대화를 녹음하고 정리해요.", "I record your meetings and talks, then write them up."),
+                   cta: L("시작하기", "Get started"), action: action) {
+            ArcaMascot.full.image(width: 200)
                 .scaleEffect(arrived ? 1 : 0.92)
                 .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.35).delay(0.15)) { arrived = true } }
-            VStack(spacing: 14) {
-                ArcaHeadline(plain: L("저는 ", "I'm "), ember: L("ARCA예요.", "ARCA."), style: .display)
-                Text(L("말한 걸 기억하고,\n할 일은 대신 해 드려요.", "I remember what you say\nand handle the to-dos."))
-                    .arcaText(.body)
-                    .foregroundStyle(ArcaTheme.dim)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-            .opacity(arrived ? 1 : 0)
-            .offset(y: arrived ? 0 : 10)
-            Spacer()
-            OnboardingCTA(title: L("시작하기", "Get started"), action: action)
-                .opacity(arrived ? 1 : 0)
         }
-        .padding(.vertical, 50)
     }
 }
 
@@ -175,52 +155,35 @@ private struct AccountPage: View {
     @State private var signedInAs: String?
     @State private var failed = false
 
+    private var sub: String {
+        if let signedInAs { return signedInAs }
+        if failed { return L("로그인하지 못했어요. 다시 눌러주세요.", "Couldn't sign in. Tap to try again.") }
+        return L("아이폰과 맥이 같은 기록을 써요.", "Your iPhone and Mac share one memory.")
+    }
+
     var body: some View {
-        VStack(spacing: 26) {
-            Spacer()
-            SpiritFace(mood: signedInAs == nil ? .idle : .happy, size: 120)
-            VStack(spacing: 10) {
-                Text(signedInAs == nil ? L("계정을 만들까요?", "Create an account?") : L("연결됐어요", "You're in"))
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(signedInAs ?? L("로그인하면 아이폰과 맥이 같은 기억을 써요.", "Sign in and your iPhone and Mac share one memory."))
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-                if failed {
-                    Text(L("로그인하지 못했어요. 나중에 다시 해 주세요.", "Couldn't sign in. Try again later."))
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
+        OneJobPage(title: signedInAs == nil ? L("구글 계정으로 시작할까요?", "Start with Google?") : L("연결했어요", "You're in"),
+                   sub: sub,
+                   cta: working ? L("여는 중이에요", "Opening") : L("Google로 계속하기", "Continue with Google"),
+                   ctaDisabled: working || signedInAs != nil,
+                   action: signIn,
+                   secondary: signedInAs == nil ? (L("나중에 할게요", "Not now"), { onDone(nil) }) : nil)
+    }
+
+    private func signIn() {
+        guard !working else { return }
+        working = true
+        failed = false
+        Task { @MainActor in
+            let account = await GoogleSignIn.shared.signIn()
+            working = false
+            if let account {
+                signedInAs = account.email
+                try? await Task.sleep(for: .seconds(1))
+                onDone(account.name)
+            } else {
+                failed = true
             }
-            Spacer()
-            VStack(spacing: 14) {
-                if signedInAs == nil {
-                    OnboardingCTA(title: working ? L("여는 중…", "Opening…") : L("Google로 계속하기", "Continue with Google"), prominent: true) {
-                        guard !working else { return }
-                        working = true
-                        failed = false
-                        Task { @MainActor in
-                            let account = await GoogleSignIn.shared.signIn()
-                            working = false
-                            if let account {
-                                signedInAs = account.email
-                                try? await Task.sleep(for: .seconds(1))
-                                onDone(account.name)
-                            } else {
-                                failed = true
-                            }
-                        }
-                    }
-                    Button(L("나중에", "Not now")) { onDone(nil) }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-            }
-            .padding(.bottom, 54)
         }
     }
 }
@@ -233,128 +196,47 @@ private struct NamePage: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 26) {
-            Spacer()
-            SpiritFace(mood: .idle, size: 120)
-            VStack(spacing: 10) {
-                Text(L("뭐라고 부를까요?", "What should I call you?"))
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(L("녹취록에 이 이름으로 표시해요.", "This is how you appear in transcripts."))
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.65))
-                    .multilineTextAlignment(.center)
-            }
-
-            TextField("", text: $name, prompt: Text(L("이름", "Name")).foregroundStyle(.white.opacity(0.3)))
-                .focused(focused)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                // Without this iOS reads the field as a contact-name field and
-                // floats an AutoFill chip over the subtitle above it.
-                .textContentType(.none)
-                .submitLabel(.done)
-                .onSubmit(action)
-                .padding(.vertical, 14)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(accent.opacity(focused.wrappedValue ? 0.6 : 0.2), lineWidth: 1)
-                )
-                .padding(.horizontal, 48)
-
-            Spacer()
-            OnboardingCTA(title: L("다음", "Next"), action: action)
+        OneJobPage(title: L("뭐라고 부를까요?", "What should I call you?"),
+                   sub: L("녹음 기록에 이 이름이 나와요.", "This name shows up in your transcripts."),
+                   cta: L("다음", "Next"), action: action) {
+            OnboardingField(text: $name, prompt: L("이름", "Name"), focused: focused, onSubmit: action)
         }
-        .padding(.vertical, 50)
     }
 }
 
-// MARK: - Page 3 · hatch your companion
+// MARK: - Page 4 · name your companion
 
-/// Silhouette, coat, and name in one screen.
-///
-/// This is the page that turns a downloaded app into *my* companion — the
-/// thing that makes leaving cost something. Everything it offers already
-/// exists in the design system (4 forms × 6 skins), so picking is browsing,
-/// not configuring.
 private struct HatchPage: View {
     @Binding var name: String
     var focused: FocusState<Bool>.Binding
     let action: () -> Void
 
-
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 8)
-
-            Text(L("이름을 지어주세요", "Give me a name"))
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-
-            ArcaFace(mood: .happy, size: 170)
-                .frame(maxWidth: .infinity)
-
-            TextField("", text: $name,
-                      prompt: Text(L("이름 지어주기", "Name me")).foregroundStyle(.white.opacity(0.3)))
-                .focused(focused)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textContentType(.none)
-                .submitLabel(.done)
-                .onSubmit(action)
-                .padding(.vertical, 12)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(accent.opacity(focused.wrappedValue ? 0.6 : 0.2), lineWidth: 1)
-                )
-                .padding(.horizontal, 56)
-
-            Spacer(minLength: 8)
-            OnboardingCTA(title: L("이 아이로 할게요", "That's the one"), action: action)
+        OneJobPage(title: L("제 이름을 지어주세요", "Give me a name"),
+                   sub: L("비워두면 ARCA라고 불러요.", "Leave it empty and I'm ARCA."),
+                   cta: L("이 이름으로 할게요", "That's my name"), action: action) {
+            VStack(spacing: 24) {
+                ArcaMascot.full.image(width: 140)
+                OnboardingField(text: $name, prompt: "ARCA", focused: focused, onSubmit: action)
+            }
         }
-        .padding(.vertical, 40)
     }
-
-
 }
 
-
-// MARK: - Page 4 · microphone
+// MARK: - Page 5 · microphone
 
 private struct MicPage: View {
     let asked: Bool
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 26) {
-            Spacer()
-            Image(systemName: "waveform")
-                .font(.system(size: 72, weight: .light))
-                .foregroundStyle(accent)
-            VStack(spacing: 10) {
-                Text(L("마이크를 열어주세요", "Turn on the mic"))
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(L("녹음은 누를 때만 시작해요.", "Recording starts only when you tap."))
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 34)
-            }
-
-            
-            Spacer()
-            OnboardingCTA(title: asked ? L("계속", "Continue") : L("마이크 허용", "Allow mic"), action: action)
+        OneJobPage(title: L("마이크를 켜주세요", "Turn on the mic"),
+                   sub: L("녹음은 누를 때만 시작해요.", "Recording starts only when you tap."),
+                   cta: asked ? L("다음", "Next") : L("마이크 허용하기", "Allow mic"), action: action) {
+            Image(systemName: "mic.fill")
+                .font(.system(size: 64, weight: .regular))
+                .foregroundStyle(ArcaTheme.ember)
         }
-        .padding(.vertical, 50)
     }
 }
 
@@ -364,25 +246,36 @@ private struct CreditPage: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            SpiritFace(mood: .happy, size: 140)
-            VStack(spacing: 10) {
-                Text(L("준비됐어요", "You're all set"))
-                    .font(.system(size: 29, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                Text(L("녹음은 무제한이고, 비용은 제가 낼게요.", "Recording is unlimited, and it's on me."))
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-
-            Spacer()
-            OnboardingCTA(title: L("첫 녹음 하러 가기", "Make your first recording"), prominent: true, action: action)
+        OneJobPage(title: L("준비됐어요", "You're all set"),
+                   sub: L("녹음은 무제한이에요. 비용은 ARCA가 내요.", "Recording is unlimited. ARCA pays for it."),
+                   cta: L("첫 녹음 하기", "Make your first recording"), action: action) {
+            ArcaMascot.full.image(width: 180)
         }
-        .padding(.vertical, 50)
+    }
+}
+
+private struct OnboardingField: View {
+    @Binding var text: String
+    let prompt: String
+    var focused: FocusState<Bool>.Binding
+    let onSubmit: () -> Void
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(prompt).foregroundStyle(ArcaTheme.faint))
+            .focused(focused)
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundStyle(ArcaTheme.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            // Without this iOS reads the field as a contact-name field and
+            // floats an AutoFill chip over the subtitle above it.
+            .textContentType(.none)
+            .submitLabel(.done)
+            .onSubmit(onSubmit)
+            .padding(.vertical, 12)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(focused.wrappedValue ? ArcaTheme.ember : ArcaTheme.line2).frame(height: 2)
+            }
     }
 }
 
@@ -394,25 +287,11 @@ private struct PageDots: View {
         HStack(spacing: 8) {
             ForEach(0..<count, id: \.self) { i in
                 Capsule()
-                    .fill(i == current ? accent : Color.white.opacity(0.25))
+                    .fill(i == current ? ArcaTheme.ember : Color.white.opacity(0.25))
                     .frame(width: i == current ? 22 : 7, height: 7)
             }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: current)
-    }
-}
-
-private struct OnboardingCTA: View {
-    let title: String
-    var prominent: Bool = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-        }
-        .buttonStyle(.arcaPrimary)
-        .padding(.horizontal, 20)
     }
 }
 

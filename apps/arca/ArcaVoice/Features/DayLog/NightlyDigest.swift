@@ -64,7 +64,7 @@ final class NightlyDigest {
         let exported = exportPending(context: context)
         if exported > 0 {
             exportedCount += exported
-            lastResult = L("\(exported)개 회의록을 옵시디언에 새로 내보냈어요.",
+            lastResult = L("회의록 \(exported)개를 옵시디언으로 내보냈어요.",
                            "Exported \(exported) new note\(exported == 1 ? "" : "s") to Obsidian.")
         }
 
@@ -126,8 +126,8 @@ final class NightlyDigest {
 
     private func writeDayNote(context: ModelContext, now: Date, calendar: Calendar) async {
         guard let vault = vaultURL() else {
-            lastResult = L("옵시디언 볼트가 연결되지 않았어요 — 설정 → 커넥터에서 폴더를 선택해 주세요.",
-                           "No Obsidian vault linked — pick a folder in Settings → Connectors.")
+            lastResult = L("옵시디언 볼트를 연결하면 저장할 수 있어요. 설정 → 커넥터에서 폴더를 골라 주세요.",
+                           "Link an Obsidian vault to save here. Pick a folder in Settings → Connectors.")
             return
         }
 
@@ -162,7 +162,7 @@ final class NightlyDigest {
         }
 
         guard !contents.isEmpty else {
-            lastResult = L("오늘은 정리할 회의 기록이 없었어요.",
+            lastResult = L("오늘은 정리할 회의 기록이 없어요.",
                            "No meeting notes to gather today.")
             return
         }
@@ -199,11 +199,11 @@ final class NightlyDigest {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try note.write(to: directory.appendingPathComponent("\(dayLabel).md"),
                            atomically: true, encoding: .utf8)
-            lastResult = L("\(dayLabel) 정리를 옵시디언에 저장했어요 — 회의 \(contents.count)개\(insightMarkdown == nil ? " (인사이트는 건너뜀)" : "").",
-                           "Saved the \(dayLabel) digest to Obsidian — \(contents.count) meeting\(contents.count == 1 ? "" : "s")\(insightMarkdown == nil ? " (insights skipped)" : "").")
+            lastResult = L("\(dayLabel) 정리를 옵시디언에 저장했어요. 회의 \(contents.count)개\(insightMarkdown == nil ? ", 인사이트는 빼고요" : "").",
+                           "Saved the \(dayLabel) digest to Obsidian. \(contents.count) meeting\(contents.count == 1 ? "" : "s")\(insightMarkdown == nil ? ", no insights" : "").")
         } catch {
-            lastResult = L("옵시디언에 쓰지 못했어요: \(error.localizedDescription)",
-                           "Couldn't write to Obsidian: \(error.localizedDescription)")
+            lastResult = L("옵시디언에 저장하지 못했어요. 볼트 폴더를 확인해 주세요. (\(error.localizedDescription))",
+                           "Couldn't save to Obsidian. Check the vault folder. (\(error.localizedDescription))")
         }
     }
 

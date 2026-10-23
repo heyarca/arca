@@ -35,7 +35,7 @@ enum ArcaClipboard {
 /// view rather than a one-line call.
 struct CopyButton: View {
     let text: () -> String
-    var title: String = L("복사", "Copy")
+    var title: String = L("복사하기", "Copy")
     var doneTitle: String = L("복사했어요", "Copied")
     var emptyTitle: String = L("복사할 내용이 없어요", "Nothing to copy")
     var symbolName: String = "doc.on.doc"
@@ -73,7 +73,7 @@ struct CopyButton: View {
             .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.arcaPress)
-        .help(L("회의록을 마크다운으로 복사합니다", "Copy the note as markdown"))
+        .help(L("회의록을 마크다운으로 복사해요", "Copy the note as markdown"))
         .accessibilityLabel(justCopied ? doneTitle : title)
     }
 }

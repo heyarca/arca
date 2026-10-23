@@ -62,7 +62,7 @@ struct TaskListView: View {
 
     private var quickAddBar: some View {
         HStack(spacing: 10) {
-            TextField(L("할 일을 적어주세요…", "Add a to-do…"), text: $draftTitle)
+            TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)
                 .textFieldStyle(.plain)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -143,12 +143,12 @@ struct TaskListView: View {
 
     private var completedEmptyState: some View {
         VStack(spacing: 12) {
-            SpiritFace(mood: .idle, size: 80)
+            ArcaMascot.full.image(width: 80)
             Text(L("아직 끝낸 일이 없어요.", "Nothing finished yet."))
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text(L("ARCA가 대신 처리한 일은 결과와 함께 여기 남아요.",
-                   "What ARCA handles for you stays here, with the result."))
+            Text(L("ARCA가 대신 끝낸 일은 결과와 함께 여기에 남아요.",
+                   "Tasks ARCA finishes for you show up here with the result."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -179,7 +179,7 @@ struct TaskListView: View {
                         Text(task.sourceLabel + task.updatedAt.formatted(
                             .dateTime.month().day().hour().minute()
                                 .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US"))))
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -200,10 +200,10 @@ struct TaskListView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(6)
                     Text(L("눌러서 전체 보기", "Tap to read it all"))
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(ArcaFace.ember)
                 } else {
-                    Text(L("직접 끝내셨어요.", "You finished this one."))
+                    Text(L("직접 끝낸 일이에요.", "You finished this one."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -229,7 +229,7 @@ struct TaskListView: View {
 
     private var emptyState: some View {
         ArcaEmptyState(
-            title: L("회의를 녹음하면 할 일이 여기 모여요", "Record a meeting and your to-dos land here"))
+            title: L("회의를 녹음하면 할 일이 여기에 모여요", "Record a meeting and your to-dos show up here"))
     }
 
     private func addTask() {
@@ -259,12 +259,12 @@ private struct QuestRow: View {
     private var planLine: String? {
         guard task.state == .open else { return nil }
         switch task.actionKind {
-        case .research: return L("찾아보고 출처와 함께 정리해 드릴게요.", "I'll look it up and summarize it with sources.")
-        case .draft, .send: return L("바로 보낼 수 있게 초안을 써 둘게요.", "I'll write a draft you can send as is.")
-        case .broad: return L("할 수 있는 데까지 준비해 둘게요.", "I'll get it as far along as I can.")
+        case .research: return L("찾아보고 출처와 함께 정리할게요.", "I'll look it up and summarize it with sources.")
+        case .draft, .send: return L("바로 보낼 수 있게 초안을 써둘게요.", "I'll write a draft you can send as is.")
+        case .broad: return L("할 수 있는 만큼 준비해둘게요.", "I'll get it as far as I can.")
         case .manual:
             return task.autonomyRationale.isEmpty || task.autonomyRationale.hasPrefix(L("직접", "You"))
-                ? nil : L("직접 하셔야 하는 일이에요.", "This one needs you.")
+                ? nil : L("직접 해야 하는 일이에요.", "This one needs you.")
         }
     }
 
@@ -281,7 +281,7 @@ private struct QuestRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(task.urgency.label)
-                        .font(.system(size: 9, weight: .heavy))
+                        .font(.system(size: 12, weight: .heavy))
                         .tracking(0.8)
                         .foregroundStyle(task.urgency == .someday ? AnyShapeStyle(.secondary) : AnyShapeStyle(urgencyColor))
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -332,9 +332,8 @@ private struct QuestRow: View {
         switch task.state {
         case .running:
             HStack(spacing: 6) {
-                    ArcaFace(mood: .working, size: 20, halo: false)
-                        .frame(width: 22, height: 22)
-                    Text(L("ARCA가 처리 중이에요…", "ARCA is on it…"))
+                    DotLoader(size: 14)
+                    Text(L("ARCA가 처리하는 중이에요", "ARCA is working on it"))
                         .font(.caption)
                         .foregroundStyle(ArcaSkins.current.hi)
                 }
@@ -354,7 +353,7 @@ private struct QuestRow: View {
             }
         case .needsUser:
             if let result = task.resultMarkdown, !result.isEmpty {
-                Text(L("초안이 준비됐어요. 눌러서 확인하세요.", "Your draft is ready — tap to review."))
+                Text(L("초안을 써뒀어요. 눌러서 확인하세요.", "Your draft is ready. Tap to review."))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(ArcaFace.ember)
             }
@@ -380,7 +379,7 @@ private struct QuestRow: View {
                 try? task.modelContext?.save()
                 RelaySync.shared.scheduleSync()
             } label: {
-                Text(L("아니요", "No"))
+                Text(L("직접 할게요", "I'll do it"))
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Color.white.opacity(0.12), in: Capsule())
@@ -392,7 +391,7 @@ private struct QuestRow: View {
                 Self.report("approved", task)
                 TaskEngine.shared.toss(task, approved: true)
             } label: {
-                Text(L("네", "Yes"))
+                Text(L("맡길게요", "Go ahead"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14).padding(.vertical, 6)
@@ -422,7 +421,7 @@ private struct QuestRow: View {
         if task.actionKind == .manual && task.state == .open {
             Image(systemName: "person.fill")
                 .foregroundStyle(.secondary)
-                .help(L("이건 직접 하셔야 해요", "This one needs you"))
+                .help(L("직접 해야 하는 일이에요", "This one needs you"))
         }
     }
 
@@ -491,12 +490,12 @@ private struct TaskResultSheet: View {
                         UIPasteboard.general.string = result
                         copied = true
                     } label: {
-                        Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
+                        Label(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy"),
                               systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
                     Spacer()
                     ShareLink(item: result) {
-                        Label(L("보내기", "Share"), systemImage: "square.and.arrow.up")
+                        Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
                     }
                 }
             }

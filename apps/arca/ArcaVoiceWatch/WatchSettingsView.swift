@@ -21,12 +21,12 @@ struct WatchSettingsView: View {
                 Toggle(L("진동", "Haptics"), isOn: $haptics)
             }
             Section {
-                Text(L("탭 — 대화 · 두 번 탭 — 녹음 · 꾹 — 빠른 메모",
-                       "Tap — talk · double tap — record · hold — quick memo"))
-                    .font(.caption2)
+                Text(L("탭하면 대화, 두 번 탭하면 녹음, 길게 누르면 빠른 메모예요",
+                       "Tap to talk, double tap to record, hold for a quick memo"))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("ARCA \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.tertiary)
             }
         }

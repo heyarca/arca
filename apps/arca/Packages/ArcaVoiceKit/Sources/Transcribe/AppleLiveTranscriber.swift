@@ -161,12 +161,12 @@ public enum TranscribeError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noCompatibleAudioFormat:
-            return L("받아적기 엔진이 이 오디오 형식을 읽지 못했어요.", "No audio format compatible with the transcription engine")
+            return L("이 오디오 형식은 받아쓰기를 할 수 없어요.", "This audio format can't be transcribed.")
         case .localeNotSupported(let identifier):
-            return L("이 기기는 \(identifier) 받아적기를 지원하지 않아요.", "On-device transcription on this device doesn't support \(identifier)")
+            return L("이 기기에서는 \(identifier) 받아쓰기를 지원하지 않아요.", "This device can't transcribe \(identifier) on-device.")
         case .speechNotAuthorized:
-            return L("음성 인식 권한이 없어요 — 시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 ARCA를 켜주세요.",
-                     "Speech recognition isn't allowed — turn ARCA on in System Settings › Privacy & Security › Speech Recognition.")
+            return L("시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 ARCA를 켜면 받아쓸 수 있어요.",
+                     "Turn on ARCA in System Settings › Privacy & Security › Speech Recognition to transcribe.")
         }
     }
 }

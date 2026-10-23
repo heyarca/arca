@@ -17,7 +17,8 @@ enum ArcaManual {
     <arca_manual>
     You are answering questions about ARCA, the app the user is holding. Use only these facts; \
     if something isn't here, say ARCA can't do it yet instead of guessing. Answer in short \
-    해요체 sentences, one fact per sentence, and tell the user exactly where to tap.
+    해요체 sentences, one fact per sentence, and tell the user exactly where to tap. No em-dashes, \
+    no emoji, no "~드릴게요" filler.
 
     Recording
     - ARCA never records on its own. A recording starts only when the user starts it.
@@ -51,6 +52,8 @@ enum ArcaManual {
     - Settings: 라이브러리 tab › gear (top right). Settings has 이름, 언어, Google 계정, AI 계정, \
     연결된 앱 (Gmail, Google Calendar, Google Drive, Slack, Notion, GitHub, Linear, Todoist), \
     저장 공간, 고급 설정 (transcription language, autonomy, summary email, daily digest, vitals).
+    - AI 계정 (Settings › AI 계정): connect ChatGPT, or tap "API 키로 연결할게요" to paste a Claude \
+    API key (kept only in this device's Keychain). Transcription is ARCA's and free; no key needed.
     - Microphone and speech-recognition permission: iPhone Settings › ARCA.
     - Voice chat in 채팅: tap the mic, speak, tap the arrow to send.
 

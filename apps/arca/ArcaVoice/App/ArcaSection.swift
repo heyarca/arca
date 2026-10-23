@@ -59,16 +59,16 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
     /// One line explaining what lives here, used on the entry cards.
     var blurb: String {
         switch self {
-        case .home: return L("ARCA에게 말 걸고, 바로 녹음하기", "Talk to ARCA, or start recording")
+        case .home: return L("ARCA와 대화하거나 바로 녹음해요", "Talk to ARCA or start recording")
         case .chat: return L("ARCA와 나눈 대화", "Your conversations with ARCA")
         case .condition: return L("몰입 준비도·수면·스트레스", "Readiness · Sleep · Stress")
         case .tasks: return L("ARCA가 처리 중인 것과 남은 것", "What ARCA is handling, and what's left")
-        case .memory: return L("ARCA가 당신에 대해 아는 것", "What ARCA knows about you")
+        case .memory: return L("ARCA가 기억하는 나에 대한 것", "What ARCA remembers about you")
         case .day: return L("오늘 무엇에 시간을 썼는지", "Where your time went today")
-        case .wiki: return L("ARCA가 기록한 당신의 이야기", "Your story, as ARCA wrote it down")
-        case .library: return L("녹음·전사·회의록", "Recordings · transcripts · notes")
+        case .wiki: return L("ARCA가 기록한 내 이야기", "Your story, written by ARCA")
+        case .library: return L("녹음·받아쓰기·회의록", "Recordings · transcripts · notes")
         case .skills: return L("ARCA가 할 수 있는 것과 얼마나 자랐는지", "What ARCA can do, and how much it has grown")
-        case .shop: return L("일해서 번 코인으로 코트 사기", "Spend coins earned by work on coats")
+        case .shop: return L("일하고 받은 코인으로 코트를 사요", "Buy coats with coins you earn")
         }
     }
 
@@ -99,13 +99,13 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
             switch self {
             case .everywhere: return nil
             case .macOnly: return nil
-            case .phoneOnly: return L("아이폰이 측정해서 이 맥으로 보냅니다",
+            case .phoneOnly: return L("아이폰이 측정해서 이 맥으로 보내요",
                                       "Your iPhone measures this and sends it to this Mac")
             }
             #else
             switch self {
             case .everywhere: return nil
-            case .macOnly: return L("맥이 기록해서 이 아이폰으로 보냅니다",
+            case .macOnly: return L("맥이 기록해서 이 아이폰으로 보내요",
                                     "Your Mac records this and sends it to this iPhone")
             case .phoneOnly: return nil
             }

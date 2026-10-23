@@ -55,7 +55,7 @@ final class WatchLiveTalk {
         caption = ""
         speakingLevel = 0
         guard await AVAudioApplication.requestRecordPermission() else {
-            fail(L("마이크 권한이 필요해요", "Microphone permission is required"))
+            fail(L("설정에서 마이크를 켜면 대화할 수 있어요", "Turn on the microphone in Settings to talk"))
             return
         }
         let secret: String
@@ -73,7 +73,7 @@ final class WatchLiveTalk {
             try transport.start(secret: secret)
         } catch {
             transport.stop()
-            fail(L("오디오를 열지 못했어요: \(error.localizedDescription)", "Couldn't open audio: \(error.localizedDescription)"))
+            fail(L("오디오를 열지 못했어요. 다시 시도해주세요. (\(error.localizedDescription))", "Couldn't open audio. Try again. (\(error.localizedDescription))"))
             return
         }
         self.transport = transport
@@ -137,7 +137,7 @@ enum LiveTalkError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .phoneUnreachable:
-            return L("아이폰이 근처에 있어야 대화할 수 있어요", "Your iPhone needs to be nearby to talk")
+            return L("아이폰을 가까이 두면 대화할 수 있어요", "Keep your iPhone nearby to talk")
         case .phone(let message):
             return message
         }
@@ -184,7 +184,7 @@ final class LiveTalkTransport: @unchecked Sendable {
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0,
               let converter = AVAudioConverter(from: inputFormat, to: wireFormat) else {
-            throw LiveTalkError.phone(L("마이크 형식을 읽지 못했어요", "Couldn't read the microphone format"))
+            throw LiveTalkError.phone(L("마이크를 열지 못했어요. 다시 시도해주세요.", "Couldn't open the microphone. Try again."))
         }
         self.converter = converter
         input.installTap(onBus: 0, bufferSize: 2400, format: inputFormat) { [weak self] buffer, _ in
@@ -276,7 +276,7 @@ final class LiveTalkTransport: @unchecked Sendable {
             } catch {
                 if !Task.isCancelled {
                     let closed = sendQueue.sync { stopped }
-                    onEvent(.closed(reason: closed ? nil : L("연결이 끊어졌어요", "Connection dropped")))
+                    onEvent(.closed(reason: closed ? nil : L("연결이 끊겼어요. 다시 눌러주세요.", "Connection lost. Tap to try again.")))
                 }
                 return
             }

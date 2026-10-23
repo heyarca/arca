@@ -46,10 +46,9 @@ struct MeetingChatSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            ArcaFace(mood: .idle, size: 26, halo: false, alive: false)
-                .frame(width: 28, height: 28)
+            ArcaAvatarView(size: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text(L("이 회의에 대해 대화", "Chat about this meeting"))
+                Text(L("이 회의에 대해 묻기", "Ask about this meeting"))
                     .font(.headline)
                 Text(session.title)
                     .font(.caption)
@@ -80,9 +79,8 @@ struct MeetingChatSheet: View {
                     }
                     if chat.isThinking {
                         HStack(spacing: 8) {
-                            ArcaFace(mood: .thinking, size: 20, halo: false)
-                                .frame(width: 22, height: 22)
-                            ProgressView().controlSize(.small)
+                            ArcaAvatarView(size: 22)
+                            DotLoader(size: 16)
                         }
                         .padding(.leading, 4)
                     }
@@ -98,10 +96,10 @@ struct MeetingChatSheet: View {
             .overlay {
                 if chat.messages.isEmpty {
                     ContentUnavailableView(
-                        L("이 회의에 대해 물어보세요", "Ask me about this meeting"),
+                        L("이 회의에 대해 물어볼 수 있어요", "Ask anything about this meeting"),
                         systemImage: "bubble.left.and.text.bubble.right",
-                        description: Text(L("요약·결정사항·액션아이템·전사 전체를 알고 있어요.\n\"홍혜수님이 뭐라고 했지?\", \"팔로업 이메일 초안 써줘\" 같은 것들.",
-                                            "I know the summary, the decisions, the action items, and the whole transcript.\nThings like \"What did Hyesoo say?\" or \"Draft the follow-up email.\""))
+                        description: Text(L("요약, 결정, 할 일, 받아쓰기를 모두 알고 있어요.\n\"홍혜수님이 뭐라고 했지?\", \"후속 메일 초안 써줘\"처럼 물어보면 돼요.",
+                                            "I know the summary, decisions, to-dos and full transcript.\nTry \"What did Hyesoo say?\" or \"Draft the follow-up email.\""))
                     )
                 }
             }
@@ -110,7 +108,7 @@ struct MeetingChatSheet: View {
 
     private var inputBar: some View {
         HStack(spacing: 8) {
-            TextField(L("이 회의에 대해 물어보기…", "Ask about this meeting…"),
+            TextField(L("이 회의에 대해 묻기", "Ask about this meeting"),
                       text: $chat.draftText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)

@@ -47,7 +47,7 @@ struct ActionItemsCard: View {
             ))
         }
         if !unassigned.isEmpty {
-            groups.append(ActionItemGroup(name: L("미지정", "Unassigned"),
+            groups.append(ActionItemGroup(name: L("담당자 없음", "Unassigned"),
                                           kind: .unassigned, entries: unassigned))
         }
         return groups
@@ -55,7 +55,7 @@ struct ActionItemsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(L("액션 아이템", "Action Items"), systemImage: "flag.fill")
+            Label(L("할 일", "Action items"), systemImage: "flag.fill")
                 .font(.headline)
 
             ForEach(groupedItems) { group in
@@ -85,7 +85,7 @@ struct ActionItemsCard: View {
                 Text(group.name)
                     .font(.subheadline.weight(.semibold))
                 Text("\(group.entries.count)")
-                    .font(.caption2.monospacedDigit())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -105,11 +105,11 @@ struct ActionItemsCard: View {
     private func ownerPrompt(entries: [ActionItemEntry]) -> some View {
         let pending = entries.filter { $0.item.todoTaskUID == nil }
         return HStack(spacing: 8) {
-            Text(L("데드라인과 투두를 추가할까요?", "Want deadlines and to-dos for these?"))
+            Text(L("내 할 일과 마감일로 넣을까요?", "Add these to your to-dos with due dates?"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
-            Button(L("모두 추가", "Add all")) {
+            Button(L("모두 넣기", "Add all")) {
                 for entry in pending {
                     linkItem(at: entry.index)
                 }
@@ -128,7 +128,7 @@ struct ActionItemsCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "flag.fill")
                     .font(.caption)
-                    .foregroundStyle(color(for: item.assigneeName ?? L("미지정", "Unassigned")))
+                    .foregroundStyle(color(for: item.assigneeName ?? L("담당자 없음", "Unassigned")))
                     .frame(width: 14)
                 Text(item.text)
                     .font(.body)
@@ -138,7 +138,7 @@ struct ActionItemsCard: View {
                     dueChip(due)
                 }
                 if isOwner(item.assigneeName), item.todoTaskUID == nil {
-                    Button(L("추가", "Add")) {
+                    Button(L("넣기", "Add")) {
                         linkItem(at: entry.index)
                     }
                     .font(.caption)
@@ -152,17 +152,17 @@ struct ActionItemsCard: View {
                 }
                 .buttonStyle(.arcaPress)
                 .foregroundStyle(.tertiary)
-                .accessibilityLabel(L("액션 아이템 편집", "Edit action item"))
+                .accessibilityLabel(L("할 일 고치기", "Edit to-do"))
             }
 
             if item.todoTaskUID != nil {
-                Label(L("투두 등록됨", "Added to your to-dos"), systemImage: "checkmark.circle.fill")
-                    .font(.caption2)
+                Label(L("할 일에 넣었어요", "Added to your to-dos"), systemImage: "checkmark.circle.fill")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             if let message = calendarErrors[entry.index] {
                 Text(message)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.orange)
             }
         }
@@ -221,8 +221,8 @@ struct ActionItemsCard: View {
                     let eventID = try await createCalendarEvent(title: item.text, due: due, description: detail)
                     next[index].calendarEventID = eventID
                 } catch {
-                    calendarErrors[index] = L("캘린더 등록 실패: \(error.localizedDescription)",
-                                              "Couldn't add it to your calendar: \(error.localizedDescription)")
+                    calendarErrors[index] = L("캘린더에 넣지 못했어요. \(error.localizedDescription)",
+                                              "Couldn't add it to your calendar. \(error.localizedDescription)")
                 }
             }
 
@@ -312,7 +312,7 @@ private struct ActionItemEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField(L("액션 아이템", "Action item"), text: $draft.text, axis: .vertical)
+            TextField(L("할 일", "To-do"), text: $draft.text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
             Toggle(L("마감일", "Due date"), isOn: $draft.hasDue)
             if draft.hasDue {

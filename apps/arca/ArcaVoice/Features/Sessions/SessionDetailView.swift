@@ -128,8 +128,8 @@ struct SessionDetailView: View {
                 }
 
                 if session.state == .processing {
-                    ProgressView(L("고품질 전사와 화자 분리를 진행하고 있어요…",
-                                   "High-quality transcription & speaker separation in progress…"))
+                    ShimmerText(text: L("정리하는 중이에요. 끝나면 알림을 보내요.",
+                                        "Writing it up. I'll notify you when it's done."))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 }
@@ -175,23 +175,23 @@ struct SessionDetailView: View {
                     if isResummarizing {
                         ProgressView().controlSize(.small)
                     } else {
-                        Label(L("다시 요약", "Re-summarize"), systemImage: "arrow.clockwise.circle")
+                        Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
                     }
                 }
                 .disabled(isResummarizing || session.segments.isEmpty)
-                .help(L("저장된 전사로 요약·결정사항·액션 아이템을 다시 만들기",
-                        "Rebuild the summary, decisions and action items from the stored transcript"))
+                .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
+                        "Rebuild the summary, decisions, and to-dos from the saved transcript"))
             }
             ToolbarItem {
                 Menu {
                     Button {
                         copyTranscript()
                     } label: {
-                        Label(L("전사 복사", "Copy transcript"), systemImage: "doc.on.doc")
+                        Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
                     }
                     if let files = exportCache.files(for: session) {
                         ShareLink(item: files.markdown) {
-                            Label(L("Markdown으로 내보내기 (.md)", "Export as Markdown (.md)"),
+                            Label(L("마크다운으로 내보내기 (.md)", "Export as Markdown (.md)"),
                                   systemImage: "doc.richtext")
                         }
                         ShareLink(item: files.plainText) {
@@ -200,10 +200,10 @@ struct SessionDetailView: View {
                         }
                     }
                 } label: {
-                    Label(L("전사 공유", "Share transcript"), systemImage: "square.and.arrow.up")
+                    Label(L("받아쓰기 공유하기", "Share transcript"), systemImage: "square.and.arrow.up")
                 }
                 .disabled(session.segments.isEmpty)
-                .help(L("전사 내용을 복사하거나 파일로 내보내기",
+                .help(L("받아쓰기를 복사하거나 파일로 내보내요",
                         "Copy the transcript or export it as a file"))
             }
             #if os(macOS)
@@ -219,12 +219,12 @@ struct SessionDetailView: View {
                         await NotionDBAutoSync.runManually(record: session)
                     }
                 } label: {
-                    Label(L("노션 DB 업데이트", "Update Notion DB"), systemImage: "tablecells")
+                    Label(L("노션에 반영하기", "Update Notion"), systemImage: "tablecells")
                 }
                 .disabled(meetingNotes == nil || isSyncingNotion
                           || NotionDBAutoSync.databaseReference == nil)
-                .help(L("이 회의 내용을 연결된 Notion 데이터베이스의 해당 행에 반영",
-                        "Write this meeting into its row in the linked Notion database"))
+                .help(L("연결된 노션 데이터베이스에 이 회의 내용을 넣어요",
+                        "Add this meeting to its row in your linked Notion database"))
             }
             #endif
         }
@@ -299,7 +299,7 @@ struct SessionDetailView: View {
                        title: L("회의록 복사", "Copy notes"))
                 .actionChip()
             CopyButton(text: { SessionClipboardText.transcript(for: session) },
-                       title: L("전사 복사", "Copy transcript"), symbolName: "text.alignleft")
+                       title: L("받아쓰기 복사", "Copy transcript"), symbolName: "text.alignleft")
                 .actionChip()
                 .disabled(session.segments.isEmpty)
 
@@ -321,10 +321,10 @@ struct SessionDetailView: View {
             }
             .buttonStyle(.arcaPress)
             .disabled(meetingNotes == nil || quickSend == .sending)
-            .help(L("요약·결정·액션 아이템을 내 메일로 바로 보내요", "Email the summary, decisions and action items to yourself now"))
+            .help(L("요약, 결정, 할 일을 내 메일로 바로 보내요", "Email the summary, decisions, and to-dos to yourself"))
 
             Button { showingEmailSheet = true } label: {
-                Label(L("받는 사람 골라 보내기", "Send to…"), systemImage: "envelope")
+                Label(L("받는 사람 고르기", "Choose recipients"), systemImage: "envelope")
             }
             .actionChip()
             .disabled(meetingNotes == nil)
@@ -332,7 +332,7 @@ struct SessionDetailView: View {
             ShareChip(text: { SessionClipboardText.markdown(for: session) })
             #else
             ShareLink(item: SessionClipboardText.markdown(for: session)) {
-                Label(L("공유", "Share"), systemImage: "square.and.arrow.up")
+                Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
             }
             .actionChip()
             .disabled(meetingNotes == nil)
@@ -341,7 +341,7 @@ struct SessionDetailView: View {
             Spacer(minLength: 0)
 
             Button { showingMeetingChat = true } label: {
-                Label(L("ARCA와 대화", "Chat about this"), systemImage: "bubble.left.and.text.bubble.right")
+                Label(L("이 회의로 대화하기", "Chat about this"), systemImage: "bubble.left.and.text.bubble.right")
                     .font(.callout.weight(.semibold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(ArcaFace.ember.opacity(0.14), in: Capsule())
@@ -355,9 +355,9 @@ struct SessionDetailView: View {
     private var quickSendLabel: String {
         switch quickSend {
         case .idle: return L("바로 보내기", "Send now")
-        case .sending: return L("보내는 중…", "Sending…")
+        case .sending: return L("보내는 중", "Sending")
         case .sent: return L("보냈어요", "Sent")
-        case .failed: return L("실패", "Failed")
+        case .failed: return L("다시 보내기", "Try again")
         }
     }
 
@@ -375,11 +375,11 @@ struct SessionDetailView: View {
         guard let notes = meetingNotes else { return }
         let recipient = AccountDefaults.string("summaryEmailRecipient") ?? ""
         guard !recipient.isEmpty else {
-            quickSend = .failed(L("설정에서 받을 메일 주소를 적어 주세요", "Add a recipient address in Settings"))
+            quickSend = .failed(L("설정에서 받을 메일 주소를 넣어주세요", "Add a recipient address in Settings"))
             return
         }
         guard let sender = ComposioEmailSender.fromArcaConfig() else {
-            quickSend = .failed(L("Gmail을 먼저 연결해 주세요", "Connect Gmail first"))
+            quickSend = .failed(L("Gmail을 먼저 연결해주세요", "Connect Gmail first"))
             return
         }
         quickSend = .sending
@@ -411,10 +411,10 @@ struct SessionDetailView: View {
         if let note = session.note {
             VStack(alignment: .leading, spacing: 12) {
                 if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
-                    NoteCard(title: L("내 노트 (정리 완료)", "My Notes (finalized)"),
+                    NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
                              icon: "sparkles", markdown: enhanced)
                 } else if !note.roughMarkdown.isEmpty {
-                    NoteCard(title: L("내 노트", "My Notes"),
+                    NoteCard(title: L("내 노트", "My notes"),
                              icon: "square.and.pencil", markdown: note.roughMarkdown)
                 }
                 // v5: the summary reads as a wiki page — TL;DR block first, then
@@ -475,15 +475,15 @@ struct SessionDetailView: View {
             // one is recoverable, so it gets a button instead of a shrug.
             if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
                 ContentUnavailableView {
-                    Label(L("전사가 아직 안 왔어요", "Transcript hasn't arrived yet"),
+                    Label(L("받아쓰기가 아직 없어요", "No transcript yet"),
                           systemImage: "arrow.trianglehead.2.clockwise")
                 } description: {
-                    Text(L("오디오는 이 기기에 그대로 있어요. 연결되면 자동으로 다시 시도하고, 지금 바로 시켜도 돼요.",
-                           "The audio is still on this device. ARCA retries automatically once it can reach the network — or start it now."))
+                    Text(L("오디오는 이 기기에 있어요. 인터넷이 연결되면 다시 시도해요. 지금 바로 시작해도 돼요.",
+                           "The audio is still on this device. It retries once you're online, or you can start now."))
                         + Text(verbatim: "\n")
                         + Text(recoveryCostHint)
                 } actions: {
-                    Button(L("지금 다시 시도", "Retry now")) {
+                    Button(L("지금 다시 시도하기", "Try again now")) {
                         FinalPassRunner.retry(
                             record: session,
                             ownerName: AppServices.shared.ownerName,
@@ -493,7 +493,7 @@ struct SessionDetailView: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else {
-                ContentUnavailableView(L("전사 내용이 없어요", "Transcript is empty"),
+                ContentUnavailableView(L("받아 적은 말이 없어요", "Nothing was transcribed"),
                                        systemImage: "waveform.slash")
             }
         }
@@ -509,8 +509,8 @@ struct SessionDetailView: View {
         let seconds = FinalPassRunner.billableAudioSeconds([session])
         guard seconds > 0 else { return "" }
         let minutes = max(1, Int((seconds / 60).rounded()))
-        return L("다시 전사할 오디오 약 \(minutes)분 — 채널 합산, 과금 기준이에요.",
-                 "About \(minutes) min of audio to re-transcribe — channels summed, which is what gets billed.")
+        return L("다시 받아쓸 오디오는 약 \(minutes)분이에요. 채널별로 합산해 과금돼요.",
+                 "About \(minutes) min of audio to transcribe again. Each channel is billed.")
     }
 
     private func displayName(for segment: StoredSegment) -> String {
@@ -520,7 +520,7 @@ struct SessionDetailView: View {
     private func resummarize() {
         guard !isResummarizing else { return }
         guard let summarizer = EngineFactory.summarizer() else {
-            resummarizeError = "설정에서 Anthropic 또는 OpenAI 키를 추가해 주세요."
+            resummarizeError = "설정에서 Anthropic이나 OpenAI 키를 넣어주세요."
             return
         }
         isResummarizing = true
@@ -721,11 +721,11 @@ private struct TranscriptRow: View {
                         .presentationCompactAdaptation(.sheet)
                     }
                     Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
-                        .font(.caption2.monospacedDigit())
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.tertiary)
                     if !segment.isFinal {
                         Text(L("실시간", "Live"))
-                            .font(.caption2)
+                            .font(.caption)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(.quaternary, in: Capsule())
@@ -770,7 +770,7 @@ private struct EmailMinutesSheet: View {
         let fallback = fallbackRecipient.trimmingCharacters(in: .whitespacesAndNewlines)
         if !fallback.isEmpty,
            !options.contains(where: { $0.email.caseInsensitiveCompare(fallback) == .orderedSame }) {
-            options.append(EmailRecipientOption(name: L("요약 수신 이메일", "Summary Email"),
+            options.append(EmailRecipientOption(name: L("요약 받는 메일", "Summary email"),
                                                email: fallback, isFallback: true))
         }
         self.options = options
@@ -780,15 +780,15 @@ private struct EmailMinutesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label(L("회의록 보내기", "Email the minutes"), systemImage: "envelope.fill")
+                Label(L("회의록 보내기", "Email the notes"), systemImage: "envelope.fill")
                     .font(.headline)
                 Spacer()
                 Button(L("닫기", "Close")) { dismiss() }
             }
 
             if options.isEmpty {
-                Text(L("이메일이 있는 참가자가 없습니다. 아래에 직접 추가할 수 있습니다.",
-                       "No participants have an email yet. You can add one below."))
+                Text(L("메일 주소가 있는 참가자가 없어요. 아래에 직접 넣을 수 있어요.",
+                       "No participants have an email. Add one below."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -806,8 +806,8 @@ private struct EmailMinutesSheet: View {
                                 Text(option.email)
                                     .foregroundStyle(.secondary)
                                 if option.isFallback {
-                                    Text(L("기본", "fallback"))
-                                        .font(.caption2)
+                                    Text(L("기본", "Default"))
+                                        .font(.caption)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(.quaternary, in: Capsule())
@@ -818,7 +818,7 @@ private struct EmailMinutesSheet: View {
                 }
             }
 
-            TextField(L("추가 이메일 (comma-separated)", "Extra emails (comma-separated)"),
+            TextField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"),
                       text: $extraEmails)
                 .textFieldStyle(.roundedBorder)
 
@@ -832,7 +832,7 @@ private struct EmailMinutesSheet: View {
                                 .font(.caption)
                             if let error = result.errorDescription, !result.success {
                                 Text(error)
-                                    .font(.caption2)
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }
@@ -880,7 +880,7 @@ private struct EmailMinutesSheet: View {
         errorMessage = nil
         results = []
         guard let sender = ComposioEmailSender.fromArcaConfig() else {
-            errorMessage = L("Gmail 연결이 설정되어 있지 않습니다.", "Gmail isn't connected yet.")
+            errorMessage = L("Gmail이 연결돼 있지 않아요. 커넥터에서 연결해주세요.", "Gmail isn't connected. Connect it in Connectors.")
             return
         }
         isSending = true
@@ -928,7 +928,7 @@ private struct ShareChip: View {
         Button {
             share()
         } label: {
-            Label(L("공유", "Share"), systemImage: "square.and.arrow.up")
+            Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
         }
         .actionChip()
     }

@@ -65,7 +65,7 @@ final class ProposalEngine {
                 try? context.save()
                 #if os(macOS)
                 AppServices.shared.notch.showNotice(
-                    L("📬 확인할 제안 \(created)개 — 오른쪽 위 알림에서 답해주세요", "📬 \(created) proposals to review — answer from the bell, top right"),
+                    L("확인할 제안이 \(created)개 있어요. 오른쪽 위 알림에서 답해주세요.", "\(created) proposals to review. Answer them from the bell at top right."),
                     seconds: 8)
                 #endif
             }
@@ -201,8 +201,8 @@ final class ProposalEngine {
                     durationMinutes: payload["durationMinutes"] as? Int ?? 60,
                     location: payload["location"] as? String,
                     description: payload["description"] as? String ?? "")
-                proposal.note = L("캘린더에 추가했어요 — \(start.formatted(.dateTime.month().day().weekday().hour().minute()))",
-                                  "Added to calendar — \(start.formatted(.dateTime.month().day().weekday().hour().minute()))")
+                proposal.note = L("캘린더에 넣었어요. \(start.formatted(.dateTime.month().day().weekday().hour().minute()))",
+                                  "Added to calendar: \(start.formatted(.dateTime.month().day().weekday().hour().minute()))")
             case "task":
                 guard let title = payload["title"] as? String else { throw ProposalError.badPayload }
                 let task = TodoTask(title: title, detail: payload["detail"] as? String ?? "", source: proposal.sourceRaw)
@@ -305,7 +305,7 @@ final class ProposalEngine {
         var errorDescription: String? {
             switch self {
             case .noKey: return "Anthropic key is required"
-            case .badResponse: return L("ARCA의 응답을 해석하지 못했어요", "Couldn't parse ARCA's response")
+            case .badResponse: return L("응답을 읽지 못했어요. 다시 해주세요.", "Couldn't read the response. Try again.")
             case .badPayload: return L("제안 내용이 비어 있어요", "The proposal is missing details")
             case .api(let message): return message
             }

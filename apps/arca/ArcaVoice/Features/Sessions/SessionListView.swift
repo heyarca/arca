@@ -31,7 +31,7 @@ struct SessionListView: View {
             }
             if !silent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(L("소리가 없는 녹음 \(silent.count)개", "\(silent.count) recordings captured no sound"),
+                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
                           systemImage: "speaker.slash")
                         .font(.headline)
                     Text(FinalPassRunner.silentRecordingMessage)
@@ -71,8 +71,8 @@ struct SessionListView: View {
         .overlay {
             if sessions.isEmpty && recoverable.isEmpty {
                 ArcaEmptyState(
-                    title: L("녹음하면 여기 모여요", "Your recordings land here"),
-                    actionTitle: L("첫 녹음 시작", "Start the first recording"),
+                    title: L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"),
+                    actionTitle: L("녹음하기", "Record"),
                     actionSymbol: "mic.fill") {
                     AppServices.shared.startRecording()
                 }
@@ -134,10 +134,15 @@ struct SessionListView: View {
                 Text(session.createdAt, format: .dateTime.hour().minute())
                 Text("·")
                 Text(Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
-                if let app = session.meetingApp { Text("· \(app)") }
+                if let app = session.meetingApp {
+                    Text("·")
+                    BrandMark.meetingApp(app, size: 14)
+                    Text(app)
+                }
                 if session.state == .processing {
                     Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
-                    Text(L("정리하는 중", "Writing it up")).foregroundStyle(ArcaTheme.o1)
+                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: .system(size: 12, weight: .medium),
+                                base: ArcaTheme.o1, highlight: ArcaTheme.ink)
                 }
             }
             .font(.system(size: 12, weight: .medium))
@@ -157,7 +162,7 @@ struct SessionListView: View {
             Button {
                 ArcaClipboard.copy(SessionClipboardText.transcript(for: session))
             } label: {
-                Label(L("전사 복사", "Copy transcript"), systemImage: "text.alignleft")
+                Label(L("받아쓰기 복사", "Copy transcript"), systemImage: "text.alignleft")
             }
             .disabled(session.segments.isEmpty)
         }
@@ -174,26 +179,26 @@ struct SessionListView: View {
         let minutes = max(1, Int((FinalPassRunner.billableAudioSeconds(records) / 60).rounded()))
         let engine = EngineFactory.transcriptionEngine
         return VStack(alignment: .leading, spacing: 8) {
-            Label(L("전사가 비어 있는 녹음 \(records.count)개 — 오디오는 그대로 있어요",
-                    "\(records.count) recordings have no transcript — the audio is still here"),
+            Label(L("받아쓰기가 빠진 녹음 \(records.count)개가 있어요. 오디오는 남아 있어요",
+                    "\(records.count) recordings have no transcript. The audio is still here"),
                   systemImage: "arrow.trianglehead.2.clockwise")
                 .font(.headline)
 
             // The cost sentence changes with the engine, because "about 400
             // minutes" means something very different when it's free.
             Text(engine == .localFree
-                 ? L("오디오 약 \(minutes)분을 기기에서 다시 전사해요 — 비용 0원, 네트워크 없이. 시간은 좀 걸려요.",
-                     "About \(minutes) min of audio, re-transcribed on this Mac — free, no network. It takes a while.")
-                 : L("오디오 약 \(minutes)분을 클라우드로 보내요 (채널 합산, 과금 기준).",
-                     "About \(minutes) min of audio would go to the cloud (channels summed, which is what gets billed)."))
+                 ? L("오디오 약 \(minutes)분을 이 기기에서 다시 받아써요. 무료이고 인터넷이 없어도 돼요. 시간이 조금 걸려요.",
+                     "About \(minutes) min of audio, transcribed again on this device. Free, works offline. It takes a while.")
+                 : L("오디오 약 \(minutes)분을 클라우드로 보내요. 채널을 합친 시간만큼 요금이 나가요.",
+                     "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
                 Button(engine == .localFree
-                       ? L("무료로 전부 복구", "Rebuild all, free")
-                       : L("전부 복구하기", "Rebuild all")) {
+                       ? L("무료로 모두 복구하기", "Rebuild all for free")
+                       : L("모두 복구하기", "Rebuild all")) {
                     FinalPassRunner.recoverAll(
                         context: modelContext,
                         ownerName: AppServices.shared.ownerName,
@@ -202,7 +207,7 @@ struct SessionListView: View {
                 .buttonStyle(.borderedProminent)
 
                 if engine == .localFree, EngineFactory.hasFinalPassKey {
-                    Button(L("화자분리로 복구 (유료)", "Rebuild with speaker separation (paid)")) {
+                    Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)")) {
                         FinalPassRunner.recoverAll(
                             context: modelContext,
                             ownerName: AppServices.shared.ownerName,

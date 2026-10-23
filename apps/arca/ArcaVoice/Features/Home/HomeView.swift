@@ -15,33 +15,19 @@ struct HomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("onboarded") private var onboarded = false
-    @State private var screenshotOffered = false
     /// Shown only when the calendar says this is a meeting — see `tapFace`.
     @State private var showingParticipantPrep = false
     @State private var readingShot = false
-    @State private var shotResult: String?
-    @State private var shotFailed = false
+    @State private var toasts: [ArcaToast] = []
+    @State private var breathe = false
     @State private var tapBounce = false
     /// Which section the home is presenting. One piece of state for all of them
     /// so the phone and the Mac reach the same places by the same names.
     @State private var openSection: ArcaSection?
     @State private var openedDaySession: RecordingSession?
-    /// What ARCA is doing between your taps ("간식 먹는 중") — same life as the Mac.
-    @State private var activity: SpiritFace.Activity?
 
     private var phase: RecordingCoordinator.Phase { services.coordinator.phase }
 
-    @Query(sort: \RecordingSession.createdAt) private var allSessions: [RecordingSession]
-    @Query private var memories: [MemoryFact]
-
-    /// "함께한 지 D+12일 · 기억 34개" — what ARCA and you have built so far.
-    private var togetherLine: String {
-        guard let first = allSessions.first?.createdAt else { return "" }
-        let days = CompanionHomeLogic.dayCount(since: first)
-        return memories.isEmpty
-            ? L("함께한 지 D+\(days)일", "D+\(days) together")
-            : L("함께한 지 D+\(days)일 · 기억 \(memories.count)개", "D+\(days) together · \(memories.count) memories")
-    }
 
     private func holdFace() {
         guard phase == .idle else { return }
@@ -64,7 +50,7 @@ struct HomeView: View {
                     .frame(width: 40, height: 40)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("제가 대신 처리할 수 있는 일 \(askingTasks.count)개", "\(askingTasks.count) things I can handle for you"))
+                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", "\(askingTasks.count) things I can handle for you"))
                         .arcaText(.headline)
                         .foregroundStyle(ArcaTheme.ink)
                     Text(askingTasks.first?.title ?? "")
@@ -118,14 +104,14 @@ struct HomeView: View {
                     }
                     // v5: the rendered mascot is the idle hero; the pixel face keeps
                     // the live states (listening / thinking) it animates well.
-                    Group {
-                        if mood == .idle {
-                            ArcaMascot.hero.image(width: 168)
-                        } else {
-                            SpiritFace(mood: mood, size: 190, activities: true,
-                                       onActivity: { a in withAnimation(.easeInOut(duration: 0.3)) { activity = a } })
-                        }
-                    }
+                    // One character on every screen: the red glass render. Live
+                    // states breathe instead of switching to another face.
+                    ArcaMascot.full.image(width: 168)
+                        .scaleEffect(mood == .idle ? 1 : (breathe ? 1.05 : 0.97))
+                        .animation(mood == .idle ? .default
+                                   : .easeInOut(duration: mood == .listening ? 0.9 : 0.5).repeatForever(),
+                                   value: breathe)
+                        .onChange(of: mood) { _, m in breathe = m != .idle }
                         .scaleEffect(tapBounce ? 0.88 : 1.0)
                         // The whole face is the button, not only its painted pixels.
                         .contentShape(Circle())
@@ -143,31 +129,17 @@ struct HomeView: View {
 
                 statusLine
 
-                if phase == .idle {
-                    conditionChip
-                }
-
-                if phase == .idle, !togetherLine.isEmpty {
-                    Text(togetherLine)
-                        .arcaText(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(ArcaTheme.mute)
-                }
-
                 Spacer(minLength: 10)
 
-                // The beta home is the core loop only: tap to record, and
-                // whatever ARCA is waiting to hear "네" on. Condition, 하루 and
-                // 위키 stay reachable from their own screens.
-                if !askingTasks.isEmpty {
-                    delegationCard
-                }
-
-                if let shotResult {
-                    resultCard(shotResult)
-                }
-                if screenshotOffered {
-                    screenshotBanner
+                // One page, one job: tap to record. Below it, at most ONE
+                // next step — what ARCA is waiting to hear "네" on, else the
+                // way into 컨디션. Everything else lives on its own screen.
+                if phase == .idle {
+                    if !askingTasks.isEmpty {
+                        delegationCard
+                    } else {
+                        conditionCard
+                    }
                 }
                 }
                 .padding(.horizontal, 20)
@@ -177,6 +149,10 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
             }
+        }
+        .overlay(alignment: .bottom) {
+            ArcaToastStack(toasts: $toasts)
+                .padding(.horizontal, 16).padding(.bottom, 12)
         }
         .task { await vitals.refresh() }
         .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
@@ -200,10 +176,12 @@ struct HomeView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: UIApplication.userDidTakeScreenshotNotification)) { _ in
             guard phase == .idle, !readingShot else { return }
-            withAnimation(.spring(duration: 0.35)) { screenshotOffered = true }
+            let offer = ArcaToast(text: L("방금 찍은 스크린샷을 읽을까요?", "Read the screenshot you just took?"),
+                                  actionTitle: L("읽기", "Read"), action: { readLatestScreenshot() })
+            toasts.append(offer)
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(12))
-                withAnimation { screenshotOffered = false }
+                toasts.removeAll { $0.id == offer.id }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -226,7 +204,7 @@ struct HomeView: View {
                 onCancel: { showingParticipantPrep = false })
                 .presentationDetents([.medium, .large])
         }
-        .alert(L("녹음 오류", "Recording error"), isPresented: Binding(
+        .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: Binding(
             get: { services.coordinator.errorMessage != nil },
             set: { if !$0 { services.coordinator.errorMessage = nil } }
         )) {
@@ -271,18 +249,18 @@ struct HomeView: View {
                         .font(.system(.title2, design: .monospaced, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-                Text(L("듣고 있어요 — 누르면 마무리할게요", "Listening — tap me to wrap up"))
+                Text(L("듣고 있어요. 누르면 녹음을 끝내요.", "Listening. Tap to finish."))
                     .font(.subheadline)
                     .foregroundStyle(ArcaFace.ember)
             }
         case .stopping:
-            Text(L("마무리하는 중…", "Wrapping up…"))
+            Text(L("정리하는 중이에요", "Wrapping up"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         case .idle:
             VStack(spacing: 4) {
                 if readingShot {
-                    Text(L("스크린샷을 읽고 있어요…", "Reading your screenshot…"))
+                    Text(L("스크린샷을 읽는 중이에요", "Reading your screenshot"))
                         .arcaText(.headline)
                         .foregroundStyle(ArcaTheme.ink)
                 } else {
@@ -292,42 +270,44 @@ struct HomeView: View {
                         .arcaText(.display)
                         .multilineTextAlignment(.center)
                 }
-                if let activity, !readingShot {
-                    Text(activity.caption)
-                        .font(.subheadline)
-                        .foregroundStyle(ArcaFace.ember.opacity(0.85))
-                        .transition(.opacity)
+            }
+        }
+    }
+
+    /// The next step when nothing is waiting on you: today's condition, or
+    /// the one tap that connects Health. Same card shape as the delegation card.
+    @ViewBuilder private var conditionCard: some View {
+        if let score = vitals.ringScore {
+            nextStep(title: vitals.ringIsLive
+                         ? L("몰입 깊이 \(score) · \(vitals.ringLabel)", "Focus depth \(score) · \(vitals.ringLabel)")
+                         : L("오늘 컨디션 \(score) · \(vitals.ringLabel)", "Today's condition \(score) · \(vitals.ringLabel)"),
+                     sub: L("눌러서 자세히 보기", "Tap for details")) { openSection = .condition }
+        } else if vitals.needsPermissionPrompt {
+            nextStep(title: L("건강 데이터 연결하기", "Connect Health data"),
+                     sub: L("연결하면 컨디션에 맞춰 할 일 순서를 정해요.", "I'll order your to-dos around how you feel.")) {
+                Task {
+                    await vitals.requestPermission()
+                    openSection = .condition
                 }
             }
         }
     }
 
-    /// Says what the ring around ARCA is, and opens 컨디션. Without Health
-    /// access it's the one-tap way to connect it.
-    @ViewBuilder private var conditionChip: some View {
-        if let score = vitals.ringScore {
-            Button { openSection = .condition } label: {
-                ArcaChip(text: vitals.ringIsLive
-                         ? L("몰입 깊이 \(score) · \(vitals.ringLabel)", "Focus depth \(score) · \(vitals.ringLabel)")
-                         : L("오늘 컨디션 \(score) · \(vitals.ringLabel)", "Today's condition \(score) · \(vitals.ringLabel)"),
-                         dot: FocusRing.tint(for: score), chevron: true)
-            }
-            .buttonStyle(.plain)
-        } else if vitals.needsPermissionPrompt {
-            Button {
-                Task {
-                    await vitals.requestPermission()
-                    openSection = .condition
+    private func nextStep(title: String, sub: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).arcaText(.headline).monospacedDigit().foregroundStyle(ArcaTheme.ink)
+                    Text(sub).arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
                 }
-            } label: {
-                Label(L("건강 데이터 연결하기", "Connect Health data"), systemImage: "heart.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.white.opacity(0.08), in: Capsule())
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").foregroundStyle(ArcaTheme.mute)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 16).padding(.vertical, 15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .arcaCard()
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Vitals
@@ -357,72 +337,24 @@ struct HomeView: View {
 
     // MARK: - Screenshot flow
 
-    private var screenshotBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "camera.viewfinder")
-                .foregroundStyle(.orange)
-            Text(L("좋은 스크린샷이네요. 읽어볼까요?", "Nice shot. Want me to read it?"))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white)
-            Spacer()
-            Button(L("읽어줘", "Read it")) {
-                withAnimation { screenshotOffered = false }
-                readLatestScreenshot()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(ArcaFace.ember)
-            .controlSize(.small)
-        }
-        .padding(14)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    private func resultCard(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label(shotFailed
-                        ? L("끝까지 못 갔어요", "Couldn't finish that")
-                        : L("액션 플랜을 저장했어요", "Action plan saved"),
-                      systemImage: shotFailed ? "exclamationmark.triangle" : "sparkles")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(shotFailed ? .orange : ArcaFace.ember)
-                Spacer()
-                Button {
-                    withAnimation { shotResult = nil }
-                } label: {
-                    Image(systemName: "xmark").font(.caption2)
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-            }
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(4)
-        }
-        .padding(14)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
     /// Grabs the newest screenshot from Photos and runs the vision pipeline —
     /// same magic as the Mac notch, one tap instead of zero.
     private func readLatestScreenshot() {
         readingShot = true
         RecordingActivityController.shared.note(
-            L("스크린샷을 읽고 있어요…", "Reading your screenshot…"), for: 45)
+            L("스크린샷을 읽는 중이에요", "Reading your screenshot"), for: 45)
         Task { @MainActor in
             defer { readingShot = false }
             let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard status == .authorized || status == .limited else {
-                showShotResult(L("사진 접근 권한이 필요해요 — 설정에서 허용하고 다시 시도해 주세요.",
-                                 "Photos access needed — allow it in Settings and try again."),
+                showShotResult(L("설정에서 사진 접근을 허용하면 스크린샷을 읽을 수 있어요.",
+                                 "Allow Photos access in Settings to read screenshots."),
                                failed: true)
                 return
             }
             guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
-                showShotResult(L("Anthropic 키가 필요해요 — 설정을 확인해 주세요.",
-                                 "Anthropic key needed — check Settings."),
+                showShotResult(L("설정에서 Anthropic 키를 넣으면 스크린샷을 읽을 수 있어요.",
+                                 "Add your Anthropic key in Settings to read screenshots."),
                                failed: true)
                 return
             }
@@ -434,14 +366,14 @@ struct HomeView: View {
                 PHAssetMediaSubtype.photoScreenshot.rawValue)
             guard let asset = PHAsset.fetchAssets(with: .image, options: options).firstObject else {
                 showShotResult(L("사진에서 스크린샷을 찾지 못했어요.",
-                                 "Couldn't find the screenshot in Photos."),
+                                 "Couldn't find a screenshot in Photos."),
                                failed: true)
                 return
             }
             let image = await Self.loadFullQualityImage(for: asset)
             guard let jpeg = image?.jpegData(compressionQuality: 0.7) else {
-                showShotResult(L("스크린샷을 불러오지 못했어요 — iCloud에 연결돼 있나요?",
-                                 "Couldn't load the screenshot — is iCloud reachable?"),
+                showShotResult(L("스크린샷을 불러오지 못했어요. iCloud 연결을 확인해 주세요.",
+                                 "Couldn't load the screenshot. Check your iCloud connection."),
                                failed: true)
                 return
             }
@@ -465,8 +397,7 @@ struct HomeView: View {
 
     private func showShotResult(_ text: String, failed: Bool) {
         UINotificationFeedbackGenerator().notificationOccurred(failed ? .warning : .success)
-        shotFailed = failed
-        withAnimation(.spring(duration: 0.35)) { shotResult = text }
+        toasts.append(ArcaToast(text: text, failed: failed))
         RecordingActivityController.shared.note(
             failed ? L("스크린샷을 읽지 못했어요", "Couldn't read that screenshot") : text, for: 15)
     }

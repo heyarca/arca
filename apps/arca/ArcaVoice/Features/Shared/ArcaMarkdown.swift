@@ -97,7 +97,7 @@ private struct CodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text((language ?? "code").lowercased())
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -111,7 +111,7 @@ private struct CodeBlock: View {
                 } label: {
                     Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.plain)

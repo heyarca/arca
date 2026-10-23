@@ -1,112 +1,89 @@
 import SwiftUI
 import ArcaVoiceKit
 
-/// 설정 › AI 계정 (design/v5-taste — UNBUILT).
+/// 설정 › AI 계정 — one decision per screen (Toss: one page, one job).
 ///
-/// One screen, one line: summaries and chat run on the user's own AI account;
-/// transcription is ARCA's and free. The Claude key uses the same Keychain slot
-/// (`.anthropic`) the BYOK section in 고급 설정 already writes.
+/// 1. This screen: connect ChatGPT. One message, one button.
+/// 2. `ClaudeKeyView`: paste a Claude API key, its own screen.
+/// 3. `ClaudeKeyView` turns into its done state after saving.
+/// Transcription is ARCA's and free, so it needs no screen — one sub line says so.
+/// The Claude key uses the same Keychain slot (`.anthropic`) the BYOK section
+/// in 고급 설정 already writes.
 struct AIAccountView: View {
     @Environment(\.openURL) private var openURL
-    @State private var claudeKey = KeychainStore.get(.anthropic) ?? ""
-    @State private var saved = false
+    @State private var showKey = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ArcaHeadline(plain: L("요약과 대화는\n", "Summaries and chat,\n"),
-                                 ember: L("내 AI 계정으로.", "on your own AI."), style: .title1)
-                    Text(L("회의 요약, 위키, 채팅에 쓰입니다. 하나만 연결해도 됩니다.",
-                           "Used for meeting notes, the wiki and chat. One is enough."))
-                        .arcaText(.sub).foregroundStyle(ArcaTheme.mute)
-                }
-                .padding(.horizontal, 8)
-
-                label(L("구독으로 연결", "Connect a subscription"))
-                VStack(alignment: .leading, spacing: 14) {
-                    provider(title: "ChatGPT", detail: L("쓰고 있는 Plus·Pro 구독으로 연결", "Use your Plus or Pro plan"),
-                             mark: Image(systemName: "hexagon"), markBG: .white, markFG: ArcaTheme.pInk,
-                             state: L("연결 안 됨", "Not connected"))
-                    Button(L("ChatGPT로 연결", "Connect ChatGPT")) {
-                        // TODO(backend): no ChatGPT account-link route exists yet. Until it
-                        // does, this opens ARCA's web onboarding, where the link will live.
-                        openURL(ArcaCloudAccount.onboardingURL)
-                    }
-                    .buttonStyle(ArcaPrimaryButtonStyle(height: 50))
-                }
-                .padding(16).arcaCard()
-
-                label(L("API 키로 연결", "Connect with an API key"))
-                VStack(alignment: .leading, spacing: 14) {
-                    provider(title: L("Claude API 키", "Claude API key"),
-                             detail: L("이 기기의 키체인에만 저장됩니다", "Stored only in this device's Keychain"),
-                             mark: Image(systemName: "asterisk"), markBG: Color(hex: 0xD97757), markFG: .white,
-                             state: claudeKey.isEmpty ? nil : L("저장됨", "Saved"))
-                    HStack {
-                        SecureField("sk-ant-…", text: $claudeKey)
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(ArcaTheme.ink)
-                        Button(saved ? L("저장됐어요", "Saved") : L("저장", "Save"), action: save)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(ArcaTheme.o1)
-                    }
-                    .padding(.horizontal, 14).frame(height: 48)
-                    .background(ArcaTheme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ArcaTheme.line2))
-                }
-                .padding(16).arcaCard()
-
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "mic").foregroundStyle(ArcaTheme.o1)
-                    VStack(alignment: .leading, spacing: 3) {
-                        (Text(L("전사는 ARCA가 합니다. ", "Transcription is on ARCA. ")).foregroundStyle(ArcaTheme.ink)
-                         + Text(L("무료.", "Free.")).foregroundStyle(ArcaTheme.ember))
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(L("녹음 중엔 기기에서, 끝나면 ARCA 클라우드에서 화자를 나눠 마무리합니다. 키가 없어도 됩니다.",
-                               "On-device while recording, then ARCA Cloud separates speakers. No key needed."))
-                            .arcaText(.sub).foregroundStyle(ArcaTheme.mute)
-                    }
-                }
-                .padding(16)
-                .background(ArcaTheme.emberDeep.opacity(0.06), in: RoundedRectangle(cornerRadius: ArcaRadius.lg))
-                .overlay(RoundedRectangle(cornerRadius: ArcaRadius.lg)
-                    .strokeBorder(ArcaTheme.o1.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                .padding(.top, 24)
-            }
-            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 40)
+        OneJobPage(title: L("ChatGPT 계정을 연결할까요?", "Connect your ChatGPT account?"),
+                   sub: L("회의 요약과 대화에 써요. 녹음 받아쓰기는 ARCA가 무료로 해요.",
+                          "Used for meeting notes and chat. ARCA transcribes for free."),
+                   cta: L("ChatGPT로 연결하기", "Connect ChatGPT"),
+                   action: {
+                       // TODO(backend): no ChatGPT account-link route exists yet. Until it
+                       // does, this opens ARCA's web onboarding, where the link will live.
+                       openURL(ArcaCloudAccount.onboardingURL)
+                   },
+                   secondary: (L("API 키로 연결할게요", "Use an API key instead"), { showKey = true })) {
+            BrandMark(slug: "openai", tile: .white, glyph: .black, size: 88)
         }
-        .scrollContentBackground(.hidden)
         .background { ArcaBackground(glow: .init(x: 0.9, y: 0.06), intensity: 0.4) }
+        .navigationDestination(isPresented: $showKey) { ClaudeKeyView() }
         .navigationTitle(L("AI 계정", "AI account"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }
+}
 
-    private func label(_ text: String) -> some View {
-        Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(ArcaTheme.mute)
-            .padding(.horizontal, 4).padding(.top, 28).padding(.bottom, 8)
-    }
+/// Paste a Claude key. One field, one button; then a done state.
+struct ClaudeKeyView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var claudeKey = KeychainStore.get(.anthropic) ?? ""
+    @State private var saved = false
+    @State private var failed = false
 
-    private func provider(title: String, detail: String, mark: Image, markBG: Color, markFG: Color, state: String?) -> some View {
-        HStack(spacing: 12) {
-            mark.font(.system(size: 18, weight: .semibold)).foregroundStyle(markFG)
-                .frame(width: 40, height: 40)
-                .background(markBG, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
-                Text(detail).font(.system(size: 13)).foregroundStyle(ArcaTheme.mute)
+    var body: some View {
+        Group {
+            if saved {
+                OneJobPage(title: L("Claude 키를 저장했어요", "Claude key saved"),
+                           sub: L("이제 요약과 대화에 이 키를 써요.", "Summaries and chat use this key now."),
+                           cta: L("확인", "Done"), action: { dismiss() }) {
+                    BrandMark(slug: "claude", tile: Color(hex: 0xD97757), size: 88)
+                }
+            } else {
+                OneJobPage(title: L("Claude API 키를 넣어주세요", "Paste your Claude API key"),
+                           sub: failed ? L("저장하지 못했어요. 다시 눌러주세요.", "Couldn't save. Tap again.")
+                                       : L("키는 이 기기의 키체인에만 저장해요.", "The key stays in this device's Keychain."),
+                           cta: L("저장하기", "Save"),
+                           ctaDisabled: claudeKey.trimmingCharacters(in: .whitespaces).isEmpty,
+                           action: save) {
+                    VStack(spacing: 28) {
+                        BrandMark(slug: "claude", tile: Color(hex: 0xD97757), size: 64)
+                        SecureField("sk-ant-…", text: $claudeKey)
+                            .font(.system(size: 17, design: .monospaced))
+                            .foregroundStyle(ArcaTheme.ink)
+                            .padding(.vertical, 12)
+                            .overlay(alignment: .bottom) { ArcaTheme.line2.frame(height: 2) }
+                    }
+                }
             }
-            Spacer(minLength: 4)
-            if let state { Text(state).font(.system(size: 12, weight: .semibold)).foregroundStyle(ArcaTheme.faint) }
         }
+        .background { ArcaBackground(glow: .init(x: 0.9, y: 0.06), intensity: 0.4) }
+        .navigationTitle(L("API 키", "API key"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
     private func save() {
-        if claudeKey.isEmpty { KeychainStore.delete(.anthropic) } else { try? KeychainStore.set(claudeKey, for: .anthropic) }
-        PassRetryScheduler.shared.keysChanged()
-        saved = true
-        Task { try? await Task.sleep(for: .seconds(1.5)); saved = false }
+        let key = claudeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        do {
+            try KeychainStore.set(key, for: .anthropic)
+            PassRetryScheduler.shared.keysChanged()
+            withAnimation { saved = true }
+        } catch {
+            failed = true
+        }
     }
 }

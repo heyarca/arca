@@ -345,7 +345,7 @@ struct TLDRBlock: View {
     let text: String
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("TL;DR").font(.system(size: 11, weight: .heavy)).tracking(1.1).foregroundStyle(ArcaTheme.pAccent)
+            Text("TL;DR").font(.system(size: 12, weight: .heavy)).tracking(1.1).foregroundStyle(ArcaTheme.pAccent)
             Text(LocalizedStringKey(text))
                 .font(.system(size: 15.5, weight: .medium)).tracking(-0.35).lineSpacing(6)
                 .foregroundStyle(ArcaTheme.pInk)
@@ -434,7 +434,7 @@ struct NumberedList: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("\(i + 1)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                    Text("\(i + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 18, height: 18)
                         .background(ArcaTheme.pInk, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     Text(LocalizedStringKey(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
@@ -468,16 +468,113 @@ struct BacklinkRow: View {
 
 /// The rendered mascot, used with restraint: home hero, onboarding, recording,
 /// empty states, the small avatar beside ARCA's chat replies. Nowhere else.
+/// ARCA's one character: the red glass render (arca-labs-profile-v2/assets/brand,
+/// pose-35 cut-out + its round pfp). Always aspect-fit at the image's own ratio
+/// (548×640 and 1:1) — only the width is ever set, never both sides.
 enum ArcaMascot: String {
-    case hero = "ArcaMascot"        // orange glossy, transparent — home
-    case hop = "ArcaPoseHop"        // recording (listening)
-    case tada = "ArcaPoseTada"      // onboarding, empty states
-    case avatar = "ArcaAvatar"      // 30pt round avatar in chat / delegation card
+    case full = "ArcaPoseTada"      // home idle, onboarding, empty states, recording
+    case avatar = "ArcaAvatar"      // 30–40pt round avatar beside ARCA's words
 
     func image(width: CGFloat) -> some View {
         Image(rawValue).resizable().scaledToFit().frame(width: width)
             .shadow(color: .black.opacity(0.45), radius: 22, y: 18)
             .accessibilityHidden(true)
+    }
+}
+
+/// ARCA's round avatar beside her words (chat, toasts, headers).
+struct ArcaAvatarView: View {
+    var size: CGFloat = 30
+    var body: some View {
+        Image(ArcaMascot.avatar.rawValue).resizable().scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// A real brand logo (simple-icons SVG, Assets "Brand-<slug>") on its brand tile.
+/// Falls back to nothing: every slug used in code has an asset.
+struct BrandMark: View {
+    let slug: String
+    var tile: Color
+    var glyph: Color = .white
+    var size: CGFloat = 32
+
+    var body: some View {
+        Image("Brand-\(slug)")
+            .resizable().renderingMode(.template).scaledToFit()
+            .foregroundStyle(glyph)
+            .padding(size * 0.22)
+            .frame(width: size, height: size)
+            .background(tile, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    /// Meeting apps the detector names ("Zoom", "Google Meet") → their logo.
+    static func meetingApp(_ name: String, size: CGFloat = 16) -> BrandMark? {
+        switch name {
+        case "Zoom": BrandMark(slug: "zoom", tile: Color(hex: 0x0B5CFF), size: size)
+        case "Google Meet": BrandMark(slug: "googlemeet", tile: Color(hex: 0x00897B), size: size)
+        case "Slack": BrandMark(slug: "slack", tile: Color(hex: 0x4A154B), size: size)
+        default: nil
+        }
+    }
+}
+
+/// Toss-style page: one job, one message, one button.
+/// Big bold headline (left), one short sub line, the page's single control in
+/// the middle, and a full-width primary button pinned to the bottom. A quiet
+/// text button under it is the only allowed second way out ("나중에 할게요").
+struct OneJobPage<Content: View>: View {
+    let title: String
+    var sub: String = ""
+    let cta: String
+    var ctaDisabled = false
+    let action: () -> Void
+    var secondary: (title: String, action: () -> Void)? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .arcaText(.title1)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !sub.isEmpty {
+                    Text(sub)
+                        .arcaText(.body)
+                        .foregroundStyle(ArcaTheme.mute)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 24)
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 6) {
+                Button(cta, action: action)
+                    .buttonStyle(.arcaPrimary)
+                    .disabled(ctaDisabled)
+                    .opacity(ctaDisabled ? 0.45 : 1)
+                if let secondary {
+                    Button(secondary.title, action: secondary.action)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(ArcaTheme.mute)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+            .padding(.bottom, 12)
+        }
+        .padding(.horizontal, ArcaSpacing.gutter)
+    }
+}
+
+extension OneJobPage where Content == EmptyView {
+    init(title: String, sub: String = "", cta: String, ctaDisabled: Bool = false,
+         action: @escaping () -> Void, secondary: (title: String, action: () -> Void)? = nil) {
+        self.init(title: title, sub: sub, cta: cta, ctaDisabled: ctaDisabled, action: action,
+                  secondary: secondary, content: { EmptyView() })
     }
 }
 

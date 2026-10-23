@@ -161,7 +161,7 @@ public struct ClaudeVisionPlanner: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .imageTooLarge: return "Image is too large (5MB limit)"
+            case .imageTooLarge: return "This image is over 5 MB. Try a smaller one."
             case .api(let status, let message): return "Image analysis failed (HTTP \(status)): \(message)"
             case .noToolUse: return "Couldn't parse the image analysis response"
             }

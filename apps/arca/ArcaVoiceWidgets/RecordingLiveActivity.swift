@@ -19,8 +19,8 @@ struct RecordingLiveActivity: Widget {
                         .font(.headline)
                         .lineLimit(1)
                     Text(context.state.isRecording
-                         ? (context.state.isPaused ? WidgetCopy.pick("일시정지", "Paused") : WidgetCopy.pick("듣고 있어요", "Listening"))
-                         : (context.state.detail ?? Pose.caption(context.state.pose) ?? WidgetCopy.pick("곁에 있어요 — 탭하면 녹음", "With you — tap to record")))
+                         ? (context.state.isPaused ? WidgetCopy.pick("멈췄어요", "Paused") : WidgetCopy.pick("듣고 있어요", "Listening"))
+                         : (context.state.detail ?? Pose.caption(context.state.pose) ?? WidgetCopy.pick("누르면 녹음해요", "Tap to record")))
                         .font(.caption)
                         .lineLimit(1)
                         .foregroundStyle(context.state.isRecording ? Color.green : Color(red: 1.0, green: 0.478, blue: 0.102))
@@ -72,7 +72,7 @@ struct RecordingLiveActivity: Widget {
                         if context.state.isRecording {
                             Image(systemName: "waveform")
                                 .foregroundStyle(.green)
-                            Text(context.state.isPaused ? WidgetCopy.pick("일시정지 — 탭하면 계속", "Paused — tap to continue") : WidgetCopy.pick("ARCA가 듣고 있어요", "ARCA is listening"))
+                            Text(context.state.isPaused ? WidgetCopy.pick("멈췄어요. 누르면 이어서 녹음해요", "Paused. Tap to continue") : WidgetCopy.pick("듣고 있어요", "Listening"))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.85))
                             Spacer()
@@ -88,7 +88,7 @@ struct RecordingLiveActivity: Widget {
                             Image(systemName: context.state.detail == nil ? Pose.symbol(context.state.pose) : "brain.head.profile")
                                 .foregroundStyle(Color(red: 1.0, green: 0.478, blue: 0.102))
                                 .symbolEffect(.pulse, isActive: context.state.detail != nil)
-                            Text(context.state.detail ?? Pose.caption(context.state.pose) ?? WidgetCopy.pick("ARCA가 곁에 있어요", "ARCA is with you"))
+                            Text(context.state.detail ?? Pose.caption(context.state.pose) ?? WidgetCopy.pick("누르면 녹음해요", "Tap to record"))
                                 .font(.caption)
                                 .lineLimit(1)
                                 .foregroundStyle(.white.opacity(0.85))
@@ -205,12 +205,12 @@ private struct SpiritGlyph: View {
 enum Pose {
     static func caption(_ pose: String?) -> String? {
         switch pose {
-        case "meal": return WidgetCopy.pick("밥 먹는 중", "Having a meal")
-        case "code": return WidgetCopy.pick("코딩하는 중", "Coding away")
-        case "tv": return WidgetCopy.pick("TV 보는 중", "Watching TV")
-        case "music": return WidgetCopy.pick("음악 듣는 중", "Listening to music")
-        case "stretch": return WidgetCopy.pick("스트레칭 중", "Stretching")
-        case "sleep": return WidgetCopy.pick("꾸벅꾸벅 조는 중", "Dozing off")
+        case "meal": return WidgetCopy.pick("밥 먹는 중이에요", "Having a meal")
+        case "code": return WidgetCopy.pick("코딩하는 중이에요", "Coding")
+        case "tv": return WidgetCopy.pick("TV 보는 중이에요", "Watching TV")
+        case "music": return WidgetCopy.pick("음악 듣는 중이에요", "Listening to music")
+        case "stretch": return WidgetCopy.pick("스트레칭하는 중이에요", "Stretching")
+        case "sleep": return WidgetCopy.pick("조는 중이에요", "Dozing off")
         default: return nil
         }
     }

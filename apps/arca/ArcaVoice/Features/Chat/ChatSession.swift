@@ -196,10 +196,10 @@ final class ChatSession {
                 } else if let apiKey = openAIKey, !apiKey.isEmpty {
                     raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
                 } else {
-                    raw = L("OpenAI 또는 Anthropic 키가 필요해요.", "An OpenAI or Anthropic key is required.")
+                    raw = L("설정에서 OpenAI나 Anthropic 키를 넣으면 대화할 수 있어요.", "Add an OpenAI or Anthropic key in Settings to chat.")
                 }
                 let visible = ClaudeChat.stripActionTags(raw)
-                finalizeLive(id: liveID, text: visible.isEmpty ? L("(응답 없음)", "(No response)") : visible)
+                finalizeLive(id: liveID, text: visible.isEmpty ? L("답을 받지 못했어요. 다시 보내 주세요.", "No reply came back. Send it again.") : visible)
                 #if os(macOS)
                 proposedBrowserTask = ClaudeChat.browserTask(in: raw)
                 #endif
@@ -315,15 +315,15 @@ final class ChatSession {
     private func handleEmailAction(_ draft: EmailActionDraft) async {
         if ChatAction.email.allowedWithoutApproval(at: AutonomyLevel.current) {
             guard let sender = ComposioEmailSender.fromArcaConfig() else {
-                appendAssistant("⚠️ Gmail 연결이 없어 보낼 수 없었어요 — 커넥터에서 Gmail을 연결해 주세요.")
+                appendAssistant("커넥터에서 Gmail을 연결하면 메일을 보낼 수 있어요.")
                 return
             }
             do {
                 try await sender.send(to: draft.to, subject: draft.subject,
                                       htmlBody: draft.htmlBody)
-                appendAssistant("📤 보냈어요 — \(draft.to), \"\(draft.subject)\"")
+                appendAssistant("메일을 보냈어요. \(draft.to), \"\(draft.subject)\"")
             } catch {
-                appendAssistant("⚠️ 이메일 발송 실패: \(UserFacingError.message(for: error))")
+                appendAssistant("메일을 보내지 못했어요. \(UserFacingError.message(for: error))")
             }
         } else {
             // Below send autonomy: park it in the approval inbox (투두 레일의
@@ -337,7 +337,7 @@ final class ChatSession {
             proposal.subject = draft.subject
             context.insert(proposal)
             try? context.save()
-            appendAssistant("✉️ 초안을 준비했어요 — \(draft.to), \"\(draft.subject)\". 투두 레일의 답장 대기에서 한 번에 승인하면 발송돼요. (자율도를 '루틴 처리+발송'으로 올리면 바로 보냅니다.)")
+            appendAssistant("메일 초안을 만들었어요. \(draft.to), \"\(draft.subject)\". 할 일의 답장 대기에서 승인하면 보내져요. 자율도를 '루틴 처리+발송'으로 올리면 바로 보내요.")
         }
     }
 
@@ -351,10 +351,10 @@ final class ChatSession {
     private func logMeal(_ draft: MealActionDraft) async {
         guard let entry = await VitalsEngine.shared.logMeal(draft) else { return }
         #if os(macOS)
-        appendAssistant("🍽 기록했어요 — 애플 건강에는 아이폰이 다음 동기화에 반영합니다.")
+        appendAssistant("식사를 기록했어요. 애플 건강에는 아이폰이 다음 동기화 때 넣어요.")
         #else
         if !entry.writtenToHealth {
-            appendAssistant("⚠️ 애플 건강에 바로 쓰지 못했어요 — ARCA에는 저장됐고, 다음 동기화에서 다시 시도합니다.")
+            appendAssistant("식사는 ARCA에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
         }
         #endif
     }
@@ -363,7 +363,7 @@ final class ChatSession {
     /// outcome in the conversation. No confirmation round-trip by design.
     private func createCalendarEvent(from draft: CalendarEventDraft) async {
         guard let start = draft.startDate else {
-            appendAssistant("⚠️ 캘린더 등록 실패: 시작 시간을 해석하지 못했어요 (\(draft.start))")
+            appendAssistant("시작 시간을 알아보지 못해서 일정을 넣지 못했어요. 시간을 다시 알려 주세요. (\(draft.start))")
             return
         }
         do {
@@ -374,9 +374,9 @@ final class ChatSession {
                 location: draft.location,
                 description: draft.description ?? "")
             let when = start.formatted(.dateTime.month().day().weekday().hour().minute())
-            appendAssistant("✅ 캘린더에 추가했어요 — \(draft.title), \(when)")
+            appendAssistant("캘린더에 넣었어요. \(draft.title), \(when)")
         } catch {
-            appendAssistant("⚠️ 캘린더 등록 실패: \(UserFacingError.message(for: error))")
+            appendAssistant("일정을 넣지 못했어요. \(UserFacingError.message(for: error))")
         }
     }
 

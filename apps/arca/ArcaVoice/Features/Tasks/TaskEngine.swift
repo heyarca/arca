@@ -25,8 +25,8 @@ final class TaskEngine {
     /// Runs ARCA's autonomy judgment for a task and stores the verdict.
     func classify(_ task: TodoTask) async {
         guard let key = anthropicKey else {
-            task.autonomyRationale = L("Anthropic 키가 없어요 (설정에서 추가해 주세요)",
-                                       "No Anthropic key (add one in Settings)")
+            task.autonomyRationale = L("Anthropic 키가 없어요. 설정에서 키를 넣어 주세요",
+                                       "No Anthropic key. Add one in Settings")
             return
         }
         do {
@@ -52,7 +52,7 @@ final class TaskEngine {
     func toss(_ task: TodoTask, approved: Bool = false) {
         guard approved ? !task.actionKind.isManual : task.isTossable() else { return }
         task.state = .running
-        task.resultMarkdown = L("▸ 시작합니다…", "▸ Starting…")
+        task.resultMarkdown = L("▸ 시작했어요", "▸ Started")
         task.touch()
         try? task.modelContext?.save()
         // Push the running state now, not just the outcome — the other
@@ -85,14 +85,14 @@ final class TaskEngine {
                     if GitHubRelay() != nil {
                         // The phone can't drive Codex — relay it to the Mac agent.
                         task.state = .tossed
-                        task.resultMarkdown = L("Mac으로 보냈어요. ARCA가 거기서 실행할 거예요.",
-                                                "Sent to your Mac — ARCA will run it there.")
+                        task.resultMarkdown = L("맥으로 보냈어요. 맥의 ARCA가 처리해요.",
+                                                "Sent to your Mac. ARCA will run it there.")
                     } else {
                         // No Mac to hand it to: do the part ARCA can do here —
                         // the ready-to-send draft — and leave the send to the user.
                         let draft = try await runWithClaude(task, asDraft: true)
                         task.resultMarkdown = L("초안을 준비했어요. 확인하고 보내 주세요.\n\n",
-                                                "Draft's ready — check it and send it.\n\n") + draft
+                                                "Draft's ready. Check it and send it.\n\n") + draft
                         task.state = .needsUser
                         BrainClient.track("task_tossed")
                     }
@@ -101,8 +101,8 @@ final class TaskEngine {
                     task.state = .needsUser
                 }
             } catch {
-                task.resultMarkdown = L("실패: \(Self.friendlyMessage(for: error))",
-                                        "Failed: \(Self.friendlyMessage(for: error))")
+                task.resultMarkdown = L("처리하지 못했어요. \(Self.friendlyMessage(for: error))",
+                                        "Couldn't finish this. \(Self.friendlyMessage(for: error))")
                 task.state = .failed
                 BrainClient.track("execution_failed")
             }
@@ -169,8 +169,8 @@ final class TaskEngine {
     private static func friendlyMessage(for error: Error) -> String {
         let description = error.localizedDescription
         if description.lowercased().contains("credit balance") {
-            return L("Anthropic 크레딧이 비었어요 — 크레딧을 채우면 AI 기능이 다시 켜져요.",
-                     "Anthropic credit balance is empty — add credits to enable AI features.")
+            return L("Anthropic 크레딧이 떨어졌어요. 크레딧을 채우면 다시 쓸 수 있어요.",
+                     "Your Anthropic credits ran out. Add credits to keep going.")
         }
         return String(description.prefix(140))
     }

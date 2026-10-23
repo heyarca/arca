@@ -83,7 +83,7 @@ struct DayLogView: View {
                     }
                 }
             } label: {
-                Label(engine.isGenerating ? L("정리 중", "Wrapping up") : L("오늘 정리하기", "Wrap up today"),
+                Label(engine.isGenerating ? L("정리하는 중이에요", "Wrapping up") : L("오늘 정리하기", "Wrap up today"),
                       systemImage: engine.isGenerating ? "hourglass" : "sparkles")
             }
             .buttonStyle(.borderedProminent)
@@ -107,7 +107,7 @@ struct DayLogView: View {
         VStack(alignment: .leading, spacing: 14) {
             sectionTitle(L("타임라인", "Timeline"), icon: "chart.bar.xaxis")
             if topSummaries.isEmpty {
-                emptyLine(L("아직 오늘 기록된 앱 전환이 없습니다.", "No app switches recorded today yet."))
+                emptyLine(L("앱을 옮겨 다니면 여기에 오늘의 흐름이 쌓여요.", "Your app switches today show up here."))
             } else {
                 stackedBar
                 VStack(spacing: 8) {
@@ -160,8 +160,8 @@ struct DayLogView: View {
             }
             if engine.todaySnapshots.isEmpty {
                 emptyLine(engine.screenCaptureNeedsPermission
-                          ? L("화면 기록 권한 필요", "Screen Recording permission needed")
-                          : L("아직 저장된 스냅샷이 없습니다.", "No snapshots saved yet."))
+                          ? L("화면 기록을 허용하면 스냅샷이 여기에 쌓여요.", "Allow Screen Recording to collect snapshots here.")
+                          : L("기록하는 동안 찍은 화면이 여기에 쌓여요.", "Screen snapshots show up here while recording."))
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -182,8 +182,8 @@ struct DayLogView: View {
                     }
                 }
             }
-            Text(L("이 맥에만 저장 · 14일 후 자동 삭제",
-                   "Kept on this Mac only · deleted automatically after 14 days"))
+            Text(L("이 맥에만 저장하고, 14일 뒤 자동으로 지워요",
+                   "Saved only on this Mac. Deleted after 14 days"))
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.45))
         }
@@ -198,8 +198,8 @@ struct DayLogView: View {
             Label(L("타임라인과 스냅샷은 맥이 기록해요", "Your Mac records the timeline and snapshots"),
                   systemImage: "laptopcomputer")
                 .font(.system(.callout, design: .rounded, weight: .bold))
-            Text(L("어떤 앱에 얼마나 있었는지, 화면이 어땠는지는 맥에서만 볼 수 있는 것들이라 맥 ARCA가 기록합니다. 하루가 끝나면 정리해서 아래로 보내줘요 — 그건 여기서도 그대로 읽을 수 있습니다.",
-                   "Which apps you spent time in and what your screen looked like are things only the Mac can see, so ARCA on the Mac records them. When the day ends it wraps everything up and sends it down here — and that you can read in full."))
+            Text(L("앱 사용 시간과 화면은 맥에서만 볼 수 있어서 맥 ARCA가 기록해요. 하루가 끝나면 정리해서 아래에 보내줘요.",
+                   "Only your Mac can see app time and your screen, so ARCA on the Mac records them. At the end of the day, it sends a wrap-up below."))
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(.white.opacity(0.62))
                 .fixedSize(horizontal: false, vertical: true)
@@ -252,10 +252,10 @@ struct DayLogView: View {
 
     private static var emptyDigestLine: String {
         #if os(macOS)
-        return L("아직 저장된 하루 정리가 없습니다.", "No daily wrap-ups saved yet.")
+        return L("오늘 정리하기를 누르면 여기에 하루 정리가 쌓여요.", "Tap Wrap up today to save a wrap-up here.")
         #else
-        return L("아직 도착한 하루 정리가 없어요. 맥 ARCA에서 하루가 정리되면 여기로 들어옵니다.",
-                 "No daily wrap-ups have arrived yet. Once ARCA on your Mac wraps up a day, it shows up here.")
+        return L("맥 ARCA가 하루를 정리하면 여기에 보여요.",
+                 "When ARCA on your Mac wraps up a day, it shows up here.")
         #endif
     }
 

@@ -43,6 +43,16 @@ struct WikiChapter: Identifiable, Hashable {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-•* ").union(.whitespaces))
     }
 
+    /// `###` / bold-only lines inside the chapter — the tree's children.
+    var sections: [String] {
+        body.split(separator: "\n").compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("### ") { return String(line.dropFirst(4)) }
+            if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4 { return line.replacingOccurrences(of: "**", with: "") }
+            return nil
+        }
+    }
+
     /// Splits the generated wiki at `## ` headings. Text before the first
     /// heading (if any) is dropped from the index — it's the page title.
     static func split(_ markdown: String) -> [WikiChapter] {
@@ -72,6 +82,7 @@ struct WikiIndexView: View {
     @Query private var sessions: [RecordingSession]
     @State private var markdown = ""
     @State private var generatedAt: Double = 0
+    @State private var open: Set<Int> = []
 
     private var chapters: [WikiChapter] { WikiChapter.split(markdown) }
 
@@ -96,8 +107,7 @@ struct WikiIndexView: View {
 
                     VStack(spacing: 0) {
                         ForEach(chapters) { chapter in
-                            NavigationLink { WikiChapterPage(chapter: chapter, meta: meta) } label: { row(chapter) }
-                                .buttonStyle(.arcaPress)
+                            treeRow(chapter)
                             if chapter.number < chapters.count { ArcaTheme.line.frame(height: 1) }
                         }
                     }
@@ -117,8 +127,34 @@ struct WikiIndexView: View {
         let date = generatedAt > 0
             ? Date(timeIntervalSince1970: generatedAt).formatted(.dateTime.month().day().hour().minute())
             : ""
-        return L("\(date) 갱신 · 회의 \(sessions.count)개 · 기억 \(facts.count)개에서",
-                 "Updated \(date) · from \(sessions.count) meetings · \(facts.count) memories")
+        return L("\(date) 업데이트 · 회의 \(sessions.count)개와 기억 \(facts.count)개로 썼어요",
+                 "Updated \(date) · written from \(sessions.count) meetings and \(facts.count) memories")
+    }
+
+    /// Tree view (bencho.dev/blocks/tree-view): a chapter opens its sections
+    /// under itself; any row opens the chapter page.
+    @ViewBuilder private func treeRow(_ chapter: WikiChapter) -> some View {
+        let link = NavigationLink { WikiChapterPage(chapter: chapter, meta: meta) } label: { row(chapter) }
+            .buttonStyle(.arcaPress)
+        if chapter.sections.isEmpty {
+            link
+        } else {
+            TreeDisclosure(isOpen: Binding(get: { open.contains(chapter.number) },
+                                           set: { if $0 { open.insert(chapter.number) } else { open.remove(chapter.number) } })) {
+                link
+            } children: {
+                ForEach(chapter.sections, id: \.self) { section in
+                    NavigationLink { WikiChapterPage(chapter: chapter, meta: meta) } label: {
+                        Text(section).arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                            .padding(.leading, 54).padding(.trailing, 16).padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.arcaPress)
+                }
+                Color.clear.frame(height: 6)
+            }
+        }
     }
 
     private func row(_ chapter: WikiChapter) -> some View {

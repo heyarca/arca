@@ -52,7 +52,7 @@ enum OrphanRecovery {
                 // leaving it in `.recording` would show a live-looking row
                 // forever.
                 record.state = .failed
-                record.processingError = "이 녹음은 저장되기 전에 앱이 종료되어 오디오가 남지 않았습니다."
+                record.processingError = "저장 전에 앱이 꺼져서 이 녹음의 오디오가 남지 않았어요."
                 record.touch()
                 changed = true
                 continue

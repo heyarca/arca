@@ -236,7 +236,7 @@ struct NotchView: View {
                     .opacity(breathing ? 0.45 : 1)
                 if let startedAt = coordinator.startedAt {
                     Text(startedAt, style: .timer)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.white)
                 }
                 Button {
@@ -254,8 +254,8 @@ struct NotchView: View {
             .background(.black.opacity(0.85), in: Capsule())
             .padding(.leading, 6)
         case .stopping:
-            Text(L("마무리 중…", "Wrapping up…"))
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+            Text(L("마무리하는 중이에요", "Wrapping up"))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(.black.opacity(0.85), in: Capsule())
@@ -292,7 +292,7 @@ struct NotchView: View {
             HStack(spacing: 10) {
                 miniFace(happy: false)
                 Spacer()
-                chipButton(L("녹음", "Record"), icon: "mic.fill", prominent: true) {
+                chipButton(L("녹음하기", "Record"), icon: "mic.fill", prominent: true) {
                     agent.startRecordingFromMenu()
                 }
                 chipButton(L("앱 열기", "Open app"), icon: "rectangle.on.rectangle") {
@@ -306,7 +306,7 @@ struct NotchView: View {
                 miniFace(happy: true)
                     .scaleEffect(breathing ? 1.1 : 1.0)
                 if surface == .stopping {
-                    Text(L("마무리 중…", "Wrapping up…"))
+                    Text(L("마무리하는 중이에요", "Wrapping up"))
                         .font(.system(.callout, design: .rounded, weight: .semibold))
                         .foregroundStyle(.secondary)
                 } else {
@@ -339,25 +339,25 @@ struct NotchView: View {
         case .meetingPrompt(let label):
             promptRow(
                 icon: "waveform.badge.mic", tint: .blue,
-                title: L("\(label) 시작한 것 같아요", "Looks like \(label) just started"),
-                subtitle: L("기록을 시작할까요? 양쪽 목소리를 따로 담아요.",
-                            "Start transcribing? Both sides are captured separately."),
-                acceptTitle: L("기록하기", "Transcribe"), onAccept: { agent.acceptMeeting() },
+                title: L("\(label) 회의가 시작됐어요", "A \(label) call just started"),
+                subtitle: L("녹음하면 양쪽 목소리를 따로 담아요.",
+                            "Recording captures both sides separately."),
+                acceptTitle: L("녹음하기", "Record"), onAccept: { agent.acceptMeeting() },
                 onDismiss: { agent.dismissMeeting() })
 
         case .screenshotPrompt(let url):
             promptRow(
                 icon: "camera.viewfinder", tint: .orange,
                 title: L("새 스크린샷", "New screenshot"),
-                subtitle: L("제가 읽고 실행 계획을 만들어 드릴까요?",
-                            "Want me to read it and draft an action plan?"),
-                acceptTitle: L("읽어보기", "Read it"), onAccept: { agent.acceptScreenshot(url) },
+                subtitle: L("읽고 실행 계획을 만들 수 있어요.",
+                            "I can read it and draft an action plan."),
+                acceptTitle: L("읽기", "Read it"), onAccept: { agent.acceptScreenshot(url) },
                 onDismiss: { agent.dismissScreenshot() })
 
         case .readingCapture:
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small).tint(.white)
-                Text(L("읽고 있어요…", "Reading…"))
+                Text(L("읽는 중이에요", "Reading"))
                     .font(.system(.callout, design: .rounded, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
                 Spacer()
@@ -379,7 +379,7 @@ struct NotchView: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(ArcaSkins.current.hi)
                     .symbolEffect(.bounce, options: .repeat(2))
-                Text(L("완료 — \(title)", "Done — \(title)"))
+                Text(L("끝났어요: \(title)", "Done: \(title)"))
                     .font(.system(.caption, design: .rounded, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
@@ -409,7 +409,7 @@ struct NotchView: View {
                         VStack(spacing: 4) {
                             Image(systemName: "photo.badge.plus")
                                 .font(.title2)
-                            Text(L("여기에 놓아주세요", "Drop the shot here"))
+                            Text(L("여기에 놓아주세요", "Drop it here"))
                                 .font(.caption)
                         }
                         .foregroundStyle(.white.opacity(0.85))
@@ -524,12 +524,12 @@ struct NotchView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(.caption2, design: .rounded))
+                    .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.white.opacity(0.55))
                     .lineLimit(1)
             }
             Spacer()
-            chipButton(L("나중에", "Later"), icon: nil) { onDismiss() }
+            chipButton(L("나중에 할게요", "Later"), icon: nil) { onDismiss() }
             chipButton(acceptTitle, icon: nil, prominent: true) { onAccept() }
         }
         .padding(.horizontal, 16)

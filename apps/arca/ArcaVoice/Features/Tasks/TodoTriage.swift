@@ -41,7 +41,7 @@ enum TodoTriage {
         ).day ?? 0
         switch days {
         case ..<0:
-            return (L("\(-days)일 지남", -days == 1 ? "1 day overdue" : "\(-days) days overdue"), .orange)
+            return (L("\(-days)일 지났어요", -days == 1 ? "1 day overdue" : "\(-days) days overdue"), .orange)
         case 0: return (L("오늘", "Today"), ArcaSkins.current.hi)
         case 1: return (L("내일", "Tomorrow"), ArcaSkins.current.hi)
         default: return (L("D-\(days)", "in \(days) days"), .secondary)
@@ -77,16 +77,16 @@ enum TodoTriage {
             // the same broken deploy) — keep the newest only.
             let key = normalizedTitle(task.title)
             if seenTitles[key] != nil {
-                retire(task, reason: L("중복 제안이라 자동 정리했어요",
-                                       "Cleaned up automatically — a duplicate suggestion"))
+                retire(task, reason: L("같은 제안이 있어서 정리했어요",
+                                       "Removed as a duplicate"))
                 retired += 1
                 continue
             }
             seenTitles[key] = task
 
             if now.timeIntervalSince(task.updatedAt) > staleAfter {
-                retire(task, reason: L("3일간 손대지 않아 자동 정리했어요 — 필요하면 다시 맡겨 주세요",
-                                       "Cleaned up automatically after three untouched days — hand it back to me any time"))
+                retire(task, reason: L("3일 동안 그대로여서 정리했어요. 필요하면 다시 맡겨 주세요",
+                                       "Cleared after 3 untouched days. Hand it back any time"))
                 retired += 1
             }
         }

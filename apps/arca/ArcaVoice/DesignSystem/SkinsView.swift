@@ -33,7 +33,7 @@ struct SkinsView: View {
                 Button {
                     roll()
                 } label: {
-                    Label(rolling ? L("돌리는 중…", "Rolling…")
+                    Label(rolling ? L("굴리는 중", "Rolling")
                                   : L("주사위 굴리기", "Roll the dice"),
                           systemImage: "dice.fill")
                         .font(.headline)
@@ -107,11 +107,11 @@ private struct SkinCard: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
                 Text(skin.flavor)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.white.opacity(0.5))
                     .lineLimit(1)
-                Text(isWorn ? L("착용 중", "WEARING") : L("착용하기", "WEAR"))
-                    .font(.caption2.weight(.heavy))
+                Text(isWorn ? L("쓰는 중", "Wearing") : L("쓰기", "Wear"))
+                    .font(.caption.weight(.heavy))
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(isWorn ? AnyShapeStyle(skin.mid) : AnyShapeStyle(.white.opacity(0.1)),
                                 in: Capsule())

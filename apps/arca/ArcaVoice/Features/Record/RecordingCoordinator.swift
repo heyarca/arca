@@ -203,7 +203,7 @@ final class RecordingCoordinator {
             }
 
             #if os(iOS)
-            liveActivity.start(title: L("회의 녹음 중", "Recording meeting"), startedAt: startedAt ?? .now)
+            liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: startedAt ?? .now)
             #endif
             #if os(macOS)
             // A call is on screen — start reading participant names off it so
@@ -216,8 +216,8 @@ final class RecordingCoordinator {
             #if os(macOS)
             if includeSystemAudio && MeetingCaptureEngine.lastStartDroppedSystemAudio {
                 AppServices.shared.notch.showNotice(
-                    L("상대방 오디오 캡처를 못 열어 마이크만 녹음 중이에요 — 설정 > 개인정보 보호 > 화면 및 시스템 오디오 녹음 확인",
-                      "Couldn't capture the other person's audio, so it's mic only — check Settings > Privacy & Security > Screen & System Audio Recording"),
+                    L("상대방 소리는 못 듣고 내 목소리만 녹음하고 있어요. 설정 › 개인정보 보호 › 화면 및 시스템 오디오 녹음을 확인해주세요",
+                      "Recording your mic only. To include the other side, check Settings › Privacy & Security › Screen & System Audio Recording"),
                     seconds: 10)
             }
             #endif
@@ -227,8 +227,8 @@ final class RecordingCoordinator {
             DebugTrace.log("record start failed: \(error)")
             #if os(macOS)
             AppServices.shared.notch.showNotice(
-                L("녹음 시작 실패 — \(error.localizedDescription)",
-                  "Couldn't start recording — \(error.localizedDescription)"),
+                L("녹음을 시작하지 못했어요. \(error.localizedDescription)",
+                  "Couldn't start recording. \(error.localizedDescription)"),
                 seconds: 10)
             #endif
         }
@@ -259,13 +259,13 @@ final class RecordingCoordinator {
             // interruption is often the last event before a kill.
             flushLiveState()
             #if os(macOS)
-            AppServices.shared.notch.showNotice("녹음 일시중지 — \(reason)", seconds: 8)
+            AppServices.shared.notch.showNotice("녹음이 잠시 멈췄어요. \(reason)", seconds: 8)
             #endif
         case .stopped(let reason):
             DebugTrace.log("record: capture lost — \(reason)")
             errorMessage = reason
             #if os(macOS)
-            AppServices.shared.notch.showNotice("녹음 중단 — \(reason)", seconds: 12)
+            AppServices.shared.notch.showNotice("녹음이 멈췄어요. \(reason)", seconds: 12)
             #endif
             // Audio is dead. Close the recording out with what was captured
             // instead of leaving the surface counting time over nothing.

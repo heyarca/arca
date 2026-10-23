@@ -47,7 +47,7 @@ enum NotionDBAutoSync {
     static func runManually(record: RecordingSession) async {
         guard let reference = databaseReference else {
             AppServices.shared.notch.showNotice(
-                "Notion 데이터베이스가 설정돼 있지 않아요 — 커넥터에서 DB 주소를 넣어주세요", seconds: 8)
+                "커넥터에서 노션 데이터베이스 주소를 넣어주세요", seconds: 8)
             return
         }
         // The user pressed the button on this specific meeting and watches the
@@ -66,12 +66,12 @@ enum NotionDBAutoSync {
         guard !transcript.turns.isEmpty else { return }
         guard let key = KeychainStore.get(.anthropic), !key.isEmpty else {
             AppServices.shared.notch.showNotice(
-                "Notion 동기화에는 Anthropic 키가 필요해요 — 설정에서 넣어주세요", seconds: 8)
+                "설정에서 Anthropic 키를 넣으면 노션에 반영할 수 있어요", seconds: 8)
             return
         }
         guard let sync = NotionDBSync.fromArcaConfig(anthropicKey: key) else {
             AppServices.shared.notch.showNotice(
-                "Notion 토큰이 없어요 — ~/.arca/connections.json 의 notionToken 을 채워주세요", seconds: 10)
+                "노션 토큰이 없어요. ~/.arca/connections.json의 notionToken을 채워주세요.", seconds: 10)
             return
         }
 
@@ -93,13 +93,13 @@ enum NotionDBAutoSync {
                 DebugTrace.log("notion sync: transcript matched no row and proposed no new one")
                 if announceNoSubject {
                     AppServices.shared.notch.showNotice(
-                        "이 대화가 어느 행에 대한 건지 판단하지 못했어요 — 업체명이 언급됐는지 확인해 주세요", seconds: 8)
+                        "어느 행에 넣을지 찾지 못했어요. 대화에 업체명이 나오는지 확인해주세요.", seconds: 8)
                 }
             }
         } catch {
             DebugTrace.log("notion sync failed: \(error)")
             AppServices.shared.notch.showNotice(
-                "노션 동기화 실패 — \(error.localizedDescription)", seconds: 10)
+                "노션에 반영하지 못했어요: \(error.localizedDescription)", seconds: 10)
         }
     }
 

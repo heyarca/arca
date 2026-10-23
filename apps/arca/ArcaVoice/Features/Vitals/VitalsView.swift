@@ -61,7 +61,7 @@ struct VitalsView: View {
                         .font(.system(size: 42, weight: .black, design: .rounded))
                         .contentTransition(.numericText())
                     Text(vitals.ringIsLive ? L("몰입 깊이", "Focus depth") : L("몰입 준비도", "Readiness"))
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.5))
                 }
             }
@@ -70,8 +70,8 @@ struct VitalsView: View {
                 Text(vitals.ringLabel)
                     .font(.system(.title3, design: .rounded, weight: .bold))
                 if scores.drivers.isEmpty {
-                    Text(L("워치를 차고 하루만 지내면 여기에 근거가 채워져요.",
-                           "Wear your watch for a day and the reasons fill in here."))
+                    Text(L("워치를 차고 하루를 보내면 여기에 이유가 보여요.",
+                           "Wear your watch for a day to see the reasons here."))
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.white.opacity(0.55))
                 } else {
@@ -90,7 +90,7 @@ struct VitalsView: View {
                     (ArcaLanguage.isKorean
                         ? Text("업데이트 \(at, style: .relative) 전")
                         : Text("Updated \(at, style: .relative) ago"))
-                        .font(.system(size: 10, design: .rounded))
+                        .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(.white.opacity(0.3))
                 }
             }
@@ -122,8 +122,8 @@ struct VitalsView: View {
     private var measureCard: some View {
         card(L("지금 몰입 측정", "Measure focus now"), systemImage: "target") {
             VStack(alignment: .leading, spacing: ArcaSpacing.md) {
-                Text(L("애플워치로 \(measureSeconds / 60)분간 심박을 직접 재서 지금 얼마나 깊이 들어갔는지 봅니다. 평소에는 아무것도 측정하지 않으니 배터리를 먹지 않아요.",
-                       "Your Apple Watch reads your heart for \(measureSeconds / 60) \(measureSeconds == 60 ? "minute" : "minutes") to see how deep you are right now. Nothing is measured the rest of the time, so it won’t eat your battery."))
+                Text(L("애플워치로 \(measureSeconds / 60)분 동안 심박을 재요. 지금 얼마나 몰입했는지 보여줘요. 평소엔 측정하지 않아서 배터리 걱정은 없어요.",
+                       "Your Apple Watch reads your heart rate for \(measureSeconds / 60) \(measureSeconds == 60 ? "minute" : "minutes") to see how focused you are. It measures nothing otherwise, so your battery is safe."))
                     .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.white.opacity(0.65))
 
@@ -139,8 +139,8 @@ struct VitalsView: View {
                 Button {
                     startMeasure()
                 } label: {
-                    Label(vitals.isMeasuring ? L("측정 중…", "Measuring…")
-                                            : L("애플워치에서 측정 시작", "Start on Apple Watch"),
+                    Label(vitals.isMeasuring ? L("측정하는 중이에요", "Measuring")
+                                            : L("애플워치로 측정하기", "Measure on Apple Watch"),
                           systemImage: vitals.isMeasuring ? "waveform" : "applewatch.radiowaves.left.and.right")
                         .font(.system(.callout, design: .rounded, weight: .bold))
                         .frame(maxWidth: .infinity)
@@ -152,8 +152,8 @@ struct VitalsView: View {
                 .buttonStyle(.arcaPress)
                 .disabled(vitals.isMeasuring)
                 #else
-                Text(L("측정은 애플워치의 ARCA에서 시작해요 — 워치 화면을 아래로 넘겨 ‘몰입 측정’을 누르면 됩니다. 결과는 아이폰을 거쳐 여기로 들어옵니다.",
-                       "Start a measurement from ARCA on your Apple Watch — swipe down and tap ‘Measure focus’. The result comes here by way of your iPhone."))
+                Text(L("애플워치의 ARCA에서 측정을 시작해요. 워치 화면을 아래로 넘기고 ‘몰입 측정’을 누르세요. 결과는 아이폰을 거쳐 여기에 보여요.",
+                       "Start a measurement in ARCA on your Apple Watch. Swipe down and tap ‘Measure focus’. The result shows up here through your iPhone."))
                     .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.white.opacity(0.5))
                 #endif
@@ -166,27 +166,27 @@ struct VitalsView: View {
                                 .font(.system(size: 26, weight: .bold, design: .rounded))
                                 .foregroundStyle(FocusRing.tint(for: latest.focusDepth))
                             Text(VitalsScoring.focusDepthLabel(latest.focusDepth))
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.5))
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             (ArcaLanguage.isKorean
                                 ? Text("\(latest.startedAt, style: .time) · \(latest.seconds / 60)분 측정")
                                 : Text("\(latest.startedAt, style: .time) · \(latest.seconds / 60) min session"))
-                                .font(.system(.caption2, design: .rounded, weight: .semibold))
+                                .font(.system(.caption, design: .rounded, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.7))
                             Text(L("평균 \(Int(latest.meanHR))bpm (\(Int(latest.minHR))–\(Int(latest.maxHR)))",
                                    "Avg \(Int(latest.meanHR))bpm (\(Int(latest.minHR))–\(Int(latest.maxHR)))"))
-                                .font(.system(.caption2, design: .rounded))
+                                .font(.system(.caption, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.5))
                             if let sdnn = latest.hrvSDNN {
                                 Text("HRV \(Int(sdnn))ms")
-                                    .font(.system(.caption2, design: .rounded))
+                                    .font(.system(.caption, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.5))
                             } else if latest.beatIntervalSD != nil {
-                                Text(L("심박 변동 추정치 사용 — 워치가 이 구간에 HRV를 쓰지 않았어요",
-                                       "Using an estimated beat variation — the Watch didn’t record HRV for this stretch"))
-                                    .font(.system(size: 9, design: .rounded))
+                                Text(L("워치가 이 구간 HRV를 기록하지 않아서 추정치를 썼어요",
+                                       "Your watch didn’t record HRV here, so this uses an estimate"))
+                                    .font(.system(size: 12, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.35))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -206,8 +206,8 @@ struct VitalsView: View {
     private func startMeasure() {
         vitals.beginMeasuring()
         guard PhoneWatchSync.shared.requestDeepMeasure(seconds: measureSeconds) else {
-            vitals.failMeasuring(L("애플워치가 닿지 않아요 — 워치에서 ARCA를 열고 ‘몰입 측정’을 눌러주세요.",
-                                   "Your Apple Watch isn’t reachable — open ARCA on the watch and tap ‘Measure focus’."))
+            vitals.failMeasuring(L("애플워치와 연결하지 못했어요. 워치에서 ARCA를 열고 ‘몰입 측정’을 눌러주세요.",
+                                   "Couldn’t reach your Apple Watch. Open ARCA on the watch and tap ‘Measure focus’."))
             return
         }
     }
@@ -229,8 +229,8 @@ struct VitalsView: View {
                 }
 
                 if vitals.focusWindows.isEmpty {
-                    Text(L("맥에서 실제로 몰입한 구간(앱을 오래 붙잡고 있던 시간, ZONE 세션)이 3시간쯤 쌓이면 시간대 프로필이 만들어져요.",
-                           "Once about three hours of real focus stack up on your Mac (long stretches in one app, ZONE sessions), ARCA builds your hour-by-hour profile."))
+                    Text(L("맥에서 몰입한 시간이 3시간쯤 쌓이면 시간대별 패턴이 생겨요. 한 앱을 오래 쓴 시간과 ZONE 세션을 몰입으로 봐요.",
+                           "After about three hours of focus on your Mac, your hour-by-hour pattern appears. Long stretches in one app and ZONE sessions count as focus."))
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.white.opacity(0.55))
                         .fixedSize(horizontal: false, vertical: true)
@@ -238,16 +238,16 @@ struct VitalsView: View {
                     FocusWindowChart(windows: vitals.focusWindows,
                                      highlightHour: vitals.nextFocusWindow()?.hour)
                     if let next = vitals.nextFocusWindow() {
-                        Label(L("다음 골든타임 \(next.label) — 여기에 가장 어려운 일을 넣으세요",
-                                "Next golden hour \(next.label) — put your hardest work here"),
+                        Label(L("다음 골든타임 \(next.label)에는 가장 어려운 일을 하세요",
+                                "Save your hardest work for the next golden hour, \(next.label)"),
                               systemImage: "arrow.right.circle.fill")
                             .font(.system(.caption, design: .rounded, weight: .semibold))
                             .foregroundStyle(ArcaTheme.pixel)
                     }
                     let observed = vitals.focusWindows.reduce(0) { $0 + $1.minutesObserved }
-                    Text(L("관측된 몰입 시간 총 \(VitalsFormat.hoursMinutes(observed)) 기준",
+                    Text(L("지금까지 몰입한 시간 \(VitalsFormat.hoursMinutes(observed)) 기준이에요",
                            "Based on \(VitalsFormat.hoursMinutes(observed)) of observed focus"))
-                        .font(.system(size: 10, design: .rounded))
+                        .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(.white.opacity(0.3))
                 }
             }
@@ -282,16 +282,16 @@ struct VitalsView: View {
                             }
                         }
                     } else {
-                        Text(L("이 기기는 수면 단계를 나누지 못했어요 — 깊은 수면·REM 비중은 애플워치를 차고 자면 잡힙니다. 점수는 시간과 연속성만으로 계산했어요.",
-                               "This device couldn’t split your sleep into stages — deep sleep and REM show up when you sleep with your Apple Watch on. This score comes from duration and continuity alone."))
+                        Text(L("이 기기로는 수면 단계를 나눌 수 없어요. 애플워치를 차고 자면 깊은 수면과 REM도 볼 수 있어요. 지금 점수는 수면 시간과 연속성으로만 계산했어요.",
+                               "This device can’t split sleep into stages. Wear your Apple Watch to bed to see deep sleep and REM. This score uses only duration and continuity."))
                             .font(.system(.caption, design: .rounded))
                             .foregroundStyle(.white.opacity(0.5))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else {
-                Text(L("어젯밤 수면 기록이 없어요. 애플워치를 차고 자면 다음 날 아침 여기에 들어옵니다.",
-                       "No sleep recorded last night. Sleep with your Apple Watch on and it lands here the next morning."))
+                Text(L("애플워치를 차고 자면 다음 날 아침 여기에 수면 기록이 생겨요.",
+                       "Wear your Apple Watch to bed and your sleep shows up here the next morning."))
                     .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
@@ -342,10 +342,10 @@ struct VitalsView: View {
     private func stageLegend(_ label: String, _ value: Int, isCount: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.4))
             Text(isCount ? L("\(value)회", "\(value)") : VitalsFormat.hoursMinutes(value))
-                .font(.system(.caption2, design: .rounded, weight: .bold))
+                .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(.white.opacity(0.8))
         }
     }
@@ -373,14 +373,14 @@ struct VitalsView: View {
                     ForEach(meals) { meal in
                         HStack(alignment: .top, spacing: ArcaSpacing.sm) {
                             Text(meal.at, style: .time)
-                                .font(.system(.caption2, design: .monospaced))
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.4))
                                 .frame(width: 44, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(meal.label)
                                     .font(.system(.callout, design: .rounded, weight: .semibold))
                                 Text(macroLine(meal))
-                                    .font(.system(size: 10, design: .rounded))
+                                    .font(.system(size: 12, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.45))
                             }
                             Spacer(minLength: 0)
@@ -388,16 +388,16 @@ struct VitalsView: View {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .font(.caption2)
                                     .foregroundStyle(.orange.opacity(0.8))
-                                    .help(L("애플 건강에는 아직 안 들어갔어요 — 아이폰이 다음 동기화에 씁니다",
-                                            "Not in Apple Health yet — your iPhone writes it on the next sync"))
+                                    .help(L("아직 애플 건강에 저장하지 않았어요. 다음 동기화 때 아이폰이 저장해요",
+                                            "Not in Apple Health yet. Your iPhone saves it on the next sync"))
                             }
                         }
                     }
                 }
 
-                Text(L("말로 기록하는 게 제일 편해요 — 챗에서 “점심 김치찌개 먹었어”라고만 하면 ARCA가 칼로리를 추정해서 애플 건강까지 넣습니다.",
-                       "Just saying it is easiest — tell ARCA “had kimchi stew for lunch” in chat and it estimates the calories and files them into Apple Health."))
-                    .font(.system(.caption2, design: .rounded))
+                Text(L("채팅에 “점심 김치찌개 먹었어”라고 말하면 돼요. 칼로리를 계산해서 애플 건강에 저장해요.",
+                       "Just say “had kimchi stew for lunch” in chat. ARCA estimates the calories and saves them to Apple Health."))
+                    .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.white.opacity(0.45))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -449,11 +449,11 @@ struct VitalsView: View {
                     (ArcaLanguage.isKorean
                         ? Text("\(coach.generatedAt, style: .relative) 전에 만든 조언")
                         : Text("Advice written \(coach.generatedAt, style: .relative) ago"))
-                        .font(.system(size: 10, design: .rounded))
+                        .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(.white.opacity(0.3))
                 } else {
-                    Text(L("며칠치 기록이 모이면 수면을 어떻게 고칠지, 몰입을 언제 배치할지 구체적으로 짚어줄 수 있어요.",
-                           "Once a few days of records add up, ARCA can tell you exactly what to fix about your sleep and when to place your focus."))
+                    Text(L("며칠 기록이 쌓이면 수면과 몰입 시간에 대한 조언을 받을 수 있어요.",
+                           "After a few days of records, you can get advice on sleep and focus time."))
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.white.opacity(0.6))
                         .fixedSize(horizontal: false, vertical: true)
@@ -462,8 +462,8 @@ struct VitalsView: View {
                 Button {
                     Task { await vitals.runCoach() }
                 } label: {
-                    Label(vitals.isCoaching ? L("읽고 있어요…", "Reading you…")
-                                            : L("지금 조언 받기", "Get advice now"),
+                    Label(vitals.isCoaching ? L("기록을 읽는 중이에요", "Reading your records")
+                                            : L("조언 받기", "Get advice"),
                           systemImage: vitals.isCoaching ? "hourglass" : "wand.and.stars")
                         .font(.system(.caption, design: .rounded, weight: .bold))
                         .padding(.horizontal, ArcaSpacing.lg)
@@ -480,7 +480,7 @@ struct VitalsView: View {
         VStack(alignment: .leading, spacing: 5) {
             if !items.isEmpty {
                 Text(title)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.4))
                 ForEach(items, id: \.self) { item in
                     HStack(alignment: .top, spacing: 6) {
@@ -500,11 +500,11 @@ struct VitalsView: View {
 
     private var permissionCard: some View {
         VStack(alignment: .leading, spacing: ArcaSpacing.md) {
-            Label(L("Apple 건강 권한이 필요해요", "ARCA needs Apple Health access"),
+            Label(L("Apple 건강을 연결해주세요", "Connect Apple Health"),
                   systemImage: "heart.text.square")
                 .font(.system(.callout, design: .rounded, weight: .bold))
-            Text(L("수면·심박·HRV·활동을 읽어서 몰입 준비도와 스트레스를 계산합니다. 데이터는 기기 안에 있고, 맥에는 계산된 요약만 넘어갑니다.",
-                   "It reads sleep · heart rate · HRV · activity to work out your readiness and stress. The data stays on this device; only the finished summary goes to your Mac."))
+            Text(L("수면, 심박, HRV, 활동으로 몰입 준비도와 스트레스를 계산해요. 데이터는 이 기기에만 있고, 맥에는 요약만 보내요.",
+                   "ARCA uses sleep, heart rate, HRV and activity to work out readiness and stress. Your data stays on this device. Only a summary goes to your Mac."))
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)
@@ -512,7 +512,7 @@ struct VitalsView: View {
             Button {
                 Task { await vitals.requestPermission() }
             } label: {
-                Text(L("건강 권한 허용하기", "Allow Health access"))
+                Text(L("건강 연결하기", "Connect Health"))
                     .font(.system(.callout, design: .rounded, weight: .bold))
                     .padding(.horizontal, ArcaSpacing.xl)
                     .padding(.vertical, 10)
@@ -530,8 +530,8 @@ struct VitalsView: View {
     }
 
     private var disabledCard: some View {
-        Label(L("바이탈 추적이 꺼져 있어요 — 설정에서 켜면 다시 측정합니다.",
-                "Vitals tracking is off — turn it on in Settings and ARCA starts measuring again."),
+        Label(L("설정에서 바이탈을 켜면 다시 측정해요.",
+                "Turn on vitals in Settings to start measuring again."),
               systemImage: "pause.circle")
             .font(.system(.caption, design: .rounded, weight: .semibold))
             .foregroundStyle(.orange)
@@ -564,18 +564,18 @@ struct VitalsView: View {
                     .font(.title3)
                     .foregroundStyle(relayed != nil ? .green : ArcaFace.ember)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(relayed != nil ? L("Apple 건강 연결됨", "Apple Health connected")
-                                        : L("Apple 건강은 아이폰이 이어줘요", "Apple Health comes through your iPhone"))
+                    Text(relayed != nil ? L("Apple 건강을 연결했어요", "Apple Health connected")
+                                        : L("Apple 건강은 아이폰으로 연결해요", "Apple Health connects through your iPhone"))
                         .font(.system(.headline, design: .rounded))
                     if let relayed {
-                        Text(L("아이폰에서 마지막 측정 \(relayed.formatted(.relative(presentation: .named)))",
-                               "Last measurement from iPhone \(relayed.formatted(.relative(presentation: .named)))"))
+                        Text(L("아이폰에서 \(relayed.formatted(.relative(presentation: .named))) 측정했어요",
+                               "Last measured on iPhone \(relayed.formatted(.relative(presentation: .named)))"))
                             .font(.caption).foregroundStyle(.white.opacity(0.55))
                     } else {
-                        Text(phoneSeen ? L("아이폰 ARCA는 연결돼 있지만 아직 건강 데이터를 보낸 적이 없어요.",
-                                           "Your iPhone's ARCA is connected but hasn't sent health data yet.")
-                                       : L("아이폰 ARCA가 아직 이 계정으로 연결되지 않았어요.",
-                                           "Your iPhone's ARCA hasn't connected to this account yet."))
+                        Text(phoneSeen ? L("아이폰 ARCA와 연결했어요. 건강 데이터는 아직 오지 않았어요.",
+                                           "Your iPhone's ARCA is connected. No health data has come in yet.")
+                                       : L("아이폰 ARCA에서 같은 계정으로 로그인해주세요.",
+                                           "Sign in to ARCA on your iPhone with this account."))
                             .font(.caption).foregroundStyle(.white.opacity(0.55))
                     }
                 }
@@ -583,14 +583,14 @@ struct VitalsView: View {
             }
             if relayed == nil {
                 VStack(alignment: .leading, spacing: 6) {
-                    stepRow(1, L("아이폰에 ARCA 설치 — TestFlight", "Install ARCA on iPhone — TestFlight"),
+                    stepRow(1, L("아이폰에 ARCA 설치하기 (TestFlight)", "Install ARCA on iPhone (TestFlight)"),
                             done: phoneSeen, link: URL(string: "https://testflight.apple.com/join/U78MNCxj"))
-                    stepRow(2, L("아이폰 ARCA › 컨디션 › Apple 건강 연결 허용", "iPhone ARCA › Condition › allow Apple Health"), done: false, link: nil)
-                    stepRow(3, L("같은 계정으로 로그인돼 있는지 확인 (설정 › 계정)", "Make sure both devices use the same account (Settings › Account)"), done: false, link: nil)
+                    stepRow(2, L("아이폰 ARCA › 컨디션에서 Apple 건강 허용하기", "In iPhone ARCA › Condition, allow Apple Health"), done: false, link: nil)
+                    stepRow(3, L("설정 › 계정에서 같은 계정인지 확인하기", "Check both use the same account in Settings › Account"), done: false, link: nil)
                 }
-                Text(L("허용하면 수면·심박·HRV·걸음·운동이 60초 안에 여기로 들어와요.",
-                       "Once allowed, sleep, heart rate, HRV, steps and workouts land here within a minute."))
-                    .font(.caption2).foregroundStyle(.white.opacity(0.45))
+                Text(L("허용하면 1분 안에 수면, 심박, HRV, 걸음, 운동 기록이 여기에 보여요.",
+                       "Once allowed, sleep, heart rate, HRV, steps and workouts show up here within a minute."))
+                    .font(.caption).foregroundStyle(.white.opacity(0.45))
             }
         }
         .padding(ArcaSpacing.lg)
@@ -614,9 +614,9 @@ struct VitalsView: View {
     #endif
 
     private var footnote: some View {
-        Text(L("ARCA는 의료 기기가 아니고 진단을 하지 않아요. 여기 숫자는 애플 건강에 이미 있는 측정값과, 그걸로 계산한 지표입니다.",
-               "ARCA is not a medical device and does not diagnose. These numbers are the measurements already in Apple Health, and what ARCA works out from them."))
-            .font(.system(size: 10, design: .rounded))
+        Text(L("ARCA는 의료 기기가 아니어서 진단하지 않아요. 여기 숫자는 애플 건강의 측정값과 그걸로 계산한 지표예요.",
+               "ARCA is not a medical device and doesn't diagnose. These numbers come from Apple Health and what ARCA works out from them."))
+            .font(.system(size: 12, design: .rounded))
             .foregroundStyle(.white.opacity(0.28))
             .fixedSize(horizontal: false, vertical: true)
     }

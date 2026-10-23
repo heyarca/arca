@@ -29,8 +29,7 @@ struct ChatBubbleView: View {
         HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: compact ? 40 : 80) }
             if !isUser, showFace {
-                ArcaFace(mood: message.isPending ? .thinking : .idle, size: 28, halo: false, alive: false)
-                    .frame(width: 32, height: 32)
+                ArcaAvatarView(size: 30)
             }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
                 ForEach(Array(images.enumerated()), id: \.offset) { _, data in
@@ -52,7 +51,7 @@ struct ChatBubbleView: View {
                 if stillThinking, thoughts.isEmpty, tools.isEmpty {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        Text(L("생각 중…", "Thinking…")).font(.caption).foregroundStyle(.secondary)
+                        Text(L("생각하는 중이에요", "Thinking")).font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                 }
@@ -77,7 +76,7 @@ struct ChatBubbleView: View {
                     Button {
                         onSaveNote(text)
                     } label: {
-                        Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
+                        Label(L("노트로 저장하기", "Save as note"), systemImage: "doc.badge.plus")
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.plain)
@@ -128,7 +127,7 @@ private struct ThoughtCloud: View {
                 HStack(spacing: 6) {
                     Image(systemName: "cloud.fill")
                         .foregroundStyle(ArcaFace.zoneViolet.opacity(pulse ? 1 : 0.6))
-                    Text(live ? L("생각하는 중…", "Thinking…") : L("생각 과정 \(expanded ? "접기" : "보기")", expanded ? "Hide thinking" : "Show thinking"))
+                    Text(live ? L("생각하는 중이에요", "Thinking") : L("생각 과정 \(expanded ? "접기" : "보기")", expanded ? "Hide thinking" : "Show thinking"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.7))
                     if !live {

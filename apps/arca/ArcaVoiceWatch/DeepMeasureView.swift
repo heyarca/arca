@@ -16,7 +16,7 @@ struct DeepMeasureView: View {
 
             if let caption {
                 Text(caption)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -38,7 +38,7 @@ struct DeepMeasureView: View {
                     Button {
                         WatchDeepMeasure.shared.start(seconds: seconds)
                     } label: {
-                        Label(L("몰입 측정", "Measure"), systemImage: "target")
+                        Label(L("몰입 재기", "Measure"), systemImage: "target")
                             .font(.system(.footnote, design: .rounded, weight: .bold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -53,7 +53,7 @@ struct DeepMeasureView: View {
     /// One line under the ring: while measuring "가만히 있어 주세요", otherwise
     /// the phone's read label, then the next focus window, then an error.
     private var caption: String? {
-        if status.isMeasuring { return L("가만히 있어 주세요", "Hold still") }
+        if status.isMeasuring { return L("가만히 있어주세요", "Hold still") }
         if let error = status.errorMessage { return error }
         if !status.ringLabel.isEmpty { return status.ringLabel }
         if let next = status.nextWindow { return L("골든타임 \(next)", "Focus window \(next)") }
@@ -94,11 +94,11 @@ struct DeepMeasureView: View {
                                 .contentTransition(.numericText())
                         }
                         Text(timeLabel)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(.secondary)
                     } else {
-                        Text(L("측정 준비…", "Getting ready…"))
-                            .font(.system(size: 11, design: .rounded))
+                        Text(L("준비하는 중", "Getting ready"))
+                            .font(.system(size: 12, design: .rounded))
                             .foregroundStyle(.secondary)
                     }
                 } else if let score = status.ringScore {
@@ -106,14 +106,14 @@ struct DeepMeasureView: View {
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .foregroundStyle(Self.tint(for: score))
                     Text(status.ringIsLive ? L("몰입", "Focus") : L("준비도", "Readiness"))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
                 } else {
                     Image(systemName: "target")
                         .font(.system(size: 24))
                         .foregroundStyle(Self.teal.opacity(0.8))
                     Text(L("대기 중", "Idle"))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
                 }
             }

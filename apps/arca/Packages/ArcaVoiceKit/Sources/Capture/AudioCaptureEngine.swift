@@ -30,11 +30,11 @@ public enum CaptureError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .microphonePermissionDenied:
-            return L("마이크 권한이 필요해요. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 ARCA를 켜주세요.",
-                     "Microphone access is required. Turn on ARCA under System Settings › Privacy & Security › Microphone.")
+            return L("시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 ARCA를 켜면 녹음할 수 있어요.",
+                     "Turn on ARCA in System Settings › Privacy & Security › Microphone to record.")
         case .tapCreationFailed(let status):
-            return L("상대방 소리(시스템 오디오)를 잡지 못했어요 (\(status)). 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 ARCA를 켜주세요.",
-                     "Couldn't capture system audio (\(status)). Turn on ARCA under System Settings › Privacy & Security › Screen & System Audio Recording.")
+            return L("상대방 소리를 녹음하지 못했어요 (\(status)). 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 ARCA를 켜주세요.",
+                     "Couldn't record the other side (\(status)). Turn on ARCA in System Settings › Privacy & Security › Screen & System Audio Recording.")
         case .aggregateDeviceCreationFailed(let status):
             return "Couldn't configure the audio device (\(status))"
         case .ioProcFailed(let status):

@@ -18,7 +18,7 @@ struct ArcaVoiceApp: App {
             container = try Self.makeContainer()
         } catch {
             NSLog("[ArcaVoice] persistent store failed, falling back to in-memory store: %@", "\(error)")
-            AppServices.shared.startupNotice = "ARCA could not open its saved data, so this launch is using a temporary library. Restart the app; if it repeats, export your data and reset the store."
+            AppServices.shared.startupNotice = L("저장된 데이터를 열지 못해서 임시 공간으로 실행했어요. 앱을 다시 켜주세요.", "Couldn't open your saved data, so ARCA is using temporary storage. Restart the app.")
             do {
                 let schema = Schema([
                     RecordingSession.self,

@@ -33,7 +33,7 @@ struct ChatWindowView: View {
                 }
                 .buttonStyle(.arcaPress)
                 .foregroundStyle(.white.opacity(0.7))
-                .help(L("ARCA가 직접 쓰는 브라우저 창. 로그인은 여기서 한 번만.", "The browser ARCA drives. Sign in once here."))
+                .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
                 Button {
                     chat.endConversation()
                     chat = ChatSession()
@@ -52,7 +52,7 @@ struct ChatWindowView: View {
                         if chat.messages.isEmpty {
                             VStack(spacing: 8) {
                                 ArcaFace(mood: .happy, size: 90, interactive: true)
-                                Text(L("무엇이든 말해보세요 — 회의 요약, 오늘 할 일, 기억 찾기.", "Ask anything — meeting notes, today's to-dos, a memory."))
+                                Text(L("회의 요약, 오늘 할 일, 지난 기억까지 물어볼 수 있어요.", "Ask about meeting notes, today's to-dos or past memories."))
                                     .font(.callout).foregroundStyle(.white.opacity(0.5))
                             }
                             .padding(.top, 60)
@@ -73,7 +73,7 @@ struct ChatWindowView: View {
             }
 
             HStack(spacing: 10) {
-                TextField(L("무엇을 도와드릴까요?", "What would you like to do?"), text: $chat.draftText, axis: .vertical)
+                TextField(L("ARCA에게 물어보세요", "Ask ARCA"), text: $chat.draftText, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(.body, design: .rounded))
                     .lineLimit(1...6)

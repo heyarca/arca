@@ -86,7 +86,7 @@ final class ChronotypeProfileTests: XCTestCase {
     }
 
     func testNarrativeSaysSoWhenItDoesNotKnow() {
-        XCTAssertEqual(ChronotypeProfile.narrative([]), "아직 몰입 패턴을 만들 데이터가 부족해요.")
+        XCTAssertEqual(ChronotypeProfile.narrative([]), "기록이 더 쌓이면 몰입 패턴이 보여요.")
     }
 
     func testNextWindowLooksForwardAndWrapsToTomorrow() {
@@ -199,10 +199,10 @@ final class ChronotypeProfileTests: XCTestCase {
     }
 
     func testBucketLabelsMatchTheOnboardingVocabulary() {
-        XCTAssertEqual(ChronotypeProfile.FocusBucket.morning.label, "아침 — 세상이 조용할 때")
-        XCTAssertEqual(ChronotypeProfile.FocusBucket.afternoon.label, "오후 — 엔진이 데워진 뒤")
-        XCTAssertEqual(ChronotypeProfile.FocusBucket.night.label, "밤 — 방해가 사라진 뒤")
-        XCTAssertEqual(ChronotypeProfile.FocusBucket.wild.label, "불규칙 — 몰입이 오면 그때")
+        XCTAssertEqual(ChronotypeProfile.FocusBucket.morning.label, "아침 · 세상이 조용할 때")
+        XCTAssertEqual(ChronotypeProfile.FocusBucket.afternoon.label, "오후 · 몸이 풀린 뒤")
+        XCTAssertEqual(ChronotypeProfile.FocusBucket.night.label, "밤 · 방해가 없을 때")
+        XCTAssertEqual(ChronotypeProfile.FocusBucket.wild.label, "불규칙 · 몰입이 올 때마다")
     }
 
     func testMomentaryFocusSessionsAreIgnored() {

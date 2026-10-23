@@ -42,15 +42,15 @@ enum ConnectorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return L("이 기기에는 아직 Composio가 설정되지 않았어요.", "Composio isn't set up on this device yet.")
+            return L("설정에서 Composio 키를 넣으면 커넥터를 쓸 수 있어요.", "Add a Composio key in Settings to use connectors.")
         case .unknownConnector(let slug):
-            return L("알 수 없는 커넥터: \(slug)", "Unknown connector: \(slug)")
+            return L("모르는 커넥터예요: \(slug)", "Unknown connector: \(slug)")
         case .noAuthConfig(let name):
-            return L("Composio 대시보드에서 \(name) 인증 설정을 먼저 만들어 주세요.",
+            return L("Composio 대시보드에서 \(name) 인증 설정을 먼저 만들어주세요.",
                      "Create an auth config for \(name) in the Composio dashboard first.")
         case .http(let status, let message):
             return status > 0
-                ? L("Composio 요청이 실패했어요 (\(status)): \(message)", "Composio request failed (\(status)): \(message)")
+                ? L("Composio 요청을 처리하지 못했어요 (\(status)). \(message)", "Composio couldn't handle the request (\(status)). \(message)")
                 : message
         }
     }
@@ -168,8 +168,8 @@ final class ConnectorHub {
             lastError = nil
             await refreshIdentities()
         } catch {
-            lastError = L("커넥터를 불러오지 못했어요: \(UserFacingError.message(for: error))",
-                          "Couldn't load connectors: \(UserFacingError.message(for: error))")
+            lastError = L("커넥터를 불러오지 못했어요. \(UserFacingError.message(for: error))",
+                          "Couldn't load connectors. \(UserFacingError.message(for: error))")
         }
     }
 
@@ -267,7 +267,7 @@ final class ConnectorHub {
         try Self.checkOK(response, data: data)
         let link = try Self.decoder.decode(LinkResponse.self, from: data)
         guard let url = URL(string: link.redirectUrl) else {
-            throw ConnectorError.http(0, L("Composio가 잘못된 연결 링크를 보냈어요.", "Composio returned an invalid connect link."))
+            throw ConnectorError.http(0, L("연결 링크를 받지 못했어요. 다시 눌러주세요.", "Couldn't get a connect link. Try again."))
         }
         return url
     }
@@ -298,7 +298,7 @@ final class ConnectorHub {
     func pullAllIntoMemory(context: ModelContext) async {
         let connected = Self.catalog.filter { accounts[$0.slug] != nil }
         guard !connected.isEmpty else {
-            lastPullSummary = L("아직 가져올 연결된 소스가 없어요.", "No connected sources to pull from yet.")
+            lastPullSummary = L("앱을 연결하면 여기서 가져올 수 있어요.", "Connect an app to pull from it here.")
             return
         }
 
@@ -311,14 +311,14 @@ final class ConnectorHub {
                 let added = Self.insertNewFacts(items, info: info, into: context, seen: &seen)
                 if added > 0 { counts.append((info.shortName, added)) }
             } catch {
-                lastError = L("\(info.displayName) 가져오기에 실패했어요: \(UserFacingError.message(for: error))",
-                              "Pull failed for \(info.displayName): \(UserFacingError.message(for: error))")
+                lastError = L("\(info.displayName)에서 가져오지 못했어요. \(UserFacingError.message(for: error))",
+                              "Couldn't pull from \(info.displayName). \(UserFacingError.message(for: error))")
             }
         }
         try? context.save()
 
         lastPullSummary = counts.isEmpty
-            ? L("새로 가져올 항목이 없어요.", "Nothing new to pull.")
+            ? L("새로 가져올 게 없어요.", "Nothing new to pull.")
             : L("\(counts.map { "\($0.count) \($0.name)" }.joined(separator: " · ")) 항목을 가져왔어요",
                 "Pulled " + counts.map { "\($0.count) \($0.name)" }.joined(separator: " · ") + " items")
     }
@@ -336,10 +336,10 @@ final class ConnectorHub {
             lastPullSummary = added > 0
                 ? L("\(info.shortName) 항목 \(added)개를 가져왔어요",
                     added == 1 ? "Pulled 1 \(info.shortName) item" : "Pulled \(added) \(info.shortName) items")
-                : L("\(info.shortName)에서 새로 가져올 항목이 없어요.", "Nothing new from \(info.shortName).")
+                : L("\(info.shortName)에서 새로 가져올 게 없어요.", "Nothing new from \(info.shortName).")
         } catch {
-            lastError = L("\(info.displayName) 가져오기에 실패했어요: \(UserFacingError.message(for: error))",
-                          "Pull failed for \(info.displayName): \(UserFacingError.message(for: error))")
+            lastError = L("\(info.displayName)에서 가져오지 못했어요. \(UserFacingError.message(for: error))",
+                          "Couldn't pull from \(info.displayName). \(UserFacingError.message(for: error))")
         }
     }
 
@@ -463,7 +463,7 @@ final class ConnectorHub {
         let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
         try Self.checkOK(response, data: data)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ConnectorError.http(0, L("\(slug) 응답 형식이 올바르지 않아요.", "\(slug) returned a malformed response."))
+            throw ConnectorError.http(0, L("\(slug) 응답을 읽지 못했어요.", "Couldn't read the \(slug) response."))
         }
         if let successful = json["successful"] as? Bool, successful == false {
             let message = ((json["error"] as? [String: Any])?["message"] as? String)
