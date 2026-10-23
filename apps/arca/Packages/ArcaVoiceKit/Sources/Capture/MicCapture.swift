@@ -4,6 +4,7 @@ import AVFoundation
 import ArcaVoiceCore
 #if os(iOS)
 import UIKit
+import CallKit
 #endif
 
 /// Microphone capture via AVAudioEngine — works on macOS and iOS.
@@ -291,11 +292,50 @@ final class MicCapture: @unchecked Sendable {
     #endif
 
     #if os(iOS)
+    /// Claims the shared session for recording. Build 29 failed here with a
+    /// bare "Session activation failed" — iOS's description for '!pri' when a
+    /// phone call (or another app) holds the mic. Leftovers from TTS / session
+    /// playback (`.playback`, `.duckOthers`) are released first; a refusal gets
+    /// one retry as a mixable session after a short pause, and only then
+    /// surfaces as `CaptureError.sessionUnavailable` with a Korean message.
     private func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetoothHFP])
-        try session.setActive(true)
+        let base: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP]
+        if session.category != .playAndRecord {
+            // ponytail: '!act' (busy) here is harmless — setCategory below still works.
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: base)
+            try session.setActive(true)
+            return
+        } catch {
+            CaptureTrace.log("mic: activation refused — \(Self.describe(error)) category=\(session.category.rawValue) otherAudio=\(session.isOtherAudioPlaying) inCall=\(Self.inCall)")
+        }
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        Thread.sleep(forTimeInterval: 0.25)
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: base.union(.mixWithOthers))
+            try session.setActive(true)
+            CaptureTrace.log("mic: activated on retry as mixable session")
+        } catch {
+            let code = (error as NSError).code
+            CaptureTrace.log("mic: activation retry failed — \(Self.describe(error))")
+            throw CaptureError.sessionUnavailable(code: code, inCall: Self.inCall)
+        }
+    }
+
+    private static var inCall: Bool {
+        CXCallObserver().calls.contains { !$0.hasEnded }
+    }
+
+    /// "NSOSStatusErrorDomain 561017449 '!pri'" — the four-char code is what
+    /// Apple's docs and forums index on.
+    private static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        let bytes = withUnsafeBytes(of: UInt32(truncatingIfNeeded: ns.code).bigEndian) { Array($0) }
+        let fourCC = bytes.allSatisfy { $0 >= 32 && $0 < 127 } ? " '\(String(decoding: bytes, as: UTF8.self))'" : ""
+        return "\(ns.domain) \(ns.code)\(fourCC)"
     }
     #endif
 

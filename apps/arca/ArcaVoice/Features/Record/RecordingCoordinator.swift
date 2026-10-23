@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import AVFoundation
 import ArcaVoiceKit
 
 /// Orchestrates one recording: capture → per-channel live transcription →
@@ -19,6 +20,9 @@ final class RecordingCoordinator {
     /// assuming that a non-nil `startedAt` means a live recording — an
     /// interruption stops capture without stopping the clock.
     private(set) var captureHealth: CaptureHealth = .capturing
+    /// 0…1 microphone loudness, ~10×/s while recording — drives the ring
+    /// around the pet so you can see it really hears you.
+    private(set) var micLevel: Double = 0
     /// Finalized live segments, in arrival order.
     private(set) var finalizedSegments: [LiveSegment] = []
     /// The still-changing tail per channel, animated in the UI.
@@ -71,6 +75,15 @@ final class RecordingCoordinator {
     #if os(macOS)
     private let rosterWatcher = MeetingRosterWatcher()
     #endif
+
+    /// Peak of the first channel mapped from -50…0 dBFS onto 0…1.
+    nonisolated static func level(of buffer: AVAudioPCMBuffer) -> Double {
+        guard let data = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+        var peak: Float = 0
+        for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[0][i])) }
+        let db = 20 * log10(max(Double(peak), 1e-5))
+        return min(1, max(0, (db + 50) / 50))
+    }
 
     var displaySegments: [LiveSegment] {
         finalizedSegments + volatileSegments.values.sorted { $0.start < $1.start }
@@ -156,9 +169,15 @@ final class RecordingCoordinator {
                 continuations[channel] = continuation
             }
             let routes = continuations
-            routerTask = Task.detached(priority: .userInitiated) { [buffers = session.buffers] in
+            routerTask = Task.detached(priority: .userInitiated) { [weak self, buffers = session.buffers] in
+                var lastLevelAt: TimeInterval = -1
                 for await buffer in buffers {
                     routes[buffer.channel]?.yield(buffer)
+                    if buffer.channel == .microphone, buffer.elapsed - lastLevelAt >= 0.1 {
+                        lastLevelAt = buffer.elapsed
+                        let level = Self.level(of: buffer.buffer)
+                        Task { @MainActor in if self?.phase == .recording { self?.micLevel = level } }
+                    }
                 }
                 for continuation in routes.values {
                     continuation.finish()
@@ -222,7 +241,10 @@ final class RecordingCoordinator {
             }
             #endif
         } catch {
-            errorMessage = error.localizedDescription
+            // CaptureError speaks Korean; anything else is a raw framework
+            // string ("Session activation failed") that must not reach the alert.
+            errorMessage = (error as? CaptureError)?.errorDescription
+                ?? L("녹음을 시작하지 못했어요. 잠시 후 다시 눌러주세요.", "Couldn't start recording. Try again in a moment.")
             phase = .idle
             DebugTrace.log("record start failed: \(error)")
             #if os(macOS)
@@ -374,6 +396,7 @@ final class RecordingCoordinator {
             healthTask?.cancel()
             healthTask = nil
             routerTask?.cancel()
+            micLevel = 0
             // Let live transcribers finalize their tails — bounded, because a
             // wedged analyzer must not hold the whole app in "stopping".
             for task in transcriberTasks {
@@ -464,6 +487,7 @@ final class RecordingCoordinator {
         healthTask?.cancel()
         healthTask = nil
         routerTask?.cancel()
+        micLevel = 0
         for task in transcriberTasks { task.cancel() }
         transcriberTasks = []
         flushLiveState()

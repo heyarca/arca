@@ -121,15 +121,10 @@ struct SessionDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 header
-                actionRow
 
-                if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
-                    SessionAudioBar(session: session)
-                }
-
-                if session.state == .processing {
-                    ShimmerText(text: L("정리하는 중이에요. 끝나면 알림을 보내요.",
-                                        "Writing it up. I'll notify you when it's done."))
+                // Core loop status first: where this recording is right now.
+                if session.state == .processing || session.state == .recording {
+                    ShimmerText(text: processingLine)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 }
@@ -137,10 +132,16 @@ struct SessionDetailView: View {
                 if let error = session.processingError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ArcaTheme.pAccent)
                         .padding(12)
-                        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                        .background(ArcaTheme.pAccentBg, in: RoundedRectangle(cornerRadius: 10))
                 }
+
+                // Scannable order: summary → decisions → to-dos → discussion,
+                // then the tools, the people, the audio, and the raw transcript.
+                notesSection.analyticsPrivate()
+
+                actionRow
 
                 ParticipantsCard(
                     participants: participants(names: model.speakerNames, emails: model.emailsByName),
@@ -151,7 +152,10 @@ struct SessionDetailView: View {
                     onAddParticipantOnly: addParticipantOnly(name:email:)
                 )
 
-                notesSection.analyticsPrivate()
+                if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
+                    SessionAudioBar(session: session)
+                }
+
                 transcriptSection(model: model).analyticsPrivate()
             }
             .padding(.horizontal, 22)
@@ -410,23 +414,10 @@ struct SessionDetailView: View {
     private var notesSection: some View {
         if let note = session.note {
             VStack(alignment: .leading, spacing: 12) {
-                if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
-                    NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
-                             icon: "sparkles", markdown: enhanced)
-                } else if !note.roughMarkdown.isEmpty {
-                    NoteCard(title: L("내 노트", "My notes"),
-                             icon: "square.and.pencil", markdown: note.roughMarkdown)
-                }
-                // v5: the summary reads as a wiki page — TL;DR block first, then
-                // the topic sections as a document. Same stored markdown.
-                if let summary = note.summaryMarkdown, !summary.isEmpty {
-                    let parts = Self.splitLead(summary)
-                    if let lead = parts.lead { TLDRBlock(text: lead) }
-                    if !parts.rest.isEmpty {
-                        WikiRule(title: L("논의", "Discussion"))
-                        WikiDocument(markdown: parts.rest)
-                    }
-                }
+                // v5: the summary reads as a wiki page — TL;DR block first,
+                // then what was decided and who does what, then the discussion.
+                let parts = note.summaryMarkdown.flatMap { $0.isEmpty ? nil : Self.splitLead($0) }
+                if let lead = parts?.lead { TLDRBlock(text: lead) }
                 if let data = note.decisionsJSON,
                    let decisions = try? JSONDecoder().decode([String].self, from: data),
                    !decisions.isEmpty {
@@ -438,8 +429,29 @@ struct SessionDetailView: View {
                    !items.isEmpty {
                     ActionItemsCard(note: note, session: session)
                 }
+                if let rest = parts?.rest, !rest.isEmpty {
+                    WikiRule(title: L("논의", "Discussion"))
+                    WikiDocument(markdown: rest)
+                }
+                if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
+                    NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
+                             icon: "sparkles", markdown: enhanced)
+                } else if !note.roughMarkdown.isEmpty {
+                    NoteCard(title: L("내 노트", "My notes"),
+                             icon: "square.and.pencil", markdown: note.roughMarkdown)
+                }
             }
         }
+    }
+
+    /// "받아쓰는 중" until words exist, then "정리하는 중" while the notes are written.
+    private var processingLine: String {
+        if session.state == .recording {
+            return L("녹음하는 중이에요", "Recording")
+        }
+        return session.segments.isEmpty
+            ? L("받아쓰는 중이에요. 끝나면 알림을 보내요.", "Transcribing. I'll notify you when it's done.")
+            : L("회의록을 정리하는 중이에요. 끝나면 알림을 보내요.", "Writing up the notes. I'll notify you when it's done.")
     }
 
     /// Rows are emitted straight into the screen's single `LazyVStack` — no
@@ -455,7 +467,7 @@ struct SessionDetailView: View {
     private func transcriptSection(model: TranscriptModel) -> some View {
         if !model.segments.isEmpty {
             LazyVStack(alignment: .leading, spacing: 14) {
-                Label(L("전사", "Transcript"), systemImage: "waveform")
+                Label(L("원문 받아쓰기", "Transcript"), systemImage: "waveform")
                     .font(.headline)
 
                 ForEach(model.segments, id: \.persistentModelID) { segment in

@@ -104,10 +104,7 @@ struct ArcaToastStack: View {
 
     private func card(_ toast: ArcaToast) -> some View {
         HStack(spacing: 12) {
-            Image(ArcaMascot.avatar.rawValue)
-                .resizable().scaledToFill()
-                .frame(width: 30, height: 30)
-                .clipShape(Circle())
+            ArcaAvatarView(size: 30)
             Text(toast.text)
                 .arcaText(.sub)
                 .foregroundStyle(toast.failed ? ArcaTheme.o1 : ArcaTheme.ink)

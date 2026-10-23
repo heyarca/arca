@@ -19,8 +19,21 @@ struct HomeView: View {
     @State private var showingParticipantPrep = false
     @State private var readingShot = false
     @State private var toasts: [ArcaToast] = []
-    @State private var breathe = false
-    @State private var tapBounce = false
+    /// When the pet last saw you; coming back after hours earns a greeting.
+    @AppStorage("petLastSeen") private var petLastSeen: Double = 0
+    @State private var greetUntil: Date?
+    /// Brief happy bounce after a recording is wrapped up.
+    @State private var doneUntil: Date?
+    @Query(Self.recentSessions) private var recentSessions: [RecordingSession]
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "done" },
+           sort: \TodoTask.updatedAt, order: .reverse)
+    private var doneTasks: [TodoTask]
+
+    private static var recentSessions: FetchDescriptor<RecordingSession> {
+        var d = FetchDescriptor<RecordingSession>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        d.fetchLimit = 40
+        return d
+    }
     /// Which section the home is presenting. One piece of state for all of them
     /// so the phone and the Mac reach the same places by the same names.
     @State private var openSection: ArcaSection?
@@ -31,7 +44,6 @@ struct HomeView: View {
 
     private func holdFace() {
         guard phase == .idle else { return }
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         // The same route the Action Button uses: Chat tab, voice turn open.
         services.pendingRoute = "talk"
     }
@@ -45,10 +57,7 @@ struct HomeView: View {
     private var delegationCard: some View {
         Button { showingTasks = true } label: {
             HStack(spacing: 12) {
-                Image(ArcaMascot.avatar.rawValue)
-                    .resizable().scaledToFill()
-                    .frame(width: 40, height: 40)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                ArcaAvatarView(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", "\(askingTasks.count) things I can handle for you"))
                         .arcaText(.headline)
@@ -71,12 +80,56 @@ struct HomeView: View {
         .sheet(isPresented: $showingTasks) { TaskListView() }
     }
 
-    private var mood: SpiritFace.Mood {
+    private var petMood: PetMood {
         switch phase {
         case .recording: return .listening
         case .stopping: return .thinking
-        case .idle: return readingShot ? .thinking : .idle
+        case .idle: break
         }
+        if readingShot { return .thinking }
+        let now = Date.now
+        if let greetUntil, now < greetUntil { return .excited }
+        if let doneUntil, now < doneUntil { return .done }
+        if askingTasks.contains(where: { $0.state == .running }) { return .working }
+        let hour = Calendar.current.component(.hour, from: now)
+        return (0..<6).contains(hour) ? .sleeping : .idle
+    }
+
+    private var todaysSessions: Int {
+        recentSessions.filter { Calendar.current.isDateInToday($0.createdAt) }.count
+    }
+
+    private var tasksDoneToday: Int {
+        doneTasks.prefix(50).filter { Calendar.current.isDateInToday($0.updatedAt) }.count
+    }
+
+    /// One line from the pet, grounded in what is really on the phone.
+    private var moodLine: String {
+        switch petMood {
+        case .excited: return L("다시 왔네요! 기다리고 있었어요", "You're back! I missed you")
+        case .sleeping: return L("졸려요… 누르면 바로 일어나서 들을게요", "Sleepy… tap and I'll wake up to listen")
+        case .working: return L("맡겨주신 일을 하고 있어요", "Working on what you handed me")
+        case .done: return L("다 들었어요. 회의록을 정리할게요", "Got it all. I'll write up the notes")
+        default: break
+        }
+        if tasksDoneToday > 0 { return L("오늘 할 일 \(tasksDoneToday)개를 대신 끝냈어요", "Finished \(tasksDoneToday) tasks for you today") }
+        if todaysSessions == 0 { return L("오늘은 아직 들은 이야기가 없어요", "Nothing recorded yet today") }
+        return L("오늘 \(todaysSessions)번 같이 들었어요", "We've recorded \(todaysSessions) times today")
+    }
+
+    private func expire(_ until: Date?, _ clear: () -> Void) async {
+        guard let until else { return }
+        try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
+        if !Task.isCancelled { clear() }
+    }
+
+    /// Coming back after 6+ hours: the pet hops for a few seconds.
+    private func greetIfAway() {
+        let now = Date.now.timeIntervalSince1970
+        if petLastSeen > 0, now - petLastSeen > 6 * 3600 {
+            greetUntil = .now.addingTimeInterval(3.5)
+        }
+        petLastSeen = now
     }
 
     var body: some View {
@@ -91,41 +144,18 @@ struct HomeView: View {
                 VStack(spacing: 22) {
                     Spacer(minLength: 10)
 
-                // ARCA sits inside your focus ring: the companion and the state
-                // of your body are one object, not a widget bolted next to one.
-                ZStack {
-                    // An empty grey ring around the face read as a broken
-                    // widget to anyone without a Watch — draw it only with data.
-                    if vitals.ringScore != nil {
-                        FocusRing(score: vitals.ringScore, isLive: vitals.ringIsLive,
-                                  lineWidth: 7, trackOpacity: 0.07)
-                            .frame(width: 250, height: 250)
-                            .allowsHitTesting(false)
-                    }
-                    // v5: the rendered mascot is the idle hero; the pixel face keeps
-                    // the live states (listening / thinking) it animates well.
-                    // One character on every screen: the red glass render. Live
-                    // states breathe instead of switching to another face.
-                    ArcaMascot.full.image(width: 168)
-                        .scaleEffect(mood == .idle ? 1 : (breathe ? 1.05 : 0.97))
-                        .animation(mood == .idle ? .default
-                                   : .easeInOut(duration: mood == .listening ? 0.9 : 0.5).repeatForever(),
-                                   value: breathe)
-                        .onChange(of: mood) { _, m in breathe = m != .idle }
-                        .scaleEffect(tapBounce ? 0.88 : 1.0)
-                        // The whole face is the button, not only its painted pixels.
-                        .contentShape(Circle())
-                        // Hold to talk (like the Watch), tap to record. One
-                        // gesture, hold decided first — two separate modifiers
-                        // raced and the hold was lost about half the time.
-                        .gesture(
-                            LongPressGesture(minimumDuration: 0.45)
-                                .onEnded { _ in holdFace() }
-                                .exclusively(before: TapGesture().onEnded { tapFace() }))
-                }
-                // Room for the ring, and for the laptop/TV ARCA sets down
-                // below itself, with or without Health data.
-                .frame(height: 236)
+                // The pet is the button: tap records, hold talks. The only ring
+                // is the live mic level while recording — it shows ARCA hears you.
+                ArcaPet(size: 200, mood: petMood, level: services.coordinator.micLevel,
+                        onTap: tapFace, onLongPress: holdFace)
+                    .accessibilityElement()
+                    .accessibilityLabel(L("ARCA", "ARCA"))
+                    .accessibilityHint(phase == .recording
+                                       ? L("누르면 녹음을 끝내요", "Tap to stop recording")
+                                       : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { tapFace() }
+                    .frame(height: 236)
 
                 statusLine
 
@@ -185,9 +215,25 @@ struct HomeView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { RecordingActivityController.shared.startCompanion() }
+            if phase == .active {
+                RecordingActivityController.shared.startCompanion()
+                greetIfAway()
+            } else if phase == .background {
+                petLastSeen = Date.now.timeIntervalSince1970
+            }
         }
-        .onAppear { RecordingActivityController.shared.startCompanion() }
+        .onAppear {
+            RecordingActivityController.shared.startCompanion()
+            greetIfAway()
+        }
+        .onChange(of: phase) { old, new in
+            if old == .stopping, new == .idle, services.coordinator.errorMessage == nil {
+                doneUntil = .now.addingTimeInterval(3)
+            }
+        }
+        // Timed moods end by themselves.
+        .task(id: greetUntil) { await expire(greetUntil) { greetUntil = nil } }
+        .task(id: doneUntil) { await expire(doneUntil) { doneUntil = nil } }
         // Looked up ahead of the tap, never during it: the phone's recording
         // gesture has to stay instant.
         .task { await services.participantPrep.refreshDetectedMeeting() }
@@ -217,13 +263,6 @@ struct HomeView: View {
     // MARK: - Face interactions
 
     private func tapFace() {
-        let haptic = UIImpactFeedbackGenerator(style: .medium)
-        haptic.impactOccurred()
-        withAnimation(.spring(duration: 0.16)) { tapBounce = true }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            withAnimation(.spring(duration: 0.3, bounce: 0.5)) { tapBounce = false }
-        }
         switch phase {
         case .idle:
             // A meeting gets one chance to collect names; everything else keeps
@@ -243,34 +282,58 @@ struct HomeView: View {
     @ViewBuilder private var statusLine: some View {
         switch phase {
         case .recording:
-            VStack(spacing: 6) {
+            VStack(spacing: 10) {
                 if let startedAt = services.coordinator.startedAt {
                     Text(startedAt, style: .timer)
-                        .font(.system(.title2, design: .monospaced, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(ArcaTheme.ink)
                 }
-                Text(L("듣고 있어요. 누르면 녹음을 끝내요.", "Listening. Tap to finish."))
-                    .font(.subheadline)
-                    .foregroundStyle(ArcaFace.ember)
+                if case .interrupted = services.coordinator.captureHealth {
+                    Text(L("소리가 잠깐 끊겼어요. 다시 이어서 녹음하고 있어요", "Audio paused for a moment — resuming"))
+                        .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text(L("듣고 있어요", "Listening"))
+                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
+                }
+                // A plain, unmissable stop — tapping the pet also works.
+                Button { services.stopRecording() } label: {
+                    Label(L("녹음 끝내기", "Stop recording"), systemImage: "stop.fill")
+                        .font(.system(.headline, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                        .background(ArcaTheme.rec, in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
         case .stopping:
-            Text(L("정리하는 중이에요", "Wrapping up"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            VStack(spacing: 6) {
+                Text(L("들은 내용을 정리하고 있어요", "Wrapping up what I heard"))
+                    .arcaText(.headline).foregroundStyle(ArcaTheme.ink)
+                Text(L("회의록이 준비되면 라이브러리에 놓아둘게요", "The notes will be waiting in Library"))
+                    .arcaText(.sub).foregroundStyle(ArcaTheme.mute)
+            }
+            .multilineTextAlignment(.center)
         case .idle:
-            VStack(spacing: 4) {
+            VStack(spacing: 10) {
                 if readingShot {
                     Text(L("스크린샷을 읽는 중이에요", "Reading your screenshot"))
                         .arcaText(.headline)
                         .foregroundStyle(ArcaTheme.ink)
                 } else {
-                    // One screen, one strong line.
-                    (Text(L("누르면 녹음,\n", "Tap to record,\n")).foregroundStyle(ArcaTheme.ink)
-                     + Text(L("꾹 누르면 대화.", "hold to talk.")).foregroundStyle(ArcaTheme.ember))
-                        .arcaText(.display)
-                        .multilineTextAlignment(.center)
+                    Text(moodLine)
+                        .arcaText(.sub)
+                        .foregroundStyle(ArcaTheme.dim)
+                    // Two plain sentences: what a tap does, what a hold does.
+                    VStack(spacing: 2) {
+                        Text(L("누르면 녹음해요", "Tap to record")).foregroundStyle(ArcaTheme.ink)
+                        Text(L("길게 누르면 대화해요", "Hold to talk")).foregroundStyle(ArcaTheme.ember)
+                    }
+                    .arcaText(.title1)
                 }
             }
+            .multilineTextAlignment(.center)
         }
     }
 

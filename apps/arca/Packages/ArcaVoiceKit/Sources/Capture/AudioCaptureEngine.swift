@@ -26,9 +26,30 @@ public enum CaptureError: Error, LocalizedError {
     case deviceStartFailed(OSStatus)
     case fileCreationFailed(String)
     case formatUnavailable
+    /// iOS refused to hand over the audio session even after a reset and a
+    /// mixable retry. `code` is the AVAudioSession OSStatus ('!pri' while a
+    /// phone call holds the mic, '!int', '!act'…); `inCall` is CXCallObserver's
+    /// answer at the time of failure.
+    case sessionUnavailable(code: Int, inCall: Bool)
+
+    /// AVAudioSession error codes, as four-char OSStatus values.
+    static let insufficientPriority = 561_017_449   // '!pri'
+    static let cannotInterruptOthers = 560_557_684  // '!int'
+    static let sessionBusy = 560_030_580            // '!act'
 
     public var errorDescription: String? {
         switch self {
+        case .sessionUnavailable(let code, let inCall):
+            if inCall || code == Self.insufficientPriority {
+                return L("통화 중에는 녹음을 시작할 수 없어요. 통화를 마치고 다시 눌러주세요.",
+                         "Can't record during a call. Tap again after the call ends.")
+            }
+            if code == Self.sessionBusy {
+                return L("마이크가 아직 준비되지 않았어요. 잠시 후 다시 눌러주세요.",
+                         "The microphone isn't ready yet. Tap again in a moment.")
+            }
+            return L("마이크를 쓰지 못했어요. 다른 앱이 마이크를 쓰고 있는지 확인해주세요.",
+                     "Couldn't use the microphone. Check whether another app is using it.")
         case .microphonePermissionDenied:
             return L("시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 ARCA를 켜면 녹음할 수 있어요.",
                      "Turn on ARCA in System Settings › Privacy & Security › Microphone to record.")
@@ -42,9 +63,11 @@ public enum CaptureError: Error, LocalizedError {
         case .deviceStartFailed(let status):
             return "Couldn't start the audio device (\(status))"
         case .fileCreationFailed(let reason):
-            return "Couldn't create the recording file: \(reason)"
+            return L("녹음 파일을 만들지 못했어요. 저장 공간을 확인해주세요.",
+                     "Couldn't create the recording file: \(reason)")
         case .formatUnavailable:
-            return "Couldn't determine the audio format"
+            return L("마이크 연결이 아직 준비되지 않았어요. 잠시 후 다시 눌러주세요.",
+                     "Couldn't determine the audio format")
         }
     }
 }

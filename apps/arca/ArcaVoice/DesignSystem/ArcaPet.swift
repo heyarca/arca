@@ -1,0 +1,514 @@
+import SwiftUI
+#if os(iOS)
+import CoreMotion
+import UIKit
+#endif
+
+// ARCA the pet: the orange jelly creature (Min's arca-creature v2_A, re-generated
+// eyeless in four poses) with eyes drawn live on top, so it can breathe, blink,
+// glance, follow a finger, hop and change mood without a sprite per expression.
+//
+// Everything visible is a pure function of time (`PetLife`) plus a few event
+// timestamps (last tap, mood change). No timers, no animation state to drift —
+// and the preview harness renders the exact same frames the phone shows.
+// Plain SwiftUI only (no ArcaTheme) so the harness can compile this file alone.
+
+enum PetMood: Equatable, Sendable {
+    case idle, listening, thinking, working, done, sleeping, excited
+}
+
+enum PetSprite: String, CaseIterable, Sendable {
+    case body = "PetBody", hop = "PetHop", squish = "PetSquish", sleepy = "PetSleepy"
+
+    /// Eye boxes as fractions of the 640px square sprite (measured on the art).
+    var eyes: (l: CGRect, r: CGRect) {
+        switch self {
+        case .body:   return (CGRect(x: 0.133, y: 0.566, width: 0.169, height: 0.106),
+                              CGRect(x: 0.482, y: 0.574, width: 0.212, height: 0.120))
+        case .hop:    return (CGRect(x: 0.268, y: 0.520, width: 0.140, height: 0.094),
+                              CGRect(x: 0.530, y: 0.526, width: 0.170, height: 0.104))
+        case .squish: return (CGRect(x: 0.165, y: 0.560, width: 0.172, height: 0.098),
+                              CGRect(x: 0.500, y: 0.566, width: 0.210, height: 0.110))
+        case .sleepy: return (CGRect(x: 0.200, y: 0.585, width: 0.170, height: 0.085),
+                              CGRect(x: 0.530, y: 0.590, width: 0.205, height: 0.095))
+        }
+    }
+
+    /// Where the feet touch the ground, as a fraction of the sprite height.
+    /// Each pose is shifted so its feet land on the body's baseline.
+    var feet: CGFloat {
+        switch self {
+        case .body: return 0.930
+        case .hop: return 0.895
+        case .squish: return 0.877
+        case .sleepy: return 0.852
+        }
+    }
+
+    /// Asset lookup; the preview harness swaps in files from disk.
+    nonisolated(unsafe) static var image: (PetSprite) -> Image = { Image($0.rawValue) }
+}
+
+/// The pet's body language at one instant.
+struct PetPose: Equatable {
+    var sprite: PetSprite = .body
+    /// 0 on the ground … 1 top of a hop.
+    var height: Double = 0
+    /// >0 squashed (wider, shorter), <0 stretched.
+    var squash: Double = 0
+    /// Breathing, -1…1.
+    var breath: Double = 0
+    /// 0 open … 1 shut.
+    var lid: Double = 0
+    var happyEyes = false
+    var closedEyes = false
+    /// Pupil direction, -1…1 each axis.
+    var look: CGPoint = .zero
+    var pupil: Double = 1
+    var tilt: Double = 0
+}
+
+/// Deterministic life: blinks, glances and hops scheduled by hashing time slots.
+enum PetLife {
+    static func rand(_ k: Int, _ salt: Int = 0) -> Double {
+        let x = sin(Double(k &* 7919 &+ salt &* 104729) * 12.9898) * 43758.5453
+        return x - x.rounded(.down)
+    }
+
+    static func smooth(_ x: Double) -> Double {
+        let c = min(max(x, 0), 1)
+        return c * c * (3 - 2 * c)
+    }
+
+    /// 0 open … 1 shut. A blink every ~2.5–5 s, now and then a double.
+    static func blink(_ t: Double) -> Double {
+        let slot = 3.8
+        let k = Int((t / slot).rounded(.down))
+        let local = t - Double(k) * slot
+        let at = 0.4 + rand(k, 1) * 2.8
+        var c = max(0, 1 - abs(local - at) / 0.075)
+        if rand(k, 2) > 0.78 { c = max(c, 1 - abs(local - at - 0.24) / 0.075) }
+        return c
+    }
+
+    /// Where idle eyes wander: a new target every ~2.6 s, eased in.
+    static func glance(_ t: Double) -> CGPoint {
+        let slot = 2.6
+        let k = Int((t / slot).rounded(.down))
+        func target(_ k: Int) -> CGPoint {
+            rand(k, 3) < 0.35 ? .zero : CGPoint(x: rand(k, 4) * 2 - 1, y: (rand(k, 5) * 2 - 1) * 0.6)
+        }
+        let p = smooth((t - Double(k) * slot) / 0.22)
+        let a = target(k - 1), b = target(k)
+        return CGPoint(x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p)
+    }
+
+    /// One hop: anticipation squash → airborne stretch → landing squash.
+    static func hop(_ u: Double, duration d: Double = 0.62) -> (height: Double, squash: Double) {
+        guard u >= 0, u < d else { return (0, 0) }
+        let crouch = d * 0.19, air = d * 0.65
+        if u < crouch { return (0, sin(u / crouch * .pi) * 0.55) }
+        if u < crouch + air {
+            let v = (u - crouch) / air
+            let h = sin(v * .pi)
+            return (h, -0.35 * (1 - h) - 0.12)
+        }
+        return (0, sin((u - crouch - air) / (d - crouch - air) * .pi) * 0.7)
+    }
+
+    /// Phase inside the current hop, if one is due. Idle pets hop now and then;
+    /// an excited pet bounces on the spot; "done" gives a little bounce.
+    static func hopPhase(_ t: Double, mood: PetMood) -> Double? {
+        switch mood {
+        case .excited:
+            return t.truncatingRemainder(dividingBy: 0.95)
+        case .done:
+            return t.truncatingRemainder(dividingBy: 2.2)
+        case .idle:
+            let slot = 6.5
+            let k = Int((t / slot).rounded(.down))
+            guard rand(k, 6) > 0.4 else { return nil }
+            let u = t - Double(k) * slot - (1 + rand(k, 7) * 4)
+            if u < 0 { return nil }
+            // Sometimes two hops in a row.
+            if rand(k, 8) > 0.7, u >= 0.7 { return u - 0.7 }
+            return u
+        default:
+            return nil
+        }
+    }
+
+    /// The pose at time `t`. `tapAge`/`moodAge` are seconds since the last tap
+    /// and since the mood last changed.
+    static func pose(t: Double, mood: PetMood, tapAge: Double = .infinity,
+                     moodAge: Double = .infinity, finger: CGPoint? = nil, tilt: CGPoint = .zero) -> PetPose {
+        var p = PetPose()
+        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 1.3 : mood == .excited ? 1.6 : 3.2
+        p.breath = sin(t * 2 * .pi / period)
+
+        if let u = hopPhase(t, mood: mood) {
+            let h = hop(u, duration: mood == .excited ? 0.7 : mood == .done ? 0.55 : 0.62)
+            p.height = h.height * (mood == .done ? 0.55 : 1)
+            p.squash = h.squash
+        }
+
+        // Jelly wobble after a poke: a damped spring.
+        if tapAge < 1.2 {
+            p.squash += exp(-tapAge * 6) * cos(tapAge * 24) * 0.85
+            p.happyEyes = tapAge < 1.0
+        }
+        // A mood change lands with a small boing too.
+        if moodAge < 0.8 { p.squash += exp(-moodAge * 7) * cos(moodAge * 20) * 0.45 }
+
+        var look = finger ?? glance(t)
+        look.x += tilt.x * 0.5
+        look.y += tilt.y * 0.5
+        p.lid = blink(t)
+
+        switch mood {
+        case .idle:
+            break
+        case .listening:
+            p.pupil = 1.18
+            look = finger ?? CGPoint(x: look.x * 0.25, y: -0.1)
+            p.lid = min(p.lid, 0.6)
+        case .thinking:
+            let k = (t * 0.5).truncatingRemainder(dividingBy: 1)
+            look = CGPoint(x: k < 0.5 ? 0.75 : -0.6, y: -0.85)
+            p.tilt = sin(t * 1.3) * 4
+        case .working:
+            p.lid = max(p.lid, 0.42)
+            look = CGPoint(x: sin(t * 2.2) * 0.8, y: 0.55)
+        case .done:
+            p.happyEyes = true
+        case .sleeping:
+            p.sprite = .sleepy
+            p.closedEyes = true
+            p.squash += 0.05
+        case .excited:
+            p.happyEyes = true
+            if p.height > 0.2 { p.sprite = .hop }
+        }
+        if p.happyEyes || p.closedEyes { p.lid = 0 }
+        p.look = CGPoint(x: max(-1, min(1, look.x)), y: max(-1, min(1, look.y)))
+        if mood != .sleeping, mood != .excited, p.squash > 0.5, tapAge < 0.4 { p.sprite = .squish }
+        return p
+    }
+}
+
+/// One rendered frame. Pure: same inputs, same pixels.
+struct ArcaPetFrame: View {
+    let size: CGFloat
+    let t: Double
+    let mood: PetMood
+    let pose: PetPose
+    /// 0…1 live mic level — listening rings swell with it.
+    var level: Double = 0
+    var showsShadow = true
+
+    var body: some View {
+        let s = size
+        let breathAmp = mood == .sleeping ? 0.035 : 0.022
+        let sx = 1 + pose.squash * 0.14 - pose.breath * breathAmp * 0.6
+        let sy = 1 - pose.squash * 0.14 + pose.breath * breathAmp
+        let lift = pose.height * s * 0.24
+        let baseline = PetSprite.body.feet
+
+        ZStack {
+            if showsShadow {
+                Ellipse()
+                    .fill(RadialGradient(colors: [.black.opacity(0.55), .black.opacity(0)],
+                                         center: .center, startRadius: 0, endRadius: s * 0.32))
+                    .frame(width: s * 0.78 * (1 - pose.height * 0.4) * sx, height: s * 0.12)
+                    .opacity(1 - pose.height * 0.55)
+                    .offset(y: s * (baseline - 0.5))
+            }
+            if mood == .listening { rings(s) }
+
+            ZStack {
+                PetSprite.image(pose.sprite)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .offset(y: (baseline - pose.sprite.feet) * s)
+                eyes(s)
+                    .offset(y: (baseline - pose.sprite.feet) * s)
+            }
+            .frame(width: s, height: s)
+            .scaleEffect(x: sx, y: sy, anchor: UnitPoint(x: 0.5, y: baseline))
+            .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 0.5, y: baseline))
+            .offset(y: -lift)
+
+            if mood == .thinking { thinkingDots(s) }
+            if mood == .working { sparks(s) }
+            if mood == .sleeping { zzz(s) }
+        }
+        .frame(width: s, height: s)
+        .accessibilityHidden(true)
+    }
+
+    private func eyes(_ s: CGFloat) -> some View {
+        Canvas { ctx, _ in
+            let boxes = pose.sprite.eyes
+            for f in [boxes.l, boxes.r] {
+                let r = CGRect(x: f.minX * s, y: f.minY * s, width: f.width * s, height: f.height * s)
+                drawEye(&ctx, r)
+            }
+        }
+        .frame(width: s, height: s)
+    }
+
+    private func drawEye(_ ctx: inout GraphicsContext, _ r: CGRect) {
+        let w = r.width, h = r.height
+        let white = Color(red: 1, green: 0.98, blue: 0.95)
+        if pose.happyEyes {
+            var arc = Path()
+            arc.move(to: CGPoint(x: r.minX + w * 0.08, y: r.maxY - h * 0.15))
+            arc.addQuadCurve(to: CGPoint(x: r.maxX - w * 0.08, y: r.maxY - h * 0.15),
+                             control: CGPoint(x: r.midX, y: r.minY - h * 0.55))
+            ctx.stroke(arc, with: .color(white), style: StrokeStyle(lineWidth: h * 0.34, lineCap: .round))
+            return
+        }
+        if pose.closedEyes || pose.lid > 0.9 {
+            var arc = Path()
+            arc.move(to: CGPoint(x: r.minX + w * 0.06, y: r.midY))
+            arc.addQuadCurve(to: CGPoint(x: r.maxX - w * 0.06, y: r.midY),
+                             control: CGPoint(x: r.midX, y: r.maxY + h * 0.15))
+            ctx.stroke(arc, with: .color(white.opacity(0.92)),
+                       style: StrokeStyle(lineWidth: h * 0.2, lineCap: .round))
+            return
+        }
+        // v2_A's half-dome: flat top, round bottom. Listening widens it.
+        let grow = pose.pupil > 1 ? 1.12 : 1.0
+        let e = r.insetBy(dx: -w * (grow - 1) / 2, dy: -h * (grow - 1) / 2)
+        var dome = Path()
+        dome.move(to: CGPoint(x: e.minX, y: e.minY))
+        dome.addLine(to: CGPoint(x: e.maxX, y: e.minY))
+        dome.addCurve(to: CGPoint(x: e.midX, y: e.maxY),
+                      control1: CGPoint(x: e.maxX, y: e.minY + e.height * 0.9),
+                      control2: CGPoint(x: e.midX + e.width * 0.36, y: e.maxY))
+        dome.addCurve(to: CGPoint(x: e.minX, y: e.minY),
+                      control1: CGPoint(x: e.midX - e.width * 0.36, y: e.maxY),
+                      control2: CGPoint(x: e.minX, y: e.minY + e.height * 0.9))
+        dome.closeSubpath()
+
+        var c = ctx
+        // The lid comes down from the flat top.
+        c.clip(to: Path(CGRect(x: e.minX - 2, y: e.minY + e.height * pose.lid,
+                               width: e.width + 4, height: e.height * (1 - pose.lid) + 2)))
+        c.fill(dome, with: .linearGradient(Gradient(colors: [white, Color(red: 0.95, green: 0.9, blue: 0.86)]),
+                                           startPoint: CGPoint(x: e.midX, y: e.minY),
+                                           endPoint: CGPoint(x: e.midX, y: e.maxY)))
+        c.clip(to: dome)
+        let pr = e.height * 0.44 * pose.pupil
+        let pc = CGPoint(x: e.midX + pose.look.x * e.width * 0.22,
+                         y: e.minY + e.height * 0.5 + pose.look.y * e.height * 0.16)
+        c.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)),
+               with: .color(Color(red: 0.05, green: 0.04, blue: 0.04)))
+        let sr = pr * 0.3
+        c.fill(Path(ellipseIn: CGRect(x: pc.x + pr * 0.22 - sr, y: pc.y - pr * 0.42 - sr, width: sr * 2, height: sr * 2)),
+               with: .color(.white))
+        // A thin rim so the eye sits *in* the jelly rather than on it.
+        ctx.stroke(dome, with: .color(Color(red: 0.75, green: 0.25, blue: 0).opacity(0.35)), lineWidth: max(0.5, h * 0.05))
+    }
+
+    private func rings(_ s: CGFloat) -> some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                let phase = (t / 1.8 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                Circle()
+                    .stroke(Color(red: 1, green: 0.48, blue: 0.18).opacity((1 - phase) * (0.25 + level * 0.5)),
+                            lineWidth: 1.5 + level * 2)
+                    .frame(width: s * (0.8 + phase * (0.45 + level * 0.35)))
+            }
+        }
+        .offset(y: s * 0.06)
+        .allowsHitTesting(false)
+    }
+
+    private func thinkingDots(_ s: CGFloat) -> some View {
+        HStack(spacing: s * 0.035) {
+            ForEach(0..<3, id: \.self) { i in
+                let b = max(0, sin((t * 4 - Double(i) * 0.7)))
+                Circle().fill(.white.opacity(0.55 + b * 0.45))
+                    .frame(width: s * 0.045, height: s * 0.045)
+                    .offset(y: -b * s * 0.03)
+            }
+        }
+        .offset(x: s * 0.32, y: -s * 0.42)
+    }
+
+    private func sparks(_ s: CGFloat) -> some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                let p = (t / 1.4 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                Image(systemName: "sparkle")
+                    .font(.system(size: s * 0.07, weight: .bold))
+                    .foregroundStyle(Color(red: 1, green: 0.8, blue: 0.55).opacity(sin(p * .pi)))
+                    .scaleEffect(0.6 + p * 0.6)
+                    .offset(x: s * (0.3 + 0.1 * Double(i)) * (i == 1 ? -1 : 1), y: -s * (0.3 + p * 0.12))
+            }
+        }
+    }
+
+    private func zzz(_ s: CGFloat) -> some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                let p = (t / 3.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                Text("z")
+                    .font(.system(size: s * (0.07 + p * 0.06), weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white.opacity(sin(p * .pi) * 0.8))
+                    .offset(x: s * (0.28 + p * 0.12 + sin(p * 6) * 0.02), y: -s * (0.12 + p * 0.3))
+            }
+        }
+    }
+}
+
+/// The live pet: breathes, blinks, glances, hops, follows your finger and the
+/// phone's tilt, squishes when poked. Pass `onTap`/`onLongPress` to make it a
+/// button (home); leave them nil for a decorative pet (empty states, chat).
+struct ArcaPet: View {
+    var size: CGFloat = 168
+    var mood: PetMood = .idle
+    var level: Double = 0
+    /// Small or static spots (avatars, lists) skip the clock entirely.
+    var animated = true
+    var onTap: (() -> Void)?
+    var onLongPress: (() -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var tapAt: Date?
+    @State private var moodAt = Date.distantPast
+    @State private var finger: CGPoint?
+    #if os(iOS)
+    @State private var tilt = PetTilt()
+    #endif
+
+    private var interactive: Bool { onTap != nil || onLongPress != nil }
+
+    var body: some View {
+        Group {
+            if animated && !reduceMotion {
+                TimelineView(.animation(minimumInterval: frameInterval, paused: scenePhase != .active)) { ctx in
+                    frame(at: ctx.date)
+                }
+            } else {
+                // Reduce Motion / static: a still pet with the right expression.
+                frame(at: .distantPast, still: true)
+            }
+        }
+        .frame(width: size, height: size)
+        .contentShape(Circle().scale(0.8))
+        .modifier(PetGestures(enabled: interactive, size: size,
+                              onTap: poke, onLongPress: hold, finger: $finger))
+        .onChange(of: mood) { _, _ in moodAt = .now }
+        #if os(iOS)
+        .onAppear { if animated && interactive && !reduceMotion { tilt.start() } }
+        .onDisappear { tilt.stop() }
+        #endif
+    }
+
+    /// 30 fps resting, 60 while something is moving fast, 15 asleep.
+    private var frameInterval: Double {
+        if mood == .sleeping { return 1 / 15 }
+        if mood == .listening || mood == .excited || finger != nil { return 1 / 60 }
+        if let tapAt, Date.now.timeIntervalSince(tapAt) < 1.2 { return 1 / 60 }
+        return 1 / 30
+    }
+
+    private func frame(at date: Date, still: Bool = false) -> some View {
+        let t = still ? 0 : date.timeIntervalSinceReferenceDate
+        var tiltPoint = CGPoint.zero
+        #if os(iOS)
+        tiltPoint = tilt.point
+        #endif
+        var pose = PetLife.pose(t: t, mood: mood,
+                                tapAge: tapAt.map { date.timeIntervalSince($0) } ?? .infinity,
+                                moodAge: date.timeIntervalSince(moodAt),
+                                finger: finger, tilt: tiltPoint)
+        if still { pose.lid = 0; pose.height = 0; pose.squash = mood == .sleeping ? 0.05 : 0; pose.breath = 0 }
+        return ArcaPetFrame(size: size, t: t, mood: mood, pose: pose, level: level)
+    }
+
+    private func poke() {
+        tapAt = .now
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.9)
+        #endif
+        onTap?()
+    }
+
+    private func hold() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        #endif
+        onLongPress?()
+    }
+}
+
+/// Tap / long-press / finger-follow, attached only to interactive pets.
+private struct PetGestures: ViewModifier {
+    let enabled: Bool
+    let size: CGFloat
+    let onTap: () -> Void
+    let onLongPress: () -> Void
+    @Binding var finger: CGPoint?
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                // Hold decided first — two separate modifiers raced and the
+                // hold was lost about half the time.
+                .gesture(LongPressGesture(minimumDuration: 0.45)
+                    .onEnded { _ in onLongPress() }
+                    .exclusively(before: TapGesture().onEnded { onTap() }))
+                // Eyes follow a finger dragged across the pet; the drag needs
+                // 8pt of travel so a plain tap still reaches the tap gesture.
+                .simultaneousGesture(DragGesture(minimumDistance: 8)
+                    .onChanged { v in
+                        finger = CGPoint(x: max(-1, min(1, (v.location.x - size / 2) / (size / 2))),
+                                         y: max(-1, min(1, (v.location.y - size / 2) / (size / 2))))
+                    }
+                    .onEnded { _ in finger = nil })
+        } else {
+            content
+        }
+    }
+}
+
+#if os(iOS)
+/// Device tilt → eye parallax. 20 Hz gravity, only while an interactive pet
+/// is on screen.
+@MainActor @Observable
+final class PetTilt {
+    var point: CGPoint = .zero
+    @ObservationIgnored private let motion = CMMotionManager()
+
+    func start() {
+        guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
+        motion.deviceMotionUpdateInterval = 1 / 20
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let g = data?.gravity else { return }
+            // Phone held upright reads gravity.y ≈ -0.75; centre on that.
+            let p = CGPoint(x: max(-1, min(1, g.x * 2)), y: max(-1, min(1, (g.y + 0.75) * 2)))
+            if abs(p.x - self.point.x) > 0.02 || abs(p.y - self.point.y) > 0.02 { self.point = p }
+        }
+    }
+
+    func stop() { motion.stopDeviceMotionUpdates() }
+}
+#endif
+
+/// The small round avatar beside ARCA's words: the pet's face, still.
+struct ArcaPetAvatar: View {
+    var size: CGFloat = 30
+    var body: some View {
+        ArcaPetFrame(size: size * 1.5, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+            .offset(y: size * 0.12)
+            .frame(width: size, height: size)
+            .background(Color(red: 0.16, green: 0.09, blue: 0.06))
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}

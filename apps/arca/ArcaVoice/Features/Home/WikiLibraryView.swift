@@ -13,17 +13,18 @@ import ArcaVoiceKit
 /// The Library tab's sidebar column.
 struct LibraryRoot: View {
     @Binding var selection: RecordingSession?
-    enum Pane: Hashable { case wiki, meetings }
-    @State private var pane: Pane = .wiki
+    enum Pane: Hashable { case meetings, wiki }
+    /// 회의록 first: recording → notes is the app's core loop.
+    @State private var pane: Pane = .meetings
 
     var body: some View {
         VStack(spacing: 0) {
-            ArcaSegmented(selection: $pane, options: [(.wiki, L("위키", "Wiki")), (.meetings, L("회의록", "Meetings"))])
+            ArcaSegmented(selection: $pane, options: [(.meetings, L("회의록", "Meetings")), (.wiki, L("위키", "Wiki"))])
                 .padding(.horizontal, ArcaSpacing.gutter)
                 .padding(.bottom, ArcaSpacing.md)
             switch pane {
-            case .wiki: WikiIndexView()
             case .meetings: SessionListView(selection: $selection)
+            case .wiki: WikiIndexView()
             }
         }
         .background { ArcaBackground(glow: .init(x: 0.85, y: 0.02), intensity: 0.4) }
@@ -96,10 +97,18 @@ struct WikiIndexView: View {
     @ViewBuilder private var content: some View {
         if chapters.isEmpty {
             // No wiki yet: the existing screen owns the generate flow.
-            UserWikiScreen()
+            VStack(spacing: 0) {
+                TodayDigestCard(sessions: sessions)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                UserWikiScreen()
+            }
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    // Today first: what happened today, then the long book.
+                    TodayDigestCard(sessions: sessions)
+                        .padding(.horizontal, -8)
+                        .padding(.bottom, 28)
                     ArcaHeadline(plain: L("\(AppServices.shared.ownerDisplayName)에 대해 ", "The book on \(AppServices.shared.ownerDisplayName), "),
                                  ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
                     Text(meta).arcaText(.caption).monospacedDigit()
@@ -207,5 +216,149 @@ struct WikiChapterPage: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+    }
+}
+
+// MARK: - 오늘 정리
+
+private func todaysSessions(_ sessions: [RecordingSession]) -> [RecordingSession] {
+    sessions.filter { Calendar.current.isDateInToday($0.createdAt) }.sorted { $0.createdAt < $1.createdAt }
+}
+
+/// The wiki's first card: today's meetings, decisions, tasks and people.
+struct TodayDigestCard: View {
+    let sessions: [RecordingSession]
+
+    private var digest: TodayDigest {
+        TodayDigest(sessions: todaysSessions(sessions), owner: AppServices.shared.ownerName)
+    }
+
+    var body: some View {
+        let d = digest
+        if d.isEmpty {
+            HStack(spacing: 14) {
+                ArcaPet(size: 56, mood: .idle, animated: false)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("오늘 정리", "Today")).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
+                    Text(L("오늘은 아직 기록이 없어요. 홈에서 눌러 녹음해보세요.",
+                           "Nothing recorded yet today. Tap ARCA on Home to record."))
+                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .arcaCard()
+        } else {
+            NavigationLink { TodayDigestPage(sessions: todaysSessions(sessions), digest: d) } label: {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(L("오늘 정리", "Today")).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
+                        Spacer()
+                        Text(Date.now.formatted(.dateTime.month().day().weekday()))
+                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                    }
+                    Text(stats(d)).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(d.meetings.prefix(3).enumerated()), id: \.offset) { _, m in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(m.at.formatted(.dateTime.hour().minute()))
+                                    .arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
+                                    .frame(width: 58, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(m.title).arcaText(.sub).foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                                    Text(m.line ?? L("정리하는 중이에요", "Still writing it up"))
+                                        .arcaText(.caption).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    HStack(spacing: 4) {
+                        Text(L("오늘 회의록 보기", "See today's notes"))
+                        Image(systemName: "chevron.right")
+                    }
+                    .arcaText(.caption).foregroundStyle(ArcaTheme.ember)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .arcaCard()
+            }
+            .buttonStyle(.arcaPress)
+        }
+    }
+
+    private func stats(_ d: TodayDigest) -> String {
+        var parts = [L("회의 \(d.meetings.count)개", "\(d.meetings.count) meetings")]
+        if !d.decisions.isEmpty { parts.append(L("결정 \(d.decisions.count)개", "\(d.decisions.count) decisions")) }
+        if !d.tasks.isEmpty { parts.append(L("새 할 일 \(d.tasks.count)개", "\(d.tasks.count) new tasks")) }
+        if !d.people.isEmpty { parts.append(L("만난 사람 \(d.people.count)명", "\(d.people.count) people")) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Today in full: every meeting (tap for its 회의록), then decisions, tasks, people.
+struct TodayDigestPage: View {
+    let sessions: [RecordingSession]
+    let digest: TodayDigest
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                ArcaHeadline(plain: L("오늘 ", "Today, "), ember: L("이렇게 지나갔어요.", "in short."), style: .title1)
+                group(L("회의", "Meetings")) {
+                    ForEach(sessions) { session in
+                        NavigationLink { SessionDetailView(session: session) } label: {
+                            HStack(spacing: 12) {
+                                Text(session.createdAt.formatted(.dateTime.hour().minute()))
+                                    .arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
+                                    .frame(width: 58, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(session.title).arcaText(.headline).foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                                    Text(TodayDigest.firstLine(session.note?.summaryMarkdown) ?? L("정리하는 중이에요", "Still writing it up"))
+                                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(2)
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right").foregroundStyle(ArcaTheme.mute)
+                            }
+                            .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if !digest.decisions.isEmpty { group(L("결정한 것", "Decisions")) { bullets(digest.decisions, "checkmark.seal.fill") } }
+                if !digest.tasks.isEmpty { group(L("새로 생긴 할 일", "New tasks")) { bullets(digest.tasks, "circle") } }
+                if !digest.people.isEmpty {
+                    group(L("만난 사람", "People")) {
+                        Text(digest.people.joined(separator: ", ")).arcaText(.body).foregroundStyle(ArcaTheme.ink)
+                    }
+                }
+            }
+            .padding(24)
+        }
+        .scrollContentBackground(.hidden)
+        .background { ArcaBackground(glow: .init(x: 0.85, y: 0.02), intensity: 0.4) }
+        .navigationTitle(L("오늘 정리", "Today"))
+    }
+
+    private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .arcaCard()
+        }
+    }
+
+    private func bullets(_ items: [String], _ symbol: String) -> some View {
+        ForEach(items, id: \.self) { item in
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbol).font(.caption).foregroundStyle(ArcaTheme.ember)
+                Text(item).arcaText(.body).foregroundStyle(ArcaTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 7)
+        }
     }
 }

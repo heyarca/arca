@@ -26,8 +26,8 @@ enum ArcaTheme {
     static let line2     = Color(hex: 0xFFD6BE, opacity: 0.20)
     static let ink       = Color(hex: 0xFFF6EF)
     static let dim       = Color(hex: 0xD2C6BE)
-    static let mute      = Color(hex: 0xA39389)
-    static let faint     = Color(hex: 0x75675E)
+    static let mute      = Color(hex: 0xB8AAA0)   // ≥7:1 on surface
+    static let faint     = Color(hex: 0x908279)   // ≥4.5:1 on bg (was 3.6)
 
     // Ember
     static let o1        = Color(hex: 0xFF914E)   // eyebrows, small orange text
@@ -163,38 +163,67 @@ struct ArcaBackground: View {
     var intensity: Double = 0.5
     var grain: Double = 0.3
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
-        GeometryReader { geo in
-            let r = max(geo.size.width, geo.size.height)
-            ZStack {
-                ArcaTheme.bg
-                RadialGradient(colors: [ArcaTheme.emberDeep.opacity(intensity),
-                                        ArcaTheme.emberDeep.opacity(intensity * 0.25),
-                                        .clear],
-                               center: glow, startRadius: 0, endRadius: r * 0.42)
-                    .scaleEffect(x: 1.6, y: 1, anchor: glow)
-                RadialGradient(colors: [Color(hex: 0xFFAA6E).opacity(intensity * 0.55), .clear],
-                               center: glow, startRadius: 0, endRadius: r * 0.16)
-                RadialGradient(colors: [.clear, .black.opacity(0.55)],
-                               center: .center, startRadius: r * 0.35, endRadius: r * 0.75)
-                GrainOverlay(opacity: grain)
-            }
+        // Alive but quiet: the ember drifts and the grain flows at 20 fps —
+        // slow enough that more frames would be invisible. Reduce Motion and
+        // a backgrounded app get the still version.
+        TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion || scenePhase != .active)) { ctx in
+            layers(t: reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+
+    private func layers(t: Double) -> some View {
+        GeometryReader { geo in
+            let r = max(geo.size.width, geo.size.height)
+            // Two slow Lissajous paths, periods ~40–70 s, a few % of the screen.
+            let c = UnitPoint(x: glow.x + 0.045 * sin(t / 9.1), y: glow.y + 0.03 * sin(t / 11.3 + 1))
+            let c2 = UnitPoint(x: glow.x - 0.18 + 0.08 * sin(t / 13.7 + 2), y: glow.y + 0.28 + 0.06 * cos(t / 10.9))
+            let swell = 1 + 0.06 * sin(t / 6.7)
+            ZStack {
+                ArcaTheme.bg
+                RadialGradient(colors: [ArcaTheme.emberDeep.opacity(intensity),
+                                        ArcaTheme.emberDeep.opacity(intensity * 0.25),
+                                        .clear],
+                               center: c, startRadius: 0, endRadius: r * 0.42 * swell)
+                    .scaleEffect(x: 1.6, y: 1, anchor: c)
+                // A second, dimmer blob wandering lower down.
+                RadialGradient(colors: [Color(hex: 0xC2410C).opacity(intensity * 0.35), .clear],
+                               center: c2, startRadius: 0, endRadius: r * 0.3)
+                RadialGradient(colors: [Color(hex: 0xFFAA6E).opacity(intensity * 0.55), .clear],
+                               center: c, startRadius: 0, endRadius: r * 0.16 * swell)
+                RadialGradient(colors: [.clear, .black.opacity(0.55)],
+                               center: .center, startRadius: r * 0.35, endRadius: r * 0.75)
+                GrainOverlay(opacity: grain, drift: t)
+            }
+        }
+    }
 }
 
 /// Film grain, tiled from the 512px "ArcaGrain" asset (the deck's grain.png).
 /// Only ever used inside `ArcaBackground` — never over a readable surface.
+/// `drift` (seconds) slides the tile diagonally, ~10 pt/s, wrapping every tile.
 struct GrainOverlay: View {
     var opacity: Double = 0.3
+    var drift: Double = 0
     var body: some View {
-        Image("ArcaGrain")
-            .resizable(resizingMode: .tile)
-            .opacity(opacity)
-            .allowsHitTesting(false)
+        let tile: CGFloat = 512
+        let dx = CGFloat((drift * 9).truncatingRemainder(dividingBy: Double(tile)))
+        let dy = CGFloat((drift * 6).truncatingRemainder(dividingBy: Double(tile)))
+        GeometryReader { geo in
+            Image("ArcaGrain")
+                .resizable(resizingMode: .tile)
+                .frame(width: geo.size.width + tile, height: geo.size.height + tile)
+                .offset(x: -dx, y: -dy)
+        }
+        .clipped()
+        .opacity(opacity)
+        .allowsHitTesting(false)
     }
 }
 
@@ -279,7 +308,7 @@ struct ArcaChip: View {
     }
 }
 
-/// Two-segment switch on night (라이브러리: 위키 | 회의록).
+/// Two-segment switch on night (라이브러리: 회의록 | 위키).
 struct ArcaSegmented<T: Hashable>: View {
     @Binding var selection: T
     let options: [(T, String)]
@@ -471,26 +500,21 @@ struct BacklinkRow: View {
 /// ARCA's one character: the red glass render (arca-labs-profile-v2/assets/brand,
 /// pose-35 cut-out + its round pfp). Always aspect-fit at the image's own ratio
 /// (548×640 and 1:1) — only the width is ever set, never both sides.
-enum ArcaMascot: String {
-    case full = "ArcaPoseTada"      // home idle, onboarding, empty states, recording
-    case avatar = "ArcaAvatar"      // 30–40pt round avatar beside ARCA's words
+/// The one character on every screen: ARCA the jelly pet (see ArcaPet.swift).
+/// Kept as an enum so every older call site picked up the living pet at once.
+enum ArcaMascot {
+    case full
 
-    func image(width: CGFloat) -> some View {
-        Image(rawValue).resizable().scaledToFit().frame(width: width)
-            .shadow(color: .black.opacity(0.45), radius: 22, y: 18)
-            .accessibilityHidden(true)
+    /// A living, decorative pet (breathes, blinks, glances). Square, never stretched.
+    func image(width: CGFloat, mood: PetMood = .idle) -> some View {
+        ArcaPet(size: width, mood: mood)
     }
 }
 
 /// ARCA's round avatar beside her words (chat, toasts, headers).
 struct ArcaAvatarView: View {
     var size: CGFloat = 30
-    var body: some View {
-        Image(ArcaMascot.avatar.rawValue).resizable().scaledToFill()
-            .frame(width: size, height: size)
-            .clipShape(Circle())
-            .accessibilityHidden(true)
-    }
+    var body: some View { ArcaPetAvatar(size: size) }
 }
 
 /// A real brand logo (simple-icons SVG, Assets "Brand-<slug>") on its brand tile.
