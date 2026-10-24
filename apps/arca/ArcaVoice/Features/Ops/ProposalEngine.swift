@@ -43,24 +43,43 @@ final class ProposalEngine {
         do {
             let results = try await extract(items)
             var created = 0
+            var planned: [ActionProposal] = []
             for (index, extracted) in results {
                 guard index < items.count else { continue }
                 let item = items[index]
+                let origin = ActionPlan.origin(source: item.source, thread: "", body: item.body)
+                // Dates are kept without asking: the proposal is created with
+                // its step already planned, and the runner below does it.
                 if let calendar = extracted.calendar, let title = calendar["title"] as? String, !title.isEmpty,
                    let json = Self.json(calendar) {
-                    context.insert(ActionProposal(kind: "calendar", source: item.source, sender: item.sender,
+                    let proposal = ActionProposal(kind: "calendar", source: item.source, sender: item.sender,
                                                   subject: item.subject, summary: extracted.summary,
-                                                  question: extracted.calendarQuestion, payloadJSON: json))
+                                                  question: extracted.calendarQuestion, payloadJSON: json)
+                    let step = PlanStep(kind: .calendar, title: title,
+                                        start: (calendar["start"] as? String).map { PlanDate.canonical($0) },
+                                        durationMinutes: calendar["durationMinutes"] as? Int,
+                                        location: calendar["location"] as? String,
+                                        notes: calendar["description"] as? String)
+                    proposal.planJSON = ActionPlan.encode(ActionPlan.stamped([step], origin: origin))
+                    context.insert(proposal)
+                    planned.append(proposal)
                     created += 1
                 }
                 if let deadline = extracted.deadline, let title = deadline["title"] as? String, !title.isEmpty,
                    let json = Self.json(deadline) {
-                    context.insert(ActionProposal(kind: "task", source: item.source, sender: item.sender,
+                    let proposal = ActionProposal(kind: "task", source: item.source, sender: item.sender,
                                                   subject: item.subject, summary: extracted.summary,
-                                                  question: extracted.deadlineQuestion, payloadJSON: json))
+                                                  question: extracted.deadlineQuestion, payloadJSON: json)
+                    let step = PlanStep(kind: .todo, title: title, notes: deadline["detail"] as? String,
+                                        due: (deadline["due"] as? String).map { PlanDate.canonical($0) })
+                    proposal.planJSON = ActionPlan.encode(ActionPlan.stamped([step], origin: origin))
+                    context.insert(proposal)
+                    planned.append(proposal)
                     created += 1
                 }
             }
+            try? context.save()
+            for proposal in planned { await ActionPlanRunner.run(proposal, context: context) }
             if created > 0 {
                 try? context.save()
                 #if os(macOS)
@@ -190,6 +209,18 @@ final class ProposalEngine {
     // MARK: - Answers
 
     func accept(_ proposal: ActionProposal, context: ModelContext) async {
+        // Planned proposals already ran (or retry here); "확인" just files it.
+        if proposal.planJSON != nil {
+            await ActionPlanRunner.run(proposal, context: context)
+            let steps = ActionPlan.decode(proposal.planJSON)
+            if steps.allSatisfy({ $0.status == .done || $0.status == .skipped }) {
+                proposal.stateRaw = "accepted"
+                proposal.resolvedAt = .now
+                proposal.note = steps.first.map { $0.label(korean: ArcaLanguage.isKorean) }
+            }
+            try? context.save()
+            return
+        }
         let payload = proposal.payload
         do {
             switch proposal.kindRaw {

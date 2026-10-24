@@ -151,9 +151,16 @@ struct ProposalCard: View {
                 Spacer(minLength: 0)
             }
 
-            Text(proposal.question)
-                .font(.system(compact ? .callout : .body, design: .rounded))
-                .fixedSize(horizontal: false, vertical: true)
+            if proposal.planJSON != nil {
+                // Already done (or failed, with a retry) — no question to ask.
+                PlanStepList(steps: ActionPlan.decode(proposal.planJSON)) {
+                    await ProposalEngine.shared.accept(proposal, context: context)
+                }
+            } else {
+                Text(proposal.question)
+                    .font(.system(compact ? .callout : .body, design: .rounded))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             detailChips
 
@@ -178,7 +185,9 @@ struct ProposalCard: View {
                     busy = true
                     Task { await engine.accept(proposal, context: context); busy = false }
                 } label: {
-                    Label(proposal.stateRaw == "failed" ? L("다시 시도하기", "Try again") : L("네", "Yes"), systemImage: "checkmark")
+                    Label(proposal.planJSON != nil ? L("확인", "Got it")
+                          : proposal.stateRaw == "failed" ? L("다시 시도하기", "Try again") : L("네", "Yes"),
+                          systemImage: "checkmark")
                         .font(.system(.callout, design: .rounded, weight: .bold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
                         .background(tint, in: Capsule())

@@ -26,7 +26,7 @@ struct OnboardingView: View {
     @FocusState private var nameFocused: Bool
     @FocusState private var companionFocused: Bool
 
-    private let pageCount = 6
+    private let pageCount = 7
 
     #if DEBUG
     /// `-onboardingPage 2` opens straight to that page. Reviewing this flow
@@ -56,7 +56,8 @@ struct OnboardingView: View {
                 MicPage(asked: micAsked, action: requestMic).tag(4)
                 // The beta is the core loop (talk, record, "대신 처리할까요?"),
                 // so the Health ask waits for the condition screen itself.
-                CreditPage(action: finish).tag(5)
+                CalendarPage(action: advance).tag(5)
+                CreditPage(action: finish).tag(6)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .padding(.top, 16)
@@ -240,7 +241,37 @@ private struct MicPage: View {
     }
 }
 
-// MARK: - Page 6 · ready
+// MARK: - Page 6 · calendar
+
+/// One job: let ARCA keep the dates in your mail. Google Calendar lives in
+/// Settings → 연결; here it's the one-tap iPhone calendar.
+private struct CalendarPage: View {
+    let action: () -> Void
+    @State private var asked = false
+
+    var body: some View {
+        OneJobPage(title: L("캘린더를 연결해주세요", "Connect your calendar"),
+                   sub: L("메일에 온 일정은 묻지 않고 바로 넣어둘게요.", "Dates from your mail go straight in, no questions."),
+                   cta: asked ? L("다음", "Next") : L("아이폰 캘린더 연결하기", "Connect iPhone Calendar"),
+                   action: connect,
+                   secondary: asked ? nil : (L("나중에 할게요", "Later"), action)) {
+            Image(systemName: "calendar.badge.checkmark")
+                .font(.system(size: 64, weight: .regular))
+                .foregroundStyle(ArcaTheme.ember)
+        }
+    }
+
+    private func connect() {
+        guard !asked else { action(); return }
+        asked = true
+        Task { @MainActor in
+            await CalendarConnection.shared.connectApple()
+            action()
+        }
+    }
+}
+
+// MARK: - Page 7 · ready
 
 private struct CreditPage: View {
     let action: () -> Void

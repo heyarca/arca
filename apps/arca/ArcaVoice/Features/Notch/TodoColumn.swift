@@ -324,6 +324,12 @@ struct TodoTaskRow: View {
                             .lineLimit(2)
                     }
                     statusLine
+                    if task.planJSON != nil {
+                        PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
+                            await ActionPlanRunner.run(task, context: context)
+                        }
+                        .padding(.top, 2)
+                    }
                 }
                 Spacer(minLength: 4)
                 if hovering {

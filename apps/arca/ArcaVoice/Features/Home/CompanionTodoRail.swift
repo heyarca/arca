@@ -8,8 +8,14 @@ struct CompanionTodoRail: View {
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "failed" && $0.stateRaw != "trashed" },
            sort: \TodoTask.createdAt, order: .reverse) private var openTasks: [TodoTask]
     @Query(sort: \TodoTask.updatedAt, order: .reverse) private var allTasks: [TodoTask]
-    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" },
-           sort: \ReplyProposal.createdAt, order: .reverse) private var proposals: [ReplyProposal]
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "sent" },
+           sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
+    /// Open cards plus planned ones sent in the last 12 hours (folded summary).
+    private var proposals: [ReplyProposal] {
+        allProposals.filter { p in
+            p.stateRaw != "sent" || (p.planJSON != nil && (p.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600))
+        }
+    }
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
     @State private var draft = ""
     @State private var showProcessed = true

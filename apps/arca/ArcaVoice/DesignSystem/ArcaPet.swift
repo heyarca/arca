@@ -177,7 +177,8 @@ enum PetLife {
             look = CGPoint(x: k < 0.5 ? 0.75 : -0.6, y: -0.85)
             p.tilt = sin(t * 1.3) * 4
         case .working:
-            p.lid = max(p.lid, 0.25)
+            // Focus reads from the downward glance and a light squint in
+            // drawEye — not from half-closed lids, which shrank to dots.
             look = CGPoint(x: sin(t * 2.2) * 0.8, y: 0.55)
         case .done:
             p.happyEyes = true
@@ -251,8 +252,12 @@ struct ArcaPetFrame: View {
     private func eyes(_ s: CGFloat) -> some View {
         Canvas { ctx, _ in
             let boxes = pose.sprite.eyes
+            // The art's sockets differ by ~25% (3/4 view); the glyph eyes are
+            // one size, centered on each socket, so they read as a pair.
+            let w = (boxes.l.width + boxes.r.width) / 2 * s
+            let h = (boxes.l.height + boxes.r.height) / 2 * s
             for (f, side) in [(boxes.l, -1.0), (boxes.r, 1.0)] {
-                let r = CGRect(x: f.minX * s, y: f.minY * s, width: f.width * s, height: f.height * s)
+                let r = CGRect(x: f.midX * s - w / 2, y: f.midY * s - h / 2, width: w, height: h)
                 // Baby schema: beads sit a little lower and wider apart than the art's eye sockets.
                 drawEye(&ctx, r.offsetBy(dx: side * r.width * 0.12, dy: r.height * 0.18), side: side)
             }
@@ -285,20 +290,32 @@ struct ArcaPetFrame: View {
             paint(arc, stroke: r.height * 0.24)
             return
         }
-        if pose.closedEyes || pose.lid > 0.85 {
-            // Sleepy ‿, or the bottom of a blink: a line.
+        if pose.closedEyes {
+            // Asleep: heavy lids — a shallow downward curve whose outer end
+            // droops lower than the inner one. A deep symmetric ‿ read as a smile.
+            let inner = CGPoint(x: r.midX - side * r.width * 0.27, y: r.midY + r.height * 0.02)
+            let outer = CGPoint(x: r.midX + side * r.width * 0.27, y: r.midY + r.height * 0.2)
             var arc = Path()
-            arc.move(to: CGPoint(x: r.midX - r.width * 0.28, y: r.midY))
-            arc.addQuadCurve(to: CGPoint(x: r.midX + r.width * 0.28, y: r.midY),
-                             control: CGPoint(x: r.midX, y: r.midY + r.height * (pose.closedEyes ? 0.45 : 0.1)))
-            paint(arc, stroke: r.height * 0.18)
+            arc.move(to: inner)
+            arc.addQuadCurve(to: outer, control: CGPoint(x: r.midX, y: r.midY + r.height * 0.26))
+            paint(arc, stroke: r.height * 0.15)
+            return
+        }
+        if pose.lid > 0.85 {
+            // The bottom of a blink: a flat line.
+            var line = Path()
+            line.move(to: CGPoint(x: r.midX - r.width * 0.26, y: r.midY))
+            line.addLine(to: CGPoint(x: r.midX + r.width * 0.26, y: r.midY))
+            paint(line, stroke: r.height * 0.18)
             return
         }
 
         let bright = pose.pupil > 1                    // listening / excited: taller, brighter
         let w = r.width * 0.46
         var h = w * (bright ? 1.75 : 1.5)
-        if mood == .thinking { h *= 0.8 }              // slight squint
+        if mood == .thinking { h *= 0.86 }             // slight squint, still a pill
+        if mood == .working { h *= 0.9 }
+        h = max(h, w * 1.15)                           // never a dot outside a blink
         h *= 1 - pose.lid                              // blink squashes to a line
         // Gaze moves the whole shape; feet stay put.
         let c = CGPoint(x: r.midX + pose.look.x * r.width * 0.12, y: r.midY + pose.look.y * r.height * 0.14)

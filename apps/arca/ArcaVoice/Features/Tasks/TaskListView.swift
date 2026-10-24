@@ -22,9 +22,19 @@ struct TaskListView: View {
            sort: \TodoTask.updatedAt, order: .reverse)
     private var completedTasks: [TodoTask]
 
-    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
+    // proposed | sending | sent | failed — everything but skipped.
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw != "skipped" },
            sort: \ReplyProposal.createdAt, order: .reverse)
-    private var proposals: [ReplyProposal]
+    private var allProposals: [ReplyProposal]
+
+    /// Open cards, plus planned cards sent in the last 12 hours — folded to
+    /// "답장 보냈어요 · 캘린더 등록 완료" so the loop visibly closes.
+    private var proposals: [ReplyProposal] {
+        allProposals.filter { p in
+            guard p.stateRaw == "sent" else { return true }
+            return p.planJSON != nil && (p.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600)
+        }
+    }
 
     private var level: AutonomyLevel { AutonomyLevel(rawValue: autonomyLevelRaw) ?? .readOnly }
 
@@ -249,6 +259,7 @@ struct TaskListView: View {
 private struct QuestRow: View {
     let task: TodoTask
     let level: AutonomyLevel
+    @Environment(\.modelContext) private var planContext
     @State private var showingResult = false
 
     /// ARCA judged it can do this itself and the user hasn't answered yet.
@@ -297,6 +308,12 @@ private struct QuestRow: View {
                         .lineLimit(2)
                 }
                 statusLine
+                if task.planJSON != nil {
+                    PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
+                        await ActionPlanRunner.run(task, context: planContext)
+                    }
+                    .padding(.top, 2)
+                }
                 if isAsking { askRow }
             }
 

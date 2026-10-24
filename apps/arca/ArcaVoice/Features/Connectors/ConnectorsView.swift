@@ -60,6 +60,16 @@ struct ConnectorsView: View {
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
 
+                // The calendar ARCA writes plan steps into ("캘린더에 등록해뒀어요").
+                Section {
+                    CalendarConnectorRow()
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                } header: {
+                    Text(L("캘린더", "Calendar"))
+                }
+
                 // First, not buried: this is the connector people go looking for
                 // by name, and it's the only one that describes their own body.
                 Section {
@@ -660,6 +670,42 @@ private struct ConnectorRow: View {
 /// The Mac row is deliberately *not* a connect button. HealthKit does not exist
 /// on macOS, so a button there could only ever fail; instead the Mac states that
 /// plainly and reports what the phone has sent.
+private struct CalendarConnectorRow: View {
+    @State private var connection = CalendarConnection.shared
+
+    private var status: String {
+        switch connection.provider {
+        case .apple where connection.appleConnected:
+            return connection.appleCanRead ? L("아이폰 캘린더 연결됨", "iPhone Calendar connected")
+                                           : L("아이폰 캘린더 · 쓰기만 가능", "iPhone Calendar · write only")
+        case .google where connection.googleConnected: return L("Google 캘린더 연결됨", "Google Calendar connected")
+        default: return L("미연결", "Not connected")
+        }
+    }
+
+    var body: some View {
+        NavigationLink {
+            CalendarConnectView()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "calendar.badge.checkmark")
+                    .font(.title3)
+                    .foregroundStyle(ConnectorPalette.ember)
+                    .frame(width: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("캘린더 연결", "Calendar")).font(.headline)
+                    Text(status).font(.caption)
+                        .foregroundStyle(connection.isConnected ? ConnectorPalette.green : .secondary)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .task { await connection.refresh() }
+    }
+}
+
 private struct AppleHealthConnectorRow: View {
     @State private var vitals = VitalsEngine.shared
     @State private var isWorking = false

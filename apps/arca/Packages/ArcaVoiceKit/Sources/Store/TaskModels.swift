@@ -137,6 +137,9 @@ public final class TodoTask {
     /// When this needs to be done, if known (meeting action items carry one;
     /// user tasks get one when stated). Drives the D-day chip.
     public var dueAt: Date?
+    /// The action plan of the inbound this task came from (`[PlanStep]` as
+    /// JSON) — what ARCA already did and what it will do next.
+    public var planJSON: String?
 
     public var state: TaskState {
         get { TaskState(rawValue: stateRaw) ?? .open }

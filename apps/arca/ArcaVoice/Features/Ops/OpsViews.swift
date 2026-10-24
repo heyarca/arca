@@ -123,7 +123,36 @@ struct ReplyApprovalRow: View {
             : L("Reply to \(who.isEmpty ? "Slack" : who)?", ko: "\(who.isEmpty ? "Slack" : who)에 답장할까요?")
     }
 
+    private var plan: [PlanStep] { ActionPlan.decode(proposal.planJSON) }
+
     var body: some View {
+        if proposal.stateRaw == "sent" {
+            sentSummary
+        } else {
+            card
+        }
+    }
+
+    /// After 보내기 the card folds to one line of what's now true.
+    private var sentSummary: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(Color.green)
+            Text(ActionPlan.sentSummary(plan, korean: ArcaLanguage.isKorean))
+                .font(.caption.weight(.semibold))
+                .lineLimit(2)
+            Spacer()
+            if let sentAt = proposal.sentAt {
+                Text(sentAt, style: .relative)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: proposal.sourceRaw == "gmail" ? "envelope.fill" : "bubble.left.fill")
@@ -143,6 +172,12 @@ struct ReplyApprovalRow: View {
                      ?? L("Couldn't send. Tap Send to try again.", ko: "보내지 못했어요. '보내기'를 누르면 다시 보내요."))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.orange)
+            }
+            if !plan.isEmpty {
+                PlanStepList(steps: plan) {
+                    await ActionPlanRunner.run(proposal, context: context)
+                }
+                .padding(.vertical, 2)
             }
             if proposal.sourceRaw == "gmail" {
                 // The literal send target — the question above is model text,

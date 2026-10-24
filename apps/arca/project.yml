@@ -44,7 +44,8 @@ targets:
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
         NSSupportsLiveActivities: true
         NSPhotoLibraryUsageDescription: 방금 찍은 스크린샷을 읽고 할 일로 정리해요.
-        NSCalendarsWriteOnlyAccessUsageDescription: 승인하신 일정만 캘린더에 넣어요.
+        NSCalendarsWriteOnlyAccessUsageDescription: 메일에 온 일정을 캘린더에 넣어요.
+        NSCalendarsFullAccessUsageDescription: 메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.
         # Declared here, not hand-added to Info.plist — `xcodegen generate`
         # rewrites the plist from these properties and drops anything missing.
         NSHealthShareUsageDescription: 수면·심박·HRV·활동을 읽고 언제 집중이 잘 되고 언제 쉬어야 하는지 알려드려요. 기기 밖으로 나가지 않아요.
@@ -96,7 +97,8 @@ targets:
         NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
         NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
-        NSCalendarsWriteOnlyAccessUsageDescription: 승인하신 일정만 캘린더에 넣어요.
+        NSCalendarsWriteOnlyAccessUsageDescription: 메일에 온 일정을 캘린더에 넣어요.
+        NSCalendarsFullAccessUsageDescription: 메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.beta
             CFBundleURLSchemes: [arca-beta]
@@ -136,7 +138,8 @@ targets:
         NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
         NSPhotoLibraryUsageDescription: 방금 찍은 스크린샷을 읽고 할 일로 정리해요.
-        NSCalendarsWriteOnlyAccessUsageDescription: 승인하신 일정만 캘린더에 넣어요.
+        NSCalendarsWriteOnlyAccessUsageDescription: 메일에 온 일정을 캘린더에 넣어요.
+        NSCalendarsFullAccessUsageDescription: 메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.
         NSHealthShareUsageDescription: ARCA는 수면·HRV·안정 심박을 읽어, 그날 남긴 기록과 몸의 상태를 나란히 보여드립니다. 이 데이터는 기기에 남고 서버로 올라가지 않습니다.
         NSHealthUpdateUsageDescription: ARCA가 기록한 마음챙김 세션을 애플 건강에 남깁니다.
         CFBundleURLTypes:

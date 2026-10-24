@@ -77,6 +77,7 @@ final class AppServices {
             BrainClient.track("app_open")
             #if DEBUG
             MeetingDelegation.seedIfRequested(context: container.mainContext)
+            ActionPlanRunner.seedIfRequested(context: container.mainContext)
             #endif
         }
         // Capture can die in a way it cannot recover from (the mic never comes
