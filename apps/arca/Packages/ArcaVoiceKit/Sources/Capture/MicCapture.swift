@@ -51,7 +51,9 @@ final class MicCapture: @unchecked Sendable {
     private static let digitalSilenceThreshold: Float = 1e-6
     private static let silenceGrace: Double = 6
 
-    /// ~4.5 minutes of retrying before declaring the recording dead. The budget
+    /// ~4.5 minutes of retrying in place before declaring this capture dead —
+    /// `ContinuousCapture` then closes the file and opens a fresh capture into
+    /// the same recording, so this ends a part, never the recording. The budget
     /// resets on every fresh event, so a 20-minute phone call still resumes:
     /// its `.ended` interruption arms a brand-new budget.
     private static let maxRecoveryAttempts = 20
@@ -293,8 +295,12 @@ final class MicCapture: @unchecked Sendable {
     #if os(iOS)
     private func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
+        // `.mixWithOthers`: without it, any app that starts playing audio
+        // (a video, a voice note, music) interrupts a non-mixable session and
+        // the recording goes quiet until ARCA is opened again. Phone calls
+        // still interrupt; the interruption-ended path resumes those.
         try session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetoothHFP])
+                                options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
         try session.setActive(true)
     }
     #endif
@@ -446,7 +452,7 @@ final class MicCapture: @unchecked Sendable {
         guard recoveryAttempts <= Self.maxRecoveryAttempts else {
             CaptureTrace.log("mic: recovery gave up after \(recoveryAttempts) tries — \(error)")
             report(.stopped(
-                reason: "마이크를 다시 열 수 없어 녹음을 여기서 마무리했어요 (\(error.localizedDescription))"))
+                reason: "마이크를 다시 열 수 없어요 (\(error.localizedDescription))"))
             return
         }
         let delay = min(Self.maxRetryDelay, pow(2, Double(recoveryAttempts - 1)) * 0.5)

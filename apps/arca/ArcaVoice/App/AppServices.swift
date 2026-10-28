@@ -79,13 +79,6 @@ final class AppServices {
             MeetingDelegation.seedIfRequested(context: container.mainContext)
             #endif
         }
-        // Capture can die in a way it cannot recover from (the mic never comes
-        // back after an interruption). Close the recording out with what was
-        // captured instead of leaving the surface counting time over dead audio.
-        coordinator.onCaptureLost = { [weak self] in
-            Task { @MainActor in self?.stopRecording() }
-        }
-
         // Body + focus tracking. Starts read-only and battery-free: on iOS it
         // queries what the Watch already wrote to Apple Health, on macOS it only
         // profiles the app-switch timeline. It never prompts for Health access
@@ -386,6 +379,7 @@ final class AppServices {
     /// mid-session there is nothing new to find.
     func recoverOrphanedRecordings() {
         guard let mainContext else { return }
+        resumeKilledRecording(context: mainContext)
         let report = OrphanRecovery.run(context: mainContext,
                                         activeDirectoryName: coordinator.activeDirectoryName)
         guard !report.isEmpty else { return }
@@ -394,6 +388,29 @@ final class AppServices {
         let total = report.adopted + report.revived
         notch.showNotice("중단된 녹음 \(total)건을 찾아 다시 처리하고 있어요", seconds: 8)
         #endif
+    }
+
+    /// A recording the user started and never stopped, cut off by a kill
+    /// (crash, jetsam, force-quit): pick it straight back up, same session.
+    /// Runs before the orphan scan so that scan sees it as active instead of
+    /// closing it out.
+    // ponytail: 24h ceiling so a phone that sat dead for days doesn't start
+    // listening on its own when opened; tune if real recordings run longer.
+    private func resumeKilledRecording(context: ModelContext) {
+        guard coordinator.phase == .idle,
+              let dir = RecordingCoordinator.inProgressDirectory else { return }
+        let record = (try? context.fetch(FetchDescriptor<RecordingSession>(
+            predicate: #Predicate { $0.directoryName == dir })))?.first
+        guard let record, record.state == .recording,
+              Date.now.timeIntervalSince(record.updatedAt) < 24 * 3600 else {
+            DebugTrace.log("record: not resuming \(dir) — row missing, finished, or older than 24h")
+            RecordingCoordinator.inProgressDirectory = nil
+            return
+        }
+        // Flips the coordinator to `.recording` before returning, so the
+        // orphan scan right after this skips the row.
+        coordinator.resume(record, locale: TranscriptionPrefs.liveLocale)
+        reportRecordingState()
     }
 
     /// Re-runs the quality pass for sessions whose last attempt failed or never
@@ -494,7 +511,7 @@ final class AppServices {
             // Belt-and-braces: if stop somehow wedges past its own timeouts,
             // yank the coordinator back to idle so the timer can't run forever.
             let watchdog = Task { @MainActor [coordinator] in
-                try? await Task.sleep(for: .seconds(40))
+                try? await Task.sleep(for: .seconds(90))
                 if coordinator.phase != .idle { coordinator.forceReset() }
             }
             if let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName) {

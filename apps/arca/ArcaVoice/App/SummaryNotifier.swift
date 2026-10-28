@@ -92,6 +92,38 @@ enum SummaryNotifier {
         }
     }
 
+    /// Audio has been down for a while mid-recording. The recording itself is
+    /// still running and reconnecting — this is so it never dies quietly in a
+    /// pocket. Scheduled with a system trigger rather than an in-process timer:
+    /// with the mic down iOS may suspend the app, and the notice must still
+    /// arrive. Cancelled the moment audio is back or the user stops, so a blip
+    /// that heals within `delay` never buzzes the phone.
+    static func recordingPaused(after delay: TimeInterval) {
+        recordingPausedWanted = true
+        Task { @MainActor in
+            // Audio may come back while the permission check is in flight.
+            guard await ensurePermission(), recordingPausedWanted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = L("녹음이 잠깐 멈췄어요", "Recording paused for a moment")
+            content.body = L("다시 붙이는 중이에요. 지금까지 녹음은 저장돼 있어요.",
+                             "Reconnecting. Everything so far is saved.")
+            content.sound = .default
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: recordingPausedID, content: content,
+                                      trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)))
+        }
+    }
+
+    static func clearRecordingPaused() {
+        recordingPausedWanted = false
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [recordingPausedID])
+        center.removePendingNotificationRequests(withIdentifiers: [recordingPausedID])
+    }
+
+    private static let recordingPausedID = "recording-paused"
+    private static var recordingPausedWanted = false
+
     static func processingFailed(record: RecordingSession, message: String) {
         let title = record.title
         let uid = record.directoryName

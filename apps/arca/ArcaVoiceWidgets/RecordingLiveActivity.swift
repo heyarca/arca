@@ -19,7 +19,7 @@ struct RecordingLiveActivity: Widget {
                         .font(.headline)
                         .lineLimit(1)
                     Text(context.state.isRecording
-                         ? (context.state.isPaused ? WidgetCopy.pick("일시정지", "Paused") : WidgetCopy.pick("듣고 있어요", "Listening"))
+                         ? (context.state.isPaused ? WidgetCopy.pick("잠깐 멈춤 — 다시 붙이는 중", "Paused — reconnecting") : WidgetCopy.pick("듣고 있어요", "Listening"))
                          : (context.state.detail ?? Pose.caption(context.state.pose) ?? WidgetCopy.pick("곁에 있어요 — 탭하면 녹음", "With you — tap to record")))
                         .font(.caption)
                         .lineLimit(1)
@@ -72,7 +72,7 @@ struct RecordingLiveActivity: Widget {
                         if context.state.isRecording {
                             Image(systemName: "waveform")
                                 .foregroundStyle(.green)
-                            Text(context.state.isPaused ? WidgetCopy.pick("일시정지 — 탭하면 계속", "Paused — tap to continue") : WidgetCopy.pick("ARCA가 듣고 있어요", "ARCA is listening"))
+                            Text(context.state.isPaused ? WidgetCopy.pick("녹음이 잠깐 멈췄어요 — 다시 붙이는 중", "Recording paused — reconnecting") : WidgetCopy.pick("ARCA가 듣고 있어요", "ARCA is listening"))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.85))
                             Spacer()

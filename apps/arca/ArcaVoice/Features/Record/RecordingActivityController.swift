@@ -75,7 +75,11 @@ final class RecordingActivityController {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         adoptExistingActivities()
         startPoseLoop()
-        let state = resting()
+        let state = isActuallyRecording
+            ? RecordingActivityAttributes.ContentState(
+                mode: "recording", startedAt: AppServices.shared.coordinator.startedAt ?? .now,
+                isPaused: AppServices.shared.coordinator.captureHealth != .capturing)
+            : resting()
         if let activity {
             // A recording state left behind (app killed mid-recording, an
             // update that landed late) is corrected here on every foreground.
@@ -92,6 +96,12 @@ final class RecordingActivityController {
     /// After an app restart `self.activity` is nil but the system may still
     /// show activities from the previous run — reclaim one, retire the rest.
     private func adoptExistingActivities() {
+        // iOS ends a Live Activity on its own after ~8 hours. A recording
+        // outlives that, so let go of an ended one and request a fresh one on
+        // the next foreground instead of updating a dead activity forever.
+        if let current = activity, current.activityState == .ended || current.activityState == .dismissed {
+            activity = nil
+        }
         guard activity == nil else { return }
         let existing = Activity<RecordingActivityAttributes>.activities
         guard !existing.isEmpty else { return }
@@ -105,6 +115,8 @@ final class RecordingActivityController {
 
     func start(title: String, startedAt: Date) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // Resuming after a kill: the island from the killed run is still up.
+        adoptExistingActivities()
         let state = RecordingActivityAttributes.ContentState(
             mode: "recording", startedAt: startedAt)
         if activity != nil {
@@ -118,6 +130,7 @@ final class RecordingActivityController {
     }
 
     func update(startedAt: Date, segmentCount: Int, isPaused: Bool = false) {
+        adoptExistingActivities()
         let state = RecordingActivityAttributes.ContentState(
             mode: "recording", startedAt: startedAt, isPaused: isPaused,
             segmentCount: segmentCount)
