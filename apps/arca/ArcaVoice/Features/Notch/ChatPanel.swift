@@ -106,7 +106,7 @@ struct ChatPanel: View {
                     .foregroundStyle(chat.draftText.isEmpty ? .white.opacity(0.3) : ArcaFace.ember)
             }
             .buttonStyle(.arcaPress)
-            .disabled(chat.draftText.isEmpty || chat.isThinking)
+            .disabled(chat.draftText.isEmpty)
         }
         .onAppear { inputFocused = true }
     }

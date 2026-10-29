@@ -67,6 +67,7 @@ final class AppServices {
         DebugTrace.install()
         CaptureTrace.sink = { message in DebugTrace.log("capture: \(message)") }
         RelaySync.shared.configure(container: container)
+        TaskEngine.shared.configureDesk(context: container.mainContext)
         // No key, no code → a free-tier grant on THE ZONE's key, so the first
         // chat and the first summary just work. No-op once anything is set.
         // Traction: one row per launch → WAU / D1·D7 on /arca/metrics. After

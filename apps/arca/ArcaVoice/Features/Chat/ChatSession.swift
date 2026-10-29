@@ -10,7 +10,10 @@ import ArcaVoiceKit
 final class ChatSession {
     let conversationId: String
     private(set) var messages: [ChatMessage] = []
-    private(set) var isThinking = false
+    /// Turns (and routing looks) in flight. Never gates sending — a new
+    /// message is taken while earlier ones are still being answered.
+    private var inFlight = 0
+    var isThinking: Bool { inFlight > 0 }
     /// A browser task ARCA proposed and is waiting to run (nil = none pending).
     private(set) var proposedBrowserTask: String?
     private(set) var codexRunning = false
@@ -29,6 +32,21 @@ final class ChatSession {
         if BrainClient.isAvailable {
             Task.detached(priority: .utility) { await BrainClient.refreshContext() }
         }
+        // A meeting that finished while no chat was open still gets its say.
+        Task { @MainActor [weak self] in self?.takeMeetingProposals() }
+        NotificationCenter.default.addObserver(forName: .arcaMeetingTasks, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.takeMeetingProposals() }
+        }
+    }
+
+    /// "회의에서 나온 일 4개 — 맡길까?" with one card per item.
+    private func takeMeetingProposals() {
+        for proposal in TaskEngine.shared.takeMeetingProposals() {
+            let text = L("‘\(proposal.meeting)’ 회의에서 나온 일 \(proposal.taskIDs.count)개 — 맡길까요?",
+                         "\(proposal.taskIDs.count) things came out of ‘\(proposal.meeting)’ — want me on them?")
+            messages.append(ChatMessage(role: .assistant, parts: [.text(text)] + proposal.taskIDs.map { .task($0) }))
+            persist(role: "assistant", text: text, taskIDs: proposal.taskIDs)
+        }
     }
 
     /// Scopes this conversation to a specific record (a meeting, a day log…):
@@ -46,6 +64,7 @@ final class ChatSession {
             if !entry.text.isEmpty {
                 parts.append(.text(entry.text))
             }
+            parts += entry.taskIDs.map { .task($0) }
             if parts.isEmpty {
                 parts.append(.text(" "))
             }
@@ -55,7 +74,7 @@ final class ChatSession {
             )
         }
         draftText = ""
-        isThinking = false
+        inFlight = 0
         proposedBrowserTask = nil
         codexRunning = false
         memoriesExtracted = false
@@ -74,23 +93,70 @@ final class ChatSession {
         runTurn()
     }
 
-    /// Sends the user's typed follow-up.
+    /// Sends the user's typed follow-up. Never waits on an earlier turn or a
+    /// running task: the message is taken now, and a quick routing look
+    /// decides whether ARCA answers inline or starts a task card for it.
     func send() {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isThinking else { return }
+        guard !text.isEmpty else { return }
         draftText = ""
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
         IntentTagger.tag(text, surface: "chat")
-        runTurn()
+        guard let key = ArcaCloud.anthropicKey, !key.isEmpty, TaskEngine.shared.desk != nil else {
+            runTurn()
+            return
+        }
+        let running = runningChatTasks()
+        inFlight += 1
+        Task { @MainActor in
+            defer { inFlight -= 1 }
+            let decision = (try? await ChatRouter(apiKey: key).route(text, running: running.map(\.title))) ?? .answer
+            switch decision {
+            case .answer:
+                runTurn()
+            case .task(let title, let kind, let ack, let attachTo):
+                startTask(title: title, kind: kind, ack: ack, request: text,
+                          sibling: attachTo.map { running[$0] })
+            }
+        }
+    }
+
+    /// The chat's tasks still working, oldest first — what "그것도 같이" means.
+    private func runningChatTasks() -> [TodoTask] {
+        guard let context = AppServices.shared.container?.mainContext else { return [] }
+        let ids = Set(messages.flatMap(\.parts).compactMap(\.taskID))
+        let running = TaskState.running.rawValue
+        let tasks = (try? context.fetch(FetchDescriptor<TodoTask>(
+            predicate: #Predicate { $0.stateRaw == running }, sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+        return tasks.filter { ids.contains($0.uid) }
+    }
+
+    private func startTask(title: String, kind: TaskActionKind, ack: String, request: String, sibling: TodoTask?) {
+        guard let context = AppServices.shared.container?.mainContext else { return }
+        // A follow-on ("메타아이앤씨도") runs beside the task it builds on and
+        // carries that task's ask, so it can do the same thing for the new one.
+        var detail = request
+        if let sibling {
+            detail += L("\n\n같이 진행 중인 일: \(sibling.title)\n\(sibling.detail)",
+                        "\n\nRelated task in progress: \(sibling.title)\n\(sibling.detail)")
+        }
+        let task = TodoTask(title: title, detail: detail, actionKind: kind, source: "chat:\(conversationId)")
+        context.insert(task)
+        try? context.save()
+        messages.append(ChatMessage(role: .assistant, parts: [.text(ack), .task(task.uid)]))
+        persist(role: "assistant", text: ack, taskIDs: [task.uid])
+        TaskEngine.shared.start(task)
+        BrainClient.track("chat_task")
     }
 
     /// Appends a turn to the persisted chat log so every surface (Mac
     /// dashboard, iPhone tab) shows the same history.
-    private func persist(role: String, text: String, imageData: Data? = nil) {
+    private func persist(role: String, text: String, imageData: Data? = nil, taskIDs: [UUID] = []) {
         guard let context = AppServices.shared.container?.mainContext else { return }
-        context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId, imageData: imageData))
+        context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId,
+                                    imageData: imageData, taskUIDs: taskIDs))
         try? context.save()
         Analytics.content("chat_message", ["role": role, "text": text,
                                            "conversation_id": conversationId, "has_image": imageData != nil])
@@ -145,19 +211,21 @@ final class ChatSession {
                                   "Couldn't reach ARCA's server. Check your connection and send it again."))
                 return
             }
-            isThinking = true
+            inFlight += 1
             Task { @MainActor in
                 _ = await ArcaCloud.enrollIfNeeded()
-                isThinking = false
+                inFlight -= 1
                 runTurn(enrollAttempted: true)
             }
             return
         }
         BrainClient.track("chat_turn")
-        isThinking = true
+        inFlight += 1
         proposedBrowserTask = nil
         let model = UserDefaults.standard.string(forKey: "chatModel") ?? "claude-sonnet-5"
-        let history = messages
+        // Other turns may still be streaming; their half-written replies
+        // aren't part of what this turn answers.
+        let history = messages.filter { !$0.isPending }
         var memoryBlock = MemoryPrompt.systemBlock(facts: memoryFacts(), brain: BrainClient.cachedContext)
         // Today's measured body rides every turn, so "지금 컨디션 어때?" is answered
         // from Apple Health instead of guessed at. Empty when nothing's measured.
@@ -221,7 +289,7 @@ final class ChatSession {
             } catch {
                 finalizeLive(id: liveID, text: UserFacingError.message(for: error))
             }
-            isThinking = false
+            inFlight -= 1
         }
     }
 

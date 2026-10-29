@@ -13,7 +13,71 @@ final class TaskEngine {
 
     /// How many tosses are executing right now — surfaces drive the
     /// "ARCA is hard at work" states (notch eyes, row faces) off this.
-    private(set) var runningCount = 0
+    /// Chat tasks on the desk count too.
+    var runningCount: Int { tossCount + deskRunning }
+    private var tossCount = 0
+    private var deskRunning = 0
+    /// A chat task just finished — the pet celebrates once.
+    private(set) var lastFinishedAt: Date?
+
+    /// Chat-spawned tasks: each runs on its own, up to four at once, and
+    /// anything external stops at 확인 필요 until the user taps 승인.
+    private(set) var desk: TaskDesk?
+
+    func configureDesk(context: ModelContext) {
+        guard desk == nil else { return }
+        let desk = TaskDesk(context: context, work: { [weak self] task, draftOnly, log in
+            guard let self else { throw TaskError.noKey }
+            return try await self.work(task, draftOnly: draftOnly, log: log)
+        }, send: { [weak self] task in
+            guard let self else { throw TaskError.noKey }
+            return try await self.sendApproved(task)
+        })
+        desk.onChange = { [weak self] task in
+            guard let self else { return }
+            if self.deskRunning > desk.runningCount, task.state == .done || task.state == .needsUser {
+                self.lastFinishedAt = .now
+            }
+            self.deskRunning = desk.runningCount
+            RelaySync.shared.scheduleSync()
+        }
+        self.desk = desk
+        desk.recoverInterrupted()
+    }
+
+    /// Starts (or restarts) a chat task on the desk.
+    func start(_ task: TodoTask) {
+        // 맡기기 on something ARCA judged "yours" is the user's say-so — run
+        // it, but as a draft that waits for them.
+        if task.actionKind == .manual { task.actionKind = .broad }
+        desk?.start(task)
+    }
+
+    func approve(_ task: TodoTask) {
+        Task { @MainActor in await desk?.approve(task) }
+    }
+
+    func cancel(_ task: TodoTask) {
+        desk?.cancel(task)
+    }
+
+    struct MeetingProposal {
+        let meeting: String
+        let taskIDs: [UUID]
+    }
+    private var meetingProposals: [MeetingProposal] = []
+
+    /// A finished meeting's to-dos, waiting for a chat to offer them.
+    func proposeFromMeeting(_ title: String, tasks: [TodoTask]) {
+        meetingProposals.append(MeetingProposal(meeting: title, taskIDs: tasks.map(\.uid)))
+        NotificationCenter.default.post(name: .arcaMeetingTasks, object: nil)
+    }
+
+    /// Hands the pending proposals to exactly one chat.
+    func takeMeetingProposals() -> [MeetingProposal] {
+        defer { meetingProposals = [] }
+        return meetingProposals
+    }
 
     private var anthropicKey: String? {
         let k = ArcaCloud.anthropicKey; return (k?.isEmpty == false) ? k : nil
@@ -60,8 +124,8 @@ final class TaskEngine {
         RelaySync.shared.scheduleSync()
 
         Task { @MainActor in
-            runningCount += 1
-            defer { runningCount -= 1 }
+            tossCount += 1
+            defer { tossCount -= 1 }
             do {
                 switch task.actionKind {
                 case .research, .draft:
@@ -121,6 +185,59 @@ final class TaskEngine {
         }
     }
 
+    /// One chat task's work: a plan line, then the deliverable, each step
+    /// logged as it happens. External actions come back as a ready draft.
+    private func work(_ task: TodoTask, draftOnly: Bool,
+                      log: @escaping @MainActor (String) -> Void) async throws -> TaskDesk.Outcome {
+        log(L("요청 읽기: ", "Reading the ask: ") + String((task.detail.isEmpty ? task.title : task.detail).prefix(140)))
+        log(draftOnly ? L("초안 쓰는 중", "Writing the draft")
+                      : task.actionKind == .research ? L("찾아보는 중", "Looking it up")
+                                                     : L("작성하는 중", "Writing"))
+        let result = try await runWithClaude(task, asDraft: draftOnly)
+        log(L("결과 확인", "Checking the result"))
+        return draftOnly ? .needsApproval(result) : .done(result)
+    }
+
+    /// Performs an approved external action. Mail goes out through the
+    /// user's connected Gmail; anything else is handed back as a ready draft
+    /// for the user to send — ARCA never claims a send it didn't make.
+    private func sendApproved(_ task: TodoTask) async throws -> String {
+        let draft = task.resultMarkdown ?? ""
+        if let to = Self.firstEmail(in: task.title + "\n" + task.detail + "\n" + draft),
+           let sender = ComposioEmailSender.fromArcaConfig() {
+            let email = EmailActionDraft(to: to, subject: task.title, body: draft)
+            try await sender.send(to: to, subject: email.subject, htmlBody: email.htmlBody)
+            BrainClient.track("task_tossed")
+            return L("보냈어요 — \(to)", "Sent — \(to)")
+        }
+        #if os(macOS)
+        var log = ""
+        for await line in CodexBridge.run(task: task.title + "\n\n" + draft) {
+            log += (log.isEmpty ? "" : "\n") + line
+        }
+        return String(log.suffix(400))
+        #else
+        if GitHubRelay() != nil {
+            return L("Mac으로 보냈어요. ARCA가 거기서 보낼 거예요.", "Sent to your Mac — ARCA will send it there.")
+        }
+        throw SendError.noChannel
+        #endif
+    }
+
+    static func firstEmail(in text: String) -> String? {
+        guard let range = text.range(of: #"[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#,
+                                     options: .regularExpression) else { return nil }
+        return String(text[range])
+    }
+
+    enum SendError: LocalizedError {
+        case noChannel
+        var errorDescription: String? {
+            L("보낼 연결이 없어요 — 초안을 복사해서 직접 보내 주세요.",
+              "No way to send from here — copy the draft and send it yourself.")
+        }
+    }
+
     private func runWithClaude(_ task: TodoTask, asDraft: Bool = false) async throws -> String {
         guard let key = anthropicKey else { throw TaskError.noKey }
         let language = ArcaLanguageResolver.isKorean ? "In Korean." : "In English."
@@ -176,4 +293,8 @@ final class TaskEngine {
     }
 
     enum TaskError: Error { case noKey }
+}
+
+extension Notification.Name {
+    static let arcaMeetingTasks = Notification.Name("arca.meetingTasks")
 }

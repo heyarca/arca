@@ -20,11 +20,7 @@ struct ChatWindowView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                ArcaFace(mood: chat.isThinking ? .thinking : .idle, size: 30, halo: false)
-                    .frame(width: 34, height: 34)
-                Text(HatchedCompanion.load()?.name ?? "ARCA")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                Spacer()
+                ChatPetHeader(thinking: chat.isThinking)
                 Button {
                     BrowserAgentWindow.present()
                 } label: {
@@ -84,7 +80,7 @@ struct ChatWindowView: View {
                         .foregroundStyle(chat.draftText.isEmpty ? .white.opacity(0.25) : ArcaSkins.current.mid)
                 }
                 .buttonStyle(.plain)
-                .disabled(chat.draftText.trimmingCharacters(in: .whitespaces).isEmpty || chat.isThinking)
+                .disabled(chat.draftText.trimmingCharacters(in: .whitespaces).isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -92,7 +88,7 @@ struct ChatWindowView: View {
             .padding(.horizontal, 14).padding(.bottom, 14)
         }
         .frame(minWidth: 440, minHeight: 520)
-        .background(Color(red: 0.03, green: 0.05, blue: 0.09).ignoresSafeArea())
+        .background(ArcaChatBackdrop())
         .foregroundStyle(.white)
         .onAppear {
             guard !restored else { return }

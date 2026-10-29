@@ -59,6 +59,7 @@ enum MeetingDelegation {
         record.touch()
         try? context.save()
         RelaySync.shared.scheduleSync()
+        TaskEngine.shared.proposeFromMeeting(record.title, tasks: created)
         Task { @MainActor in
             for task in created {
                 await TaskEngine.shared.classify(task)

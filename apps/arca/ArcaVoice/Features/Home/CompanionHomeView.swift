@@ -777,7 +777,7 @@ private struct CompanionChatThread: View {
                 }
             }
 
-            CompanionChatInput(text: $chat.draftText, disabled: chat.isThinking) {
+            CompanionChatInput(text: $chat.draftText) {
                 chat.send()
             }
             .padding(.horizontal, 24)
@@ -797,7 +797,6 @@ private struct CompanionChatThread: View {
 
 private struct CompanionChatInput: View {
     @Binding var text: String
-    var disabled: Bool
     let onSend: () -> Void
 
     var body: some View {
@@ -813,16 +812,16 @@ private struct CompanionChatInput: View {
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled ? .white.opacity(0.25) : ArcaSkins.current.hi)
+                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaSkins.current.hi)
             }
             .buttonStyle(.arcaPress)
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled)
+            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
     private func send() {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !disabled else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         onSend()
     }
 }

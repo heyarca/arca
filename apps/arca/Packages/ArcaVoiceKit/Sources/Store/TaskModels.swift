@@ -246,14 +246,49 @@ public final class ChatLogEntry {
     public var projectName: String?
     /// Optional attached image (a screenshot the turn was about), JPEG.
     public var imageData: Data?
+    /// Task cards this turn carried (TodoTask uids, comma-separated), so a
+    /// reopened chat shows the same live cards.
+    public var taskUIDs: String?
 
     public init(role: String, text: String, conversationId: String = UUID().uuidString,
-                projectName: String? = nil, imageData: Data? = nil, createdAt: Date = .now) {
+                projectName: String? = nil, imageData: Data? = nil, taskUIDs: [UUID] = [],
+                createdAt: Date = .now) {
         self.roleRaw = role
         self.text = text
         self.conversationId = conversationId
         self.projectName = projectName
         self.imageData = imageData
+        self.taskUIDs = taskUIDs.isEmpty ? nil : taskUIDs.map(\.uuidString).joined(separator: ",")
         self.createdAt = createdAt
+    }
+
+    public var taskIDs: [UUID] {
+        (taskUIDs ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+    }
+}
+
+public enum TaskStepKind: String, Codable, Sendable {
+    case plan, step, draft, done, failed, interrupted, cancelled
+}
+
+/// One line in a task's work log — what ARCA did and when. Local to the
+/// device that ran the task; the relay only carries the task itself.
+@Model
+public final class TaskStep {
+    public var taskUID: UUID = UUID()
+    public var at: Date = Date.now
+    public var text: String = ""
+    public var kindRaw: String = "step"
+
+    public var kind: TaskStepKind {
+        get { TaskStepKind(rawValue: kindRaw) ?? .step }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    public init(taskUID: UUID, text: String, kind: TaskStepKind = .step, at: Date = .now) {
+        self.taskUID = taskUID
+        self.text = text
+        self.kindRaw = kind.rawValue
+        self.at = at
     }
 }

@@ -14,6 +14,14 @@ struct ArcaVoiceApp: App {
     #endif
 
     init() {
+        #if DEBUG && os(macOS)
+        // `-arcaRenderPickleDocs <dir>`: render the chat-task previews to PNG and quit.
+        let args = ProcessInfo.processInfo.arguments
+        if let flag = args.firstIndex(of: "-arcaRenderPickleDocs"), args.indices.contains(flag + 1) {
+            MainActor.assumeIsolated { ChatTaskPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
+            exit(0)
+        }
+        #endif
         do {
             container = try Self.makeContainer()
         } catch {
@@ -27,6 +35,7 @@ struct ArcaVoiceApp: App {
                     SpeakerRecord.self,
                     SessionNote.self,
                     TodoTask.self,
+                    TaskStep.self,
                     ChatLogEntry.self,
                     MemoryFact.self,
                     ReplyProposal.self,
@@ -98,6 +107,7 @@ struct ArcaVoiceApp: App {
                 SpeakerRecord.self,
                 SessionNote.self,
                 TodoTask.self,
+                TaskStep.self,
                 ChatLogEntry.self,
                 MemoryFact.self,
                 ReplyProposal.self,
@@ -123,6 +133,7 @@ struct ArcaVoiceApp: App {
                 SpeakerRecord.self,
                 SessionNote.self,
                 TodoTask.self,
+                TaskStep.self,
                 ChatLogEntry.self,
                 MemoryFact.self,
                 ReplyProposal.self,
@@ -138,6 +149,7 @@ struct ArcaVoiceApp: App {
             SpeakerRecord.self,
             SessionNote.self,
             TodoTask.self,
+            TaskStep.self,
             ChatLogEntry.self,
             MemoryFact.self,
             ReplyProposal.self,

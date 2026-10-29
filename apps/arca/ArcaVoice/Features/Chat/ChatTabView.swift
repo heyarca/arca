@@ -16,6 +16,8 @@ struct ChatTabView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                ChatPetHeader(thinking: chat.isThinking, listening: voice.isListening)
+                    .padding(.horizontal, 16).padding(.vertical, 6)
                 conversationRail
                 messages
                     // Swipe the thread down (or tap it) to put the keyboard
@@ -34,7 +36,7 @@ struct ChatTabView: View {
                 }
                 inputBar
             }
-            .background(ArcaTheme.spiritNight.ignoresSafeArea())
+            .background(ArcaChatBackdrop())
             // Swipe in from the left edge = back, like every other iOS screen:
             // the keyboard goes away and you land on the home.
             .overlay(alignment: .leading) {
@@ -320,7 +322,7 @@ struct ChatTabView: View {
                     .font(.system(size: 30))
                     .foregroundStyle(chat.draftText.isEmpty ? Color.secondary : ArcaFace.ember)
             }
-            .disabled(chat.draftText.isEmpty || chat.isThinking)
+            .disabled(chat.draftText.isEmpty)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -368,6 +370,7 @@ private struct HistoryBubble: View {
                             isUser ? AnyShapeStyle(ArcaFace.ember.opacity(0.25)) : AnyShapeStyle(.quaternary.opacity(0.5)),
                             in: RoundedRectangle(cornerRadius: 14))
                 }
+                ForEach(entry.taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
             }
             if !isUser { Spacer(minLength: 40) }
         }

@@ -119,7 +119,7 @@ public struct ClaudeChat: Sendable {
                         "data": (part.imageData ?? Data()).base64EncodedString(),
                     ],
                 ]
-            case .thought, .tool:
+            case .thought, .tool, .task:
                 return nil
             }
         }

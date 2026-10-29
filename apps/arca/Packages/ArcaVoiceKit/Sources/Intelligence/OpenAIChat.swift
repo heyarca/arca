@@ -54,7 +54,7 @@ public struct OpenAIChat: Sendable {
                 let mediaType = part.mediaType ?? "image/jpeg"
                 let base64 = (part.imageData ?? Data()).base64EncodedString()
                 return ["type": "input_image", "image_url": "data:\(mediaType);base64,\(base64)"]
-            case .image, .thought, .tool:
+            case .image, .thought, .tool, .task:
                 return nil
             }
         }

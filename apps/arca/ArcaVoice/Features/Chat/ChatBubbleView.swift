@@ -21,6 +21,7 @@ struct ChatBubbleView: View {
     private var tools: [ChatMessage.Part] { message.parts.filter { $0.kind == .tool } }
     private var texts: [String] { message.parts.filter { $0.kind == .text }.compactMap(\.text).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
     private var images: [Data] { message.parts.filter { $0.kind == .image }.compactMap(\.imageData) }
+    private var taskIDs: [UUID] { message.parts.compactMap(\.taskID) }
     private var stillThinking: Bool { message.isPending && texts.isEmpty }
 
     var body: some View { bubble.analyticsPrivate() }
@@ -47,6 +48,9 @@ struct ChatBubbleView: View {
                 }
                 ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
                     textBubble(text)
+                }
+                ForEach(taskIDs, id: \.self) { id in
+                    ChatTaskCard(taskID: id)
                 }
                 if stillThinking, thoughts.isEmpty, tools.isEmpty {
                     HStack(spacing: 6) {
