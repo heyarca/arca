@@ -575,7 +575,7 @@ struct ArcaFace: View {
                     .fill(propBeat ? Color(red: 0.38, green: 0.62, blue: 1) : Color(red: 1, green: 0.55, blue: 0.35))
                     .frame(width: 28 * s, height: 19 * s)
                     .overlay(RoundedRectangle(cornerRadius: 3 * s).strokeBorder(.black.opacity(0.7), lineWidth: 2 * s))
-                    .shadow(color: (propBeat ? Color.blue : Color.orange).opacity(0.6), radius: 6 * s)
+                    .shadow(color: (propBeat ? ArcaTheme.o1 : Color.orange).opacity(0.6), radius: 6 * s)
                 Rectangle().fill(.black.opacity(0.7)).frame(width: 8 * s, height: 3 * s)
             }
             .offset(x: 0, y: 44 * s)

@@ -47,7 +47,7 @@ struct ChatWindowView: View {
                     LazyVStack(spacing: 12) {
                         if chat.messages.isEmpty {
                             VStack(spacing: 8) {
-                                ArcaFace(mood: .happy, size: 90, interactive: true)
+                                ArcaPet(size: 90, mood: .excited, onTap: {})
                                 Text(L("회의 요약, 오늘 할 일, 지난 기억까지 물어볼 수 있어요.", "Ask about meeting notes, today's to-dos or past memories."))
                                     .font(.callout).foregroundStyle(.white.opacity(0.5))
                             }

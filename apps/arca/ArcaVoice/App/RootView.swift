@@ -60,7 +60,7 @@ struct RootView: View {
         // ARCA is a night creature: the home is painted dark, so every other
         // tab follows or the app looks like two apps. One accent everywhere.
         .preferredColorScheme(.dark)
-        .tint(ArcaFace.ember)
+        .tint(ArcaTheme.emberDeep)
         .task {
             #if DEBUG
             // `-arcaStartTab chat|tasks|brain|library` — Simulator screenshots.

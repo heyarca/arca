@@ -77,10 +77,15 @@ struct MarkdownText: View {
     }
 
     private func inline(_ text: String) -> Text {
-        if let attributed = try? AttributedString(
+        if var attributed = try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         ) {
+            // Links in the ember accent, underlined — never the system blue.
+            for run in attributed.runs where run.link != nil {
+                attributed[run.range].foregroundColor = tint
+                attributed[run.range].underlineStyle = .single
+            }
             return Text(attributed)
         }
         return Text(text)

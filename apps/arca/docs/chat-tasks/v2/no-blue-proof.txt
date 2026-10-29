@@ -1,0 +1,10 @@
+== blue grep (Chat/Tasks/Home/App/Sessions/Shared) ==
+none
+== whole app ==
+none
+== AccentColor ==
+{"colors":[{"color":{"color-space":"srgb","components":{"alpha":"1.000","blue":"0x00","green":"0x60","red":"0xFF"}},"idiom":"universal"}],"info":{"author":"xcode","version":1}}
+77:        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+119:        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+163:        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+288:        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor

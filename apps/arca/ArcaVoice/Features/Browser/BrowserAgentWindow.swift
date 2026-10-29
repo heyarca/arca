@@ -149,7 +149,7 @@ struct BrowserAgentView: View {
             Label(pending.kind == .approval ? L("진행할까요?", "Go ahead?") : L("직접 해주세요", "Your turn"),
                   systemImage: pending.kind == .approval ? "hand.raised.fill" : "person.fill")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(pending.kind == .approval ? .orange : .blue)
+                .foregroundStyle(pending.kind == .approval ? .orange : ArcaTheme.o1)
             Text(pending.text).font(.callout)
             HStack {
                 Button(pending.kind == .approval ? L("진행하기", "Go ahead") : L("다 했어요", "Done")) {
@@ -164,7 +164,7 @@ struct BrowserAgentView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(pending.kind == .approval ? 0.12 : 0.0)))
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(pending.kind == .userTurn ? 0.10 : 0.0)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(ArcaTheme.ember.opacity(pending.kind == .userTurn ? 0.10 : 0.0)))
     }
 
     private func stepRow(_ step: BrowserAgent.Step) -> some View {
@@ -203,7 +203,7 @@ struct BrowserAgentView: View {
 
     private func color(for kind: BrowserAgent.Step.Kind) -> Color {
         switch kind {
-        case .action: return .blue
+        case .action: return ArcaTheme.o1
         case .thought: return .secondary
         case .result: return .green
         case .error: return .red

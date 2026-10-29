@@ -74,7 +74,7 @@ struct BriefingCard: View {
                     tint: ArcaSkins.current.mid)
             if !briefing.asks.isEmpty {
                 section(L("부탁할 일", "Ask"), items: briefing.asks, symbol: "person.2.fill",
-                        tint: .blue)
+                        tint: ArcaTheme.o1)
             }
             if !briefing.done.isEmpty {
                 section(L("끝난 일", "Done"), items: briefing.done, symbol: "checkmark.seal.fill",

@@ -67,7 +67,6 @@ struct CompanionHomeView: View {
     @State private var remark = MemoryRemarkProvider()
     @State private var projectDialogConversationId: String?
     @State private var newProjectName = ""
-    @State private var heroActivity: ArcaFace.Activity?
     /// The post-hatch walk-through, shown once per account until skipped or finished.
     @State private var showTour = AccountDefaults.bool(MacOnboarding.onboardedKey) == true
         && AccountDefaults.bool(CompanionTour.doneKey) != true
@@ -250,8 +249,7 @@ struct CompanionHomeView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                ArcaFace(mood: .idle, size: 24, halo: false, alive: false)
-                    .frame(width: 28, height: 28)
+                ArcaAvatarView(size: 28)
                 Text("ARCA")
                     .font(.system(.headline, design: .rounded, weight: .black))
                 Spacer()
@@ -430,25 +428,10 @@ struct CompanionHomeView: View {
                     mode = .library
                 }
             } label: {
-                ArcaFace(mood: coordinator.phase == .idle ? .idle : .listening, size: 180,
-                         halo: true, followsPointer: true, activities: true,
-                         onActivity: { activity in
-                             withAnimation(.spring(duration: 0.35)) { heroActivity = activity }
-                         })
-                    .frame(width: 210, height: 210)
+                ArcaPet(size: 210, mood: coordinator.phase == .idle ? .idle : .listening,
+                        level: coordinator.micLevel)
             }
             .buttonStyle(.arcaPress)
-            .overlay(alignment: .bottom) {
-                if let heroActivity {
-                    Text(heroActivity.caption)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
-                        .offset(y: 14)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-            }
             .help(L("ARCA를 누르면 바로 녹음해요", "Tap ARCA to start recording"))
 
             VStack(spacing: 8) {

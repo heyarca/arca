@@ -31,7 +31,10 @@ struct ChatTaskCard: View {
 
     private func card(_ task: TodoTask) -> some View {
         let chip = TaskChip(task: task, steps: steps)
-        return HStack(spacing: 16) {
+        return HStack(spacing: 12) {
+            if task.state == .running || task.state == .tossed || task.state == .needsUser {
+                ArcaPet(size: 20, mood: chip.mood)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title)
                     .font(ChatType.body.weight(.semibold))
@@ -97,10 +100,10 @@ struct TaskChip {
 
     var live: Bool { task.state == .running || task.state == .tossed }
 
-    var mood: ArcaFace.Mood {
+    var mood: PetMood {
         switch task.state {
         case .running, .tossed: return .working
-        case .done: return .happy
+        case .done: return .done
         case .needsUser: return .needsYou
         default: return .idle
         }
@@ -176,8 +179,7 @@ struct TaskDetailView: View {
             ScrollIf(scrolls) {
                 VStack(alignment: .leading, spacing: 32) {
                     VStack(alignment: .leading, spacing: 8) {
-                        ArcaFace(mood: chip.mood, size: 32, halo: false)
-                            .frame(width: 40, height: 40)
+                        ArcaPet(size: 44, mood: chip.mood)
                         Text(task.title)
                             .font(ChatType.title)
                             .foregroundStyle(ChatInk.primary)
@@ -344,9 +346,7 @@ struct ChatPetHeader: View {
     var listening: Bool = false
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" }) private var waiting: [TodoTask]
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "running" || $0.stateRaw == "tossed" }) private var active: [TodoTask]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var celebrating = false
-    @State private var bobUp = false
 
     private var engine: TaskEngine { TaskEngine.shared }
 
@@ -355,9 +355,9 @@ struct ChatPetHeader: View {
 
     private var working: Bool { engine.runningCount > 0 || !active.isEmpty }
 
-    private var mood: ArcaFace.Mood {
+    private var mood: PetMood {
         if listening { return .listening }
-        if celebrating { return .happy }
+        if celebrating { return .done }
         if working { return .working }
         if waitingOnChat { return .needsYou }
         return thinking ? .thinking : .idle
@@ -365,15 +365,8 @@ struct ChatPetHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ArcaFace(mood: mood, size: 30, halo: false)
-                .frame(width: 32, height: 32)
-                // Tiny bob while anything runs; still when idle.
-                .offset(y: working && bobUp ? -2 : 0)
-                .animation(working && !reduceMotion
-                           ? .easeInOut(duration: 0.45).repeatForever(autoreverses: true) : .default,
-                           value: bobUp)
-                .onAppear { bobUp = working && !reduceMotion }
-                .onChange(of: working) { _, now in bobUp = now && !reduceMotion }
+            // Trots while anything runs, hops when one lands, bounces when one needs you.
+            ArcaPet(size: 32, mood: mood, onTap: {})
             Text(HatchedCompanion.load()?.name ?? "ARCA")
                 .font(ChatType.body.weight(.semibold))
                 .foregroundStyle(ChatInk.primary)

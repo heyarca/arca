@@ -87,10 +87,10 @@ enum ChatTaskPreviews {
     static var pets: some View {
         ZStack {
             ArcaChatBackdrop()
-            VStack(spacing: 24) {
+            VStack(spacing: 4) {
                 ForEach(Array(petStates.enumerated()), id: \.offset) { _, state in
                     HStack(spacing: 20) {
-                        ArcaFace(mood: state.0, size: 96, alive: false).frame(width: 110, height: 110)
+                        ArcaPetFrame(size: 96, t: state.2, mood: state.0, pose: PetLife.pose(t: state.2, mood: state.0, tapAge: state.3, moodAge: state.4))
                         Text(state.1)
                             .font(ChatType.body)
                             .foregroundStyle(ChatInk.secondary)
@@ -102,9 +102,15 @@ enum ChatTaskPreviews {
         }
     }
 
-    static let petStates: [(ArcaFace.Mood, String)] = [
-        (.idle, "idle · 쉬는 중"), (.listening, "listening · 듣는 중"),
-        (.working, "working · 일하는 중"), (.happy, "done · 끝냈어요"), (.needsYou, "needs you · 확인해 주세요"),
+    /// mood, label, and a moment (t, tap age, mood age) that shows the state best.
+    static let petStates: [(PetMood, String, Double, Double, Double)] = [
+        (.idle, "idle · 쉬는 중", 0, .infinity, .infinity),
+        (.listening, "listening · 듣는 중", 1, .infinity, .infinity),
+        (.working, "working · 일하는 중", 0.1, .infinity, .infinity),
+        (.done, "done · 끝냈어요", 1, .infinity, 0.3),
+        (.needsYou, "needs you · 확인해 주세요", 0.43, .infinity, .infinity),
+        (.sleeping, "sleeping · 자는 중", 1, .infinity, .infinity),
+        (.idle, "tap · 꾹", 0.05, 0.03, .infinity),
     ]
 
     private struct Stage<Content: View>: View {
@@ -134,7 +140,7 @@ enum ChatTaskPreviews {
             ("chat-running", AnyView(chat(ids)), 720),
             ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 760),
             ("meeting-proposals", AnyView(meeting(ids)), 560),
-            ("pet-states", AnyView(pets), 760),
+            ("pet-states", AnyView(pets), 860),
         ]
         for (name, view, height) in scenes {
             let renderer = ImageRenderer(content: view

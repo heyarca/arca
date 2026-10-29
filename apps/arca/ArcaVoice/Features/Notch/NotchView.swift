@@ -338,7 +338,7 @@ struct NotchView: View {
 
         case .meetingPrompt(let label):
             promptRow(
-                icon: "waveform.badge.mic", tint: .blue,
+                icon: "waveform.badge.mic", tint: ArcaTheme.ember,
                 title: L("\(label) 회의가 시작됐어요", "A \(label) call just started"),
                 subtitle: L("녹음하면 양쪽 목소리를 따로 담아요.",
                             "Recording captures both sides separately."),

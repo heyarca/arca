@@ -14,7 +14,7 @@ import UIKit
 // Plain SwiftUI only (no ArcaTheme) so the harness can compile this file alone.
 
 enum PetMood: Equatable, Sendable {
-    case idle, listening, thinking, working, done, sleeping, excited
+    case idle, listening, thinking, working, done, sleeping, excited, needsYou
 }
 
 enum PetSprite: String, CaseIterable, Sendable {
@@ -66,6 +66,18 @@ struct PetPose: Equatable {
     var look: CGPoint = .zero
     var pupil: Double = 1
     var tilt: Double = 0
+    /// Feet lift, 0…1, per diagonal pair: outer feet (left + right) / front foot.
+    var feetA: Double = 0
+    var feetB: Double = 0
+    /// Tail swing in degrees.
+    var tail: Double = 0
+    /// Horns perked up, 0…1.
+    var perk: Double = 0
+    /// Leaning toward the viewer (needs-you hop), 0…1.
+    var forward: Double = 0
+
+    /// Parts only move on the base body sprite; the other poses are one piece.
+    var movesParts: Bool { sprite == .body && (feetA > 0.01 || feetB > 0.01 || abs(tail) > 0.3) }
 }
 
 /// Deterministic life: blinks, glances and hops scheduled by hashing time slots.
@@ -80,12 +92,12 @@ enum PetLife {
         return c * c * (3 - 2 * c)
     }
 
-    /// 0 open … 1 shut. A blink every ~2.5–5 s, now and then a double.
+    /// 0 open … 1 shut. A blink every ~3–6 s, now and then a double.
     static func blink(_ t: Double) -> Double {
-        let slot = 3.8
+        let slot = 4.5
         let k = Int((t / slot).rounded(.down))
         let local = t - Double(k) * slot
-        let at = 0.4 + rand(k, 1) * 2.8
+        let at = 0.4 + rand(k, 1) * 1.5
         var c = max(0, 1 - abs(local - at) / 0.075)
         if rand(k, 2) > 0.78 { c = max(c, 1 - abs(local - at - 0.24) / 0.075) }
         return c
@@ -101,6 +113,16 @@ enum PetLife {
         let p = smooth((t - Double(k) * slot) / 0.22)
         let a = target(k - 1), b = target(k)
         return CGPoint(x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p)
+    }
+
+    /// A tail wag now and then: a damped swing every few seconds.
+    static func wag(_ t: Double) -> Double {
+        let slot = 3.4
+        let k = Int((t / slot).rounded(.down))
+        guard rand(k, 9) > 0.3 else { return 0 }
+        let u = t - Double(k) * slot - rand(k, 10) * 1.6
+        guard u >= 0, u < 1.1 else { return 0 }
+        return sin(u * 18) * exp(-u * 3) * 14
     }
 
     /// One hop: anticipation squash → airborne stretch → landing squash.
@@ -124,6 +146,8 @@ enum PetLife {
             return t.truncatingRemainder(dividingBy: 0.95)
         case .done:
             return t.truncatingRemainder(dividingBy: 2.2)
+        case .needsYou:
+            return t.truncatingRemainder(dividingBy: 1.15)
         case .idle:
             let slot = 6.5
             let k = Int((t / slot).rounded(.down))
@@ -143,12 +167,18 @@ enum PetLife {
     static func pose(t: Double, mood: PetMood, tapAge: Double = .infinity,
                      moodAge: Double = .infinity, finger: CGPoint? = nil, tilt: CGPoint = .zero) -> PetPose {
         var p = PetPose()
-        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 1.3 : mood == .excited ? 1.6 : 3.2
+        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 1.3 : mood == .excited ? 1.6 : 2.4
         p.breath = sin(t * 2 * .pi / period)
+        p.tail = wag(t)
 
-        if let u = hopPhase(t, mood: mood) {
-            let h = hop(u, duration: mood == .excited ? 0.7 : mood == .done ? 0.55 : 0.62)
-            p.height = h.height * (mood == .done ? 0.55 : 1)
+        if mood == .done, moodAge < 0.75 {
+            // The moment it lands: one big happy hop.
+            let h = hop(moodAge, duration: 0.75)
+            p.height = h.height
+            p.squash = h.squash
+        } else if let u = hopPhase(t, mood: mood) {
+            let h = hop(u, duration: mood == .excited ? 0.7 : mood == .done ? 0.55 : mood == .needsYou ? 0.6 : 0.62)
+            p.height = h.height * (mood == .done ? 0.55 : mood == .needsYou ? 0.5 : 1)
             p.squash = h.squash
         }
 
@@ -172,6 +202,8 @@ enum PetLife {
             p.pupil = 1.18
             look = finger ?? CGPoint(x: look.x * 0.25, y: -0.1)
             p.lid = min(p.lid, 0.6)
+            p.perk = 0.8 + 0.2 * sin(t * 5)
+            p.tilt = sin(t * 2.4) * 3.5
         case .thinking:
             let k = (t * 0.5).truncatingRemainder(dividingBy: 1)
             look = CGPoint(x: k < 0.5 ? 0.75 : -0.6, y: -0.85)
@@ -180,8 +212,15 @@ enum PetLife {
             // Focus reads from the downward glance and a light squint in
             // drawEye — not from half-closed lids, which shrank to dots.
             look = CGPoint(x: sin(t * 2.2) * 0.8, y: 0.55)
+            // Trotting in place: diagonal pairs alternate, the body bobs on each step.
+            let step = sin(t * 2 * .pi * 2.4)
+            p.feetA = max(0, step)
+            p.feetB = max(0, -step)
+            p.height = abs(step) * 0.05
+            p.tail = sin(t * 2 * .pi * 2.4) * 9
         case .done:
             p.happyEyes = true
+            if p.height > 0.25 { p.sprite = .hop }
         case .sleeping:
             p.sprite = .sleepy
             p.closedEyes = true
@@ -190,10 +229,18 @@ enum PetLife {
             p.pupil = 1.1
             look = CGPoint(x: look.x * 0.3, y: -0.2)
             if p.height > 0.2 { p.sprite = .hop }
+        case .needsYou:
+            // Bouncing toward you, eyes wide, until you look.
+            p.pupil = 1.18
+            look = finger ?? CGPoint(x: 0, y: 0.1)
+            p.lid = min(p.lid, 0.5)
+            p.forward = p.height
+            p.perk = 0.6
+            if p.height > 0.3 { p.sprite = .hop }
         }
         if p.happyEyes || p.closedEyes { p.lid = 0 }
         p.look = CGPoint(x: max(-1, min(1, look.x)), y: max(-1, min(1, look.y)))
-        if mood != .sleeping, mood != .excited, p.squash > 0.5, tapAge < 0.4 { p.sprite = .squish }
+        if mood != .sleeping, mood != .excited, mood != .needsYou, p.squash > 0.5, tapAge < 0.4 { p.sprite = .squish }
         return p
     }
 }
@@ -212,7 +259,8 @@ struct ArcaPetFrame: View {
         let s = size
         let breathAmp = mood == .sleeping ? 0.035 : 0.022
         let sx = 1 + pose.squash * 0.14 - pose.breath * breathAmp * 0.6
-        let sy = 1 - pose.squash * 0.14 + pose.breath * breathAmp
+        // Perked (listening, needs-you): stands a little taller, ears up.
+        let sy = 1 - pose.squash * 0.14 + pose.breath * breathAmp + pose.perk * 0.035
         let lift = pose.height * s * 0.24
         let baseline = PetSprite.body.feet
 
@@ -228,10 +276,7 @@ struct ArcaPetFrame: View {
             if mood == .listening { rings(s) }
 
             ZStack {
-                PetSprite.image(pose.sprite)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
+                sprite(s)
                     .offset(y: (baseline - pose.sprite.feet) * s)
                 eyes(s)
                     .offset(y: (baseline - pose.sprite.feet) * s)
@@ -239,6 +284,7 @@ struct ArcaPetFrame: View {
             .frame(width: s, height: s)
             .scaleEffect(x: sx, y: sy, anchor: UnitPoint(x: 0.5, y: baseline))
             .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 0.5, y: baseline))
+            .scaleEffect(1 + pose.forward * 0.08, anchor: UnitPoint(x: 0.5, y: baseline))
             .offset(y: -lift)
 
             if mood == .thinking { thinkingDots(s) }
@@ -247,6 +293,17 @@ struct ArcaPetFrame: View {
         }
         .frame(width: s, height: s)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func sprite(_ s: CGFloat) -> some View {
+        if pose.movesParts {
+            PetBodyParts(pose: pose).frame(width: s, height: s)
+        } else {
+            PetSprite.image(pose.sprite)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+        }
     }
 
     private func eyes(_ s: CGFloat) -> some View {
@@ -391,6 +448,62 @@ struct ArcaPetFrame: View {
     }
 }
 
+/// The base body sprite cut into parts — feet and tail — each redrawn with its
+/// own transform. The body is cut hard a feather's width past each seam and the
+/// part fades in over that strip on top, so at rest the pieces add back up to
+/// the original pixels and a moved part blends into the jelly. Measured on the
+/// 640px art.
+private struct PetBodyParts: View {
+    let pose: PetPose
+
+    private static let feetTop = 0.80, feather = 0.035
+    private static let tailRect = CGRect(x: 0.865, y: 0.46, width: 0.135, height: 0.26)
+    private static let tailRoot = CGPoint(x: 0.88, y: 0.60)
+
+    var body: some View {
+        Canvas { ctx, size in
+            let s = size.width, f = Self.feather
+            let img = ctx.resolve(PetSprite.image(.body).interpolation(.high))
+            let full = CGRect(x: 0, y: 0, width: s, height: s)
+            let tail = Self.tailRect.applying(CGAffineTransform(scaleX: s, y: s))
+            let feetY = Self.feetTop * s
+
+            ctx.drawLayer { l in
+                l.draw(img, in: full)
+                l.blendMode = .destinationOut
+                l.fill(Path(CGRect(x: 0, y: feetY + f * s, width: s, height: s)), with: .color(.black))
+                l.fill(Path(tail.offsetBy(dx: f * s, dy: 0)), with: .color(.black))
+            }
+            // Tail: swings around its root.
+            ctx.drawLayer { l in
+                let root = CGPoint(x: Self.tailRoot.x * s, y: Self.tailRoot.y * s)
+                l.translateBy(x: root.x, y: root.y)
+                l.rotate(by: .degrees(-pose.tail))
+                l.translateBy(x: -root.x, y: -root.y)
+                l.clip(to: Path(tail))
+                l.draw(img, in: full)
+                l.blendMode = .destinationIn
+                l.fill(Path(full), with: .linearGradient(Gradient(colors: [.clear, .white]),
+                    startPoint: CGPoint(x: tail.minX, y: 0), endPoint: CGPoint(x: tail.minX + f * s, y: 0)))
+            }
+            // Feet: the outer pair and the front foot step alternately. Columns
+            // split in the gaps between feet.
+            let columns: [(ClosedRange<Double>, Double)] = [(0...0.29, pose.feetA), (0.29...0.71, pose.feetB), (0.71...1, pose.feetA)]
+            for (cols, lift) in columns {
+                ctx.drawLayer { l in
+                    l.translateBy(x: 0, y: -lift * s * 0.045)
+                    l.clip(to: Path(CGRect(x: cols.lowerBound * s, y: feetY,
+                                           width: (cols.upperBound - cols.lowerBound) * s, height: s)))
+                    l.draw(img, in: full)
+                    l.blendMode = .destinationIn
+                    l.fill(Path(full), with: .linearGradient(Gradient(colors: [.clear, .white]),
+                        startPoint: CGPoint(x: 0, y: feetY), endPoint: CGPoint(x: 0, y: feetY + f * s)))
+                }
+            }
+        }
+    }
+}
+
 /// The live pet: breathes, blinks, glances, hops, follows your finger and the
 /// phone's tilt, squishes when poked. Pass `onTap`/`onLongPress` to make it a
 /// button (home); leave them nil for a decorative pet (empty states, chat).
@@ -439,7 +552,7 @@ struct ArcaPet: View {
     /// 30 fps resting, 60 while something is moving fast, 15 asleep.
     private var frameInterval: Double {
         if mood == .sleeping { return 1 / 15 }
-        if mood == .listening || mood == .excited || finger != nil { return 1 / 60 }
+        if mood == .listening || mood == .excited || mood == .working || mood == .needsYou || finger != nil { return 1 / 60 }
         if let tapAt, Date.now.timeIntervalSince(tapAt) < 1.2 { return 1 / 60 }
         return 1 / 30
     }
