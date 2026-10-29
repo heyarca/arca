@@ -92,8 +92,8 @@ enum ChatTaskPreviews {
                     HStack(spacing: 20) {
                         ArcaFace(mood: state.0, size: 96, alive: false).frame(width: 110, height: 110)
                         Text(state.1)
-                            .font(.system(.title3, design: .rounded, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .font(ChatType.body)
+                            .foregroundStyle(ChatInk.secondary)
                         Spacer()
                     }
                 }

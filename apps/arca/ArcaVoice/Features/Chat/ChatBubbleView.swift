@@ -27,42 +27,48 @@ struct ChatBubbleView: View {
     var body: some View { bubble.analyticsPrivate() }
 
     @ViewBuilder private var bubble: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if isUser { Spacer(minLength: compact ? 40 : 80) }
-            if !isUser, showFace {
-                ArcaAvatarView(size: 30)
-            }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
-                ForEach(Array(images.enumerated()), id: \.offset) { _, data in
-                    imageView(data)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                if isUser { Spacer(minLength: compact ? 40 : 80) }
+                if !isUser, showFace {
+                    ArcaAvatarView(size: 30)
                 }
-                if !isUser, !thoughts.isEmpty {
-                    ThoughtCloud(text: thoughts.joined(), live: stillThinking, expanded: $thoughtsExpanded)
-                }
-                if !isUser, !tools.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
-                            ToolStepPill(part: tool)
+                VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, data in
+                        imageView(data)
+                    }
+                    if !isUser, !thoughts.isEmpty {
+                        ThoughtCloud(text: thoughts.joined(), live: stillThinking, expanded: $thoughtsExpanded)
+                    }
+                    if !isUser, !tools.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
+                                ToolStepPill(part: tool)
+                            }
                         }
                     }
-                }
-                ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
-                    textBubble(text)
-                }
-                ForEach(taskIDs, id: \.self) { id in
-                    ChatTaskCard(taskID: id)
-                }
-                if stillThinking, thoughts.isEmpty, tools.isEmpty {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text(L("생각하는 중이에요", "Thinking")).font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
+                        textBubble(text)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+
+                    if stillThinking, thoughts.isEmpty, tools.isEmpty {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(L("생각 중…", "Thinking…")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                    }
                 }
+                if !isUser { Spacer(minLength: compact ? 40 : 80) }
             }
-            if !isUser { Spacer(minLength: compact ? 40 : 80) }
+            .padding(.horizontal, compact ? 0 : 28)
+            if !taskIDs.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
+                }
+                .padding(.horizontal, compact ? 0 : 28)
+            }
         }
-        .padding(.horizontal, compact ? 0 : 28)
         .animation(.easeOut(duration: 0.2), value: message.parts.count)
     }
 
@@ -70,17 +76,18 @@ struct ChatBubbleView: View {
         VStack(alignment: .leading, spacing: 8) {
             if isUser {
                 Text(text)
-                    .font(.system(compact ? .callout : .body, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(ChatType.body)
+                    .foregroundStyle(ChatInk.primary)
                     .textSelection(.enabled)
             } else {
-                MarkdownText(text, font: .system(compact ? .callout : .body, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.9))
+                MarkdownText(text, font: ChatType.body, tint: ChatInk.accent)
+                    .foregroundStyle(ChatInk.primary)
+                    .tint(ChatInk.accent)
                 if !message.isPending, let onSaveNote, text.count > 120 {
                     Button {
                         onSaveNote(text)
                     } label: {
-                        Label(L("노트로 저장하기", "Save as note"), systemImage: "doc.badge.plus")
+                        Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.plain)
@@ -88,10 +95,10 @@ struct ChatBubbleView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(isUser ? AnyShapeStyle(ArcaTheme.idle.opacity(0.88)) : AnyShapeStyle(.white.opacity(0.08)),
-                    in: RoundedRectangle(cornerRadius: 16))
+        // Toss/ChatGPT: the user's words in a quiet fill, ARCA's as plain text.
+        .padding(.horizontal, isUser ? 16 : 0)
+        .padding(.vertical, isUser ? 8 : 0)
+        .background(isUser ? ChatInk.surface.opacity(2) : .clear, in: RoundedRectangle(cornerRadius: 16))
     }
 
     @ViewBuilder
@@ -131,7 +138,7 @@ private struct ThoughtCloud: View {
                 HStack(spacing: 6) {
                     Image(systemName: "cloud.fill")
                         .foregroundStyle(ArcaFace.zoneViolet.opacity(pulse ? 1 : 0.6))
-                    Text(live ? L("생각하는 중이에요", "Thinking") : L("생각 과정 \(expanded ? "접기" : "보기")", expanded ? "Hide thinking" : "Show thinking"))
+                    Text(live ? L("생각하는 중…", "Thinking…") : L("생각 과정 \(expanded ? "접기" : "보기")", expanded ? "Hide thinking" : "Show thinking"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.7))
                     if !live {
