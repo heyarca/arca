@@ -38,7 +38,7 @@ struct ChatTaskCard: View {
                     .foregroundStyle(ChatInk.primary)
                     .lineLimit(1)
                 HStack(spacing: 8) {
-                    StateDot(color: chip.dot, live: task.state == .running)
+                    StateDot(color: chip.dot, live: chip.live)
                     HStack(spacing: 4) {
                         Text(chip.text)
                         if task.state != .open {
@@ -59,9 +59,9 @@ struct ChatTaskCard: View {
                     .buttonStyle(.arcaPress)
             }
         }
-        .padding(16)
+        .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ChatInk.surface, in: RoundedRectangle(cornerRadius: 16))
+        .background(ChatInk.surface, in: RoundedRectangle(cornerRadius: 14))
         .tracking(-0.3)
     }
 }
@@ -85,15 +85,17 @@ struct TaskChip {
         }
     }
 
-    /// One accent only: orange means ARCA is on it or needs you; everything
-    /// else is a shade of gray.
+    /// One accent only: orange means ARCA is on it (pulsing) or needs you
+    /// (solid); done is a muted gray, so the active cards are what you see.
     var dot: Color {
         switch task.state {
         case .running, .tossed, .needsUser: return ChatInk.accent
-        case .done: return ChatInk.primary
+        case .done: return ChatInk.muted
         default: return ChatInk.tertiary
         }
     }
+
+    var live: Bool { task.state == .running || task.state == .tossed }
 
     var mood: ArcaFace.Mood {
         switch task.state {
@@ -180,7 +182,7 @@ struct TaskDetailView: View {
                             .font(ChatType.title)
                             .foregroundStyle(ChatInk.primary)
                         HStack(spacing: 8) {
-                            StateDot(color: chip.dot, live: task.state == .running)
+                            StateDot(color: chip.dot, live: chip.live)
                             HStack(spacing: 4) {
                                 Text(chip.text)
                                 ElapsedLabel(steps: steps, live: task.state == .running)
@@ -301,18 +303,17 @@ private struct StepRow: View {
     }
 }
 
-/// Small status dot; breathes while live.
+/// Small status dot; a slow 1.6s pulse (opacity 1 ↔ 0.55) while live.
 struct StateDot: View {
     let color: Color
     var live = false
     @State private var on = false
     var body: some View {
-        Circle().fill(color).frame(width: 6, height: 6)
-            .opacity(live && on ? 0.4 : 1)
-            .scaleEffect(live && on ? 0.8 : 1)
+        Circle().fill(color).frame(width: 8, height: 8)
+            .opacity(live && !on ? 0.55 : 1)
             .onAppear {
                 guard live else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { on = true }
             }
     }
 }
@@ -322,7 +323,8 @@ enum ChatInk {
     static let accent = Color(red: 1.0, green: 0.376, blue: 0.0)          // #ff6000
     static let onAccent = Color(red: 0.055, green: 0.043, blue: 0.035)
     static let primary = Color(red: 0.96, green: 0.94, blue: 0.91)       // off-white
-    static let secondary = primary.opacity(0.5)
+    static let secondary = Color(red: 0.659, green: 0.62, blue: 0.592)   // #A89E97, readable on cards
+    static let muted = Color(red: 0.42, green: 0.39, blue: 0.365)        // #6B635D, finished
     static let tertiary = primary.opacity(0.28)
     static let surface = primary.opacity(0.06)
     static let hairline = primary.opacity(0.08)
@@ -341,17 +343,22 @@ struct ChatPetHeader: View {
     var thinking: Bool
     var listening: Bool = false
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" }) private var waiting: [TodoTask]
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "running" || $0.stateRaw == "tossed" }) private var active: [TodoTask]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var celebrating = false
+    @State private var bobUp = false
 
     private var engine: TaskEngine { TaskEngine.shared }
 
     /// Only chat tasks — a to-do from elsewhere shouldn't make the pet stare.
     private var waitingOnChat: Bool { waiting.contains { $0.sourceRaw.hasPrefix("chat") } }
 
+    private var working: Bool { engine.runningCount > 0 || !active.isEmpty }
+
     private var mood: ArcaFace.Mood {
         if listening { return .listening }
         if celebrating { return .happy }
-        if engine.runningCount > 0 { return .working }
+        if working { return .working }
         if waitingOnChat { return .needsYou }
         return thinking ? .thinking : .idle
     }
@@ -360,6 +367,13 @@ struct ChatPetHeader: View {
         HStack(spacing: 8) {
             ArcaFace(mood: mood, size: 30, halo: false)
                 .frame(width: 32, height: 32)
+                // Tiny bob while anything runs; still when idle.
+                .offset(y: working && bobUp ? -2 : 0)
+                .animation(working && !reduceMotion
+                           ? .easeInOut(duration: 0.45).repeatForever(autoreverses: true) : .default,
+                           value: bobUp)
+                .onAppear { bobUp = working && !reduceMotion }
+                .onChange(of: working) { _, now in bobUp = now && !reduceMotion }
             Text(HatchedCompanion.load()?.name ?? "ARCA")
                 .font(ChatType.body.weight(.semibold))
                 .foregroundStyle(ChatInk.primary)
@@ -372,6 +386,62 @@ struct ChatPetHeader: View {
                 celebrating = false
             }
         }
+    }
+}
+
+/// The chat's input bar: mic, "아카에게 말하기", send. Stays live while tasks
+/// run — you keep talking, ARCA keeps working.
+struct ChatComposer: View {
+    @Binding var text: String
+    var listening = false
+    var focus: FocusState<Bool>.Binding
+    /// Static snapshots only (ImageRenderer can't draw a TextField).
+    var snapshot = false
+    var onMic: () -> Void
+    var onSend: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onMic) {
+                Image(systemName: listening ? "waveform" : "mic.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(listening ? ChatInk.onAccent : ChatInk.primary)
+                    .frame(width: 40, height: 40)
+                    .background(listening ? ChatInk.accent : ChatInk.surface, in: Circle())
+                    .symbolEffect(.pulse, isActive: listening)
+            }
+            .buttonStyle(.arcaPress)
+            .accessibilityLabel(L("말하기", "Talk"))
+            if snapshot {
+                Text(L("아카에게 말하기", "Talk to ARCA"))
+                    .font(ChatType.body)
+                    .foregroundStyle(ChatInk.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+            TextField("", text: $text,
+                      prompt: Text(L("아카에게 말하기", "Talk to ARCA")).foregroundStyle(ChatInk.secondary),
+                      axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(ChatType.body)
+                .foregroundStyle(ChatInk.primary)
+                .lineLimit(1...4)
+                .focused(focus)
+                .onSubmit(onSend)
+            }
+            Button(action: onSend) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(text.isEmpty ? ChatInk.secondary : ChatInk.onAccent)
+                    .frame(width: 32, height: 32)
+                    .background(text.isEmpty ? ChatInk.surface : ChatInk.accent, in: Circle())
+            }
+            .buttonStyle(.arcaPress)
+            .disabled(text.isEmpty)
+            .accessibilityLabel(L("보내기", "Send"))
+        }
+        .padding(.leading, 4).padding(.trailing, 8).padding(.vertical, 4)
+        .background(ChatInk.surface, in: Capsule())
+        .tracking(-0.3)
     }
 }
 

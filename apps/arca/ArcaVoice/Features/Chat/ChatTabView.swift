@@ -290,43 +290,22 @@ struct ChatTabView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            // Voice turn: tap to talk, tap the ember arrow (or here) to send.
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                if voice.isListening {
-                    endVoiceTurn()
-                } else {
-                    Task { await beginVoiceTurn() }
-                }
-            } label: {
-                Image(systemName: voice.isListening ? "waveform.circle.fill" : "mic.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(voice.isListening ? ArcaFace.ember : Color.secondary)
-                    .symbolEffect(.pulse, isActive: voice.isListening)
+        // Voice turn: tap to talk, tap the ember arrow (or here) to send.
+        // Never disabled while tasks run — that's the point.
+        ChatComposer(text: $chat.draftText, listening: voice.isListening, focus: $inputFocused) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if voice.isListening {
+                endVoiceTurn()
+            } else {
+                Task { await beginVoiceTurn() }
             }
-            TextField(L("ARCA에게 물어보세요", "Ask ARCA"), text: $chat.draftText, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...4)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
-                .focused($inputFocused)
-                .onSubmit { chat.send() }
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                voice.voiceRepliesOn = false
-                chat.send()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(chat.draftText.isEmpty ? Color.secondary : ArcaFace.ember)
-            }
-            .disabled(chat.draftText.isEmpty)
+        } onSend: {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            voice.voiceRepliesOn = false
+            chat.send()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
     }
 
     private func startNewChat() {

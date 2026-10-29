@@ -109,6 +109,8 @@ enum ChatTaskPreviews {
 
     private struct Stage<Content: View>: View {
         @ViewBuilder var content: Content
+        @State private var draft = ""
+        @FocusState private var focused: Bool
         var body: some View {
             ZStack(alignment: .top) {
                 ArcaChatBackdrop()
@@ -116,6 +118,7 @@ enum ChatTaskPreviews {
                     ChatPetHeader(thinking: false)
                     content
                     Spacer(minLength: 0)
+                    ChatComposer(text: $draft, focus: $focused, snapshot: true, onMic: {}, onSend: {})
                 }
                 .padding(16)
             }
