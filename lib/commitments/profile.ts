@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
 import { profiles, type ProfileSource } from "@/lib/db/schema";
+import { mergeGoogleIntoProfile } from "./profile-merge";
 import { ensureCommitmentSchema } from "./schema-bootstrap";
 
 export type ProfileRow = typeof profiles.$inferSelect;
@@ -52,4 +53,21 @@ export async function deleteProfile(userId: string): Promise<void> {
   if (!database) return;
   await ensureCommitmentSchema();
   await database.delete(profiles).where(eq(profiles.userId, userId));
+}
+
+/** Google sign-in: fill only the empty name/photo cells (see profile-merge.ts).
+ *  Never sets `confirmedAt` — the user still confirms in the app. */
+export async function seedProfileFromGoogle(
+  userId: string,
+  google: { name?: string; picture?: string },
+): Promise<void> {
+  const database = db();
+  if (!database) return;
+  const existing = await getProfile(userId);
+  const next = mergeGoogleIntoProfile(existing, google);
+  if (!next) return;
+  await database
+    .insert(profiles)
+    .values({ userId, ...next })
+    .onConflictDoUpdate({ target: profiles.userId, set: { ...next, updatedAt: new Date() } });
 }

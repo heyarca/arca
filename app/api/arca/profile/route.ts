@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
-import { isResponse, requireSession } from "@/lib/commitments/auth";
+import { deviceIdFromRequest } from "@/lib/arca/device";
+import { ensureDeviceUser } from "@/lib/arca/identity";
+import { sessionFromRequest } from "@/lib/arca/session";
 import { confirmProfile, deleteProfile, getProfile } from "@/lib/commitments/profile";
 
 export const runtime = "nodejs";
@@ -22,8 +24,23 @@ const Body = z.object({
   sources: z.array(SourceSchema).max(10),
 });
 
+/** Session first; otherwise the app's device token (the Swift app never has a
+ *  session unless it signed in with Google). */
+async function profileOwner(request: NextRequest): Promise<{ userId: string; email: string | null } | NextResponse> {
+  const session = await sessionFromRequest(request);
+  if (session) return { userId: session.userId, email: session.email };
+  const deviceId = deviceIdFromRequest(request);
+  const owner = deviceId ? await ensureDeviceUser(deviceId) : null;
+  if (!owner) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  return { userId: owner.userId, email: null };
+}
+
+function isResponse(x: unknown): x is NextResponse {
+  return x instanceof NextResponse;
+}
+
 export async function GET(request: NextRequest) {
-  const session = await requireSession(request);
+  const session = await profileOwner(request);
   if (isResponse(session)) return session;
   const profile = await getProfile(session.userId);
   return NextResponse.json({ email: session.email, profile });
@@ -31,7 +48,7 @@ export async function GET(request: NextRequest) {
 
 /** Confirm (or correct) — the only write path. */
 export async function PUT(request: NextRequest) {
-  const session = await requireSession(request);
+  const session = await profileOwner(request);
   if (isResponse(session)) return session;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "invalid profile" }, { status: 400 });
@@ -40,7 +57,7 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const session = await requireSession(request);
+  const session = await profileOwner(request);
   if (isResponse(session)) return session;
   await deleteProfile(session.userId);
   return NextResponse.json({ ok: true });

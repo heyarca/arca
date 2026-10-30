@@ -478,6 +478,11 @@ struct SettingsView: View {
             }
 
             Section(L("내 정보", "My Info")) {
+                NavigationLink {
+                    ProfileView()
+                } label: {
+                    Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
+                }
                 TextField(L("이름 (받아쓰기에서 내 말에 붙어요)",
                             "Your name (shown on what you say in transcripts)"),
                           text: $ownerName)
@@ -653,7 +658,11 @@ struct SettingsView: View {
     /// The phone's settings: one thing per row, no keys or engines on show.
     @ViewBuilder private var simpleSections: some View {
         Section {
-            TextField(L("이름", "Name"), text: $ownerName)
+            NavigationLink {
+                ProfileView()
+            } label: {
+                Label(ownerName.isEmpty ? L("프로필", "Profile") : ownerName, systemImage: "person.crop.circle")
+            }
             Picker(L("언어", "Language"), selection: Binding(
                 get: { language.choice },
                 set: { language.set($0) }

@@ -48,6 +48,7 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
         session = nil
         if let account {
             AccountDefaults.set(account.email, for: "cloudAccountEmail")
+            if let name = account.name { AccountDefaults.set(name, for: "cloudAccountName") }
             Analytics.signedIn(email: account.email)
             BrainClient.track("account_linked")
         }
