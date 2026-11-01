@@ -80,7 +80,7 @@ struct SkillsView: View {
             }
             .padding(24)
         }
-        .background(Color(red: 0.03, green: 0.05, blue: 0.09).ignoresSafeArea())
+        .background(ArcaTheme.bg.ignoresSafeArea())
         .task { await hub.refresh() }
     }
 

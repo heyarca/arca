@@ -183,15 +183,15 @@ private struct FloatingOrbView: View {
                 SpeechBubble {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(step.title)
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                         Text(step.body)
-                            .font(.system(.callout, design: .rounded))
+                            .font(.system(.callout))
                             .foregroundStyle(.white.opacity(0.82))
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
                             HStack(spacing: 4) {
                                 ForEach(0..<tour.steps.count, id: \.self) { i in
-                                    Capsule().fill(i <= tour.index ? ArcaSkins.current.mid : .white.opacity(0.15))
+                                    Capsule().fill(i <= tour.index ? ArcaTheme.ember : .white.opacity(0.15))
                                         .frame(width: i == tour.index ? 16 : 6, height: 5)
                                 }
                             }
@@ -203,19 +203,19 @@ private struct FloatingOrbView: View {
                             if let cta = step.cta {
                                 Button { tour.startRecordingAndFinish() } label: {
                                     Label(cta, systemImage: "waveform")
-                                        .font(.system(.callout, design: .rounded, weight: .bold))
+                                        .font(.system(.callout, weight: .bold))
                                         .padding(.horizontal, 14).padding(.vertical, 7)
-                                        .background(ArcaSkins.current.mid, in: Capsule())
-                                        .foregroundStyle(.black)
+                                        .background(ArcaTheme.ember, in: Capsule())
+                                        .foregroundStyle(.white)
                                 }
                                 .buttonStyle(.arcaPress)
                             } else {
                                 Button { tour.next() } label: {
                                     Text(tour.isLast ? L("완료", "Done") : L("다음", "Next"))
-                                        .font(.system(.callout, design: .rounded, weight: .bold))
+                                        .font(.system(.callout, weight: .bold))
                                         .padding(.horizontal, 16).padding(.vertical, 7)
-                                        .background(ArcaSkins.current.mid, in: Capsule())
-                                        .foregroundStyle(.black)
+                                        .background(ArcaTheme.ember, in: Capsule())
+                                        .foregroundStyle(.white)
                                 }
                                 .buttonStyle(.arcaPress)
                             }
@@ -252,7 +252,7 @@ private struct FloatingOrbView: View {
                         .help(L("채팅 열기", "Open chat"))
                     }
                     .padding(.horizontal, 6)
-                    .background(Color(red: 0.10, green: 0.11, blue: 0.16).opacity(0.95), in: Capsule())
+                    .background(ArcaTheme.surface2.opacity(0.95), in: Capsule())
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
                 orb(size: 58)
@@ -270,7 +270,9 @@ private struct FloatingOrbView: View {
         Button {
             NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
         } label: {
-            ArcaFace(mood: isRecording ? .listening : (tour.isActive ? .happy : .idle), size: size, halo: true, followsPointer: true)
+            ArcaPet(size: size * 1.25,
+                    mood: isRecording ? .listening : (tour.isActive ? .excited : .idle),
+                    level: services.coordinator.micLevel)
                 .frame(width: size * 1.6, height: size * 1.6)
         }
         .buttonStyle(.plain)
@@ -298,11 +300,11 @@ private struct SpeechBubble<Content: View>: View {
             .background(
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(red: 0.08, green: 0.09, blue: 0.15).opacity(0.97))
+                        .fill(ArcaTheme.surface.opacity(0.97))
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(ArcaSkins.current.mid.opacity(0.45))
+                        .strokeBorder(ArcaTheme.ember.opacity(0.45))
                     BubbleTail()
-                        .fill(Color(red: 0.08, green: 0.09, blue: 0.15).opacity(0.97))
+                        .fill(ArcaTheme.surface.opacity(0.97))
                         .frame(width: 12, height: 20)
                         .offset(x: -11)
                 }

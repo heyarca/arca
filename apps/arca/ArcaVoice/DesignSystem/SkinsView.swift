@@ -63,7 +63,7 @@ struct SkinsView: View {
             }
             .padding(.vertical, 18)
         }
-        .background(Color(red: 0.03, green: 0.05, blue: 0.09).ignoresSafeArea())
+        .background(ArcaTheme.bg.ignoresSafeArea())
         .navigationTitle(L("스킨", "Skins"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

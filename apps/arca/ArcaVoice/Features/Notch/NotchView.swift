@@ -199,10 +199,11 @@ struct NotchView: View {
             HStack {
                 Spacer(minLength: 0)
                 if !(notchStyle == "clean" && surface == .idle) {
-                    ArcaFace(mood: bandMood,
-                             size: max(18, geometry.notchHeight * 0.72),
-                             look: agent.pointerLook,
-                             halo: false)
+                    // Never animated: the band is on screen all day, through
+                    // hours-long recordings. The expression carries the state.
+                    ArcaPet(size: max(22, geometry.notchHeight * 0.95),
+                            mood: PetMood(bandMood),
+                            animated: false)
                         .contentShape(Circle())
                         .onTapGesture { agent.hoverOpen() }
                         .padding(.trailing, 6)
@@ -255,7 +256,7 @@ struct NotchView: View {
             .padding(.leading, 6)
         case .stopping:
             Text(L("마무리하는 중이에요", "Wrapping up"))
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(.black.opacity(0.85), in: Capsule())
@@ -263,7 +264,7 @@ struct NotchView: View {
         default:
             switch idleState {
             case .working:
-                Circle().fill(ArcaSkins.current.hi)
+                Circle().fill(ArcaTheme.ember)
                     .frame(width: 6, height: 6)
                     .opacity(breathing ? 0.4 : 1)
                     .padding(.leading, 8)
@@ -307,11 +308,11 @@ struct NotchView: View {
                     .scaleEffect(breathing ? 1.1 : 1.0)
                 if surface == .stopping {
                     Text(L("마무리하는 중이에요", "Wrapping up"))
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                         .foregroundStyle(.secondary)
                 } else {
                     Text(L("듣고 있어요", "Listening"))
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                         .foregroundStyle(.green)
                         .opacity(breathing ? 0.6 : 1.0)
                     if let startedAt = coordinator.startedAt {
@@ -358,7 +359,7 @@ struct NotchView: View {
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small).tint(.white)
                 Text(L("읽는 중이에요", "Reading"))
-                    .font(.system(.callout, design: .rounded, weight: .medium))
+                    .font(.system(.callout, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
                 Spacer()
             }
@@ -374,13 +375,13 @@ struct NotchView: View {
 
         case .celebrate(let title):
             HStack(spacing: 10) {
-                ArcaFace(mood: .happy, size: 26, halo: false)
+                ArcaPet(size: 30, mood: .done)
                 Image(systemName: "sparkles")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(ArcaSkins.current.hi)
+                    .foregroundStyle(ArcaTheme.ember)
                     .symbolEffect(.bounce, options: .repeat(2))
                 Text(L("끝났어요: \(title)", "Done: \(title)"))
-                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
                 Spacer()
@@ -391,7 +392,7 @@ struct NotchView: View {
             HStack(spacing: 10) {
                 miniFace(happy: false)
                 Text(text)
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
                     .lineLimit(2)
                 Spacer()
@@ -449,10 +450,9 @@ struct NotchView: View {
 
     private var idleEyes: some View {
         let state = idleState
-        let skin = ArcaSkins.current
         let glow: Color = switch state {
-        case .plain: skin.mid
-        case .working: skin.hi
+        case .plain: ArcaTheme.ember
+        case .working: ArcaTheme.o1
         case .zone: ArcaFace.zoneViolet
         }
         return HStack(spacing: 12) {
@@ -473,9 +473,9 @@ struct NotchView: View {
                     // is what the CPU reports were pointing at. Shape and color
                     // carry the state; motion doesn't have to.
                     DomeEye()
-                        .fill(skin.hi)
+                        .fill(ArcaTheme.o1)
                         .frame(width: 10, height: 6)
-                        .shadow(color: skin.mid.opacity(0.9), radius: 3)
+                        .shadow(color: ArcaTheme.ember.opacity(0.9), radius: 3)
                 case .plain:
                     DomeEye()
                         .fill(eyeFill)
@@ -499,13 +499,13 @@ struct NotchView: View {
                     MiniHappyArc()
                         .stroke(eyeFill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                         .frame(width: 10, height: 6)
-                        .shadow(color: ArcaSkins.current.mid.opacity(0.8), radius: 2)
+                        .shadow(color: ArcaTheme.ember.opacity(0.8), radius: 2)
                 } else {
                     DomeEye()
                         .fill(eyeFill)
                         .frame(width: 8, height: 11)
                         .scaleEffect(y: blinkAmount, anchor: .bottom)
-                        .shadow(color: ArcaSkins.current.mid.opacity(0.7), radius: 2)
+                        .shadow(color: ArcaTheme.ember.opacity(0.7), radius: 2)
                 }
             }
         }
@@ -520,11 +520,11 @@ struct NotchView: View {
                 .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(.callout, design: .rounded, weight: .semibold))
+                    .font(.system(.callout, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(.caption))
                     .foregroundStyle(.white.opacity(0.55))
                     .lineLimit(1)
             }
@@ -543,7 +543,7 @@ struct NotchView: View {
                     Image(systemName: icon).font(.system(size: 10, weight: .bold))
                 }
                 Text(title)
-                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)

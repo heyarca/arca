@@ -13,8 +13,8 @@ struct BriefingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                ArcaFace(mood: ops.isBriefing ? .thinking : .idle,
-                         size: 22, halo: false)
+                ArcaPet(size: 26, mood: ops.isBriefing ? .thinking : .idle,
+                        animated: ops.isBriefing)
                     .frame(width: 24, height: 24)
                 Text(L("오늘", "Today"))
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -41,7 +41,7 @@ struct BriefingCard: View {
 
             if ops.isBriefing {
                 HStack(spacing: 8) {
-                    ArcaFace(mood: .working, size: 18, halo: false)
+                    ArcaPet(size: 22, mood: .working)
                         .frame(width: 20, height: 20)
                     Text(L("하루를 정리하는 중이에요", "Reading your day"))
                         .font(.caption)
@@ -246,7 +246,7 @@ struct ReplyApprovalRow: View {
                         .onSubmit(applyDirection)
                     Button(action: applyDirection) {
                         if revising {
-                            ArcaFace(mood: .working, size: 14, halo: false)
+                            ProgressView().controlSize(.mini).tint(ArcaTheme.ember)
                                 .frame(width: 16, height: 16)
                         } else {
                             Image(systemName: "arrow.up.circle.fill")
@@ -293,7 +293,7 @@ struct ReplyApprovalRow: View {
                 } label: {
                     HStack(spacing: 4) {
                         if sending {
-                            ArcaFace(mood: .working, size: 12, halo: false)
+                            ProgressView().controlSize(.mini).tint(ArcaTheme.ember)
                                 .frame(width: 14, height: 14)
                         } else {
                             Image(systemName: "paperplane.fill")

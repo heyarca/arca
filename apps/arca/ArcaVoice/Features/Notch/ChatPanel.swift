@@ -28,7 +28,7 @@ struct ChatPanel: View {
         HStack(spacing: 8) {
             miniFace
             Text("ARCA")
-                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                .font(.system(.subheadline, weight: .bold))
                 .foregroundStyle(.white)
             if chat.isThinking {
                 ProgressView().controlSize(.mini).tint(.white)

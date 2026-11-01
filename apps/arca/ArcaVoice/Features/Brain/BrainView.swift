@@ -25,7 +25,7 @@ struct BrainView: View {
     @State private var unit: CGFloat = 10
 
     private let fixedDt: Double = 1.0 / 60.0
-    private let background = Color(red: 0.05, green: 0.06, blue: 0.11)
+    private let background = ArcaTheme.bg
 
     var body: some View {
         GeometryReader { geo in
@@ -583,7 +583,7 @@ struct BrainView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(red: 0.08, green: 0.09, blue: 0.15).opacity(0.96))
+                .fill(ArcaTheme.surface.opacity(0.96))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(tint.opacity(0.45)))
                 .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
         )

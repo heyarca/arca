@@ -83,7 +83,7 @@ struct BrowserAgentView: View {
     private var sidePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                ArcaFace(mood: agent.isRunning ? .thinking : .idle, size: 26, halo: false)
+                ArcaPet(size: 30, mood: agent.isRunning ? .thinking : .idle)
                     .frame(width: 30, height: 30)
                 Text(L("ARCA에게 맡길 일", "Task for ARCA"))
                     .font(.system(.headline, design: .rounded, weight: .bold))

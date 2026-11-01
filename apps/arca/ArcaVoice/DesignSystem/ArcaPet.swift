@@ -15,6 +15,19 @@ import UIKit
 
 enum PetMood: Equatable, Sendable {
     case idle, listening, thinking, working, done, sleeping, excited, needsYou
+
+    /// The old pixel face's states, for surfaces that still think in them.
+    init(_ face: ArcaFace.Mood) {
+        switch face {
+        case .idle: self = .idle
+        case .listening: self = .listening
+        case .thinking: self = .thinking
+        case .working: self = .working
+        case .happy: self = .done
+        case .zone: self = .sleeping
+        case .needsYou: self = .needsYou
+        }
+    }
 }
 
 enum PetSprite: String, CaseIterable, Sendable {

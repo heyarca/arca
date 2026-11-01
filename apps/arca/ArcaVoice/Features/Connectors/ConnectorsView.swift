@@ -171,7 +171,7 @@ struct ConnectorsView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Color(red: 0.03, green: 0.05, blue: 0.09).ignoresSafeArea())
+            .background(ArcaTheme.bg.ignoresSafeArea())
             // This screen is deliberately dark; without forcing the scheme the
             // shared nav-bar chrome still follows system light mode, giving the
             // washed-out light bar sitting on top of a black body.
