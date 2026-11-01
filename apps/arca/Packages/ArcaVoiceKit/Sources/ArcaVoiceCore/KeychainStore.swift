@@ -5,6 +5,8 @@ import Security
 public enum ApiKeyKind: String, Sendable, CaseIterable {
     case openAI
     case anthropic
+    /// ElevenLabs key — Scribe for the final transcript, called directly.
+    case elevenLabs
     /// GitHub token for the arca-brain relay (cross-device task sync).
     case github
     /// Composio API key — connector hub (Gmail/Slack/Drive/Calendar…).
@@ -91,6 +93,8 @@ public struct KeychainStore {
             return nonEmpty(ArcaConfig.loadVoiceKeys()?.openAI)
         case .anthropic:
             return nonEmpty(ArcaConfig.loadVoiceKeys()?.anthropic)
+        case .elevenLabs:
+            return nonEmpty(ArcaConfig.loadVoiceKeys()?.elevenLabs)
         case .composio:
             return nonEmpty(ArcaConfig.loadConnections()?.composioApiKey)
         case .github, .arcaDevice:

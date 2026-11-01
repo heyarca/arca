@@ -29,12 +29,14 @@ import ArcaVoiceCore
 /// transcribed a few at a time — each retried on its own when the network
 /// hiccups — and stitched back together with sample-exact offsets.
 ///
-/// Two ways in: the user's own OpenAI key straight to OpenAI, or ARCA Cloud
+/// Three ways in: the user's own OpenAI key straight to OpenAI (whisper), the
+/// user's own ElevenLabs key straight to ElevenLabs (Scribe), or ARCA Cloud
 /// (`app/api/arca/transcribe`) with the tester's invite code, which is how the
 /// beta gets cloud accuracy without anyone owning a key.
 public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     public enum Backend: Sendable {
-        /// ElevenLabs Scribe via ARCA Cloud (`engine=scribe`). ARCA Cloud only.
+        /// ElevenLabs Scribe, via ARCA Cloud (`engine=scribe`) or directly
+        /// with the user's own ElevenLabs key.
         case scribe
         /// OpenAI whisper-1, directly or via ARCA Cloud.
         case whisper
@@ -45,7 +47,11 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         case openAIKey
         /// `x-api-key: <invite code>` — ARCA Cloud's own check.
         case arcaCloud
+        /// `xi-api-key: <ElevenLabs key>` — Scribe called directly.
+        case elevenLabsKey
     }
+
+    public static let elevenLabsURL = URL(string: "https://api.elevenlabs.io/v1/speech-to-text")!
 
     /// How many chunk uploads may be in flight at once. Bounded so peak memory
     /// and socket count don't grow with the length of the meeting.
@@ -63,9 +69,12 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     private let apiKey: String
     private let model: String
     private let endpoint: URL
-    private let auth: Auth
-    private let backend: Backend
+    let auth: Auth
+    let backend: Backend
     private let urlSession: URLSession
+    /// Runs over one chunk whose whisper result was a repetition loop (see
+    /// `isRepetitionLoop`). Without it that chunk fails the whole pass.
+    private let loopFallback: (any FinalTranscriber)?
 
     public init(
         apiKey: String,
@@ -73,7 +82,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         endpoint: URL = URL(string: "https://api.openai.com/v1/audio/transcriptions")!,
         auth: Auth = .openAIKey,
         backend: Backend = .whisper,
-        urlSession: URLSession = .shared
+        urlSession: URLSession = .shared,
+        loopFallback: (any FinalTranscriber)? = nil
     ) {
         self.apiKey = apiKey
         self.model = backend == .scribe ? "scribe_v2" : model
@@ -81,6 +91,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         self.auth = auth
         self.backend = backend
         self.urlSession = urlSession
+        self.loopFallback = loopFallback
     }
 
     public func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
@@ -103,12 +114,20 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 for chunk in batch {
                     group.addTask {
                         let scribe = backend == .scribe
-                        var transcript = try await withTransientRetry(delays: Self.retryDelays) {
-                            try await transcribeSingle(fileURL: chunk.url, channel: channel,
-                                                       language: scribe ? nil : Self.resolvedLanguage(hints),
-                                                       prompt: scribe ? nil : Self.promptHint(hints),
-                                                       keyterms: scribe ? Self.keyterms(hints) : [],
-                                                       seconds: chunk.duration)
+                        var transcript: Transcript
+                        do {
+                            transcript = try await withTransientRetry(delays: Self.retryDelays) {
+                                try await transcribeSingle(fileURL: chunk.url, channel: channel,
+                                                           language: scribe ? nil : Self.resolvedLanguage(hints),
+                                                           prompt: scribe ? nil : Self.promptHint(hints),
+                                                           keyterms: scribe ? Self.keyterms(hints) : [],
+                                                           seconds: chunk.duration)
+                            }
+                        } catch OpenAITranscriptionError.repetitionLoop where loopFallback != nil {
+                            // Only this chunk goes to the next engine; its
+                            // times are chunk-file times like whisper's.
+                            return (chunk, try await loopFallback!.transcribe(
+                                fileURL: chunk.url, channel: channel, hints: hints))
                         }
                         // The gap pass exists to recover what a Korean-pinned
                         // whisper drops; Scribe never pins a language.
@@ -141,7 +160,12 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         let language = pieces.first { !($0.transcript.languageCode ?? "").isEmpty }?.transcript.languageCode
         // Logged once per channel with the whole duration, not per chunk —
         // billing follows the audio, so counting chunks would inflate it.
-        AIUsageLog.appendAudio(provider: auth == .arcaCloud ? "arca-cloud" : "openai", model: model,
+        let provider = switch auth {
+        case .arcaCloud: "arca-cloud"
+        case .elevenLabsKey: "elevenlabs"
+        case .openAIKey: "openai"
+        }
+        AIUsageLog.appendAudio(provider: provider, model: model,
                                source: "transcribe-\(channel.rawValue)",
                                seconds: chunks.reduce(0) { $0 + $1.duration })
         return Transcript(channel: channel, segments: segments, languageCode: language)
@@ -205,6 +229,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         switch auth {
         case .openAIKey: request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         case .arcaCloud: request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        case .elevenLabsKey: request.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
         }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
@@ -216,6 +241,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             language: language,
             prompt: prompt,
             engine: backend == .scribe ? "scribe" : nil,
+            scribeDirect: auth == .elevenLabsKey,
             keyterms: keyterms,
             // ARCA Cloud defaults a missing language to Korean; "auto" is how
             // the gap pass asks it to detect instead.
@@ -240,7 +266,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             throw OpenAITranscriptionError.api(status: http.statusCode, message: Self.apiErrorMessage(from: data))
         }
 
-        return try Self.decodeTranscript(from: data, channel: channel)
+        return try Self.decodeTranscript(from: data, channel: channel, rejectLoops: backend == .whisper)
     }
 
     // MARK: - Request building
@@ -297,9 +323,15 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// `temperature=0` matters as much as the model choice: sampling is what
     /// produces whisper's repetition loops on quiet passages.
     public static func formFields(model: String, language: String?, prompt: String?,
-                                  engine: String? = nil, keyterms: [String] = [],
+                                  engine: String? = nil, scribeDirect: Bool = false,
+                                  keyterms: [String] = [],
                                   autoLanguageToken: String? = nil,
                                   audioSeconds: TimeInterval? = nil) -> [(String, String)] {
+        if engine != nil, scribeDirect {
+            // ElevenLabs itself: the request ARCA Cloud's route makes.
+            return [("model_id", model), ("diarize", "true"), ("timestamps_granularity", "word"),
+                    ("tag_audio_events", "false")] + keyterms.map { ("keyterms", $0) }
+        }
         if let engine {
             // ARCA Cloud's Scribe path: language, prompt and decoding knobs
             // are whisper's; Scribe gets the terms instead.
@@ -342,6 +374,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         language: String?,
         prompt: String?,
         engine: String? = nil,
+        scribeDirect: Bool = false,
         keyterms: [String] = [],
         autoLanguageToken: String? = nil,
         audioSeconds: TimeInterval? = nil
@@ -349,7 +382,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         let fileName = audioURL.lastPathComponent
         var prologue = Data()
         for (name, value) in formFields(model: model, language: language, prompt: prompt,
-                                        engine: engine, keyterms: keyterms,
+                                        engine: engine, scribeDirect: scribeDirect, keyterms: keyterms,
                                         autoLanguageToken: autoLanguageToken, audioSeconds: audioSeconds) {
             prologue.appendString("--\(boundary)\r\n")
             prologue.appendString("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
@@ -412,13 +445,26 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             var end: Double?
             var speaker: String?
         }
+        /// ElevenLabs' own shape, when Scribe is called directly.
+        struct Word: Decodable {
+            var text: String
+            var start: Double?
+            var end: Double?
+            var type: String?
+            var speaker_id: String?
+        }
         var task: String?
         var language: String?
+        var language_code: String?
         var text: String?
         var segments: [Segment]?
+        var words: [Word]?
     }
 
-    public static func decodeTranscript(from data: Data, channel: CaptureChannel) throws -> Transcript {
+    /// - Parameter rejectLoops: throw `.repetitionLoop` when the result is a
+    ///   whisper loop (`isRepetitionLoop`), before any of it is collapsed.
+    public static func decodeTranscript(from data: Data, channel: CaptureChannel,
+                                        rejectLoops: Bool = false) throws -> Transcript {
         let decoded: DiarizedResponse
         do {
             decoded = try JSONDecoder().decode(DiarizedResponse.self, from: data)
@@ -426,7 +472,9 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             throw OpenAITranscriptionError.decoding(error)
         }
 
-        let segments: [Transcript.Segment] = (decoded.segments ?? []).map { seg in
+        let segments: [Transcript.Segment] = decoded.segments == nil && decoded.words != nil
+            ? scribeSegments(decoded.words ?? [])
+            : (decoded.segments ?? []).map { seg in
             Transcript.Segment(
                 text: seg.text,
                 start: seg.start ?? 0,
@@ -435,7 +483,37 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 speakerLabel: seg.speaker
             )
         }
-        return Transcript(channel: channel, segments: dropHallucinatedRepeats(segments), languageCode: decoded.language)
+        if rejectLoops, isRepetitionLoop(segments) { throw OpenAITranscriptionError.repetitionLoop }
+        return Transcript(channel: channel, segments: dropHallucinatedRepeats(segments),
+                          languageCode: decoded.language ?? decoded.language_code)
+    }
+
+    /// Scribe's word list → segments, as `lib/transcription/scribe-segments.ts`
+    /// does for ARCA Cloud: a segment ends at a speaker change, a pause over
+    /// 0.8 s, or a sentence end, so one line never spans two voices.
+    static func scribeSegments(_ words: [DiarizedResponse.Word]) -> [Transcript.Segment] {
+        var segments: [Transcript.Segment] = []
+        for word in words {
+            guard word.type == nil || word.type == "word" else {
+                if word.type == "spacing", !segments.isEmpty { segments[segments.count - 1].text += word.text }
+                continue
+            }
+            let speaker = word.speaker_id ?? "speaker_0"
+            let start = word.start ?? segments.last?.end ?? 0
+            let end = word.end ?? start
+            if let last = segments.last, last.speakerLabel == speaker, start - last.end <= 0.8,
+               !".?!。？！".contains(last.text.trimmingCharacters(in: .whitespaces).last ?? " ") {
+                segments[segments.count - 1].text += word.text
+                segments[segments.count - 1].end = end
+            } else {
+                segments.append(Transcript.Segment(text: word.text, start: start, end: end, speakerLabel: speaker))
+            }
+        }
+        return segments.compactMap { segment in
+            var trimmed = segment
+            trimmed.text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.text.isEmpty ? nil : trimmed
+        }
     }
 
     // MARK: - Hallucination filtering
@@ -481,6 +559,30 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         }
         flushRun()
         return result
+    }
+
+    /// ponytail: 0.3 — share of a chunk's words that are repeats of its most
+    /// common 4-word run (one copy excused). On 1,476 five-minute windows of
+    /// stored transcripts every window at or above it was a loop ("I I I",
+    /// "아 아 아", session 302's "그리고 우리는 웹브라우저를 공부합니다." ×180);
+    /// real speech topped out near 0.25. Retune against new false positives.
+    static let loopShareLimit = 0.3
+
+    /// Whether whisper's result for one chunk is a repetition loop: one phrase
+    /// looped until the output budget ran out. Counted over words, not
+    /// segments or sentences, because whisper splits a loop at shifting
+    /// boundaries ("…공부합니다. 그리고 우리는" / "웹브라우저를 공부합니다.")
+    /// that `dropHallucinatedRepeats` can't match up.
+    static func isRepetitionLoop(_ segments: [Transcript.Segment]) -> Bool {
+        let words = segments.flatMap { $0.text.lowercased().split { $0.isWhitespace || $0.isPunctuation } }
+        guard words.count > 4 else { return false }
+        let grams = (0...(words.count - 4)).map { Array(words[$0..<$0 + 4]) }
+        var counts: [[Substring]: Int] = [:]
+        for gram in grams { counts[gram, default: 0] += 1 }
+        guard let top = counts.max(by: { $0.value < $1.value })?.key else { return false }
+        var covered = Set<Int>()
+        for (index, gram) in grams.enumerated() where gram == top { covered.formUnion(index..<index + 4) }
+        return Double(covered.count - 4) >= loopShareLimit * Double(words.count)
     }
 
     /// A single segment can itself be a hallucination loop — the same short
@@ -533,6 +635,8 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
     case api(status: Int, message: String)
     case decoding(Error)
     case chunking(String)
+    /// Whisper looped one phrase over the chunk (`isRepetitionLoop`).
+    case repetitionLoop
 
     public var description: String {
         switch self {
@@ -546,6 +650,8 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
             return "Could not parse the cloud transcription response: \(error.localizedDescription)"
         case .chunking(let message):
             return "Could not split the recording for transcription: \(message)"
+        case .repetitionLoop:
+            return "Cloud transcription returned one phrase repeated over the audio (a whisper loop)."
         }
     }
 
@@ -555,7 +661,7 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
         switch self {
         case .transport(let error): return isTransientTransportError(error)
         case .api(let status, _): return isTransientHTTPStatus(status)
-        case .invalidResponse, .decoding, .chunking: return false
+        case .invalidResponse, .decoding, .chunking, .repetitionLoop: return false
         }
     }
 }
@@ -565,5 +671,40 @@ private extension Data {
         if let data = string.data(using: .utf8) {
             append(data)
         }
+    }
+}
+
+extension OpenAIDiarizedTranscriber {
+    /// The final pass's two cloud engines. Scribe always leads when it can
+    /// run — the user's own ElevenLabs key first, else ARCA Cloud on the
+    /// invite — even for someone with their own OpenAI key: whisper-1 pinned
+    /// to Korean translated English speech into Korean and looped one
+    /// sentence ~180 times (session 302, 2026-11-01). Whisper, on the user's
+    /// key else the invite, is only the fallback, and a looped whisper chunk
+    /// goes to `loopFallback`.
+    public static func cloudEngines(openAIKey: String?, elevenLabsKey: String?, inviteToken: String?,
+                                    arcaCloudURL: URL, loopFallback: (any FinalTranscriber)? = nil)
+        -> (scribe: OpenAIDiarizedTranscriber?, whisper: OpenAIDiarizedTranscriber?) {
+        func present(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
+        let scribe: OpenAIDiarizedTranscriber?
+        if let key = present(elevenLabsKey) {
+            scribe = OpenAIDiarizedTranscriber(apiKey: key, endpoint: elevenLabsURL, auth: .elevenLabsKey,
+                                               backend: .scribe)
+        } else if let invite = present(inviteToken) {
+            scribe = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
+                                               backend: .scribe)
+        } else {
+            scribe = nil
+        }
+        let whisper: OpenAIDiarizedTranscriber?
+        if let key = present(openAIKey) {
+            whisper = OpenAIDiarizedTranscriber(apiKey: key, loopFallback: loopFallback)
+        } else if let invite = present(inviteToken) {
+            whisper = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
+                                                loopFallback: loopFallback)
+        } else {
+            whisper = nil
+        }
+        return (scribe, whisper)
     }
 }
