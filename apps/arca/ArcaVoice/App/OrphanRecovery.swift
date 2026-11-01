@@ -46,6 +46,8 @@ enum OrphanRecovery {
             activeDirectoryName: activeDirectoryName
         ) {
             let directory = SessionPaths.directory(for: record.directoryName)
+            // A capture restart writes `part-N/`; fold it in or it's invisible.
+            RecordingParts.consolidate(directory: directory)
             let files = audioFiles(in: directory)
             guard !files.isEmpty else {
                 // Killed before any audio landed. Nothing to transcribe, and
@@ -74,6 +76,7 @@ enum OrphanRecovery {
             onDisk: sessionDirectoriesOnDisk(),
             known: sessions.map(\.directoryName))
         for name in orphans where name != activeDirectoryName {
+            RecordingParts.consolidate(directory: SessionPaths.directory(for: name))
             let files = audioFiles(in: SessionPaths.directory(for: name))
             guard !files.isEmpty else { continue }
             let created = createdAt(of: SessionPaths.directory(for: name))

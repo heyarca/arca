@@ -52,7 +52,9 @@ final class MicCapture: @unchecked Sendable {
     private static let digitalSilenceThreshold: Float = 1e-6
     private static let silenceGrace: Double = 6
 
-    /// ~4.5 minutes of retrying before declaring the recording dead. The budget
+    /// ~4.5 minutes of retrying in place before declaring this capture dead —
+    /// `ContinuousCapture` then closes the file and opens a fresh capture into
+    /// the same recording, so this ends a part, never the recording. The budget
     /// resets on every fresh event, so a 20-minute phone call still resumes:
     /// its `.ended` interruption arms a brand-new budget.
     private static let maxRecoveryAttempts = 20
@@ -296,17 +298,21 @@ final class MicCapture: @unchecked Sendable {
     /// bare "Session activation failed" — iOS's description for '!pri' when a
     /// phone call (or another app) holds the mic. Leftovers from TTS / session
     /// playback (`.playback`, `.duckOthers`) are released first; a refusal gets
-    /// one retry as a mixable session after a short pause, and only then
+    /// one retry after a short pause, and only then
     /// surfaces as `CaptureError.sessionUnavailable` with a Korean message.
     private func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
-        let base: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP]
+        // `.mixWithOthers` from the start: without it, any app that starts
+        // playing audio (a video, a voice note, music) interrupts a non-mixable
+        // session and the recording goes quiet until ARCA is opened again.
+        // Phone calls still interrupt; the interruption-ended path resumes those.
+        let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
         if session.category != .playAndRecord {
             // ponytail: '!act' (busy) here is harmless — setCategory below still works.
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
         }
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: base)
+            try session.setCategory(.playAndRecord, mode: .default, options: options)
             try session.setActive(true)
             return
         } catch {
@@ -315,9 +321,9 @@ final class MicCapture: @unchecked Sendable {
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         Thread.sleep(forTimeInterval: 0.25)
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: base.union(.mixWithOthers))
+            try session.setCategory(.playAndRecord, mode: .default, options: options)
             try session.setActive(true)
-            CaptureTrace.log("mic: activated on retry as mixable session")
+            CaptureTrace.log("mic: activated on retry")
         } catch {
             let code = (error as NSError).code
             CaptureTrace.log("mic: activation retry failed — \(Self.describe(error))")
@@ -486,7 +492,7 @@ final class MicCapture: @unchecked Sendable {
         guard recoveryAttempts <= Self.maxRecoveryAttempts else {
             CaptureTrace.log("mic: recovery gave up after \(recoveryAttempts) tries — \(error)")
             report(.stopped(
-                reason: "마이크를 다시 열지 못해서 여기까지 녹음했어요 (\(error.localizedDescription))"))
+                reason: "마이크를 다시 열지 못했어요 (\(error.localizedDescription))"))
             return
         }
         let delay = min(Self.maxRetryDelay, pow(2, Double(recoveryAttempts - 1)) * 0.5)

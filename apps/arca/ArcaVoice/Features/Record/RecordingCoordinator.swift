@@ -42,11 +42,10 @@ final class RecordingCoordinator {
         UserDefaults.standard.string(forKey: "ownerName") ?? "Me"
     }
     var errorMessage: String?
-    /// Set by AppServices: capture died unrecoverably, so close the recording
-    /// out rather than let the surface keep counting.
-    var onCaptureLost: (() -> Void)?
 
-    private var captureSession: (any CaptureSession)?
+    private var captureSession: ContinuousCapture?
+    /// Whether a "recording paused" notice is scheduled for the current gap.
+    private var pausedNoticeScheduled = false
     private var routerTask: Task<Void, Never>?
     private var healthTask: Task<Void, Never>?
     private var transcriberTasks: [Task<Void, Never>] = []
@@ -58,6 +57,10 @@ final class RecordingCoordinator {
     private var liveRecord: RecordingSession?
     /// How many entries of `finalizedSegments` are already rows in the store.
     private var persistedSegmentCount = 0
+    /// Seconds of this recording already on disk before the live transcriber
+    /// started — non-zero only after resuming a killed recording, whose new
+    /// transcriber counts from 0 again.
+    private var segmentOffset: TimeInterval = 0
     private var segmentFlushTask: Task<Void, Never>?
 
     /// Utterances buffered before a write, and the deadline that flushes a
@@ -65,6 +68,15 @@ final class RecordingCoordinator {
     /// the whole session, without touching SwiftData on every word.
     private static let segmentFlushBatch = 6
     private static let segmentFlushDelay = Duration.seconds(5)
+
+    /// The recording the user started and has not stopped, persisted so a kill
+    /// can't end it: the next launch resumes exactly this one. Only rows named
+    /// here are resumed — a stale `.recording` row from an older build is not
+    /// something the user just left running.
+    static var inProgressDirectory: String? {
+        get { UserDefaults.standard.string(forKey: "recordingInProgressDirectory") }
+        set { UserDefaults.standard.set(newValue, forKey: "recordingInProgressDirectory") }
+    }
 
     /// Directory of the recording in progress. The launch-time recovery scan
     /// must not mistake it for the residue of a kill.
@@ -98,6 +110,7 @@ final class RecordingCoordinator {
         roughNotes = ""
         captureHealth = .capturing
         persistedSegmentCount = 0
+        segmentOffset = 0
         liveRecord = nil
         self.languageHints = languageHints
         self.meetingApp = meetingApp
@@ -110,13 +123,17 @@ final class RecordingCoordinator {
         let directory = SessionPaths.directory(for: dirName)
 
         do {
-            let session = try await engine.start(
-                config: CaptureConfig(channels: channels, outputDirectory: directory))
+            // Every part of this recording — including restarts after the mic
+            // died — goes through one `ContinuousCapture`; only `stop()` ends it.
+            let session = ContinuousCapture(
+                engine: engine, config: CaptureConfig(channels: channels, outputDirectory: directory))
+            try await session.start()
             captureSession = session
             directoryName = dirName
             startedAt = .now
             recordingStartedAt = startedAt
             phase = .recording
+            Self.inProgressDirectory = dirName
             BrainClient.track("recording_started")
 
             // Persisted before a single word is transcribed. Everything from here
@@ -151,75 +168,7 @@ final class RecordingCoordinator {
                 DebugTrace.log("record: could not persist the session row at start — \(error)")
             }
 
-            // Capture reports interruptions here so the surface can stop
-            // claiming to record when the audio engine is down.
-            healthTask = Task { @MainActor [weak self] in
-                for await health in session.health {
-                    self?.applyHealth(health)
-                }
-            }
-
-            // Split the mixed capture stream into one stream per channel.
-            var streams: [CaptureChannel: AsyncStream<CapturedBuffer>] = [:]
-            var continuations: [CaptureChannel: AsyncStream<CapturedBuffer>.Continuation] = [:]
-            for channel in channels {
-                let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream(
-                    bufferingPolicy: .bufferingNewest(128))
-                streams[channel] = stream
-                continuations[channel] = continuation
-            }
-            let routes = continuations
-            routerTask = Task.detached(priority: .userInitiated) { [weak self, buffers = session.buffers] in
-                var lastLevelAt: TimeInterval = -1
-                for await buffer in buffers {
-                    routes[buffer.channel]?.yield(buffer)
-                    if buffer.channel == .microphone, buffer.elapsed - lastLevelAt >= 0.1 {
-                        lastLevelAt = buffer.elapsed
-                        let level = Self.level(of: buffer.buffer)
-                        Task { @MainActor in if self?.phase == .recording { self?.micLevel = level } }
-                    }
-                }
-                for continuation in routes.values {
-                    continuation.finish()
-                }
-            }
-
-            // The names go to the recognizer before the first buffer, so they
-            // are spelled right in the transcript scrolling past the user —
-            // this is the whole payoff of asking beforehand on an engine that
-            // can't tell voices apart.
-            let vocabulary = plannedParticipants.vocabulary(excluding: Self.ownerName)
-            let forceLegacy = UserDefaults.standard.bool(forKey: "legacySpeech")
-            let make: @Sendable (Locale) -> any LiveTranscriber = { _ in
-                // `legacySpeech` (UserDefaults) forces the Sequoia path on a newer
-                // Mac so the fallback can be QA'd without an old machine.
-                if #available(macOS 26.0, iOS 26.0, *), !forceLegacy {
-                    return AppleLiveTranscriber(vocabulary: vocabulary)
-                }
-                // Sequoia and earlier: the older recognizer, rotated per minute.
-                return LegacyLiveTranscriber(vocabulary: vocabulary)
-            }
-            // "auto" tries the user's languages side by side for the first
-            // stretch and keeps the one it actually hears.
-            TranscriptionPrefs.forgetDetected()
-            let transcriber = AutoLanguageTranscriber(
-                candidates: TranscriptionPrefs.liveCandidates, make: make,
-                decided: { locale in
-                    TranscriptionPrefs.rememberDetected(locale)
-                    DebugTrace.log("record: spoken language → \(locale.identifier)")
-                })
-            for (channel, stream) in streams {
-                let task = Task { [weak self] in
-                    do {
-                        for try await segment in transcriber.transcribe(stream, channel: channel, locale: locale) {
-                            self?.ingest(segment)
-                        }
-                    } catch {
-                        self?.errorMessage = error.localizedDescription
-                    }
-                }
-                transcriberTasks.append(task)
-            }
+            attachLivePipeline(session, channels: channels, locale: locale)
 
             #if os(iOS)
             liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: startedAt ?? .now)
@@ -256,7 +205,129 @@ final class RecordingCoordinator {
         }
     }
 
+    /// Health watch, channel routing, and live transcription for a capture —
+    /// shared by a fresh start and a resume after a kill.
+    private func attachLivePipeline(_ session: ContinuousCapture, channels: Set<CaptureChannel>,
+                                    locale: Locale) {
+        // Capture reports interruptions here so the surface can stop
+        // claiming to record when the audio engine is down.
+        healthTask = Task { @MainActor [weak self] in
+            for await health in session.health {
+                self?.applyHealth(health)
+            }
+        }
+
+        // Split the mixed capture stream into one stream per channel.
+        var streams: [CaptureChannel: AsyncStream<CapturedBuffer>] = [:]
+        var continuations: [CaptureChannel: AsyncStream<CapturedBuffer>.Continuation] = [:]
+        for channel in channels {
+            let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream(
+                bufferingPolicy: .bufferingNewest(128))
+            streams[channel] = stream
+            continuations[channel] = continuation
+        }
+        let routes = continuations
+        routerTask = Task.detached(priority: .userInitiated) { [weak self, buffers = session.buffers] in
+            var lastLevelAt: TimeInterval = -1
+            for await buffer in buffers {
+                routes[buffer.channel]?.yield(buffer)
+                if buffer.channel == .microphone, buffer.elapsed - lastLevelAt >= 0.1 {
+                    lastLevelAt = buffer.elapsed
+                    let level = Self.level(of: buffer.buffer)
+                    Task { @MainActor in if self?.phase == .recording { self?.micLevel = level } }
+                }
+            }
+            for continuation in routes.values {
+                continuation.finish()
+            }
+        }
+
+        // The names go to the recognizer before the first buffer, so they
+        // are spelled right in the transcript scrolling past the user —
+        // this is the whole payoff of asking beforehand on an engine that
+        // can't tell voices apart.
+        let vocabulary = plannedParticipants.vocabulary(excluding: Self.ownerName)
+        let forceLegacy = UserDefaults.standard.bool(forKey: "legacySpeech")
+        let make: @Sendable (Locale) -> any LiveTranscriber = { _ in
+            // `legacySpeech` (UserDefaults) forces the Sequoia path on a newer
+            // Mac so the fallback can be QA'd without an old machine.
+            if #available(macOS 26.0, iOS 26.0, *), !forceLegacy {
+                return AppleLiveTranscriber(vocabulary: vocabulary)
+            }
+            // Sequoia and earlier: the older recognizer, rotated per minute.
+            return LegacyLiveTranscriber(vocabulary: vocabulary)
+        }
+        // "auto" tries the user's languages side by side for the first
+        // stretch and keeps the one it actually hears.
+        TranscriptionPrefs.forgetDetected()
+        let transcriber = AutoLanguageTranscriber(
+            candidates: TranscriptionPrefs.liveCandidates, make: make,
+            decided: { locale in
+                TranscriptionPrefs.rememberDetected(locale)
+                DebugTrace.log("record: spoken language → \(locale.identifier)")
+            })
+        for (channel, stream) in streams {
+            let task = Task { [weak self] in
+                do {
+                    for try await segment in transcriber.transcribe(stream, channel: channel, locale: locale) {
+                        self?.ingest(segment)
+                    }
+                } catch {
+                    self?.errorMessage = error.localizedDescription
+                }
+            }
+            transcriberTasks.append(task)
+        }
+    }
+
+    /// Picks up a recording that a kill (crash, jetsam, force-quit) cut off:
+    /// same row, same directory, the clock still counting from the original
+    /// start. The new audio lands in a `part-N` of that directory and the live
+    /// transcript continues at the right offset. The user asked for this
+    /// recording and never stopped it, so it is not ARCA's to end.
+    ///
+    /// Synchronous on purpose: the phase is `.recording` by the time this
+    /// returns, so the orphan scan that runs right after it at launch sees the
+    /// row as live instead of closing it out.
+    func resume(_ record: RecordingSession, locale: Locale) {
+        guard phase == .idle else { return }
+        errorMessage = nil
+        finalizedSegments = []
+        volatileSegments = [:]
+        roughNotes = record.note?.roughMarkdown ?? ""
+        persistedSegmentCount = 0
+        languageHints = TranscriptionPrefs.languageHints
+        meetingApp = record.meetingApp
+        plannedParticipants = record.participants
+
+        let engine = makeDefaultCaptureEngine()
+        var channels = engine.availableChannels
+        if !record.audioAssets.contains(where: { $0.channel == .systemAudio }) { channels.remove(.systemAudio) }
+        let session = ContinuousCapture(
+            engine: engine,
+            config: CaptureConfig(channels: channels,
+                                  outputDirectory: SessionPaths.directory(for: record.directoryName)))
+        captureSession = session
+        segmentOffset = session.resumedOffset
+        directoryName = record.directoryName
+        liveRecord = record
+        startedAt = record.createdAt
+        recordingStartedAt = record.createdAt
+        phase = .recording
+        captureHealth = .interrupted(reason: L("이어서 녹음하는 중이에요", "Resuming the recording"))
+        DebugTrace.log("record: resuming killed recording \(record.directoryName) — \(Int(session.resumedOffset))s already on disk")
+        BrainClient.track("recording_resumed")
+        attachLivePipeline(session, channels: channels, locale: locale)
+        #if os(iOS)
+        liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: record.createdAt)
+        #endif
+        Task { await session.resume() }
+    }
+
     private func ingest(_ segment: LiveSegment) {
+        var segment = segment
+        segment.start += segmentOffset
+        segment.end += segmentOffset
         if segment.isVolatile {
             volatileSegments[segment.channel] = segment
         } else {
@@ -275,23 +346,31 @@ final class RecordingCoordinator {
         switch health {
         case .capturing:
             DebugTrace.log("record: capture healthy")
-        case .interrupted(let reason):
+            pausedNoticeScheduled = false
+            SummaryNotifier.clearRecordingPaused()
+            #if os(iOS)
+            liveActivity.update(startedAt: startedAt ?? .now, segmentCount: finalizedSegments.count)
+            #endif
+        case .interrupted(let reason), .stopped(let reason):
+            // `.stopped` no longer reaches here (ContinuousCapture turns a
+            // dead part into a restart), and either way the recording goes on:
+            // only the user's stop ends it.
             DebugTrace.log("record: capture interrupted — \(reason)")
             // Anything transcribed so far is worth committing now: an
             // interruption is often the last event before a kill.
             flushLiveState()
+            #if os(iOS)
+            liveActivity.update(startedAt: startedAt ?? .now, segmentCount: finalizedSegments.count,
+                                isPaused: true)
+            #endif
             #if os(macOS)
             AppServices.shared.notch.showNotice("녹음이 잠시 멈췄어요. \(reason)", seconds: 8)
             #endif
-        case .stopped(let reason):
-            DebugTrace.log("record: capture lost — \(reason)")
-            errorMessage = reason
-            #if os(macOS)
-            AppServices.shared.notch.showNotice("녹음이 멈췄어요. \(reason)", seconds: 12)
-            #endif
-            // Audio is dead. Close the recording out with what was captured
-            // instead of leaving the surface counting time over nothing.
-            onCaptureLost?()
+            // A route change heals in under a second; only a gap that lasts
+            // gets a notification.
+            guard !pausedNoticeScheduled else { return }
+            pausedNoticeScheduled = true
+            SummaryNotifier.recordingPaused(after: 8)
         }
     }
 
@@ -364,6 +443,10 @@ final class RecordingCoordinator {
             return nil
         }
         phase = .stopping
+        // The user ended it: a kill from here on must not bring it back.
+        Self.inProgressDirectory = nil
+        pausedNoticeScheduled = false
+        SummaryNotifier.clearRecordingPaused()
         let startedAtSnapshot = recordingStartedAt ?? startedAt ?? .now
         // Freeze the UI timers the moment the user asks to stop.
         startedAt = nil
@@ -388,7 +471,9 @@ final class RecordingCoordinator {
         #endif
 
         do {
-            let artifacts = try await withTimeout(seconds: 20) { try await session.stop() }
+            // Generous: a recording that restarted capture folds its parts back
+            // into one file here, which for hours of audio takes a while.
+            let artifacts = try await withTimeout(seconds: 60) { try await session.stop() }
             // The watchdog may have force-reset while stop was in flight; that
             // path already queued the row. Carrying on would build a second row
             // on the same audio directory.
@@ -456,6 +541,7 @@ final class RecordingCoordinator {
             phase = .idle
             startedAt = nil
             recordingStartedAt = nil
+            RelaySync.shared.uploadCaptureTrace(directoryName: directoryName, since: startedAtSnapshot)
             FinalPassRunner.run(record: record, files: artifacts.files, userNotes: roughNotes,
                                 // Read now, not at start: the live pass has
                                 // just heard which language this recording is in.
@@ -481,6 +567,8 @@ final class RecordingCoordinator {
     /// pending. Queuing it earlier let a sweep compact a CAF that was still
     /// being written and delete it.
     func forceReset() {
+        pausedNoticeScheduled = false
+        SummaryNotifier.clearRecordingPaused()
         #if os(macOS)
         _ = rosterWatcher.stop()
         #endif
@@ -526,6 +614,7 @@ final class RecordingCoordinator {
         startedAt = nil
         plannedParticipants = []
         recordingStartedAt = nil
+        Self.inProgressDirectory = nil
         phase = .idle
         #if os(iOS)
         liveActivity.end()
