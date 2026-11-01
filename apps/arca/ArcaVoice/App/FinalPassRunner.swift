@@ -131,7 +131,8 @@ enum FinalPassRunner {
             let output = try await pipeline.process(
                 files: files,
                 ownerName: ownerName,
-                hints: TranscriptHints(vocabulary: rosterNames, languageCodes: languageHints),
+                hints: TranscriptHints(vocabulary: rosterNames, languageCodes: languageHints,
+                                       keyterms: BrainClient.cachedContext?.glossary ?? []),
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback)
 

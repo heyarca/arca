@@ -49,6 +49,7 @@ struct SettingsView: View {
     @State private var newAccountEmail = ""
     @State private var accountNotice: String?
     @State private var openAIKey = ""
+    @State private var elevenLabsKey = ""
     @State private var anthropicKey = ""
     @State private var transcriptionEngine = EngineFactory.transcriptionEngine
     @State private var saved = false
@@ -75,6 +76,7 @@ struct SettingsView: View {
             reloadAccounts()
             loadScopedSettings()
             openAIKey = KeychainStore.get(.openAI) ?? ""
+            elevenLabsKey = KeychainStore.get(.elevenLabs) ?? ""
             // Only a key the user typed — never the ARCA Cloud grant, which "키 저장"
             // would otherwise save as an Anthropic key and break every call.
             anthropicKey = KeychainStore.get(.anthropic) ?? ""
@@ -495,6 +497,7 @@ struct SettingsView: View {
 
             Section {
                 SecureField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"), text: $openAIKey)
+                SecureField(L("ElevenLabs API 키", "ElevenLabs API key"), text: $elevenLabsKey)
                 SecureField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"), text: $anthropicKey)
                 Button(saved ? L("저장했어요", "Saved") : L("키 저장하기", "Save keys")) {
                     #if os(iOS)
@@ -505,8 +508,8 @@ struct SettingsView: View {
             } header: {
                 Text(L("API 키", "API keys"))
             } footer: {
-                Text(L("키는 이 기기의 키체인에만 저장해요. 맥에서는 처음 실행할 때 ~/.arca/voice-keys.json의 키를 자동으로 불러와요. OpenAI 키는 정확한 받아쓰기와 화자 구분에 써요. Anthropic 키는 회의 요약과 노트 작성에 써요.",
-                       "Keys are saved only in this device's Keychain. On the Mac, keys in ~/.arca/voice-keys.json load automatically on first launch. The OpenAI key powers accurate transcription and speaker labels. The Anthropic key powers meeting summaries and notes."))
+                Text(L("키는 이 기기의 키체인에만 저장해요. 맥에서는 처음 실행할 때 ~/.arca/voice-keys.json의 키를 자동으로 불러와요. ElevenLabs 키는 회의 받아쓰기(Scribe)에, OpenAI 키는 받아쓰기 예비 엔진에, Anthropic 키는 회의 요약과 노트 작성에 써요.",
+                       "Keys are saved only in this device's Keychain. On the Mac, keys in ~/.arca/voice-keys.json load automatically on first launch. The ElevenLabs key powers meeting transcription (Scribe), the OpenAI key is the backup transcriber, and the Anthropic key powers meeting summaries and notes."))
             }
 
             transcriptionEngineSection
@@ -802,6 +805,11 @@ struct SettingsView: View {
         } else {
             try? KeychainStore.set(openAIKey, for: .openAI)
         }
+        if elevenLabsKey.isEmpty {
+            KeychainStore.delete(.elevenLabs)
+        } else {
+            try? KeychainStore.set(elevenLabsKey, for: .elevenLabs)
+        }
         if anthropicKey.isEmpty {
             KeychainStore.delete(.anthropic)
         } else {
@@ -838,6 +846,7 @@ struct SettingsView: View {
         reloadAccounts()
         loadScopedSettings()
         openAIKey = KeychainStore.get(.openAI) ?? ""
+        elevenLabsKey = KeychainStore.get(.elevenLabs) ?? ""
         anthropicKey = ArcaCloud.anthropicKey ?? ""
         accountNotice = L("ARCA를 다시 시작하면 계정이 바뀌어요.",
                           "Restart ARCA to switch accounts.")
@@ -849,6 +858,7 @@ struct SettingsView: View {
         reloadAccounts()
         loadScopedSettings()
         openAIKey = KeychainStore.get(.openAI) ?? ""
+        elevenLabsKey = KeychainStore.get(.elevenLabs) ?? ""
         anthropicKey = ArcaCloud.anthropicKey ?? ""
         accountNotice = L("ARCA를 다시 시작하면 계정이 바뀌어요.",
                           "Restart ARCA to switch accounts.")

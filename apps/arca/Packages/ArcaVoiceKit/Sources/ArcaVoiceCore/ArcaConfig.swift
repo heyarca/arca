@@ -69,6 +69,7 @@ public enum ArcaConfig {
     public struct VoiceKeys: Decodable {
         public let openAI: String?
         public let anthropic: String?
+        public let elevenLabs: String?
     }
 
     public static func loadVoiceKeys() -> VoiceKeys? {
