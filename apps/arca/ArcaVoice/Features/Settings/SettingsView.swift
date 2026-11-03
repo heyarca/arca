@@ -85,8 +85,8 @@ struct SettingsView: View {
             Button(L("추가", "Add")) { addAccount() }
             Button(L("취소", "Cancel"), role: .cancel) { }
         } message: {
-            Text(L("새 계정은 기존 데이터와 키를 건드리지 않고 별도 위치를 사용합니다.",
-                   "A new account gets its own space and leaves your existing data and keys untouched."))
+            Text(L("새 계정은 따로 저장돼요. 지금 데이터와 키는 그대로 남아요.",
+                   "A new account is stored separately. Your current data and keys stay as they are."))
         }
     }
 
@@ -101,14 +101,14 @@ struct SettingsView: View {
                             .foregroundStyle(granted ? ConnectorPalette.green : .orange)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(permission.title)
-                            Text(granted ? L("허용됨", "Allowed") : L("허용 안 됨", "Not allowed"))
-                                .font(.caption2)
+                            Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
+                                .font(.caption)
                                 .foregroundStyle(granted ? ConnectorPalette.green : .orange)
                         }
                         Spacer()
                         if !granted {
                             Button(permission.acceptsAppDrop
-                                   ? L("끌어다 놓기로 허용", "Allow by drag")
+                                   ? L("끌어서 허용하기", "Allow by dragging")
                                    : L("설정 열기", "Open Settings")) {
                                 permissionCoach.begin(permission)
                             }
@@ -124,12 +124,12 @@ struct SettingsView: View {
                     if permissionCoach.grantedJustNow == permission,
                        permission.needsRelaunchAfterGrant {
                         HStack(spacing: 8) {
-                            Text(L("허용됐어요. 이 권한은 다시 시작해야 완전히 적용돼요.",
-                                   "Allowed. This one only fully takes effect after a restart."))
+                            Text(L("허용했어요. 다시 시작하면 적용돼요.",
+                                   "Allowed. Restart ARCA to apply it."))
                                 .font(.caption)
                                 .foregroundStyle(ConnectorPalette.green)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Button(L("다시 시작", "Restart")) { permissionCoach.relaunch() }
+                            Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
                                 .controlSize(.small)
                         }
                     }
@@ -139,8 +139,8 @@ struct SettingsView: View {
         } header: {
             Text(L("권한", "Permissions"))
         } footer: {
-            Text(L("ARCA가 해당 설정 창을 열고, 그 위에 아이콘을 띄워줘요 — 목록으로 끌어다 놓으면 끝입니다. 목록의 + 를 눌러 앱을 찾아야 하는 단계를 건너뜁니다.",
-                   "ARCA opens the right Settings pane and floats its icon over it — drop it in the list and you're done. It skips the part where you have to hunt for the app behind the + button."))
+            Text(L("ARCA가 설정 창을 열고 아이콘을 띄워요. 아이콘을 목록으로 끌어다 놓으면 끝이에요.",
+                   "ARCA opens the right Settings pane and shows its icon. Drag the icon into the list and you're done."))
         }
     }
     #endif
@@ -158,7 +158,7 @@ struct SettingsView: View {
     /// engine is the default and paying is a deliberate choice for diarization.
     private var transcriptionEngineSection: some View {
         Section {
-            Picker(L("전사 엔진", "Transcription engine"), selection: $transcriptionEngine) {
+            Picker(L("받아쓰기 엔진", "Transcription engine"), selection: $transcriptionEngine) {
                 ForEach(TranscriptionEngine.allCases) { engine in
                     Text(engine.title).tag(engine)
                 }
@@ -175,17 +175,17 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if transcriptionEngine == .cloudDiarized, !EngineFactory.hasFinalPassKey {
-                Label(L("ARCA 클라우드에 아직 연결되지 않아 이 엔진을 못 써요. 인터넷에 연결하면 자동으로 켜져요.",
-                        "ARCA Cloud isn't connected yet, so this engine can't run. It turns on by itself once you're online."),
+                Label(L("인터넷에 연결되면 이 엔진이 자동으로 켜져요.",
+                        "This engine turns on by itself once you're online."),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
         } header: {
-            Text(L("전사", "Transcription"))
+            Text(L("받아쓰기", "Transcription"))
         } footer: {
-            Text(L("녹음 중에는 언제나 기기에서 무료로 전사해요 — 와이파이가 없어도 글자는 남습니다. 여기서 고르는 건 녹음이 끝난 뒤의 마무리 패스예요.",
-                   "While recording, ARCA always transcribes on-device for free — the words survive even with no network. This setting picks what runs after the recording ends."))
+            Text(L("녹음하는 동안에는 기기에서 무료로 받아써요. 인터넷이 없어도 돼요. 여기서는 녹음이 끝난 뒤 다듬는 방식을 골라요.",
+                   "While recording, ARCA transcribes on this device for free, even offline. Here you pick how it finishes after the recording ends."))
         }
     }
 
@@ -201,20 +201,20 @@ struct SettingsView: View {
         Section {
             if !connectorHub.isConfigured {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(L("Composio 키가 없어 커넥터를 연결할 수 없어요",
-                            "No Composio key, so connectors can't be linked"),
+                    Label(L("Composio 키를 넣으면 커넥터를 연결할 수 있어요",
+                            "Add a Composio key to link connectors"),
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.orange)
-                    Text(L("아래에 키와 사용자 ID를 넣으면 바로 연결할 수 있어요. 맥에서는 ~/.arca/connections.json 에 있으면 자동으로 읽어옵니다.",
-                           "Paste a key and user id below to link them. On the Mac, ARCA also reads them from ~/.arca/connections.json automatically."))
+                    Text(L("아래에 키와 사용자 ID를 넣어주세요. 맥에서는 ~/.arca/connections.json 파일이 있으면 자동으로 읽어요.",
+                           "Enter a key and user ID below. On the Mac, ARCA reads ~/.arca/connections.json automatically."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 SecureField(L("Composio API 키", "Composio API key"), text: $composioKey)
-                TextField(L("Composio 사용자 ID", "Composio user id"), text: $composioUserId)
-                Button(L("키 저장하고 새로고침", "Save and refresh")) {
+                TextField(L("Composio 사용자 ID", "Composio user ID"), text: $composioUserId)
+                Button(L("키 저장하기", "Save key")) {
                     saveComposioCredentials()
                 }
                 .disabled(composioKey.trimmingCharacters(in: .whitespaces).isEmpty
@@ -232,13 +232,13 @@ struct SettingsView: View {
                         Text(connectorHub.accounts[connector.slug] != nil
                              ? L("연결됨", "Connected")
                              : L("미연결", "Not connected"))
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                              ? ConnectorPalette.green : .secondary)
                     }
                     Spacer()
                     if connectorHub.accounts[connector.slug] == nil {
-                        Button(L("연결", "Connect")) {
+                        Button(L("연결하기", "Connect")) {
                             connectFromSettings(connector)
                         }
                         .buttonStyle(.bordered)
@@ -254,8 +254,8 @@ struct SettingsView: View {
             NavigationLink {
                 ConnectorsView()
             } label: {
-                Label(L("커넥터 전체 화면 (가져오기·Obsidian·membase)",
-                        "All connectors (import, Obsidian, membase)"),
+                Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
+                        "See all connectors (import, Obsidian, membase)"),
                       systemImage: "app.connected.to.app.below.fill")
             }
         } header: {
@@ -271,8 +271,8 @@ struct SettingsView: View {
             return error
         }
         let count = connectorHub.accounts.count
-        return L("\(count)개 연결됨 · 연결하면 Gmail·캘린더·Slack 등의 맥락을 ARCA가 미리 알고 있습니다. 애플 건강과 Obsidian은 전체 화면에서 연결해요.",
-                 "\(count) connected · linking these lets ARCA already know your mail, calendar and Slack context. Apple Health and Obsidian are on the full screen.")
+        return L("\(count)개 연결했어요. 연결하면 ARCA가 Gmail, 캘린더, Slack 내용을 미리 알고 있어요. 애플 건강과 Obsidian은 전체 화면에서 연결해요.",
+                 "\(count) connected. Once linked, ARCA already knows your mail, calendar and Slack. Connect Apple Health and Obsidian from the full screen.")
     }
 
     private func saveComposioCredentials() {
@@ -322,7 +322,7 @@ struct SettingsView: View {
                 }
             }
             .disabled(!nightlyDigest)
-            Button(L("지금 정리하기", "Run it now")) {
+            Button(L("지금 정리하기", "Run now")) {
                 guard let context = AppServices.shared.container?.mainContext else { return }
                 Task { await NightlyDigest.shared.runNow(context: context) }
             }
@@ -336,8 +336,8 @@ struct SettingsView: View {
         } header: {
             Text(L("하루 정리", "Daily digest"))
         } footer: {
-            Text(L("워치·아이폰·맥에서 녹음된 모든 회의록을 옵시디언에 모으고, 하루가 끝나면 회의들을 가로지르는 인사이트를 함께 정리합니다. 개별 회의록은 녹음이 끝나는 대로 바로 나갑니다.",
-                   "Gathers every note recorded on your watch, iPhone or Mac into Obsidian, and at the end of the day adds the insights that cut across them. Individual notes go out as soon as a recording finishes."))
+            Text(L("워치, 아이폰, 맥에서 녹음한 회의록을 모두 옵시디언에 모아요. 하루가 끝나면 여러 회의에서 찾은 인사이트도 함께 정리해요. 회의록 하나하나는 녹음이 끝나면 바로 보내요.",
+                   "Collects every note from your Watch, iPhone and Mac in Obsidian. At the end of the day, it adds insights across your meetings. Each note goes out as soon as its recording ends."))
         }
         .onChange(of: nightlyDigest) { _, value in NightlyDigest.shared.setEnabled(value) }
         .onChange(of: nightlyDigestHour) { _, _ in NightlyDigest.shared.refreshSettings() }
@@ -349,8 +349,8 @@ struct SettingsView: View {
     /// user is right to be suspicious of.
     private var vitalsSection: some View {
         Section {
-            Toggle(L("바이탈 추적 — 몰입 준비도·수면·스트레스",
-                     "Vitals tracking — Readiness · Sleep · Stress"),
+            Toggle(L("바이탈 추적 (몰입 준비도·수면·스트레스)",
+                     "Vitals tracking (readiness, sleep, stress)"),
                    isOn: $vitalsEnabled)
             Picker(L("측정 간격", "Reading interval"), selection: $vitalsPollMinutes) {
                 Text(L("5분", "5 min")).tag(5)
@@ -362,7 +362,7 @@ struct SettingsView: View {
             Toggle(L("말로 기록한 식사를 애플 건강에 쓰기", "Write meals I log by voice to Apple Health"),
                    isOn: $vitalsWriteToHealth)
                 .disabled(!vitalsEnabled)
-            Button(L("건강 권한 다시 요청", "Ask for Health access again")) {
+            Button(L("건강 권한 다시 요청하기", "Ask for Health access again")) {
                 Task { await VitalsEngine.shared.requestPermission() }
             }
             .disabled(!vitalsEnabled)
@@ -393,26 +393,26 @@ struct SettingsView: View {
     private var vitalsFooterText: String {
         #if os(macOS)
         return L("""
-        맥에는 애플 건강이 없습니다. 여기 보이는 수치는 아이폰이 측정해서 개인 릴레이 저장소(arca-brain)로 \
-        보내준 것이고, 회의 전사가 이미 오가는 그 경로와 같습니다. '기기끼리 공유'를 끄면 맥은 바이탈을 \
-        받지 않습니다. 몰입 시간대 프로필은 이 맥의 앱 전환 기록과 ZONE 세션으로 여기서 직접 만듭니다.
+        맥에는 애플 건강이 없어요. 여기 보이는 수치는 아이폰이 측정해서 내 릴레이 저장소(arca-brain)로 \
+        보낸 거예요. 회의 기록이 오가는 경로와 같아요. '기기끼리 공유'를 끄면 맥으로 바이탈을 받지 않아요. \
+        몰입 시간대는 이 맥의 앱 전환 기록과 ZONE 세션으로 만들어요.
         """, """
-        macOS has no Apple Health. What you see here was measured by your iPhone and sent through your own \
-        relay store (arca-brain) — the same path your meeting transcripts already travel. Turn off \
-        'Share across my devices' and the Mac stops receiving vitals. Your focus-window profile is built \
-        right here, from this Mac's app-switch history and your ZONE sessions.
+        Macs don't have Apple Health. These numbers come from your iPhone, sent through your own \
+        relay store (arca-brain), the same path your meeting notes use. Turn off \
+        'Share across my devices' and the Mac stops getting vitals. Your focus windows are built \
+        from this Mac's app switches and your ZONE sessions.
         """)
         #else
         return L("""
-        애플워치가 이미 기록해 둔 값을 읽기만 합니다 — ARCA가 센서를 켜지 않으니 배터리를 먹지 않아요. \
-        실시간 측정은 워치에서 직접 누를 때만 그 몇 분간 돌아갑니다. 데이터는 이 기기에 남고, \
-        '기기끼리 공유'를 켜면 내 개인 릴레이 저장소를 거쳐 맥에서도 보입니다. \
-        ARCA는 의료 기기가 아니며 진단하지 않습니다.
+        애플워치가 이미 기록한 값만 읽어요. 센서를 따로 켜지 않아서 배터리를 쓰지 않아요. \
+        실시간 측정은 워치에서 직접 누를 때만 몇 분 동안 돌아가요. 데이터는 이 기기에 남아요. \
+        '기기끼리 공유'를 켜면 내 릴레이 저장소를 거쳐 맥에서도 볼 수 있어요. \
+        ARCA는 의료 기기가 아니라서 진단하지 않아요.
         """, """
-        ARCA only reads what your Apple Watch already recorded — it never turns on a sensor, so it costs \
-        you no battery. A live reading runs for those few minutes only when you start it on the Watch \
-        yourself. The data stays on this device, and with 'Share across my devices' on it reaches your Mac \
-        through your own relay store. ARCA is not a medical device and does not diagnose.
+        ARCA only reads what your Apple Watch already recorded. It never turns on a sensor, so it \
+        uses no battery. A live reading runs for a few minutes only when you start it on the Watch. \
+        Your data stays on this device. With 'Share across my devices' on, you can also see it on your Mac \
+        through your own relay store. ARCA isn't a medical device and doesn't diagnose.
         """)
         #endif
     }
@@ -446,17 +446,17 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(
                     get: { UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true },
                     set: { AppServices.shared.setFloatingCompanion(enabled: $0) })) {
-                    Label(L("떠다니는 ARCA (화면 어디든 드래그)", "Floating ARCA (drag anywhere)"), systemImage: "circle.dotted.and.circle")
+                    Label(L("화면에 ARCA 띄우기 (어디든 옮길 수 있어요)", "Floating ARCA (drag anywhere)"), systemImage: "circle.dotted.and.circle")
                 }
                 Button {
                     NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
                 } label: {
-                    Label(L("채팅을 별도 창으로 열기 (⇧⌘J)", "Open chat in its own window (⇧⌘J)"), systemImage: "macwindow.on.rectangle")
+                    Label(L("채팅을 새 창으로 열기 (⇧⌘J)", "Open chat in its own window (⇧⌘J)"), systemImage: "macwindow.on.rectangle")
                 }
                 #endif
             } footer: {
-                Text(L("Gmail, 캘린더, 드라이브, Slack까지 — ARCA가 컨텍스트를 먼저 가져와서 이미 알고 있어요.",
-                       "Gmail, Calendar, Drive, Slack and more — ARCA pulls context so it already knows."))
+                Text(L("Gmail, 캘린더, 드라이브, Slack을 연결하면 ARCA가 맥락을 미리 알고 있어요.",
+                       "Link Gmail, Calendar, Drive and Slack so ARCA knows the context ahead of time."))
             }
 
             ArcaCloudSection()
@@ -473,35 +473,35 @@ struct SettingsView: View {
             } header: {
                 Text(L("언어", "Language"))
             } footer: {
-                Text(L("맥과 아이폰이 같은 언어로 보이도록 두 앱이 같은 설정을 씁니다. 기기 설정을 따라가면 아이폰과 맥의 시스템 언어를 각각 따릅니다.",
-                       "Both apps share this setting so the Mac and the iPhone read the same way. Following the device setting means each one follows its own system language."))
+                Text(L("맥과 아이폰은 같은 언어 설정을 써요. 기기 설정을 따르면 각 기기의 시스템 언어로 보여요.",
+                       "The Mac and iPhone share this setting. If you follow the device setting, each one uses its own system language."))
             }
 
             Section(L("내 정보", "My Info")) {
-                TextField(L("이름 (전사에서 내 발화에 붙는 이름)",
-                            "Your name (label for your speech in transcripts)"),
+                TextField(L("이름 (받아쓰기에서 내 말에 붙어요)",
+                            "Your name (shown on what you say in transcripts)"),
                           text: $ownerName)
-                Picker(L("전사 언어", "Transcription language"), selection: $localeID) {
-                    Text(L("자동 (말하는 언어를 알아서)", "Automatic (detects what you speak)")).tag("auto")
+                Picker(L("받아쓰기 언어", "Transcription language"), selection: $localeID) {
+                    Text(L("자동 (말하는 언어를 알아봐요)", "Automatic (detects your language)")).tag("auto")
                     Text(L("한국어", "Korean")).tag("ko-KR")
                     Text(L("영어", "English")).tag("en-US")
                 }
             }
 
             Section {
-                SecureField(L("OpenAI API 키 (sk-…)", "OpenAI API Key (sk-…)"), text: $openAIKey)
-                SecureField(L("Anthropic API 키 (sk-ant-…)", "Anthropic API Key (sk-ant-…)"), text: $anthropicKey)
-                Button(saved ? L("저장됐어요 ✓", "Saved ✓") : L("키 저장", "Save keys")) {
+                SecureField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"), text: $openAIKey)
+                SecureField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"), text: $anthropicKey)
+                Button(saved ? L("저장했어요", "Saved") : L("키 저장하기", "Save keys")) {
                     #if os(iOS)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     #endif
                     saveKeys()
                 }
             } header: {
-                Text(L("API 키 (BYOK)", "API Keys (BYOK)"))
+                Text(L("API 키", "API keys"))
             } footer: {
-                Text(L("키는 이 기기의 키체인에만 저장됩니다. 맥에서는 ~/.arca/voice-keys.json에 있는 키를 첫 실행 때 자동으로 불러옵니다. OpenAI 키 = 고품질 전사와 화자 분리, Anthropic 키 = 회의 요약과 노트 완성.",
-                       "Keys are stored only in this device's Keychain. On Mac, keys in ~/.arca/voice-keys.json are loaded automatically on first launch. OpenAI key = high-quality transcription & speaker separation, Anthropic key = meeting summaries & note completion."))
+                Text(L("키는 이 기기의 키체인에만 저장해요. 맥에서는 처음 실행할 때 ~/.arca/voice-keys.json의 키를 자동으로 불러와요. OpenAI 키는 정확한 받아쓰기와 화자 구분에 써요. Anthropic 키는 회의 요약과 노트 작성에 써요.",
+                       "Keys are saved only in this device's Keychain. On the Mac, keys in ~/.arca/voice-keys.json load automatically on first launch. The OpenAI key powers accurate transcription and speaker labels. The Anthropic key powers meeting summaries and notes."))
             }
 
             transcriptionEngineSection
@@ -519,16 +519,16 @@ struct SettingsView: View {
             vitalsSection
 
             Section {
-                Toggle(L("앰비언트 운영 — 받은 메일을 할 일과 답장 초안으로",
-                         "Ambient ops — inbox to tasks & reply drafts"),
+                Toggle(L("받은 메일로 할 일과 답장 초안 만들기",
+                         "Turn incoming mail into tasks and reply drafts"),
                        isOn: $ambientHarvest)
                 TextField(L("나를 부르는 Slack 핸들", "Slack handles that ping me"),
                           text: $slackMentionHandles)
                 TextField(L("무시할 내 Slack 이름", "My Slack names to ignore"),
                           text: $slackSelfNames)
             } footer: {
-                Text(L("Slack 핸들과 이름을 쉼표로 구분해 적어주세요. ARCA는 나를 부르는 말이나 실제로 처리할 일만 찾고, 여기 적힌 내 이름에서 온 메시지는 무시하며, 답장은 당신이 확인한 뒤에만 나갑니다.",
-                       "Comma-separated Slack handles/names. ARCA searches only likely pings or actionable asks, ignores messages from these self names, and drafts replies you approve before anything is sent."))
+                Text(L("Slack 핸들과 이름은 쉼표로 구분해 적어주세요. ARCA는 나를 부르거나 내가 처리할 일만 찾아요. 여기 적은 내 이름으로 온 메시지는 건너뛰어요. 답장은 내가 확인해야 보내요.",
+                       "Separate Slack handles and names with commas. ARCA only looks for pings and real asks. Messages from your own names here are skipped. Replies go out only after you approve them."))
             }
 
             #if os(macOS)
@@ -543,23 +543,23 @@ struct SettingsView: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    Button(L("폴더 선택…", "Choose…")) { pickDocumentVault() }
+                    Button(L("폴더 고르기", "Choose folder")) { pickDocumentVault() }
                 }
             } footer: {
-                Text(L("사업자등록증, 통장사본 같은 공식 서류 폴더예요. 이메일로 서류를 요청받으면 ARCA가 파일을 첨부한 회신을 제안하고, 승인해야 발송돼요.",
-                       "A folder of official documents (business registration cert, bank copy, …). When an email asks for one, ARCA proposes a reply with the file attached — you approve before it sends."))
+                Text(L("사업자등록증, 통장사본 같은 공식 서류를 넣어두는 폴더예요. 메일로 서류를 요청받으면 ARCA가 파일을 첨부한 답장을 준비해요. 내가 승인해야 보내요.",
+                       "A folder for official documents like a business registration or bank copy. When an email asks for one, ARCA drafts a reply with the file attached. It sends only after you approve."))
             }
             #endif
 
             #if os(macOS)
             Section {
                 Picker(L("노치 존재감", "Notch presence"), selection: $notchStyle) {
-                    Text(L("코지 — 눈이 살짝 보여요", "Cozy — eyes peek out")).tag("cozy")
-                    Text(L("클린 — 노치만", "Clean — just the notch")).tag("clean")
+                    Text(L("코지 (눈이 살짝 보여요)", "Cozy (eyes peek out)")).tag("cozy")
+                    Text(L("클린 (노치만 보여요)", "Clean (just the notch)")).tag("clean")
                 }
             } footer: {
-                Text(L("코지는 ARCA의 눈을 노치 바로 아래에 두고 커서를 느긋하게 따라가게 합니다. 클린은 무슨 일이 생길 때까지 ARCA를 숨기고요 — 마우스를 올리면 대시보드는 그대로 열립니다.",
-                       "Cozy keeps ARCA's eyes just under the notch, lazily following your cursor. Clean hides ARCA until something happens — hover still opens the dashboard."))
+                Text(L("코지는 ARCA의 눈이 노치 아래에서 커서를 천천히 따라가요. 클린은 일이 생길 때만 ARCA가 나타나요. 어느 쪽이든 마우스를 올리면 대시보드가 열려요.",
+                       "Cozy keeps ARCA's eyes under the notch, slowly following your cursor. Clean shows ARCA only when something happens. Either way, hover to open the dashboard."))
             }
 
             Section {
@@ -574,8 +574,8 @@ struct SettingsView: View {
             } header: {
                 Text(L("ARCA 자율성", "ARCA Autonomy"))
             } footer: {
-                Text(L("ZONE 중에 들어온 할 일과 항목을 ARCA가 어디까지 혼자 처리할지 정합니다. 이 단계로 부족한 일은 Toss 버튼 없이 당신이 직접 처리하도록 남겨둡니다.",
-                       "Sets how far ARCA can act on its own for tasks and items that come in during ZONE. Anything that needs more than this level stays for you to handle directly, without a Toss button."))
+                Text(L("ZONE 중에 들어온 할 일을 ARCA가 어디까지 혼자 처리할지 정해요. 이 단계를 넘는 일은 직접 처리하도록 남겨둬요.",
+                       "Choose how much ARCA handles on its own during ZONE. Anything beyond this level is left for you."))
             }
 
             Section {
@@ -584,36 +584,36 @@ struct SettingsView: View {
                         Text(key.label).tag(key.rawValue)
                     }
                 }
-                Picker(L("ARCA 챗 모델", "ARCA chat model"), selection: $chatModel) {
+                Picker(L("ARCA 채팅 모델", "ARCA chat model"), selection: $chatModel) {
                     Text("Claude Sonnet 5").tag("claude-sonnet-5")
                     Text("Claude Opus 4.8").tag("claude-opus-4-8")
                     Text("Claude Fable 5").tag("claude-fable-5")
                 }
             } header: {
-                Text(L("ARCA 라이브 챗", "ARCA Live Chat"))
+                Text(L("ARCA 라이브 채팅", "ARCA live chat"))
             } footer: {
-                Text(L("핫키를 두 번 누르면 전체 화면을 캡처하고 바로 대화가 시작됩니다. 스크린샷을 노치로 끌어다 놓아도 돼요. 브라우저 조작이 필요하면 ARCA가 Codex로 실행할지 물어봅니다. (전역 핫키에는 손쉬운 사용 권한이 필요합니다.)",
-                       "Double-tap the hotkey to capture the full screen and start chatting right away. You can also drag a screenshot onto the notch. If browser control is needed, ARCA will offer to run it via Codex. (Global hotkeys require Accessibility permission.)"))
+                Text(L("핫키를 두 번 누르면 화면을 캡처하고 바로 대화를 시작해요. 스크린샷을 노치로 끌어다 놓아도 돼요. 브라우저를 써야 하면 Codex로 실행할지 먼저 물어봐요. 손쉬운 사용 권한을 켜면 어디서든 핫키를 쓸 수 있어요.",
+                       "Press the hotkey twice to capture the screen and start chatting. You can also drag a screenshot onto the notch. If a task needs the browser, ARCA asks before running it with Codex. Turn on Accessibility access to use the hotkey anywhere."))
             }
 
             Section {
-                Toggle(L("회의가 끝나면 요약을 자동으로 메일로 보내기",
-                         "Automatically email a summary when a meeting ends"),
+                Toggle(L("회의가 끝나면 요약 메일 보내기",
+                         "Email a summary when a meeting ends"),
                        isOn: $autoEmailSummary)
                 TextField(L("받는 사람 이메일", "Recipient email"), text: $emailRecipient)
                     .disabled(!autoEmailSummary)
                     .onChange(of: emailRecipient) { _, value in
                         AccountDefaults.set(value, for: "summaryEmailRecipient")
                     }
-                Toggle(L("회의록 Obsidian 자동 저장", "Save meeting notes to Obsidian automatically"),
+                Toggle(L("회의록을 Obsidian에 자동 저장", "Save meeting notes to Obsidian automatically"),
                        isOn: $autoObsidianExport)
                 #if os(macOS)
-                Toggle(L("회의 참가자 자동 인식 — 통화 화면에서 이름을 읽어 전사에 반영",
-                         "Recognize meeting attendees — reads names off the call window into the transcript"),
+                Toggle(L("회의 참가자 자동 인식 (통화 화면에서 이름을 읽어요)",
+                         "Recognize attendees (reads names from the call window)"),
                        isOn: $autoRosterCapture)
                 #endif
             } header: {
-                Text(L("요약 메일", "Summary Email"))
+                Text(L("요약 메일", "Summary email"))
             } footer: {
                 Text(summaryFooterText)
             }
@@ -635,10 +635,10 @@ struct SettingsView: View {
                 }
                 .disabled(!dayTrackerEnabled)
             } header: {
-                Text(L("데이 트래커", "Day Tracker"))
+                Text(L("데이 트래커", "Day tracker"))
             } footer: {
-                Text(L("모든 기록은 이 Mac에만 저장됩니다. 정리 생성 시에만 샘플 스냅샷이 AI로 전송됩니다.",
-                       "Everything stays on this Mac. Sample snapshots go to the AI only when you generate a digest."))
+                Text(L("모든 기록은 이 Mac에만 저장해요. 정리를 만들 때만 스냅샷 일부를 AI 모델로 보내요.",
+                       "Everything stays on this Mac. A few snapshots go to the AI model only when you make a digest."))
             }
             .onChange(of: dayTrackerEnabled) { _, _ in AppServices.shared.dayLog.applySettings() }
             .onChange(of: dayTrackerSnapshots) { _, _ in AppServices.shared.dayLog.applySettings() }
@@ -665,7 +665,7 @@ struct SettingsView: View {
             if let email = AccountDefaults.string("cloudAccountEmail") {
                 LabeledContent(L("계정", "Account"), value: email)
             } else {
-                Button(signingIn ? L("여는 중…", "Opening…") : L("Google로 로그인", "Sign in with Google")) {
+                Button(signingIn ? L("여는 중이에요", "Opening") : L("Google로 로그인", "Sign in with Google")) {
                     signingIn = true
                     Task { @MainActor in
                         _ = await GoogleSignIn.shared.signIn()
@@ -676,6 +676,11 @@ struct SettingsView: View {
             }
         }
         Section {
+            NavigationLink {
+                AIAccountView()
+            } label: {
+                Label(L("AI 계정", "AI account"), systemImage: "sparkles")
+            }
             NavigationLink {
                 ConnectorsView()
             } label: {
@@ -704,7 +709,7 @@ struct SettingsView: View {
                         .font(.headline)
                     if AccountStore.isDefault(currentAccount.id) {
                         Text(L("기본 계정", "Default account"))
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(.secondary.opacity(0.14), in: Capsule())
@@ -736,24 +741,24 @@ struct SettingsView: View {
                     newAccountEmail = ""
                     showingAddAccount = true
                 } label: {
-                    Label(L("계정 추가…", "Add account…"), systemImage: "plus")
+                    Label(L("계정 추가하기", "Add account"), systemImage: "plus")
                 }
                 #if os(macOS)
                 Button {
                     startAsNewUser()
                 } label: {
-                    Label(L("새 사용자로 시작 (온보딩 체험)", "Start as a new user (onboarding)"), systemImage: "sparkles")
+                    Label(L("새 사용자로 시작하기 (온보딩 다시 보기)", "Start as a new user (see onboarding)"), systemImage: "sparkles")
                 }
                 #endif
             } label: {
-                Label(L("계정 선택", "Switch account"), systemImage: "person.crop.circle")
+                Label(L("계정 바꾸기", "Switch account"), systemImage: "person.crop.circle")
             }
             #if os(macOS)
             if accountNotice != nil {
                 Button {
                     MacPermissionCoach.shared.relaunch()
                 } label: {
-                    Label(L("지금 다시 시작", "Restart now"), systemImage: "arrow.clockwise")
+                    Label(L("지금 다시 시작하기", "Restart now"), systemImage: "arrow.clockwise")
                 }
             }
             #endif
@@ -767,7 +772,7 @@ struct SettingsView: View {
         if let folder = DocumentVault.folderURL {
             return folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
         }
-        return L("Not set — pick a folder", ko: "미설정 — 폴더를 선택하세요")
+        return L("No folder yet. Choose one.", ko: "아직 폴더가 없어요. 폴더를 골라주세요.")
     }
 
     private func pickDocumentVault() {
@@ -775,7 +780,7 @@ struct SettingsView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = L("Use this folder", ko: "이 폴더 사용")
+        panel.prompt = L("Use this folder", ko: "이 폴더 쓰기")
         if panel.runModal() == .OK, let url = panel.url {
             documentVaultPath = url.path
         }
@@ -808,10 +813,10 @@ struct SettingsView: View {
     private var summaryFooterText: String {
         let vault = obsidianVaultPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let vaultText = vault.isEmpty
-            ? L("커넥터에서 볼트를 연결하세요", "Connect a vault in Connectors")
+            ? L("커넥터에서 볼트를 연결해주세요", "Connect a vault in Connectors")
             : vault
-        return L("~/.arca에 있는 ARCA의 Gmail 연결(Composio)로 보냅니다. 요약과 결정, 액션 플랜이 함께 담깁니다.\nObsidian: \(vaultText)",
-                 "Sent via the ARCA Gmail connection (Composio) in ~/.arca. Includes the summary, decisions, and action plan.\nObsidian: \(vaultText)")
+        return L("~/.arca에 있는 ARCA의 Gmail 연결(Composio)로 보내요. 요약, 결정 사항, 실행 계획이 함께 들어가요.\nObsidian: \(vaultText)",
+                 "Sent with ARCA's Gmail connection (Composio) in ~/.arca. It includes the summary, decisions and action plan.\nObsidian: \(vaultText)")
     }
 
     private func reloadAccounts() {
@@ -825,8 +830,8 @@ struct SettingsView: View {
         loadScopedSettings()
         openAIKey = KeychainStore.get(.openAI) ?? ""
         anthropicKey = ArcaCloud.anthropicKey ?? ""
-        accountNotice = L("계정 전환은 ARCA를 다시 시작한 후 적용됩니다.",
-                          "Switching accounts takes effect after you restart ARCA.")
+        accountNotice = L("ARCA를 다시 시작하면 계정이 바뀌어요.",
+                          "Restart ARCA to switch accounts.")
     }
 
     private func addAccount() {
@@ -836,8 +841,8 @@ struct SettingsView: View {
         loadScopedSettings()
         openAIKey = KeychainStore.get(.openAI) ?? ""
         anthropicKey = ArcaCloud.anthropicKey ?? ""
-        accountNotice = L("계정 전환은 ARCA를 다시 시작한 후 적용됩니다.",
-                          "Switching accounts takes effect after you restart ARCA.")
+        accountNotice = L("ARCA를 다시 시작하면 계정이 바뀌어요.",
+                          "Restart ARCA to switch accounts.")
     }
 
     #if os(macOS)

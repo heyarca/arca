@@ -1,0 +1,172 @@
+import Foundation
+import Testing
+@testable import Store
+
+@Suite struct ActionPlanTests {
+    let seoul = TimeZone(identifier: "Asia/Seoul")!
+    /// 2026-10-24 13:30 KST — when Min sent the Hanmi screenshot.
+    var reference: Date { ISO8601DateFormatter().date(from: "2026-10-24T13:30:00+09:00")! }
+
+    // MARK: Date resolution
+
+    @Test func koreanDateWithMeridiemResolvesInSeoul() {
+        let date = PlanDate.resolve("11월 2일(월) 오전 10시", timeZone: seoul, reference: reference)
+        #expect(date == ISO8601DateFormatter().date(from: "2026-11-02T10:00:00+09:00"))
+    }
+
+    @Test func koreanAfternoonHalfAndSlashForms() {
+        let half = PlanDate.resolve("11/2 오후 3시 반", timeZone: seoul, reference: reference)
+        #expect(half == ISO8601DateFormatter().date(from: "2026-11-02T15:30:00+09:00"))
+        let colon = PlanDate.resolve("11월 2일 14:05", timeZone: seoul, reference: reference)
+        #expect(colon == ISO8601DateFormatter().date(from: "2026-11-02T14:05:00+09:00"))
+    }
+
+    @Test func dateWithoutTimeIsAllDayAndCanonical() {
+        #expect(PlanDate.canonical("11월 2일(월)", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일(월) 오전 10시", timeZone: seoul, reference: reference) == "2026-11-02T10:00")
+        #expect(PlanDate.canonical("2026-11-02T10:00:00", timeZone: seoul) == "2026-11-02T10:00")
+    }
+
+    @Test func pastMonthRollsToNextYear() {
+        let date = PlanDate.resolve("1월 5일 오전 9시", timeZone: seoul, reference: reference)
+        #expect(date == ISO8601DateFormatter().date(from: "2027-01-05T09:00:00+09:00"))
+    }
+
+    @Test func displayIsTossShort() {
+        let date = ISO8601DateFormatter().date(from: "2026-11-02T10:00:00+09:00")!
+        #expect(PlanDate.display(date, allDay: false, timeZone: seoul) == "11월 2일(월) 오전 10시")
+        #expect(PlanDate.display(date, allDay: true, weekday: false, timeZone: seoul) == "11월 2일")
+    }
+
+    // MARK: Plan parsing
+
+    @Test func parsesHanmiPlanInDisplayOrder() {
+        let raw: [[String: Any]] = [
+            ["kind": "followup", "title": "한미은행 회신 확인", "due": "2026-10-28"],
+            ["kind": "calendar", "title": "한미은행 서울사무소 방문", "start": "2026-11-02T10:00",
+             "durationMinutes": 60, "location": "한미은행 서울사무소", "notes": "담당 김기용 사무소장"],
+            ["kind": "todo", "title": "방문 준비물 챙기기", "items": ["신분증", "휴대폰"]],
+            ["kind": "reply", "title": "ignored — reply comes from wantsReply"],
+            ["kind": "weather", "title": "unknown kind is dropped"],
+        ]
+        let steps = ActionPlan.parse(raw, wantsReply: true, timeZone: seoul, reference: reference)
+        #expect(steps.map(\.kind) == [.calendar, .todo, .reply, .followup])
+        #expect(steps.allSatisfy { $0.status == .planned })
+        #expect(steps[0].location == "한미은행 서울사무소")
+        #expect(steps[1].items == ["신분증", "휴대폰"])
+    }
+
+    @Test func calendarWithoutTimeIsSkippedNotInvented() {
+        let steps = ActionPlan.parse([["kind": "calendar", "title": "방문", "start": "다음에"]],
+                                     wantsReply: false, timeZone: seoul, reference: reference)
+        #expect(steps.count == 1)
+        #expect(steps[0].status == .skipped)
+        #expect(steps[0].label().contains("넣지 않았어요"))
+    }
+
+    @Test func followupWithoutDateIsDroppedAndDuplicatesKeepFirst() {
+        let steps = ActionPlan.parse([
+            ["kind": "followup", "title": "확인"],
+            ["kind": "todo", "title": "A"],
+            ["kind": "todo", "title": "B"],
+        ], wantsReply: false)
+        #expect(steps.map(\.title) == ["A"])
+    }
+
+    @Test func encodeDecodeRoundTrip() {
+        var step = PlanStep(kind: .calendar, title: "방문", start: "2026-11-02T10:00")
+        step.begin()
+        step.finish(ref: "EVT1", link: "calshow:1")
+        let json = ActionPlan.encode([step, PlanStep(kind: .reply)])
+        #expect(ActionPlan.decode(json) == [step, PlanStep(kind: .reply)])
+        #expect(ActionPlan.decode(nil).isEmpty)
+        #expect(ActionPlan.decode("garbage").isEmpty)
+    }
+
+    // MARK: Dedupe
+
+    @Test func dedupeKeyIsThreadAndKind() {
+        let a = ActionPlan.dedupeKey(source: "gmail", thread: "18f2a", body: "x", kind: .calendar)
+        let b = ActionPlan.dedupeKey(source: "gmail", thread: "18f2a", body: "different body", kind: .calendar)
+        let c = ActionPlan.dedupeKey(source: "gmail", thread: "18f2a", body: "x", kind: .todo)
+        #expect(a == "gmail:18f2a:calendar")
+        #expect(a == b)
+        #expect(a != c)
+        // No thread id: a stable hash of the body, same across launches.
+        let h1 = ActionPlan.dedupeKey(source: "slack", thread: "", body: "11월 2일 방문", kind: .calendar)
+        let h2 = ActionPlan.dedupeKey(source: "slack", thread: "", body: "11월 2일 방문", kind: .calendar)
+        #expect(h1 == h2)
+        #expect(h1.hasPrefix("slack:h"))
+    }
+
+    @Test func calendarDedupeMatchesSameDayNearbySimilar() {
+        let start = ISO8601DateFormatter().date(from: "2026-11-02T10:00:00+09:00")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = seoul
+        let existing = PlanCalendarEntry(id: "E1", title: "한미은행 방문",
+                                         start: start.addingTimeInterval(3600))
+        let far = PlanCalendarEntry(id: "E2", title: "한미은행 방문", start: start.addingTimeInterval(3 * 3600))
+        let other = PlanCalendarEntry(id: "E3", title: "치과", start: start)
+        #expect(CalendarDedupe.match(in: [far, other, existing], title: "한미은행 서울사무소 방문",
+                                     start: start, location: nil, calendar: cal)?.id == "E1")
+        #expect(CalendarDedupe.match(in: [far, other], title: "한미은행 서울사무소 방문",
+                                     start: start, location: nil, calendar: cal) == nil)
+        let byPlace = PlanCalendarEntry(id: "E4", title: "은행", start: start, location: "한미은행 서울사무소")
+        #expect(CalendarDedupe.match(in: [byPlace], title: "계좌 개설", start: start,
+                                     location: "한미은행 서울사무소", calendar: cal)?.id == "E4")
+    }
+
+    // MARK: Done only after success
+
+    @Test func checkmarkOnlyAfterFinish() {
+        var step = PlanStep(kind: .calendar, title: "방문", start: "2026-11-02T10:00")
+        #expect(!step.label().contains("등록해뒀어요"))
+        // A finish without begin is ignored — nothing ran.
+        step.finish(ref: "X")
+        #expect(step.status == .planned)
+        let claimed = step.begin()
+        #expect(claimed)
+        let claimedTwice = step.begin()
+        #expect(!claimedTwice, "a running step can't be claimed twice")
+        #expect(step.label().contains("넣고 있어요"))
+        step.fail("HTTP 500")
+        #expect(step.status == .failed)
+        #expect(step.label() == "캘린더 등록을 못 했어요")
+        #expect(step.actionLabel() == "다시 시도")
+        let retried = step.begin()
+        #expect(retried, "failed steps can be retried")
+        step.finish(ref: "EVT")
+        #expect(step.status == .done)
+        #expect(step.label().hasPrefix("캘린더에 "))
+        #expect(step.label().hasSuffix("일정을 등록해뒀어요"))
+        let rerun = step.begin()
+        #expect(!rerun, "done steps never re-run")
+        step.fail("late error")
+        #expect(step.status == .done, "a late failure can't un-do a success")
+    }
+
+    @Test func needsConnectionNeverClaimsDone() {
+        var step = PlanStep(kind: .calendar, title: "방문", start: "2026-11-02T10:00")
+        step.begin()
+        step.needConnection()
+        #expect(step.label() == "캘린더를 연결하면 일정도 바로 넣어둘게요")
+        #expect(step.actionLabel() == "연결하기")
+    }
+
+    @Test func todoAndFollowupLabels() {
+        var todo = PlanStep(kind: .todo, title: "준비물", items: ["신분증", "휴대폰"])
+        todo.begin(); todo.finish(ref: "T")
+        #expect(todo.label() == "신분증·휴대폰 챙기기를 할 일에 넣어뒀어요")
+        let follow = PlanStep(kind: .followup, title: "회신 확인", due: "2026-10-28")
+        #expect(follow.label() == "회신이 없으면 10월 28일에 다시 알려드릴게요")
+        #expect(PlanStep(kind: .reply).label() == "답장은 보내기를 누르면 보낼게요")
+    }
+
+    @Test func sentSummaryListsOnlyDoneSteps() {
+        var cal = PlanStep(kind: .calendar, title: "방문", start: "2026-11-02T10:00")
+        cal.begin(); cal.finish(ref: "E")
+        var todo = PlanStep(kind: .todo, title: "준비물")
+        todo.begin(); todo.fail("x")
+        #expect(ActionPlan.sentSummary([todo, cal]) == "답장 보냈어요 · 캘린더 등록 완료")
+    }
+}

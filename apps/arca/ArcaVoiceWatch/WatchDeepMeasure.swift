@@ -64,7 +64,7 @@ final class WatchVitalsStatus {
         secondsRemaining = 0
         lastDepthLabel = sentToPhone
             ? L("아이폰으로 보냈어요", "Sent to your iPhone")
-            : L("저장했지만 아이폰에 아직 못 보냈어요", "Saved, but not sent to your iPhone yet")
+            : L("저장했어요. 아이폰과 연결되면 보낼게요", "Saved. It'll go to your iPhone once connected")
     }
 
     func fail(_ message: String) {
@@ -109,7 +109,7 @@ final class WatchDeepMeasure: NSObject, @unchecked Sendable {
     func start(seconds: Int) {
         guard HKHealthStore.isHealthDataAvailable() else {
             Task { @MainActor in
-                WatchVitalsStatus.shared.fail(L("이 워치에서 건강 데이터를 쓸 수 없어요.",
+                WatchVitalsStatus.shared.fail(L("이 워치에서는 건강 데이터를 쓸 수 없어요.",
                                                 "Health data isn't available on this watch."))
             }
             return
@@ -210,8 +210,8 @@ final class WatchDeepMeasure: NSObject, @unchecked Sendable {
         guard readings.count >= 3, let minHR = readings.min(), let maxHR = readings.max() else {
             Task { @MainActor in
                 WatchVitalsStatus.shared.fail(
-                    L("심박을 충분히 모으지 못했어요. 30초 이상 손목에 붙여 두고 다시 해주세요.",
-                      "Couldn't gather enough heartbeats. Keep it snug on your wrist for at least 30 seconds and try again."))
+                    L("심박을 충분히 모으지 못했어요. 손목에 꼭 맞게 차고 30초 넘게 다시 재주세요.",
+                      "Not enough heartbeats yet. Wear it snug for 30 seconds or more and try again."))
             }
             return
         }

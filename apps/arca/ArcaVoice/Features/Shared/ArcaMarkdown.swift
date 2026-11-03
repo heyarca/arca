@@ -77,10 +77,15 @@ struct MarkdownText: View {
     }
 
     private func inline(_ text: String) -> Text {
-        if let attributed = try? AttributedString(
+        if var attributed = try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         ) {
+            // Links in the ember accent, underlined — never the system blue.
+            for run in attributed.runs where run.link != nil {
+                attributed[run.range].foregroundColor = tint
+                attributed[run.range].underlineStyle = .single
+            }
             return Text(attributed)
         }
         return Text(text)
@@ -97,7 +102,7 @@ private struct CodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text((language ?? "code").lowercased())
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -111,7 +116,7 @@ private struct CodeBlock: View {
                 } label: {
                     Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.plain)

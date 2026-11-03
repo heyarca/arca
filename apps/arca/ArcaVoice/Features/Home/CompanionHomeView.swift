@@ -22,7 +22,7 @@ enum CompanionHomeViewModel {
         case 5..<11: timeWord = L("좋은 아침이에요", "Good morning")
         case 11..<17: timeWord = L("좋은 오후예요", "Good afternoon")
         case 17..<22: timeWord = L("좋은 저녁이에요", "Good evening")
-        default: timeWord = L("고요한 밤이에요", "Quiet night")
+        default: timeWord = L("편안한 밤이에요", "Good night")
         }
         let name = ownerDisplayName(ownerName)
         return name.isEmpty ? timeWord : "\(timeWord), \(name)"
@@ -36,12 +36,12 @@ enum CompanionHomeViewModel {
 
     static func fallbackRemark(dayCount: Int, memoryCount: Int) -> String {
         let variants = [
-            L("우리가 함께한 지 D+\(dayCount)일째예요. 기억 \(memoryCount)개를 모았어요.",
-              "Day D+\(dayCount) together. I've gathered \(memoryCount) memories."),
-            L("D+\(dayCount), 당신의 조각 \(memoryCount)개를 품고 있어요.",
-              "D+\(dayCount) — I'm holding \(memoryCount) pieces of you."),
-            L("처음 만난 날부터 \(memoryCount)개의 기억이 쌓였어요.",
-              "\(memoryCount) memories have piled up since the day we met."),
+            L("함께한 지 D+\(dayCount)일이에요. 기억 \(memoryCount)개를 모았어요.",
+              "Day D+\(dayCount) together. I've saved \(memoryCount) memories."),
+            L("D+\(dayCount)일째, 기억 \(memoryCount)개를 간직하고 있어요.",
+              "Day D+\(dayCount). I'm keeping \(memoryCount) memories."),
+            L("처음 만난 날부터 기억이 \(memoryCount)개 쌓였어요.",
+              "\(memoryCount) memories since the day we met."),
         ]
         return variants[abs(dayCount + memoryCount) % variants.count]
     }
@@ -67,7 +67,6 @@ struct CompanionHomeView: View {
     @State private var remark = MemoryRemarkProvider()
     @State private var projectDialogConversationId: String?
     @State private var newProjectName = ""
-    @State private var heroActivity: ArcaFace.Activity?
     /// The post-hatch walk-through, shown once per account until skipped or finished.
     @State private var showTour = AccountDefaults.bool(MacOnboarding.onboardedKey) == true
         && AccountDefaults.bool(CompanionTour.doneKey) != true
@@ -182,7 +181,7 @@ struct CompanionHomeView: View {
             set: { if !$0 { projectDialogConversationId = nil } }
         )) {
             TextField(L("프로젝트 이름", "Project name"), text: $newProjectName)
-            Button(L("지정", "Assign")) {
+            Button(L("지정하기", "Assign")) {
                 if let id = projectDialogConversationId {
                     assignProject(newProjectName, to: id)
                 }
@@ -229,7 +228,7 @@ struct CompanionHomeView: View {
             Button {
                 startNewRecording()
             } label: {
-                Label(L("새 녹음", "New Recording"), systemImage: "mic.badge.plus")
+                Label(L("새로 녹음하기", "New recording"), systemImage: "mic.badge.plus")
             }
             .keyboardShortcut("n", modifiers: .command)
         }
@@ -250,8 +249,7 @@ struct CompanionHomeView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                ArcaFace(mood: .idle, size: 24, halo: false, alive: false)
-                    .frame(width: 28, height: 28)
+                ArcaAvatarView(size: 28)
                 Text("ARCA")
                     .font(.system(.headline, design: .rounded, weight: .black))
                 Spacer()
@@ -369,7 +367,7 @@ struct CompanionHomeView: View {
                     Button(project) { assignProject(project, to: conversation.id) }
                 }
                 Divider()
-                Button(L("새 프로젝트…", "New project…")) {
+                Button(L("새 프로젝트", "New project")) {
                     newProjectName = ""
                     projectDialogConversationId = conversation.id
                 }
@@ -430,32 +428,17 @@ struct CompanionHomeView: View {
                     mode = .library
                 }
             } label: {
-                ArcaFace(mood: coordinator.phase == .idle ? .idle : .listening, size: 180,
-                         halo: true, followsPointer: true, activities: true,
-                         onActivity: { activity in
-                             withAnimation(.spring(duration: 0.35)) { heroActivity = activity }
-                         })
-                    .frame(width: 210, height: 210)
+                ArcaPet(size: 210, mood: coordinator.phase == .idle ? .idle : .listening,
+                        level: coordinator.micLevel)
             }
             .buttonStyle(.arcaPress)
-            .overlay(alignment: .bottom) {
-                if let heroActivity {
-                    Text(heroActivity.caption)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
-                        .offset(y: 14)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-            }
-            .help(L("ARCA를 누르면 바로 녹음이 시작돼요", "Tap ARCA and recording starts right away"))
+            .help(L("ARCA를 누르면 바로 녹음해요", "Tap ARCA to start recording"))
 
             VStack(spacing: 8) {
                 Text(CompanionHomeViewModel.greeting(ownerName: services.ownerName))
                     .font(.system(.title2, design: .rounded, weight: .bold))
                 Text(remark.text.isEmpty
-                     ? L("오늘도 당신의 기억을 지키고 있어요.", "I'm keeping your memories safe today too.")
+                     ? L("오늘 기억도 잘 간직하고 있어요.", "I'm keeping today's memories safe.")
                      : remark.text)
                     .font(.system(.headline, design: .rounded, weight: .medium))
                     .foregroundStyle(.white.opacity(0.78))
@@ -506,12 +489,12 @@ struct CompanionHomeView: View {
                 VStack(spacing: 16) {
                     Spacer()
                     ArcaEmptyState(
-                        title: L("무엇이든 물어보세요", "Ask me anything"),
+                        title: L("궁금한 걸 물어보세요", "Ask me anything"),
                         message: L("회의와 할 일, ARCA가 기억한 것으로 답해요.",
-                                   "Meetings, to-dos, how you're doing today — answered from what ARCA remembers."))
+                                   "Meetings, to-dos, how you're doing today. I answer from what ARCA remembers."))
                         .frame(maxHeight: 360)
                     Spacer()
-                    CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기…", "Talk to ARCA…")) { text in
+                    CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA")) { text in
                         startNewConversation(text: text)
                     }
                     .padding(.horizontal, 34)
@@ -533,8 +516,8 @@ struct CompanionHomeView: View {
             }
         } label: {
             Label(coordinator.phase == .idle
-                    ? L("녹음 시작", "Start recording")
-                    : L("녹음 중 — 열기", "Recording — open it"),
+                    ? L("녹음하기", "Record")
+                    : L("녹음 중 · 화면 열기", "Recording · Open"),
                   systemImage: coordinator.phase == .idle ? "mic.fill" : "waveform")
                 .font(.system(.headline, design: .rounded, weight: .bold))
                 .padding(.horizontal, 26)
@@ -599,7 +582,7 @@ struct CompanionHomeView: View {
                             .font(.system(.caption, design: .rounded, weight: .bold))
                             .lineLimit(1)
                         Text(session.createdAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.white.opacity(0.44))
                     }
                     .frame(width: 170, alignment: .leading)
@@ -613,7 +596,7 @@ struct CompanionHomeView: View {
 
     private var memoryPane: some View {
         VStack(spacing: 12) {
-            TextField(L("기억 검색…", "Search memories…"), text: $memorySearch)
+            TextField(L("기억 검색", "Search memories"), text: $memorySearch)
                 .textFieldStyle(.plain)
                 .font(.system(.callout, design: .rounded))
                 .padding(.horizontal, 14)
@@ -777,7 +760,7 @@ private struct CompanionChatThread: View {
                 }
             }
 
-            CompanionChatInput(text: $chat.draftText, disabled: chat.isThinking) {
+            CompanionChatInput(text: $chat.draftText) {
                 chat.send()
             }
             .padding(.horizontal, 24)
@@ -797,12 +780,11 @@ private struct CompanionChatThread: View {
 
 private struct CompanionChatInput: View {
     @Binding var text: String
-    var disabled: Bool
     let onSend: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            TextField(L("메시지 입력…", "Type a message…"), text: $text, axis: .vertical)
+            TextField(L("메시지를 입력하세요", "Type a message"), text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(.body, design: .rounded))
                 .lineLimit(1...4)
@@ -813,16 +795,16 @@ private struct CompanionChatInput: View {
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled ? .white.opacity(0.25) : ArcaSkins.current.hi)
+                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaSkins.current.hi)
             }
             .buttonStyle(.arcaPress)
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled)
+            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
     private func send() {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !disabled else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         onSend()
     }
 }
@@ -896,7 +878,7 @@ private struct CompanionLibraryView: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Circle().fill(ArcaTheme.recording).frame(width: 8, height: 8)
-                                        Text(L("녹음 진행 중 — 녹음 화면으로", "Recording — back to the live view"))
+                                        Text(L("녹음 중이에요 · 녹음 화면 보기", "Recording · Back to live view"))
                                             .font(.caption.weight(.semibold))
                                     }
                                     .padding(.horizontal, 12).padding(.vertical, 7)
@@ -909,10 +891,10 @@ private struct CompanionLibraryView: View {
                         }
                 } else {
                     ContentUnavailableView(
-                        L("녹음을 고르거나 새로 시작하세요", "Select a recording or start a new one"),
+                        L("녹음을 고르거나 새로 녹음하세요", "Pick a recording or start a new one"),
                         systemImage: "waveform.badge.mic",
-                        description: Text(L("⌘N을 누르면 바로 녹음이 시작돼요.",
-                                            "Press ⌘N to start recording right away."))
+                        description: Text(L("⌘N을 누르면 바로 녹음해요.",
+                                            "Press ⌘N to start recording."))
                     )
                 }
             }

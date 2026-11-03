@@ -85,7 +85,7 @@ struct BrowserAgentView: View {
             HStack(spacing: 8) {
                 ArcaFace(mood: agent.isRunning ? .thinking : .idle, size: 26, halo: false)
                     .frame(width: 30, height: 30)
-                Text(L("ARCA에게 시킬 일", "What should ARCA do here?"))
+                Text(L("ARCA에게 맡길 일", "Task for ARCA"))
                     .font(.system(.headline, design: .rounded, weight: .bold))
             }
             TextField(L("예: 쿠팡에서 A4 복사용지 최저가 찾아줘", "e.g. find the cheapest A4 paper on Amazon"),
@@ -97,14 +97,14 @@ struct BrowserAgentView: View {
             HStack {
                 Spacer()
                 Button(action: startTask) {
-                    Label(L("실행", "Run"), systemImage: "play.fill").font(.caption.weight(.semibold))
+                    Label(L("시작하기", "Start"), systemImage: "play.fill").font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent).controlSize(.small)
                 .disabled(agent.isRunning || taskText.trimmingCharacters(in: .whitespaces).isEmpty || !agent.isAvailable)
             }
             if !agent.isAvailable {
-                Text(L("모델 키나 초대 코드가 없어서 자동 작업은 꺼져 있어요. 브라우저로는 그냥 쓸 수 있어요.",
-                       "No model key or invite code, so automatic tasks are off. You can still browse."))
+                Text(L("설정에서 모델 키나 초대 코드를 넣으면 작업을 맡길 수 있어요. 지금은 브라우저로만 쓸 수 있어요.",
+                       "Add a model key or invite code in Settings to hand off tasks. For now you can just browse."))
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -117,8 +117,8 @@ struct BrowserAgentView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         if agent.steps.isEmpty {
-                            Text(L("작업을 시작하면 ARCA가 하는 일이 여기 한 단계씩 보여요. 로그인이 필요한 사이트는 여기서 먼저 한 번 로그인해두면 계속 유지돼요.",
-                                   "Each step ARCA takes shows up here. Sign in to sites you need once in this window; the session sticks."))
+                            Text(L("작업을 시작하면 ARCA가 하는 일이 여기에 한 단계씩 보여요. 로그인이 필요한 사이트는 여기서 한 번만 로그인하면 돼요.",
+                                   "Each step ARCA takes shows up here. Sign in to sites once in this window and you stay signed in."))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .padding(.top, 8)
                         }
@@ -146,13 +146,13 @@ struct BrowserAgentView: View {
 
     private func pendingCard(_ pending: BrowserAgent.Pending) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(pending.kind == .approval ? L("승인이 필요해요", "Approval needed") : L("당신의 차례예요", "Your turn"),
+            Label(pending.kind == .approval ? L("진행할까요?", "Go ahead?") : L("직접 해주세요", "Your turn"),
                   systemImage: pending.kind == .approval ? "hand.raised.fill" : "person.fill")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(pending.kind == .approval ? .orange : .blue)
+                .foregroundStyle(pending.kind == .approval ? .orange : ArcaTheme.o1)
             Text(pending.text).font(.callout)
             HStack {
-                Button(pending.kind == .approval ? L("네, 진행", "Yes, go ahead") : L("했어요, 계속", "Done, continue")) {
+                Button(pending.kind == .approval ? L("진행하기", "Go ahead") : L("다 했어요", "Done")) {
                     agent.resolvePending(true)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.small)
@@ -164,7 +164,7 @@ struct BrowserAgentView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(pending.kind == .approval ? 0.12 : 0.0)))
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(pending.kind == .userTurn ? 0.10 : 0.0)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(ArcaTheme.ember.opacity(pending.kind == .userTurn ? 0.10 : 0.0)))
     }
 
     private func stepRow(_ step: BrowserAgent.Step) -> some View {
@@ -203,7 +203,7 @@ struct BrowserAgentView: View {
 
     private func color(for kind: BrowserAgent.Step.Kind) -> Color {
         switch kind {
-        case .action: return .blue
+        case .action: return ArcaTheme.o1
         case .thought: return .secondary
         case .result: return .green
         case .error: return .red

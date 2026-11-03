@@ -102,7 +102,7 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
             errorHandler: { error in
                 Task { @MainActor in
                     VitalsEngine.shared.failMeasuring(
-                        "애플워치에 요청을 보내지 못했어요: \(error.localizedDescription)")
+                        "애플워치에 요청을 보내지 못했어요. 워치 연결을 확인해 주세요. \(error.localizedDescription)")
                 }
             })
         return true
@@ -236,8 +236,8 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
             formatter.dateFormat = ArcaLanguageResolver.isKorean ? "M월 d일 HH:mm" : "MMM d, HH:mm"
             let stamp = formatter.string(from: startedAt)
             let record = RecordingSession(
-                title: isMemo ? L("⌚️ 빠른 메모 \(stamp)", "⌚️ Quick memo \(stamp)")
-                              : L("⌚️ 워치 녹음 \(stamp)", "⌚️ Watch recording \(stamp)"),
+                title: isMemo ? L("빠른 메모 \(stamp)", "Quick memo \(stamp)")
+                              : L("워치 녹음 \(stamp)", "Watch recording \(stamp)"),
                 source: .watchMemo,
                 directoryName: directoryName,
                 createdAt: startedAt)

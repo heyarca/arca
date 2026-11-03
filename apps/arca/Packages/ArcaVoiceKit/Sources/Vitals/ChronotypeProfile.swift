@@ -132,10 +132,10 @@ public enum ChronotypeProfile {
 
         public var label: String {
             switch self {
-            case .morning: return L("아침 — 세상이 조용할 때", "Morning — while the world is quiet")
-            case .afternoon: return L("오후 — 엔진이 데워진 뒤", "Afternoon — once the engine is warm")
-            case .night: return L("밤 — 방해가 사라진 뒤", "Night — after the interruptions stop")
-            case .wild: return L("불규칙 — 몰입이 오면 그때", "Irregular — whenever focus shows up")
+            case .morning: return L("아침 · 세상이 조용할 때", "Morning · while the world is quiet")
+            case .afternoon: return L("오후 · 몸이 풀린 뒤", "Afternoon · once you warm up")
+            case .night: return L("밤 · 방해가 없을 때", "Night · when interruptions stop")
+            case .wild: return L("불규칙 · 몰입이 올 때마다", "Irregular · whenever focus comes")
             }
         }
 
@@ -173,8 +173,8 @@ public enum ChronotypeProfile {
     public static func narrative(_ windows: [FocusWindow], minimumMinutes: Int = 30) -> String {
         let peaks = best(windows, count: 4, minimumMinutes: minimumMinutes)
         guard !peaks.isEmpty else {
-            return L("아직 몰입 패턴을 만들 데이터가 부족해요.",
-                     "Not enough data yet to map your focus pattern.")
+            return L("기록이 더 쌓이면 몰입 패턴이 보여요.",
+                     "Your focus pattern shows up as records build.")
         }
         let ranges = mergeIntoRanges(peaks.map(\.hour))
         let phrase = ranges.map(rangeLabel).joined(separator: ", ")

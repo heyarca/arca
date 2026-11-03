@@ -20,9 +20,9 @@ enum RealtimeSecretMinter {
         var errorDescription: String? {
             switch self {
             case .noCredentials:
-                return L("아이폰 ARCA에 OpenAI 키나 초대 코드가 필요해요 (설정)", "ARCA on your iPhone needs an OpenAI key or an invite code (Settings)")
+                return L("아이폰 ARCA 설정에서 OpenAI 키나 초대 코드를 넣어주세요", "Add an OpenAI key or invite code in ARCA settings on your iPhone")
             case .http(let status, let body):
-                return L("대화 세션을 못 열었어요 (HTTP \(status)): \(body)", "Couldn't open a talk session (HTTP \(status)): \(body)")
+                return L("대화를 시작하지 못했어요. 잠시 후 다시 시도해 주세요. (HTTP \(status)): \(body)", "Couldn't start the conversation. Try again in a moment. (HTTP \(status)): \(body)")
             }
         }
     }

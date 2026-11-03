@@ -211,8 +211,8 @@ final class VitalsEngine {
         let metricsByDay = await HealthVitals.shared.history(
             days: Self.historyDays, now: now, calendar: calendar)
         guard !metricsByDay.isEmpty else {
-            statusMessage = L("Apple 건강에서 읽을 데이터가 없어요. 건강 앱에서 ARCA 권한을 확인해 주세요.",
-                              "There’s nothing to read in Apple Health yet. Check ARCA’s permissions in the Health app.")
+            statusMessage = L("Apple 건강에서 읽은 데이터가 없어요. 건강 앱에서 ARCA 권한을 켜주세요.",
+                              "Nothing came in from Apple Health. Turn on ARCA's access in the Health app.")
             return
         }
 
@@ -423,14 +423,14 @@ final class VitalsEngine {
     func runCoach() async {
         guard !isCoaching else { return }
         guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
-            statusMessage = L("Anthropic API 키가 필요해요 — 설정에서 넣어주세요.",
-                              "An Anthropic API key is needed — add one in Settings.")
+            statusMessage = L("Anthropic API 키가 필요해요. 설정에서 넣어주세요.",
+                              "An Anthropic API key is needed. Add one in Settings.")
             return
         }
         let measured = history.filter { !$0.metrics.isEmpty }
         guard measured.count >= 3 else {
-            statusMessage = L("조언을 만들려면 최소 3일치 기록이 필요해요. 워치를 차고 며칠 지내보세요.",
-                              "Advice needs at least three days of records. Wear your watch for a few days and come back.")
+            statusMessage = L("조언을 받으려면 3일 이상 기록이 필요해요. 워치를 차고 며칠 지내주세요.",
+                              "Advice needs at least three days of records. Wear your watch for a few days.")
             return
         }
 

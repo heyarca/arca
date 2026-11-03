@@ -72,8 +72,13 @@ final class AmbientOps {
         return accountByToolkit[toolkit]
     }
 
-    private func execute(_ slug: String, toolkit: String,
-                         arguments: [String: Any]) async throws -> [String: Any] {
+    /// Whether this install has a live Composio account for the toolkit.
+    func hasAccount(_ toolkit: String) async -> Bool {
+        await account(for: toolkit) != nil
+    }
+
+    func execute(_ slug: String, toolkit: String,
+                 arguments: [String: Any]) async throws -> [String: Any] {
         guard let key = composioKey, let user = composioUser,
               let account = await account(for: toolkit) else {
             throw OpsError.notConnected(toolkit)
@@ -93,6 +98,8 @@ final class AmbientOps {
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw OpsError.api(slug, status)
         }
+        // A 200 can still carry a failed tool run — never report it as done.
+        if (json["successful"] as? Bool) == false { throw OpsError.api(slug, status) }
         return (json["data"] as? [String: Any]) ?? [:]
     }
 
@@ -186,15 +193,6 @@ final class AmbientOps {
         let fresh = inbound.filter { !seen.contains(Self.fingerprint($0)) }
         guard !fresh.isEmpty else { return }
 
-        // Dated things (a meeting to attend, something to deliver by a time)
-        // become proposals the user answers from the bell, before any task is
-        // created for the same message.
-        let proposalInbound = fresh.map { item in
-            ProposalEngine.Inbound(source: item["source"] ?? "inbox", sender: item["author"] ?? "",
-                                   subject: item["title"] ?? "", body: item["body"] ?? "")
-        }
-        _ = await ProposalEngine.shared.propose(from: proposalInbound, context: context)
-
         // Gmail threads that already have a live or sent proposal — the thread
         // id is a more reliable dedup key than the body-prefix fingerprint.
         let existingProposals = (try? context.fetch(FetchDescriptor<ReplyProposal>())) ?? []
@@ -209,6 +207,11 @@ final class AmbientOps {
             var pendingQuestions: [ReplyProposal] = []
             var autoCandidates: [ReplyProposal] = []
             var consumedIndices = Set<Int>()
+            // Inbounds whose plan already covers their dates; the rest go
+            // through ProposalEngine below.
+            var plannedIndices = Set<Int>()
+            var plannedProposals: [ReplyProposal] = []
+            var plannedTasks: [TodoTask] = []
             for (index, verdict) in triaged {
                 guard index < fresh.count, !consumedIndices.contains(index) else { continue }
                 consumedIndices.insert(index)
@@ -219,15 +222,26 @@ final class AmbientOps {
                 }
 
                 var madeProposal = false
+                let source = item["source"] ?? "inbox"
+                let thread = source == "gmail" ? (item["threadId"] ?? "")
+                    : [item["channel"] ?? "", item["ts"] ?? ""].filter { !$0.isEmpty }.joined(separator: ":")
+                let replying = verdict.wantsReply && !verdict.replyDraft.isEmpty
+                let plan = ActionPlan.stamped(
+                    ActionPlan.parse(verdict.plan, wantsReply: replying),
+                    origin: ActionPlan.origin(source: source, thread: thread, body: item["body"] ?? ""))
+                if plan.contains(where: { $0.kind == .calendar }) { plannedIndices.insert(index) }
                 if verdict.wantsReply, !verdict.replyDraft.isEmpty {
                     let draft = verdict.replyDraft.replacingOccurrences(of: "{me}", with: ownerName)
                     if item["source"] == "slack", let channel = item["channel"], !channel.isEmpty {
-                        context.insert(ReplyProposal(
+                        let proposal = ReplyProposal(
                             source: "slack", channel: channel,
                             threadTs: item["ts"] ?? "",
                             author: item["author"] ?? "",
                             original: item["body"] ?? "",
-                            draft: draft))
+                            draft: draft)
+                        proposal.planJSON = ActionPlan.encode(plan)
+                        context.insert(proposal)
+                        if proposal.planJSON != nil { plannedProposals.append(proposal) }
                         madeProposal = true
                     } else if item["source"] == "gmail",
                               let email = item["email"], !email.isEmpty {
@@ -259,7 +273,9 @@ final class AmbientOps {
                             }
                         }
                         proposal.routine = verdict.routine && attachmentResolved
+                        proposal.planJSON = ActionPlan.encode(plan)
                         context.insert(proposal)
+                        if proposal.planJSON != nil { plannedProposals.append(proposal) }
                         if proposal.routine, AutonomyLevel.current >= .sendRoutine {
                             autoCandidates.append(proposal)
                         } else {
@@ -276,11 +292,31 @@ final class AmbientOps {
                 if verdict.actionable, !verdict.taskTitle.isEmpty, !madeProposal {
                     let task = TodoTask(title: verdict.taskTitle, detail: verdict.taskDetail,
                                         source: item["source"] ?? "inbox")
+                    task.planJSON = ActionPlan.encode(plan)
                     context.insert(task)
+                    if task.planJSON != nil { plannedTasks.append(task) }
                     Task { await TaskEngine.shared.classify(task) }
+                } else if !madeProposal, !plan.isEmpty {
+                    // No card to hang the plan on — ProposalEngine below
+                    // still offers the date from the bell.
+                    plannedIndices.remove(index)
                 }
             }
             try? context.save()
+
+            // Internal steps run now, unasked: calendar, to-do, follow-up.
+            for proposal in plannedProposals { await ActionPlanRunner.run(proposal, context: context) }
+            for task in plannedTasks { await ActionPlanRunner.run(task, context: context) }
+
+            // Dated things the plans didn't cover (FYI meeting notices, a
+            // deadline in a no-reply mail) still get ProposalEngine's pass.
+            let leftovers = fresh.indices.filter { !plannedIndices.contains($0) }.map { i in
+                ProposalEngine.Inbound(source: fresh[i]["source"] ?? "inbox", sender: fresh[i]["author"] ?? "",
+                                       subject: fresh[i]["title"] ?? "", body: fresh[i]["body"] ?? "")
+            }
+            if !leftovers.isEmpty {
+                _ = await ProposalEngine.shared.propose(from: leftovers, context: context)
+            }
             UserDefaults.standard.set(Array(seenOrdered.suffix(500)), forKey: "harvestSeen")
             RelaySync.shared.scheduleSync()
             lastError = nil
@@ -301,12 +337,12 @@ final class AmbientOps {
             #if os(macOS)
             if let first = pendingQuestions.first {
                 let question = first.question
-                    ?? L("Reply to \(first.author)?", ko: "\(first.author)에게 회신할까요?")
+                    ?? L("Reply to \(first.author)?", ko: "\(first.author)님에게 답장할까요?")
                 let suffix = pendingQuestions.count > 1
                     ? L(" (+\(pendingQuestions.count - 1) more)",
                         ko: " 외 \(pendingQuestions.count - 1)건")
                     : ""
-                AppServices.shared.notch.showNotice("💌 \(question)\(suffix)", seconds: 8)
+                AppServices.shared.notch.showNotice("\(question)\(suffix)", seconds: 8)
             }
             #endif
         } catch {
@@ -323,6 +359,8 @@ final class AmbientOps {
         var question: String
         var attachmentFile: String
         var routine: Bool
+        /// Raw `plan` steps from the model; ActionPlan.parse validates them.
+        var plan: [[String: Any]]
     }
 
     private func triage(_ items: [[String: String]]) async throws -> [(Int, Verdict)] {
@@ -333,6 +371,28 @@ final class AmbientOps {
 
         let userLang = ArcaLang.promptLanguageName
         let vaultListing = DocumentVault.entries().map(\.name)
+        let today = DateFormatter()
+        today.locale = Locale(identifier: "en_US_POSIX")
+        today.dateFormat = "yyyy-MM-dd (EEEE) HH:mm"
+        let planSchema: [String: Any] = [
+            "type": "array",
+            "description": "The steps ARCA takes on its own besides the reply, in order. Empty for newsletters / FYI.",
+            "items": [
+                "type": "object",
+                "properties": [
+                    "kind": ["type": "string", "enum": ["calendar", "todo", "followup"]],
+                    "title": ["type": "string", "description": "calendar: event title with the organization (e.g. '한미은행 서울사무소 방문'); todo: short prep task; followup: what to check. \(userLang)."],
+                    "start": ["type": "string", "description": "calendar: absolute local start 'YYYY-MM-DDTHH:MM', or 'YYYY-MM-DD' if only the day is known; empty if no date at all"],
+                    "durationMinutes": ["type": "integer"],
+                    "location": ["type": "string", "description": "venue/address stated in the message only"],
+                    "notes": ["type": "string", "description": "calendar: contact person + phone, what to bring, anything to know on the day. \(userLang)."],
+                    "items": ["type": "array", "items": ["type": "string"], "description": "todo: each thing the user must bring or prepare (e.g. ['신분증', '휴대폰'])"],
+                    "due": ["type": "string", "description": "todo/followup: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'. followup = when to remind the user if no answer arrives (usually 2-3 business days after today, and before the event)"],
+                    "skipReason": ["type": "string", "description": "calendar only: why it can't be scheduled (e.g. '시간이 아직 정해지지 않았어요'), when start is empty"],
+                ],
+                "required": ["kind", "title"],
+            ] as [String: Any],
+        ]
         let tool: [String: Any] = [
             "name": "triage_inbox",
             "description": "Triage inbound messages into tasks and reply drafts.",
@@ -359,10 +419,11 @@ final class AmbientOps {
                                                    "description": "gmail only: EXACT filename from the document vault listing to attach, when the sender is asking for a document the vault has; empty otherwise"],
                                 "routine": ["type": "boolean",
                                             "description": "true only for routine, zero-stakes fulfillments (sending a standard document that was asked for, confirming receipt). Anything involving money, negotiation, commitments, or judgment → false"],
+                                "plan": planSchema,
                             ],
                             "required": ["index", "actionable", "taskTitle", "taskDetail",
                                          "wantsReply", "replyDraft", "question",
-                                         "attachmentFile", "routine"],
+                                         "attachmentFile", "routine", "plan"],
                         ],
                     ],
                 ],
@@ -383,6 +444,18 @@ final class AmbientOps {
         attachmentFile, mention the attachment in the draft, and mark it routine. \
         Choose the most recent/relevant file when several match.
 
+        For each actionable inbound, also write the ACTION PLAN — what ARCA does on \
+        its own, without asking, besides the reply. Read every date, time, place, \
+        contact person and required item in the message:
+        - calendar: one step when the user is expected somewhere / on a call at a \
+          stated date. Resolve dates to absolute local time from today (\(today.string(from: .now)), \
+          \(TimeZone.current.identifier)). If only the day is known → 'YYYY-MM-DD' (all-day). If no \
+          date at all → leave start empty and give skipReason. Never invent a time.
+        - todo: one step listing the things to bring or prepare (신분증, 서류, 노트북…) in items.
+        - followup: when the user is asked to confirm or the sender is waiting on \
+          something, a date to remind the user if no answer arrives.
+        Titles and notes in \(userLang), short Toss-style nouns. No steps for newsletters / FYI.
+
         Document vault files (exact names, newest first):
         \(vaultListing.isEmpty ? "(vault empty)" : vaultListing.joined(separator: "\n"))
 
@@ -396,7 +469,7 @@ final class AmbientOps {
         </inbound>
         """
         let body: [String: Any] = [
-            "model": model, "max_tokens": 2500,
+            "model": model, "max_tokens": 4000,
             "tools": [tool], "tool_choice": ["type": "tool", "name": "triage_inbox"],
             "messages": [["role": "user", "content": [["type": "text", "text": prompt]]]],
         ]
@@ -424,7 +497,8 @@ final class AmbientOps {
                 replyDraft: (d["replyDraft"] as? String) ?? "",
                 question: (d["question"] as? String) ?? "",
                 attachmentFile: (d["attachmentFile"] as? String) ?? "",
-                routine: (d["routine"] as? Bool) ?? false))
+                routine: (d["routine"] as? Bool) ?? false,
+                plan: (d["plan"] as? [[String: Any]]) ?? []))
         }
     }
 
@@ -485,6 +559,7 @@ final class AmbientOps {
             proposal.stateRaw = "sent"
             proposal.sentAt = .now
             proposal.autoSent = auto
+            ActionPlanRunner.markReply(proposal, sent: true)
             // Traction: a delegated reply actually left the building.
             BrainClient.track(auto ? "auto_executed" : "proposal_approved")
             BrainClient.track("loop_closed")
@@ -495,13 +570,14 @@ final class AmbientOps {
                 L(" with \($0)", ko: " (\($0) 첨부)")
             } ?? ""
             AppServices.shared.notch.celebrate(auto
-                ? L("Handled it — replied to \(target)\(what)", ko: "처리했어요 — \(target)에 회신\(what)")
-                : L("Replied to \(target)\(what)", ko: "\(target)에 회신 보냈어요\(what)"))
+                ? L("Replied to \(target)\(what) for you", ko: "\(target)에 대신 답장했어요\(what)")
+                : L("Replied to \(target)\(what)", ko: "\(target)에 답장했어요\(what)"))
             #endif
         } catch {
             proposal.stateRaw = "failed"
             lastError = UserFacingError.message(for: error)
             failureReasons[proposal.uid] = lastError
+            ActionPlanRunner.markReply(proposal, sent: false, error: lastError)
             // Why sends fail, from the field — the card only said "failed".
             Analytics.content("proposal_send_failed", [
                 "id": proposal.uid.uuidString, "source": proposal.sourceRaw,
@@ -519,7 +595,7 @@ final class AmbientOps {
     @discardableResult
     func revise(_ proposal: ReplyProposal, direction: String, context: ModelContext) async -> Bool {
         guard let key = anthropicKey else {
-            lastError = "Anthropic key needed."
+            lastError = "Add an Anthropic key in Settings."
             return false
         }
         let vaultListing = DocumentVault.entries().map(\.name)
@@ -557,7 +633,7 @@ final class AmbientOps {
         User's direction: \(direction)
         """
         do {
-            var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            var request = URLRequest(url: ArcaCloud.anthropicMessagesURL)
             request.httpMethod = "POST"
             request.setValue(key, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -587,8 +663,8 @@ final class AmbientOps {
                         // The rewritten draft would promise a file we don't
                         // have — apply NOTHING rather than pair a new draft
                         // with the stale attachment.
-                        lastError = L("Couldn't find \"\(attachmentFile)\" in the document vault — nothing changed.",
-                                      ko: "문서함에서 \"\(attachmentFile)\"을(를) 못 찾았어요 — 아무것도 바꾸지 않았어요.")
+                        lastError = L("Couldn't find \"\(attachmentFile)\" in your documents. Nothing was changed.",
+                                      ko: "문서함에서 \"\(attachmentFile)\" 파일을 찾지 못했어요. 아무것도 바꾸지 않았어요.")
                         try? context.save()
                         return false
                     }
@@ -618,9 +694,9 @@ final class AmbientOps {
         var errorDescription: String? {
             switch self {
             case .gmailNotConnected:
-                return "Gmail이 연결돼 있지 않아요 — 커넥터에서 연결해 주세요."
+                return "Gmail이 연결돼 있지 않아요. 커넥터에서 연결해주세요."
             case .attachmentMissing(let name):
-                return "첨부할 파일을 찾을 수 없어요: \(name)"
+                return "첨부할 파일을 찾지 못했어요: \(name)"
             }
         }
     }
@@ -632,6 +708,7 @@ final class AmbientOps {
 
     func skip(_ proposal: ReplyProposal, context: ModelContext) {
         proposal.stateRaw = "skipped"
+        ActionPlanRunner.markReplySkipped(proposal)
         BrainClient.track("proposal_rejected")
         Self.report("rejected", proposal)
         try? context.save()
@@ -655,7 +732,7 @@ final class AmbientOps {
         await generateBriefing(context: context)
         #if os(macOS)
         if briefing != nil {
-            AppServices.shared.notch.showNotice("☀️ 아침 브리핑 준비됐어요 — 대시보드에서 확인", seconds: 8)
+            AppServices.shared.notch.showNotice("아침 브리핑이 준비됐어요. 대시보드에서 볼 수 있어요.", seconds: 8)
         }
         #endif
     }
@@ -776,10 +853,10 @@ final class AmbientOps {
 
         var errorDescription: String? {
             switch self {
-            case .notConnected(let toolkit): return "\(toolkit) isn't connected yet — check Settings → Connectors."
-            case .noKey: return "Anthropic key needed."
+            case .notConnected(let toolkit): return "\(toolkit) isn't connected. Connect it in Settings › Connectors."
+            case .noKey: return "Add an Anthropic key in Settings."
             case .api(let slug, let status): return "\(slug) failed (HTTP \(status))."
-            case .badTriage: return "Couldn't parse the triage response."
+            case .badTriage: return "Couldn't read the response. Try again."
             }
         }
     }

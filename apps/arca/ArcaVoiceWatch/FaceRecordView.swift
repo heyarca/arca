@@ -196,7 +196,7 @@ struct FaceRecordView: View {
             case .talking:
                 switch talk.phase {
                 case .connecting:
-                    Text(L("연결하는 중…", "Connecting…"))
+                    Text(L("연결하는 중", "Connecting"))
                         .font(.system(.footnote, design: .rounded, weight: .semibold))
                         .foregroundStyle(ringColor)
                 case .speaking:
@@ -211,7 +211,7 @@ struct FaceRecordView: View {
                         .foregroundStyle(ringColor)
                         .opacity(breathing ? 0.55 : 1.0)
                 }
-                Text(L("탭하면 끝", "Tap to end"))
+                Text(L("탭해서 끝내기", "Tap to end"))
                     .font(.caption2).foregroundStyle(.tertiary)
             case .recording:
                 Text(L("녹음 중", "Recording"))
@@ -224,7 +224,7 @@ struct FaceRecordView: View {
                         .foregroundStyle(.green.opacity(0.8))
                 }
             case .memo:
-                Text(L("듣고 있어요 — 손을 떼면 저장", "Listening — release to save"))
+                Text(L("듣고 있어요. 떼면 저장돼요", "Listening. Release to save"))
                     .font(.system(.caption2, design: .rounded, weight: .semibold))
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
@@ -244,17 +244,17 @@ struct FaceRecordView: View {
     /// shouldn't have to wonder whether a send actually happened.
     @ViewBuilder private var transferStatusLine: some View {
         if transfers.sending > 0 {
-            Label(L("아이폰으로 보내는 중…", "Sending to iPhone…"), systemImage: "iphone.and.arrow.forward.outward")
+            Label(L("아이폰으로 보내는 중", "Sending to iPhone"), systemImage: "iphone.and.arrow.forward.outward")
                 .font(.caption2)
                 .foregroundStyle(.orange)
                 .transition(.opacity)
         } else if transfers.awaitingSummary {
-            Label(L("아이폰에 도착 — 곧 요약이 와요", "On your iPhone — summary soon"), systemImage: "checkmark.circle")
+            Label(L("아이폰에 보냈어요. 곧 요약이 와요", "On your iPhone. Summary soon"), systemImage: "checkmark.circle")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .transition(.opacity)
         } else if transfers.sendFailed {
-            Label(L("전송 실패 — 아이폰 가까이서 다시", "Send failed — try again near your iPhone"),
+            Label(L("보내지 못했어요. 아이폰 가까이서 다시 해 주세요", "Couldn't send. Try again near your iPhone"),
                   systemImage: "exclamationmark.triangle")
                 .font(.caption2)
                 .foregroundStyle(.orange)

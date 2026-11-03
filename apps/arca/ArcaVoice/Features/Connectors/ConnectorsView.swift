@@ -60,6 +60,16 @@ struct ConnectorsView: View {
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
 
+                // The calendar ARCA writes plan steps into ("캘린더에 등록해뒀어요").
+                Section {
+                    CalendarConnectorRow()
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                } header: {
+                    Text(L("캘린더", "Calendar"))
+                }
+
                 // First, not buried: this is the connector people go looking for
                 // by name, and it's the only one that describes their own body.
                 Section {
@@ -151,8 +161,8 @@ struct ConnectorsView: View {
                 }
 
                 Section {
-                    Text(L("Composio 계정으로 OAuth 커넥터를 관리합니다. 연결된 항목은 ARCA 메모리로 컨텍스트를 가져올 수 있습니다.",
-                           "Manage OAuth connectors through your Composio account. Anything connected can pull context into ARCA's memory."))
+                    Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 ARCA 기억으로 가져올 수 있어요.",
+                           "Connect services through your Composio account. ARCA can bring what's in them into its memory."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
@@ -196,8 +206,8 @@ struct ConnectorsView: View {
 
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("ARCA가 이미 알고 있어야 할 컨텍스트를 연결합니다.",
-                   "Connect the context ARCA should already have."))
+            Text(L("ARCA가 미리 알아야 할 서비스를 연결해요.",
+                   "Connect the services ARCA should know about."))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true)
@@ -209,7 +219,7 @@ struct ConnectorsView: View {
                     } else {
                         Image(systemName: "arrow.triangle.2.circlepath")
                     }
-                    Text(isSyncing ? L("동기화 중…", "Syncing…") : L("컨텍스트 동기화", "Sync context"))
+                    Text(isSyncing ? L("동기화하는 중이에요", "Syncing") : L("지금 동기화하기", "Sync now"))
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.black)
@@ -225,9 +235,9 @@ struct ConnectorsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text(L("\(hub.accounts.count)개 연결됨 · 가져온 항목은 메모리 사실로 저장됩니다",
-                   "\(hub.accounts.count) connected · what comes in is saved as memory facts"))
-                .font(.caption2)
+            Text(L("\(hub.accounts.count)개 연결했어요. 가져온 내용은 기억에 저장돼요.",
+                   "\(hub.accounts.count) connected. What comes in is saved to memory."))
+                .font(.caption)
                 .foregroundStyle(.secondary)
             if let error = connectError ?? hub.lastError {
                 Text(error)
@@ -262,7 +272,7 @@ struct ConnectorsView: View {
                     } else {
                         Image(systemName: "link.badge.plus")
                     }
-                    Text(L("선택 항목 연결 (\(selectedDisconnectedSlugs.count))",
+                    Text(L("선택한 \(selectedDisconnectedSlugs.count)개 연결하기",
                            "Connect selected (\(selectedDisconnectedSlugs.count))"))
                 }
                 .font(.caption.weight(.bold))
@@ -375,8 +385,8 @@ struct ConnectorsView: View {
         pendingConnectionSlugs.subtract(remaining)
         if !remaining.isEmpty {
             let names = remaining.map(displayName(for:)).joined(separator: ", ")
-            connectError = L("연결 대기 시간이 초과되었습니다: \(names)",
-                             "Timed out waiting to connect: \(names)")
+            connectError = L("\(names) 연결을 끝내지 못했어요. 다시 눌러주세요.",
+                             "Couldn't finish connecting \(names). Tap to try again.")
         }
     }
 
@@ -398,7 +408,7 @@ struct ConnectorsView: View {
                     to: URL(fileURLWithPath: obsidianVaultPath, isDirectory: true),
                     context: modelContext
                 )
-                obsidianExportResult = L("\(count)개 파일 내보냄", "\(count) files exported")
+                obsidianExportResult = L("파일 \(count)개를 내보냈어요", "Exported \(count) files")
             } catch {
                 obsidianExportResult = error.localizedDescription
             }
@@ -416,8 +426,8 @@ struct ConnectorsView: View {
                     from: URL(fileURLWithPath: obsidianVaultPath, isDirectory: true),
                     context: modelContext
                 )
-                obsidianExportResult = L("\(result.imported)개 가져옴 · \(result.skipped)개 건너뜀",
-                                         "\(result.imported) imported · \(result.skipped) skipped")
+                obsidianExportResult = L("\(result.imported)개를 가져오고 \(result.skipped)개는 건너뛰었어요",
+                                         "Imported \(result.imported), skipped \(result.skipped)")
             } catch {
                 obsidianExportResult = error.localizedDescription
             }
@@ -442,8 +452,8 @@ struct ConnectorsView: View {
                     modelContext.insert(MemoryFact(text: text, kind: "fact", source: "membase"))
                 }
                 try? modelContext.save()
-                membaseResult = L("\(dedupe.newTexts.count)개 가져옴 (중복 \(dedupe.skippedCount)개 건너뜀)",
-                                  "\(dedupe.newTexts.count) imported (\(dedupe.skippedCount) duplicates skipped)")
+                membaseResult = L("\(dedupe.newTexts.count)개를 가져왔어요. 중복 \(dedupe.skippedCount)개는 건너뛰었어요.",
+                                  "Imported \(dedupe.newTexts.count). Skipped \(dedupe.skippedCount) duplicates.")
             } catch {
                 membaseResult = error.localizedDescription
             }
@@ -496,16 +506,16 @@ struct ConnectorsView: View {
         Task {
             defer { isCheckingNotion = false }
             guard let client = NotionDBClient.fromArcaConfig() else {
-                notionResult = "~/.arca/connections.json 에 notionToken 이 없어요"
+                notionResult = "~/.arca/connections.json에 notionToken을 넣으면 연결할 수 있어요"
                 return
             }
             do {
                 let id = try NotionDBClient.databaseId(from: notionDatabaseRef)
                 let schema = try await client.fetchSchema(databaseId: id)
                 let names = schema.properties.map(\.name).joined(separator: ", ")
-                var lines = ["\(schema.title.isEmpty ? "DB" : schema.title) · 채울 수 있는 칸: \(names)"]
+                var lines = ["\(schema.title.isEmpty ? "DB" : schema.title) · 채울 수 있는 칸은 \(names)이에요"]
                 if !schema.skippedProperties.isEmpty {
-                    lines.append("쓸 수 없는 칸(수식·롤업 등): \(schema.skippedProperties.joined(separator: ", "))")
+                    lines.append("수식·롤업 같은 칸은 쓸 수 없어요: \(schema.skippedProperties.joined(separator: ", "))")
                 }
                 notionResult = lines.joined(separator: "\n")
             } catch {
@@ -568,11 +578,7 @@ private struct ConnectorRow: View {
                 .disabled(isPending)
             }
 
-            Image(systemName: connector.symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(connector.brandColor, in: RoundedRectangle(cornerRadius: 9))
+            BrandMark(slug: connector.toolkitSlug, tile: connector.brandColor)
                 .opacity(isConnected ? 1 : 0.55)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -580,7 +586,7 @@ private struct ConnectorRow: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                 Text(statusText)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(isConnected ? ConnectorPalette.green : .secondary)
                     .lineLimit(1)
             }
@@ -645,11 +651,11 @@ private struct ConnectorRow: View {
         if isConnected {
             if let accountId {
                 let tail = String(accountId.suffix(8))
-                return L("연결됨 ✓ · \(tail)", "Connected ✓ · \(tail)")
+                return L("연결됨 · \(tail)", "Connected · \(tail)")
             }
-            return L("연결됨 ✓", "Connected ✓")
+            return L("연결됨", "Connected")
         }
-        if isPending { return L("연결 대기 중…", "Waiting to connect…") }
+        if isPending { return L("연결하는 중이에요", "Connecting") }
         return L("미연결", "Not connected")
     }
 }
@@ -664,6 +670,42 @@ private struct ConnectorRow: View {
 /// The Mac row is deliberately *not* a connect button. HealthKit does not exist
 /// on macOS, so a button there could only ever fail; instead the Mac states that
 /// plainly and reports what the phone has sent.
+private struct CalendarConnectorRow: View {
+    @State private var connection = CalendarConnection.shared
+
+    private var status: String {
+        switch connection.provider {
+        case .apple where connection.appleConnected:
+            return connection.appleCanRead ? L("아이폰 캘린더 연결됨", "iPhone Calendar connected")
+                                           : L("아이폰 캘린더 · 쓰기만 가능", "iPhone Calendar · write only")
+        case .google where connection.googleConnected: return L("Google 캘린더 연결됨", "Google Calendar connected")
+        default: return L("미연결", "Not connected")
+        }
+    }
+
+    var body: some View {
+        NavigationLink {
+            CalendarConnectView()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "calendar.badge.checkmark")
+                    .font(.title3)
+                    .foregroundStyle(ConnectorPalette.ember)
+                    .frame(width: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("캘린더 연결", "Calendar")).font(.headline)
+                    Text(status).font(.caption)
+                        .foregroundStyle(connection.isConnected ? ConnectorPalette.green : .secondary)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .task { await connection.refresh() }
+    }
+}
+
 private struct AppleHealthConnectorRow: View {
     @State private var vitals = VitalsEngine.shared
     @State private var isWorking = false
@@ -685,15 +727,15 @@ private struct AppleHealthConnectorRow: View {
 
     private var statusText: String {
         switch vitals.healthLink {
-        case .unavailableHere: return L("이 기기에서는 읽을 수 없음", "Can't be read on this device")
+        case .unavailableHere: return L("이 기기에서는 읽을 수 없어요", "Not available on this device")
         case .notAsked: return L("미연결", "Not connected")
-        case .askedNoData: return L("연결됨 · 데이터 대기 중", "Connected · waiting for data")
-        case .measuring: return L("연결됨 ✓", "Connected ✓")
+        case .askedNoData: return L("연결됨 · 데이터를 기다리는 중", "Connected · waiting for data")
+        case .measuring: return L("연결됨", "Connected")
         case .relayed(let device, _):
             return device == "iphone"
-                ? L("아이폰이 측정 중", "Your iPhone is measuring")
-                : L("\(device)가 측정 중", "\(device) is measuring")
-        case .awaitingPhone: return L("아이폰 연결 대기", "Waiting for your iPhone")
+                ? L("아이폰이 측정하는 중", "Your iPhone is measuring")
+                : L("\(device)에서 측정하는 중", "\(device) is measuring")
+        case .awaitingPhone: return L("아이폰을 기다리는 중", "Waiting for your iPhone")
         }
     }
 
@@ -709,12 +751,12 @@ private struct AppleHealthConnectorRow: View {
         VStack(alignment: .leading, spacing: 2) {
             if let summary = vitals.healthDataSummary {
                 Text(summary)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
                 Text(L("수면 · HRV · 안정심박 · 활동",
                        "Sleep · HRV · resting heart rate · activity"))
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary.opacity(0.7))
             }
 
@@ -724,33 +766,33 @@ private struct AppleHealthConnectorRow: View {
                 // LocalizedStringKey interpolation, and routing it through a plain
                 // String would lose the self-updating relative time.
                 (ArcaLanguage.isKorean
-                    ? Text("마지막 측정 \(at, style: .relative) 전 · 이 기기에서 읽음")
-                    : Text("Last read \(at, style: .relative) ago · on this device"))
-                    .font(.caption2)
+                    ? Text("\(at, style: .relative) 전에 이 기기에서 읽었어요")
+                    : Text("Read on this device \(at, style: .relative) ago"))
+                    .font(.caption)
                     .foregroundStyle(.secondary.opacity(0.8))
             case .relayed(_, let at):
                 (ArcaLanguage.isKorean
-                    ? Text("아이폰에서 \(at, style: .relative) 전에 도착 · 맥에는 Apple 건강이 없어 아이폰이 측정해서 보냅니다")
-                    : Text("Arrived from your iPhone \(at, style: .relative) ago · macOS has no Apple Health, so your iPhone measures and sends it here"))
-                    .font(.caption2)
+                    ? Text("\(at, style: .relative) 전에 아이폰에서 받았어요. 맥은 아이폰이 측정한 값을 받아요.")
+                    : Text("Received from your iPhone \(at, style: .relative) ago. Your Mac gets what your iPhone measures."))
+                    .font(.caption)
                     .foregroundStyle(.secondary.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
             case .awaitingPhone:
-                Text(L("맥에는 Apple 건강이 없습니다. 아이폰 ARCA에서 연결하면 결과가 이 맥으로 들어옵니다.",
-                       "macOS has no Apple Health. Connect it in ARCA on your iPhone and the results land on this Mac."))
-                    .font(.caption2)
+                Text(L("아이폰 ARCA에서 Apple 건강을 연결하면 이 맥에서도 볼 수 있어요.",
+                       "Connect Apple Health in ARCA on your iPhone to see it on this Mac too."))
+                    .font(.caption)
                     .foregroundStyle(.secondary.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
             case .notAsked:
-                Text(L("연결하면 몰입 준비도·수면·스트레스를 계산합니다. 애플워치가 이미 기록한 값을 읽을 뿐이라 배터리를 쓰지 않습니다.",
-                       "Connect it and ARCA works out your readiness, sleep and stress. It only reads what your Apple Watch already recorded, so it costs no battery."))
-                    .font(.caption2)
+                Text(L("연결하면 몰입 준비도, 수면, 스트레스를 볼 수 있어요. 애플워치가 기록한 값만 읽어서 배터리를 쓰지 않아요.",
+                       "Connect it to see your readiness, sleep and stress. It only reads what your Apple Watch already recorded, so it uses no battery."))
+                    .font(.caption)
                     .foregroundStyle(.secondary.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
             case .askedNoData:
-                Text(L("권한은 받았는데 아직 읽힌 값이 없어요. 건강 앱 → 공유 → 앱에서 ARCA 항목이 켜져 있는지 확인해 주세요.",
-                       "Permission is granted, but nothing has come through yet. Check that ARCA is switched on in Health → Sharing → Apps."))
-                    .font(.caption2)
+                Text(L("아직 읽은 값이 없어요. 건강 앱 > 공유 > 앱에서 ARCA를 켜주세요.",
+                       "Nothing has come in yet. Turn on ARCA in Health > Sharing > Apps."))
+                    .font(.caption)
                     .foregroundStyle(.orange.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
             case .unavailableHere:
@@ -773,7 +815,7 @@ private struct AppleHealthConnectorRow: View {
                     if isWorking {
                         ProgressView().controlSize(.mini).padding(.horizontal, 12)
                     } else {
-                        Text(L("연결", "Connect"))
+                        Text(L("연결하기", "Connect"))
                             .font(.caption.weight(.bold))
                             .foregroundStyle(ConnectorPalette.ember)
                             .padding(.horizontal, 12)
@@ -857,7 +899,7 @@ private struct ObsidianConnectorRow: View {
         ) {
             VStack(alignment: .trailing, spacing: 8) {
                 Button(action: onChooseFolder) {
-                    Label(isConnected ? L("볼트 변경", "Change vault") : L("볼트 선택", "Choose vault"),
+                    Label(isConnected ? L("볼트 바꾸기", "Change vault") : L("볼트 고르기", "Choose vault"),
                           systemImage: "folder")
                 }
                 .buttonStyle(.arcaPress)
@@ -871,7 +913,7 @@ private struct ObsidianConnectorRow: View {
                         } else {
                             Image(systemName: "square.and.arrow.up")
                         }
-                        Text(L("메모리 내보내기", "Export memory"))
+                        Text(L("기억 내보내기", "Export memory"))
                     }
                 }
                 .buttonStyle(.arcaPress)
@@ -887,7 +929,7 @@ private struct ObsidianConnectorRow: View {
                         } else {
                             Image(systemName: "arrow.down.doc")
                         }
-                        Text(L("받아오기", "Import"))
+                        Text(L("가져오기", "Import"))
                     }
                 }
                 .buttonStyle(.arcaPress)
@@ -899,7 +941,7 @@ private struct ObsidianConnectorRow: View {
         } detail: {
             if isConnected {
                 Text(vaultPath)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -929,7 +971,7 @@ private struct MembaseConnectorRow: View {
                     } else {
                         Image(systemName: "arrow.down.doc")
                     }
-                    Text(L("메모리 가져오기", "Import memory"))
+                    Text(L("기억 가져오기", "Import memory"))
                 }
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
@@ -967,7 +1009,7 @@ private struct NotionDBConnectorRow: View {
         LocalConnectorCard(
             symbol: "tablecells.fill",
             title: "Notion DB",
-            status: isConfigured ? (autoSync ? "자동 업데이트 켜짐" : "연결됨 · 자동 꺼짐") : "미설정",
+            status: isConfigured ? (autoSync ? "자동 업데이트 켜짐" : "연결됨 · 자동 업데이트 꺼짐") : "연결 전",
             statusColor: isConfigured ? (autoSync ? ConnectorPalette.green : .secondary) : .secondary,
             resultText: resultText
         ) {
@@ -986,7 +1028,7 @@ private struct NotionDBConnectorRow: View {
                         } else {
                             Image(systemName: "checkmark.seal")
                         }
-                        Text("연결 확인")
+                        Text("연결 확인하기")
                     }
                 }
                 .buttonStyle(.arcaPress)
@@ -998,9 +1040,9 @@ private struct NotionDBConnectorRow: View {
         } detail: {
             // Saved on every edit, not just on Enter — a pasted URL the user
             // clicks away from must not be lost.
-            TextField(L("Notion 데이터베이스 주소 붙여넣기", "Paste the Notion database URL"), text: $databaseRef)
+            TextField(L("Notion 데이터베이스 주소를 붙여넣어 주세요", "Paste a Notion database URL"), text: $databaseRef)
                 .textFieldStyle(.plain)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .onSubmit(onCommitReference)
                 .onChange(of: databaseRef) { _, _ in onCommitReference() }
@@ -1031,12 +1073,12 @@ private struct LocalConnectorCard<Actions: View, Detail: View>: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                 Text(status)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(statusColor)
                 detail()
                 if let resultText {
                     Text(resultText)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(resultText.contains("필요") || resultText.contains("실패") ? .orange : .secondary)
                         .lineLimit(2)
                 }

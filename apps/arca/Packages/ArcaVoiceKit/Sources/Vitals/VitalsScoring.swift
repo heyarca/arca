@@ -189,29 +189,29 @@ public enum VitalsScoring {
         if let sleep = today.sleep, sleep.asleepMinutes > 0 {
             let gap = targetMinutes - sleep.asleepMinutes
             if gap >= 30 {
-                lines.append(L("수면 \(sleep.durationLabel) — 목표보다 \(VitalsFormat.hoursMinutes(gap)) 짧아요",
-                               "Slept \(sleep.durationLabel) — \(VitalsFormat.hoursMinutes(gap)) short of your target"))
+                lines.append(L("수면 \(sleep.durationLabel), 목표보다 \(VitalsFormat.hoursMinutes(gap)) 짧아요",
+                               "Slept \(sleep.durationLabel), \(VitalsFormat.hoursMinutes(gap)) short of your target"))
             } else if gap <= -30 {
-                lines.append(L("수면 \(sleep.durationLabel) — 충분히 잤어요",
-                               "Slept \(sleep.durationLabel) — plenty of rest"))
+                lines.append(L("수면 \(sleep.durationLabel), 충분히 잤어요",
+                               "Slept \(sleep.durationLabel), plenty of rest"))
             } else {
-                lines.append(L("수면 \(sleep.durationLabel) — 목표에 거의 맞췄어요",
-                               "Slept \(sleep.durationLabel) — just about on target"))
+                lines.append(L("수면 \(sleep.durationLabel), 목표에 거의 맞췄어요",
+                               "Slept \(sleep.durationLabel), just about on target"))
             }
             if sleep.hasStages {
                 let deepShare = Double(sleep.deepMinutes) / Double(sleep.asleepMinutes)
                 if deepShare < 0.10 {
-                    lines.append(L("깊은 수면 \(sleep.deepMinutes)분 — 비중이 낮아요 (\(Int(deepShare * 100))%)",
-                                   "Deep sleep \(sleep.deepMinutes)m — a small share of the night (\(Int(deepShare * 100))%)"))
+                    lines.append(L("깊은 수면 \(sleep.deepMinutes)분, 비중이 낮아요 (\(Int(deepShare * 100))%)",
+                                   "Deep sleep \(sleep.deepMinutes)m, a small share of the night (\(Int(deepShare * 100))%)"))
                 }
             }
             if sleep.awakenings >= 3 {
-                lines.append(L("밤중에 \(sleep.awakenings)번 깼어요 — 수면이 끊겼습니다",
-                               "Woke \(sleep.awakenings) times — a broken night"))
+                lines.append(L("밤중에 \(sleep.awakenings)번 깼어요. 잠이 자주 끊겼어요",
+                               "Woke \(sleep.awakenings) times. Your sleep was broken up"))
             }
         } else {
-            lines.append(L("어젯밤 수면 기록이 없어요 — 워치를 차고 자면 잡힙니다",
-                           "No sleep recorded last night — wear your watch to bed and it'll show up"))
+            lines.append(L("어젯밤 수면 기록이 없어요. 워치를 차고 자면 기록돼요",
+                           "No sleep recorded last night. Wear your watch to bed to track it"))
         }
 
         if let hrv = today.meanHRV {
@@ -219,29 +219,29 @@ public enum VitalsScoring {
                 let delta = (hrv - hrvBaseline) / hrvBaseline
                 let percent = Int(abs(delta) * 100)
                 if delta <= -0.15 {
-                    lines.append(L("HRV \(Int(hrv))ms — 평소(\(Int(hrvBaseline))ms)보다 \(percent)% 낮아요",
-                                   "HRV \(Int(hrv))ms — \(percent)% below your usual \(Int(hrvBaseline))ms"))
+                    lines.append(L("HRV \(Int(hrv))ms, 평소(\(Int(hrvBaseline))ms)보다 \(percent)% 낮아요",
+                                   "HRV \(Int(hrv))ms, \(percent)% below your usual \(Int(hrvBaseline))ms"))
                 } else if delta >= 0.15 {
-                    lines.append(L("HRV \(Int(hrv))ms — 평소보다 \(percent)% 높아요, 회복이 좋습니다",
-                                   "HRV \(Int(hrv))ms — \(percent)% above your usual, recovery looks good"))
+                    lines.append(L("HRV \(Int(hrv))ms, 평소보다 \(percent)% 높아요. 회복이 잘 됐어요",
+                                   "HRV \(Int(hrv))ms, \(percent)% above your usual. You've recovered well"))
                 } else {
-                    lines.append(L("HRV \(Int(hrv))ms — 평소 범위예요",
-                                   "HRV \(Int(hrv))ms — right in your usual range"))
+                    lines.append(L("HRV \(Int(hrv))ms, 평소 범위예요",
+                                   "HRV \(Int(hrv))ms, right in your usual range"))
                 }
             } else {
-                lines.append(L("HRV \(Int(hrv))ms — 기준선을 만드는 중이에요 (\(minimumBaselineSamples)일 이상 필요)",
-                               "HRV \(Int(hrv))ms — still building your baseline (\(minimumBaselineSamples)+ days needed)"))
+                lines.append(L("HRV \(Int(hrv))ms, 기준을 잡는 중이에요. \(minimumBaselineSamples)일 이상 기록이 필요해요",
+                               "HRV \(Int(hrv))ms, still learning your baseline. Needs \(minimumBaselineSamples)+ days"))
             }
         }
 
         if let resting = today.restingHeartRate, let baseline = restingHRBaseline {
             let delta = resting - baseline
             if delta >= 3 {
-                lines.append(L("안정심박 \(Int(resting))bpm — 평소보다 \(Int(delta))bpm 높아요",
-                               "Resting heart rate \(Int(resting))bpm — \(Int(delta))bpm above your usual"))
+                lines.append(L("안정심박 \(Int(resting))bpm, 평소보다 \(Int(delta))bpm 높아요",
+                               "Resting heart rate \(Int(resting))bpm, \(Int(delta))bpm above your usual"))
             } else if delta <= -3 {
-                lines.append(L("안정심박 \(Int(resting))bpm — 평소보다 낮아요, 좋은 신호입니다",
-                               "Resting heart rate \(Int(resting))bpm — below your usual, a good sign"))
+                lines.append(L("안정심박 \(Int(resting))bpm, 평소보다 낮아요. 좋은 신호예요",
+                               "Resting heart rate \(Int(resting))bpm, below your usual. A good sign"))
             }
         }
 

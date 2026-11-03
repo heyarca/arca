@@ -39,7 +39,7 @@ struct ZoneReportView: View {
             }
             if let started = zone.startedAt {
                 (ArcaLanguage.isKorean
-                    ? Text("\(started, style: .time)부터 몰입 중")
+                    ? Text("\(started, style: .time)부터 몰입하고 있어요")
                     : Text("In focus since \(started, style: .time)"))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
@@ -58,13 +58,13 @@ struct ZoneReportView: View {
                 .font(.caption).foregroundStyle(ArcaTheme.idle)
             Text("ZONE \(VitalsFormat.hoursMinutes(max(1, zone.lastSessionMinutes)))")
                 .font(.subheadline.weight(.semibold))
-            Text(L("· ARCA가 흡수한 방해 \(zone.handled.count)건",
+            Text(L("· ARCA가 막은 방해 \(zone.handled.count)건",
                    zone.handled.count == 1
-                       ? "· ARCA absorbed 1 interruption"
-                       : "· ARCA absorbed \(zone.handled.count) interruptions"))
+                       ? "· ARCA blocked 1 interruption"
+                       : "· ARCA blocked \(zone.handled.count) interruptions"))
                 .font(.caption).foregroundStyle(.secondary)
             if !zone.attention.isEmpty {
-                Text(L("· 당신 판단이 필요한 것 \(zone.attention.count)건",
+                Text(L("· 확인할 일 \(zone.attention.count)건",
                        zone.attention.count == 1
                            ? "· 1 item needs your call"
                            : "· \(zone.attention.count) items need your call"))
@@ -96,11 +96,11 @@ struct ZoneReportView: View {
     // What ARCA handled — the "I took care of these" side.
     private var handledSummary: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(L("ARCA가 처리한 것 (\(zone.handled.count))", "ARCA handled (\(zone.handled.count))"),
+            Label(L("ARCA가 처리한 일 \(zone.handled.count)건", "ARCA handled \(zone.handled.count)"),
                   systemImage: "checkmark.seal.fill")
                 .font(.headline).foregroundStyle(.green)
             if zone.handled.isEmpty {
-                Text(L("자동으로 처리할 건 없었어요.", "Nothing needed auto-handling."))
+                Text(L("대신 처리할 일은 없었어요.", "Nothing needed handling."))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 ForEach(zone.handled) { item in
@@ -123,7 +123,7 @@ struct ZoneReportView: View {
     private func questCard(_ item: ZoneEngine.AttentionItem) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(L("당신 답이 필요해요", "Needs your response"))
+                Text(L("확인이 필요해요", "Needs your call"))
                     .font(.headline).foregroundStyle(.orange)
                 Spacer()
                 Text("\(index + 1) / \(zone.attention.count)")
@@ -148,7 +148,7 @@ struct ZoneReportView: View {
                                 HStack(spacing: 6) {
                                     Text(choice.label).font(.callout.weight(.semibold))
                                     if choice.isRecommended {
-                                        Text(L("추천", "Recommended")).font(.caption2.weight(.bold))
+                                        Text(L("추천", "Recommended")).font(.caption.weight(.bold))
                                             .padding(.horizontal, 6).padding(.vertical, 1)
                                             .background(ArcaTheme.idle, in: Capsule())
                                             .foregroundStyle(.white)
@@ -165,7 +165,7 @@ struct ZoneReportView: View {
                     }
                     .buttonStyle(.arcaPress)
                 }
-                Button(L("나중에 볼게요", "I'll look later")) { advance() }
+                Button(L("나중에 볼게요", "Later")) { advance() }
                     .buttonStyle(.arcaPress)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -181,9 +181,9 @@ struct ZoneReportView: View {
             handledSummary
             VStack(spacing: 6) {
                 Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(ArcaTheme.idle)
-                Text(L("답이 필요한 건 다 정리됐어요.", "Everything that needed a response is cleared."))
+                Text(L("확인할 일을 모두 끝냈어요.", "You're all caught up."))
                     .font(.headline)
-                Text(L("흐름 좋아요. 이어서 몰입하세요.", "Good flow. Feel free to get back to focusing."))
+                Text(L("이어서 몰입하세요.", "Get back to your focus."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
@@ -194,7 +194,7 @@ struct ZoneReportView: View {
     private var footer: some View {
         HStack {
             if !zone.attention.isEmpty && index < zone.attention.count {
-                Button(L("처리된 것 보기", "View handled items")) { index = zone.attention.count }
+                Button(L("처리한 일 보기", "See handled items")) { index = zone.attention.count }
                     .buttonStyle(.arcaPress).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

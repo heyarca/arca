@@ -124,7 +124,7 @@ public struct WikiGenerator: Sendable {
         public var errorDescription: String? {
             switch self {
             case .api(let status, let message): return "Wiki generation failed (HTTP \(status)): \(message)"
-            case .noToolUse: return "ARCA가 위키 응답을 구조화하지 못했어요."
+            case .noToolUse: return "위키를 만들지 못했어요. 다시 시도해 주세요."
             }
         }
     }

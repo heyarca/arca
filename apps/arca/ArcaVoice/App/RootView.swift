@@ -49,7 +49,7 @@ struct RootView: View {
                         .navigationBarTitleDisplayMode(.inline)
                 }
             } label: {
-                Label(L("메모리", "Brain"), image: "TabMemory")
+                Label(L("메모리", "Memory"), image: "TabMemory")
             }
             Tab(value: AppTab.library) {
                 library.analyticsScreen("라이브러리")
@@ -60,7 +60,7 @@ struct RootView: View {
         // ARCA is a night creature: the home is painted dark, so every other
         // tab follows or the app looks like two apps. One accent everywhere.
         .preferredColorScheme(.dark)
-        .tint(ArcaFace.ember)
+        .tint(ArcaTheme.emberDeep)
         .task {
             #if DEBUG
             // `-arcaStartTab chat|tasks|brain|library` — Simulator screenshots.
@@ -198,7 +198,7 @@ struct RootView: View {
 
     private var library: some View {
         NavigationSplitView {
-            SessionListView(selection: $selectedSession)
+            LibraryRoot(selection: $selectedSession)
                 .navigationTitle(L("라이브러리", "Library"))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -231,7 +231,7 @@ struct RootView: View {
                 SessionDetailView(session: selectedSession)
             } else {
                 ContentUnavailableView(
-                    L("녹음을 고르거나 새로 시작하세요", "Select a recording or start a new one"),
+                    L("녹음을 고르거나 새로 시작하세요", "Pick a recording or start a new one"),
                     systemImage: "waveform.badge.mic",
                     description: Text(L("⌘N을 누르면 바로 녹음이 시작돼요.", "Press ⌘N to start recording right away."))
                 )
@@ -287,9 +287,9 @@ private struct SharedOfferBanner: View {
 
     private var label: String {
         switch item.kind {
-        case .image: return L("공유한 이미지를 읽어 액션 플랜으로 만들까요?", "Read the shared image and turn it into an action plan?")
-        case .url: return L("공유한 링크를 액션 플랜으로 정리할까요?", "Organize the shared link into an action plan?")
-        case .text: return L("공유한 내용을 액션 플랜으로 만들까요?", "Turn the shared content into an action plan?")
+        case .image: return L("공유한 이미지를 읽고 할 일로 정리할까요?", "Read the shared image and turn it into tasks?")
+        case .url: return L("공유한 링크를 할 일로 정리할까요?", "Turn the shared link into tasks?")
+        case .text: return L("공유한 내용을 할 일로 정리할까요?", "Turn what you shared into tasks?")
         }
     }
 
@@ -305,9 +305,9 @@ private struct SharedOfferBanner: View {
             if isWorking {
                 ProgressView()
             } else {
-                Button(L("나중에", "Later"), action: onDismiss)
+                Button(L("나중에 할게요", "Later"), action: onDismiss)
                     .buttonStyle(.bordered)
-                Button(L("만들기", "Create it"), action: onGenerate)
+                Button(L("정리하기", "Organize"), action: onGenerate)
                     .buttonStyle(.borderedProminent)
             }
         }

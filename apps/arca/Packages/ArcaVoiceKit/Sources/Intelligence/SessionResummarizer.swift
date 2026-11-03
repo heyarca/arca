@@ -154,7 +154,7 @@ public enum ResummarizeError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noStoredTranscript:
-            return "이 세션에는 다시 요약할 전사 내용이 없습니다."
+            return "이 녹음에는 다시 요약할 받아쓰기가 없어요."
         }
     }
 }

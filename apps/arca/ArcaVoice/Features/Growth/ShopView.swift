@@ -18,8 +18,8 @@ struct ShopView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L("상점", "Shop"))
                             .font(.system(.title2, design: .rounded, weight: .bold))
-                        Text(L("코인은 일을 해야 생겨요 — 회의를 요약하고, 리포트를 받고, 할 일을 끝내면.",
-                               "Coins come from work — summarize meetings, get reports, finish to-dos."))
+                        Text(L("회의를 요약하고, 리포트를 받고, 할 일을 끝내면 코인이 생겨요.",
+                               "Earn coins by summarizing meetings, getting reports and finishing to-dos."))
                             .font(.callout).foregroundStyle(.white.opacity(0.6))
                         LevelStrip(progress: progress)
                     }
@@ -64,7 +64,7 @@ struct ShopView: View {
                                 .foregroundStyle(Color(hex: 0xFFC531))
                                 .frame(width: 60, alignment: .trailing)
                             Text(L("\(progress.count(event))회", "\(progress.count(event))×"))
-                                .font(.caption2).foregroundStyle(.white.opacity(0.35))
+                                .font(.caption).foregroundStyle(.white.opacity(0.35))
                                 .frame(width: 40, alignment: .trailing)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -97,19 +97,19 @@ private struct ShopSkinCard: View {
                     .saturation(owned ? 1 : 0.35)
                     .opacity(owned ? 1 : 0.7)
                 Text(skin.name).font(.subheadline.weight(.bold))
-                Text(skin.flavor).font(.caption2).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                Text(skin.flavor).font(.caption).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
                 Group {
                     if wearing {
-                        Text(L("착용 중", "WEARING"))
+                        Text(L("입는 중", "Wearing"))
                     } else if owned {
-                        Text(L("착용하기", "WEAR"))
+                        Text(L("입기", "Wear"))
                     } else if short {
-                        Text(L("코인이 부족해요", "NOT ENOUGH COINS"))
+                        Text(L("코인이 부족해요", "Not enough coins"))
                     } else {
                         Label("\(price)", systemImage: "circle.hexagongrid.circle.fill")
                     }
                 }
-                .font(.caption2.weight(.heavy))
+                .font(.caption.weight(.heavy))
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(wearing ? AnyShapeStyle(skin.mid) : short ? AnyShapeStyle(Color.orange.opacity(0.8)) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
                 .foregroundStyle(owned || short ? .white : Color(hex: 0xFFC531))

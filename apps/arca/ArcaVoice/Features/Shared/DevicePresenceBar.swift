@@ -25,7 +25,7 @@ struct DevicePresenceBar: View {
                 }
                 if presence.peers.isEmpty {
                     Text(Self.soloHint)
-                        .font(.system(size: compact ? 10 : 11, design: .rounded))
+                        .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(.white.opacity(0.38))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -40,24 +40,24 @@ struct DevicePresenceBar: View {
                         .font(.system(size: 9, weight: .semibold))
                     Text(L("\(peer.displayName)에서 \(activity)",
                            "\(activity) on your \(peer.displayName)"))
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                 }
                 .foregroundStyle(ArcaTheme.pixel)
             }
 
             if let error = relay.lastError {
-                Label(L("기기 동기화가 실패하고 있어요 — \(error)",
-                        "Device sync is failing — \(error)"),
+                Label(L("기기끼리 동기화하지 못하고 있어요. 네트워크를 확인해 주세요. (\(error))",
+                        "Devices aren't syncing. Check your network. (\(error))"),
                       systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 10, design: .rounded))
+                    .font(.system(size: 12, design: .rounded))
                     .foregroundStyle(.orange)
                     .lineLimit(2)
             } else if let at = relay.lastSyncAt, !compact {
                 // `\(date, style: .relative)` follows the OS locale ("14 sec"),
                 // so go through the ARCA-language formatter instead.
-                Text(L("\(Self.relativeLabel(at)) 맞춰봤어요", "Synced \(Self.relativeLabel(at))"))
-                    .font(.system(size: 10, design: .rounded))
+                Text(L("\(Self.relativeLabel(at)) 동기화했어요", "Synced \(Self.relativeLabel(at))"))
+                    .font(.system(size: 12, design: .rounded))
                     .foregroundStyle(.white.opacity(0.28))
             }
         }
@@ -72,7 +72,7 @@ struct DevicePresenceBar: View {
             Image(systemName: device.symbol)
                 .font(.system(size: compact ? 9 : 10, weight: .semibold))
             Text(label(for: device))
-                .font(.system(size: compact ? 10 : 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
         }
         .foregroundStyle(.white.opacity(awake ? 0.78 : 0.38))
         .padding(.horizontal, 8)
@@ -94,7 +94,7 @@ struct DevicePresenceBar: View {
                      "The device you're using · ARCA \(device.appVersion)")
         }
         let ago = Self.relativeLabel(device.lastSeenAt)
-        return L("\(device.displayName) · \(ago) 확인 · ARCA \(device.appVersion)",
+        return L("\(device.displayName) · \(ago) 접속 · ARCA \(device.appVersion)",
                  "\(device.displayName) · seen \(ago) · ARCA \(device.appVersion)")
     }
 
@@ -108,10 +108,10 @@ struct DevicePresenceBar: View {
 
     private static var soloHint: String {
         #if os(macOS)
-        return L("아이폰 ARCA를 열면 여기 같이 표시돼요",
+        return L("아이폰에서 ARCA를 열면 여기에 함께 보여요",
                  "Open ARCA on your iPhone and it shows up here")
         #else
-        return L("맥 ARCA를 열면 여기 같이 표시돼요",
+        return L("맥에서 ARCA를 열면 여기에 함께 보여요",
                  "Open ARCA on your Mac and it shows up here")
         #endif
     }
@@ -138,7 +138,7 @@ struct ArcaSectionCards: View {
                             Text(section.title)
                                 .font(.system(.callout, design: .rounded, weight: .bold))
                             Text(section.recordedOn.note ?? section.blurb)
-                                .font(.system(size: 11, design: .rounded))
+                                .font(.system(size: 12, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.5))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)

@@ -9,13 +9,13 @@ public enum MembaseBridgeError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .reauthenticationRequired:
-            return "재인증 필요 — Claude에서 membase 사용 시 자동 갱신됨"
+            return "membase에 다시 로그인해야 해요. Claude에서 membase를 쓰면 자동으로 다시 연결돼요."
         case .http(let status, let message):
-            return "membase 요청 실패 (\(status)): \(message)"
+            return "membase에 연결하지 못했어요 (\(status)). \(message)"
         case .malformedResponse(let message):
-            return "membase 응답을 읽을 수 없습니다: \(message)"
+            return "membase 응답을 읽지 못했어요. \(message)"
         case .toolUnavailable(let name):
-            return "membase 도구를 찾을 수 없습니다: \(name)"
+            return "membase에서 \(name) 기능을 찾지 못했어요."
         }
     }
 }

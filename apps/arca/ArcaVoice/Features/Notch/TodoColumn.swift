@@ -49,7 +49,7 @@ struct TodoColumn: View {
                     .font(.caption).foregroundStyle(.white.opacity(0.6))
                 Spacer()
                 Text(level.label)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.white.opacity(0.5))
             }
             .padding(.top, 6)
@@ -59,9 +59,9 @@ struct TodoColumn: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if !proposals.isEmpty {
-                        Label(L("Waiting for your word", ko: "승인 대기"),
+                        Label(L("Needs your OK", ko: "확인이 필요해요"),
                               systemImage: "hand.raised.fill")
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .foregroundStyle(ArcaSkins.current.mid)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -82,7 +82,7 @@ struct TodoColumn: View {
                             withAnimation(.spring(duration: 0.25)) { showSuggestions.toggle() }
                         } label: {
                             HStack {
-                                Label(L("ARCA 제안 \(suggestions.count)",
+                                Label(L("ARCA 제안 \(suggestions.count)개",
                                         suggestions.count == 1
                                             ? "1 ARCA suggestion"
                                             : "\(suggestions.count) ARCA suggestions"),
@@ -90,7 +90,7 @@ struct TodoColumn: View {
                                 Spacer()
                                 Image(systemName: showSuggestions ? "chevron.down" : "chevron.right")
                             }
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .foregroundStyle(.white.opacity(0.5))
                         }
                         .buttonStyle(.arcaPress)
@@ -107,8 +107,8 @@ struct TodoColumn: View {
             }
             .overlay {
                 if tasks.isEmpty && proposals.isEmpty && completed.isEmpty {
-                    Text(L("할 일을 적어보세요 —\nARCA가 혼자 할 수 있는 일엔\nToss 버튼이 붙어요.",
-                           "Add a task —\nanything ARCA can handle itself\ngets a Toss button."))
+                    Text(L("할 일을 적어주세요.\nARCA가 할 수 있는 일에는\n맡기기 버튼이 붙어요.",
+                           "Add a task.\nIf ARCA can do it,\nyou'll see a Toss button."))
                         .font(.caption)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.4))
@@ -132,30 +132,30 @@ struct TodoColumn: View {
                     .font(.caption2)
                     .foregroundStyle(.orange)
                 Text(proposal.question
-                     ?? L("Reply to \(proposal.author)", ko: "\(proposal.author)에 회신"))
+                     ?? L("Reply to \(proposal.author)", ko: "\(proposal.author)님에게 답장"))
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(2)
                 Spacer()
             }
             HStack(spacing: 8) {
-                Text(L("Send failed", ko: "전송 실패"))
-                    .font(.caption2.weight(.bold))
+                Text(L("Couldn't send", ko: "보내지 못했어요"))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.orange)
                 Spacer()
-                Button(L("Dismiss", ko: "넘기기")) {
+                Button(L("Skip", ko: "건너뛰기")) {
                     AmbientOps.shared.skip(proposal, context: context)
                 }
                 .buttonStyle(.arcaPress)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 Button {
                     Task { @MainActor in
                         await AmbientOps.shared.approve(proposal, context: context)
                     }
                 } label: {
-                    Text(L("Retry", ko: "다시 시도"))
-                        .font(.caption2.weight(.bold))
+                    Text(L("Send again", ko: "다시 보내기"))
+                        .font(.caption.weight(.bold))
                         .padding(.horizontal, 9).padding(.vertical, 4)
                         .background(.orange.opacity(0.85), in: Capsule())
                         .foregroundStyle(.white)
@@ -174,7 +174,7 @@ struct TodoColumn: View {
     private var reportsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(L("Handled for you", ko: "처리했어요"), systemImage: "checkmark.seal.fill")
-                .font(.caption2.weight(.bold))
+                .font(.caption.weight(.bold))
                 .foregroundStyle(.green)
             ForEach(recentReports) { proposal in
                 HStack(alignment: .top, spacing: 6) {
@@ -184,27 +184,27 @@ struct TodoColumn: View {
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(proposal.question
-                             ?? L("Replied to \(proposal.author)", ko: "\(proposal.author)에 회신"))
+                             ?? L("Replied to \(proposal.author)", ko: "\(proposal.author)님에게 답장했어요"))
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.78))
                             .lineLimit(2)
                         HStack(spacing: 5) {
                             if proposal.autoSent {
                                 Text(L("auto-handled", ko: "자동 처리"))
-                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(.green.opacity(0.18), in: Capsule())
                                     .foregroundStyle(.green)
                             }
                             if let attachment = proposal.attachmentName {
                                 Label(attachment, systemImage: "paperclip")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.5))
                                     .lineLimit(1)
                             }
                             if let sentAt = proposal.sentAt {
                                 Text(sentAt, style: .relative)
-                                    .font(.system(size: 9))
+                                    .font(.system(size: 12))
                                     .foregroundStyle(.white.opacity(0.4))
                             }
                         }
@@ -220,7 +220,7 @@ struct TodoColumn: View {
 
     private var addBar: some View {
         HStack(spacing: 6) {
-            TextField(L("할 일 추가…", "Add a task…"), text: $draft)
+            TextField(L("할 일 추가하기", "Add a task"), text: $draft)
                 .textFieldStyle(.plain)
                 .font(.caption)
                 .padding(.horizontal, 10).padding(.vertical, 7)
@@ -249,7 +249,7 @@ struct TodoColumn: View {
     private var completedSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(L("완료", "Completed"), systemImage: "checkmark.seal.fill")
-                .font(.caption2.weight(.bold))
+                .font(.caption.weight(.bold))
                 .foregroundStyle(.green)
             ForEach(completed.prefix(3)) { task in
                 VStack(alignment: .leading, spacing: 2) {
@@ -259,7 +259,7 @@ struct TodoColumn: View {
                         .lineLimit(1)
                     if let result = task.resultMarkdown, !result.isEmpty {
                         Text(result)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.white.opacity(0.45))
                             .lineLimit(2)
                     }
@@ -301,7 +301,7 @@ struct TodoTaskRow: View {
                         HStack(spacing: 5) {
                             if task.urgency == .now || task.urgency == .today {
                                 Text(task.urgency.label)
-                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(ArcaSkins.current.hi.opacity(0.22), in: Capsule())
                                     .foregroundStyle(ArcaSkins.current.hi)
@@ -309,7 +309,7 @@ struct TodoTaskRow: View {
                             if let due = task.dueAt {
                                 let label = TodoTriage.dueLabel(for: due)
                                 Label(label.text, systemImage: "calendar")
-                                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(label.tint.opacity(0.18), in: Capsule())
                                     .foregroundStyle(label.tint)
@@ -319,11 +319,17 @@ struct TodoTaskRow: View {
                     }
                     if !task.autonomyRationale.isEmpty {
                         Text(task.autonomyRationale)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.white.opacity(0.45))
                             .lineLimit(2)
                     }
                     statusLine
+                    if task.planJSON != nil {
+                        PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
+                            await ActionPlanRunner.run(task, context: context)
+                        }
+                        .padding(.top, 2)
+                    }
                 }
                 Spacer(minLength: 4)
                 if hovering {
@@ -343,8 +349,8 @@ struct TodoTaskRow: View {
                     }
                     .buttonStyle(.arcaPress)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                    .help(L("삭제 — 맡기지도 않고, 다시 돌아오지도 않아요",
-                            "Delete — won't be tossed, won't come back"))
+                    .help(L("삭제하면 맡기지 않고 다시 보이지 않아요",
+                            "Delete it. It won't be tossed or come back."))
                 }
                 tossButton
             }
@@ -362,14 +368,14 @@ struct TodoTaskRow: View {
             HStack(spacing: 6) {
                 ArcaFace(mood: .working, size: 18, halo: false)
                     .frame(width: 20, height: 20)
-                Text(L("ARCA가 하고 있어요…", "ARCA is on it…")).font(.caption2)
+                Text(L("ARCA가 하는 중이에요", "ARCA is on it")).font(.caption)
                     .foregroundStyle(ArcaSkins.current.hi)
             }
         case .done where task.resultMarkdown != nil:
-            Text(task.resultMarkdown ?? "").font(.caption2)
+            Text(task.resultMarkdown ?? "").font(.caption)
                 .foregroundStyle(.white.opacity(0.6)).lineLimit(3)
         case .failed:
-            Text(task.resultMarkdown ?? L("실패", "Failed")).font(.caption2).foregroundStyle(.orange)
+            Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).font(.caption).foregroundStyle(.orange)
         default:
             EmptyView()
         }
@@ -381,7 +387,7 @@ struct TodoTaskRow: View {
                 TaskEngine.shared.toss(task)
             } label: {
                 Text(L("맡기기", "Toss"))
-                    .font(.caption2.weight(.bold))
+                    .font(.caption.weight(.bold))
                     .padding(.horizontal, 9).padding(.vertical, 4)
                     .background(ArcaTheme.idle, in: Capsule())
                     .foregroundStyle(.white)
@@ -393,7 +399,7 @@ struct TodoTaskRow: View {
             Image(systemName: "person.fill")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.35))
-                .help(L("이건 직접 하셔야 해요", "This one needs you"))
+                .help(L("직접 해야 하는 일이에요", "This one needs you"))
         }
     }
 }

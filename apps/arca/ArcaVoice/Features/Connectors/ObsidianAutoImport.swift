@@ -38,12 +38,12 @@ enum ObsidianAutoImport {
                 // Directory exists but zero markdown files came back — with a
                 // real vault that means macOS blocked the read.
                 AppServices.shared.notch.showNotice(
-                    "옵시디언 볼트를 읽지 못했어요 — 시스템 설정 > 개인정보 보호 > 파일 및 폴더에서 ARCA 접근을 확인해 주세요", seconds: 10)
+                    "옵시디언 볼트를 읽지 못했어요. 시스템 설정 > 개인정보 보호 > 파일 및 폴더에서 ARCA를 허용해 주세요", seconds: 10)
             }
         } catch {
             defaults.set(now.timeIntervalSince1970, forKey: "obsidianLastAutoImportAt")
             AppServices.shared.notch.showNotice(
-                "옵시디언 가져오기 실패 — \(error.localizedDescription)", seconds: 8)
+                "옵시디언에서 가져오지 못했어요. \(error.localizedDescription)", seconds: 8)
             DebugTrace.log("obsidian auto-import failed: \(error)")
         }
     }

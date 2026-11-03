@@ -45,14 +45,14 @@ enum MacPermission: String, CaseIterable, Identifiable, Sendable {
     var why: String {
         switch self {
         case .screenRecording:
-            return L("하루 스냅샷, 노치에 떨어뜨린 화면 읽기, 회의 참석자 이름 인식에 필요해요.",
-                     "Needed for day snapshots, reading a screen you drop on the notch, and picking up participant names in a call.")
+            return L("켜면 하루 기록, 노치에 올린 화면 읽기, 회의 참석자 이름 인식을 쓸 수 있어요.",
+                     "Turn it on for day logs, reading screens you drop on the notch, and catching participant names in calls.")
         case .accessibility:
-            return L("전역 단축키(오른쪽 ⌘ 두 번)로 화면을 잡아 바로 대화하려면 필요해요.",
-                     "Needed for the global hotkey (double-tap right ⌘) that grabs the screen and starts a chat.")
+            return L("켜면 오른쪽 ⌘를 두 번 눌러 지금 화면으로 바로 대화할 수 있어요.",
+                     "Turn it on to double-tap right ⌘ and chat about what's on screen.")
         case .microphone:
-            return L("회의와 음성 메모를 녹음하려면 필요해요.",
-                     "Needed to record meetings and voice notes.")
+            return L("켜면 회의와 음성 메모를 녹음할 수 있어요.",
+                     "Turn it on to record meetings and voice notes.")
         }
     }
 
@@ -255,7 +255,7 @@ private struct PermissionDragPanelView: View {
                     // grants permission to *that* copy, not the one in
                     // /Applications, which is exactly how a grant "stops working".
                     Text(Bundle.main.bundleURL.deletingLastPathComponent().path)
-                        .font(.system(size: 9, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.35))
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -279,12 +279,12 @@ private struct PermissionDragPanelView: View {
                 isDragging = true
                 return NSItemProvider(object: Bundle.main.bundleURL as NSURL)
             }
-            .help(L("이 아이콘을 위 목록으로 끌어다 놓으세요",
+            .help(L("이 아이콘을 위 목록으로 끌어다 놓아주세요",
                     "Drag this icon into the list above"))
 
-            Text(L("끌어다 놓기가 안 되면 목록의 + 를 누르고 위 경로에서 \(appName)을 고르세요.",
+            Text(L("끌어다 놓을 수 없다면 목록의 +를 누르고 위 경로에서 \(appName)을 골라주세요.",
                    "If dragging doesn't work, click + in the list and pick \(appName) from the path above."))
-                .font(.system(size: 10, design: .rounded))
+                .font(.system(size: 12, design: .rounded))
                 .foregroundStyle(.white.opacity(0.4))
                 .fixedSize(horizontal: false, vertical: true)
         }

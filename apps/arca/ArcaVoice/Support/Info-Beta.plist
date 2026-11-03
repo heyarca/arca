@@ -38,7 +38,9 @@
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>승인하신 일정만 캘린더에 넣어요.</string>
+	<string>메일에 온 일정을 캘린더에 넣어요.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

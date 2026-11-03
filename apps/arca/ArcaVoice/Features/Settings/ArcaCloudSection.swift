@@ -34,7 +34,7 @@ struct ArcaCloudSection: View {
     var body: some View {
         Section {
             if ArcaCloud.isFreeTier {
-                Label(L("무료 크레딧으로 사용 중 — THE ZONE 제공, Claude Sonnet", "On free credits — provided by THE ZONE, Claude Sonnet"),
+                Label(L("무료 크레딧으로 쓰고 있어요 (THE ZONE 제공, Claude Sonnet)", "Using free credits (from THE ZONE, Claude Sonnet)"),
                       systemImage: "gift.fill")
                     .foregroundStyle(.orange)
             }
@@ -74,7 +74,7 @@ struct ArcaCloudSection: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                Text("확인 중…")
+                Text("확인하는 중이에요")
                     .foregroundStyle(.secondary)
             }
         } else if let status, status.linked {
@@ -88,17 +88,17 @@ struct ArcaCloudSection: View {
                 }
                 if let plan = status.plan {
                     Text(planLabel(plan))
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(.secondary.opacity(0.14), in: Capsule())
                 }
             }
         } else if status != nil {
-            Label("미연결", systemImage: "circle.dashed")
+            Label("연결 안 됨", systemImage: "circle.dashed")
                 .foregroundStyle(.secondary)
         } else {
-            Label("연결 안 됨", systemImage: "wifi.slash")
+            Label("연결할 수 없어요", systemImage: "wifi.slash")
                 .foregroundStyle(.secondary)
         }
     }
@@ -118,7 +118,7 @@ struct ArcaCloudSection: View {
                 Button {
                     copy(code)
                 } label: {
-                    Label(copied ? "복사됨 ✓" : "복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? "복사했어요" : "복사하기", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.bordered)
@@ -128,12 +128,12 @@ struct ArcaCloudSection: View {
 
     private var footer: String {
         if let status, status.linked {
-            return "이 기기는 ARCA Cloud 계정에 연결되어 있습니다. 사용량은 계정 기준으로 집계됩니다."
+            return "이 기기는 ARCA Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
         }
         if code == nil {
-            return "ARCA Cloud에 연결할 수 없습니다. 오프라인이거나 서버가 아직 준비되지 않았을 수 있어요. 녹음·요약 등 나머지 기능은 그대로 동작합니다."
+            return "지금은 ARCA Cloud에 연결할 수 없어요. 녹음과 요약은 그대로 쓸 수 있어요."
         }
-        return "온보딩 열기 → 로그인 → 기기 연결 단계에서 위 코드를 붙여넣으면 이 기기가 계정에 연결됩니다. 코드는 이 기기에서만 유효한 값이니 다른 사람에게 공유하지 마세요."
+        return "온보딩을 열고 로그인한 뒤 기기 연결 단계에서 위 코드를 붙여 넣으면 연결돼요. 이 기기 전용 코드라서 다른 사람과 나누면 안 돼요."
     }
 
     /// Matches the published tiers on the pricing page.

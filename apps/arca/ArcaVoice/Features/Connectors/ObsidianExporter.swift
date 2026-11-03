@@ -9,9 +9,9 @@ enum ObsidianExportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingVault:
-            return "Obsidian 볼트 폴더를 먼저 선택하세요."
+            return L("Obsidian 볼트 폴더를 먼저 골라주세요.", "Choose an Obsidian vault folder first.")
         case .missingSummary:
-            return "내보낼 회의록 요약이 없습니다."
+            return L("요약이 만들어지면 내보낼 수 있어요.", "You can export once the summary is ready.")
         }
     }
 }

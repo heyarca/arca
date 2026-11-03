@@ -14,11 +14,19 @@ struct ArcaVoiceApp: App {
     #endif
 
     init() {
+        #if DEBUG && os(macOS)
+        // `-arcaRenderPickleDocs <dir>`: render the chat-task previews to PNG and quit.
+        let args = ProcessInfo.processInfo.arguments
+        if let flag = args.firstIndex(of: "-arcaRenderPickleDocs"), args.indices.contains(flag + 1) {
+            MainActor.assumeIsolated { ChatTaskPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
+            exit(0)
+        }
+        #endif
         do {
             container = try Self.makeContainer()
         } catch {
             NSLog("[ArcaVoice] persistent store failed, falling back to in-memory store: %@", "\(error)")
-            AppServices.shared.startupNotice = "ARCA could not open its saved data, so this launch is using a temporary library. Restart the app; if it repeats, export your data and reset the store."
+            AppServices.shared.startupNotice = L("저장된 데이터를 열지 못해서 임시 공간으로 실행했어요. 앱을 다시 켜주세요.", "Couldn't open your saved data, so ARCA is using temporary storage. Restart the app.")
             do {
                 let schema = Schema([
                     RecordingSession.self,
@@ -27,6 +35,7 @@ struct ArcaVoiceApp: App {
                     SpeakerRecord.self,
                     SessionNote.self,
                     TodoTask.self,
+                    TaskStep.self,
                     ChatLogEntry.self,
                     MemoryFact.self,
                     ReplyProposal.self,
@@ -66,7 +75,7 @@ struct ArcaVoiceApp: App {
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.
                 .id(language.generation)
-                .tint(ArcaFace.ember)
+                .tint(ArcaTheme.emberDeep)
                 // Relative times, dates and pickers follow ARCA's language, not
                 // the phone's — a Korean ARCA on an English iPhone said "13 sec".
                 .environment(\.locale, Locale(identifier: ArcaLanguage.isKorean ? "ko_KR" : "en_US"))
@@ -98,6 +107,7 @@ struct ArcaVoiceApp: App {
                 SpeakerRecord.self,
                 SessionNote.self,
                 TodoTask.self,
+                TaskStep.self,
                 ChatLogEntry.self,
                 MemoryFact.self,
                 ReplyProposal.self,
@@ -123,6 +133,7 @@ struct ArcaVoiceApp: App {
                 SpeakerRecord.self,
                 SessionNote.self,
                 TodoTask.self,
+                TaskStep.self,
                 ChatLogEntry.self,
                 MemoryFact.self,
                 ReplyProposal.self,
@@ -138,6 +149,7 @@ struct ArcaVoiceApp: App {
             SpeakerRecord.self,
             SessionNote.self,
             TodoTask.self,
+            TaskStep.self,
             ChatLogEntry.self,
             MemoryFact.self,
             ReplyProposal.self,

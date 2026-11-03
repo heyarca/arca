@@ -67,6 +67,7 @@ final class AppServices {
         DebugTrace.install()
         CaptureTrace.sink = { message in DebugTrace.log("capture: \(message)") }
         RelaySync.shared.configure(container: container)
+        TaskEngine.shared.configureDesk(context: container.mainContext)
         // No key, no code → a free-tier grant on THE ZONE's key, so the first
         // chat and the first summary just work. No-op once anything is set.
         // Traction: one row per launch → WAU / D1·D7 on /arca/metrics. After
@@ -77,6 +78,7 @@ final class AppServices {
             BrainClient.track("app_open")
             #if DEBUG
             MeetingDelegation.seedIfRequested(context: container.mainContext)
+            ActionPlanRunner.seedIfRequested(context: container.mainContext)
             #endif
         }
         // Capture can die in a way it cannot recover from (the mic never comes
@@ -177,7 +179,7 @@ final class AppServices {
             if let startupNotice = self.startupNotice {
                 self.notch.showNotice(startupNotice, seconds: 10)
             } else if !EngineFactory.hasSummarizerKey {
-                self.notch.showNotice("Add an Anthropic or OpenAI key in Settings to enable AI summaries and action plans.", seconds: 8)
+                self.notch.showNotice("Add an Anthropic or OpenAI key in Settings to get summaries and tasks.", seconds: 8)
             }
 
             // Bring-up hook: ARCA_SELFTEST_IMAGE=<path> runs the screenshot→plan
@@ -392,7 +394,7 @@ final class AppServices {
         DebugTrace.log("orphan recovery: adopted \(report.adopted), revived \(report.revived)")
         #if os(macOS)
         let total = report.adopted + report.revived
-        notch.showNotice("중단된 녹음 \(total)건을 찾아 다시 처리하고 있어요", seconds: 8)
+        notch.showNotice("멈춘 녹음 \(total)개를 찾아서 다시 정리하는 중이에요", seconds: 8)
         #endif
     }
 
@@ -430,7 +432,7 @@ final class AppServices {
             log: { DebugTrace.log($0) })
         #if os(macOS)
         if report.regenerated > 0 {
-            notch.showNotice("지난 회의 \(report.regenerated)건을 더 자세한 요약으로 다시 정리했어요", seconds: 6)
+            notch.showNotice("지난 회의 \(report.regenerated)개를 더 자세하게 다시 요약했어요", seconds: 6)
         }
         #endif
     }
@@ -443,8 +445,8 @@ final class AppServices {
                 // and an unpersisted recording is the data loss this whole path
                 // exists to prevent. Say so instead of recording into the void.
                 coordinator.errorMessage = L(
-                    "ARCA가 저장소를 열 수 없어 녹음을 시작하지 않았습니다. 앱을 다시 시작해 주세요.",
-                    "ARCA couldn't open its store, so it didn't start recording. Please restart the app.")
+                    "저장 공간을 열지 못해서 녹음을 시작하지 않았어요. 앱을 다시 열어 주세요.",
+                    "Couldn't open storage, so recording didn't start. Reopen the app.")
                 return
             }
             // Set before `start` — the live transcriber is built inside it and

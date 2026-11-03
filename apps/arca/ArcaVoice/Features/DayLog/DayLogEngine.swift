@@ -32,9 +32,9 @@ final class DayLogEngine {
     private let defaults = UserDefaults.standard
 
     var statusText: String {
-        if screenCaptureNeedsPermission { return "화면 기록 권한 필요" }
+        if screenCaptureNeedsPermission { return "화면 기록을 허용해주세요" }
         if isEnabled { return "기록 중" }
-        return "꺼짐"
+        return "꺼져 있어요"
     }
 
     func configure(container: ModelContainer) {
@@ -87,7 +87,7 @@ final class DayLogEngine {
             let timeline = await digestTimelineMarkdown(context: context)
             let snapshots = await sampledSnapshotData()
             guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
-                statusMessage = "Anthropic API key가 없어 오늘 정리를 만들 수 없습니다."
+                statusMessage = "설정에서 Anthropic API 키를 넣으면 오늘을 정리할 수 있어요."
                 DebugTrace.log("daylog digest skipped: missing anthropic key")
                 return nil
             }
@@ -107,7 +107,7 @@ final class DayLogEngine {
             CompanionProgress.shared.award(.dayReport)
             try context.save()
             autoExportDayDigest(session)
-            statusMessage = "오늘 정리를 라이브러리에 저장했습니다."
+            statusMessage = "오늘 정리를 라이브러리에 저장했어요."
             return session
         } catch {
             statusMessage = UserFacingError.message(for: error)
@@ -328,7 +328,7 @@ final class DayLogEngine {
         let formatter = DateFormatter()
         formatter.dateFormat = "M월 d일"
         let cleanSuffix = suffix.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "하루 정리 — \(formatter.string(from: .now)) (\(cleanSuffix.isEmpty ? "오늘의 흐름" : cleanSuffix))"
+        return "하루 정리 · \(formatter.string(from: .now)) (\(cleanSuffix.isEmpty ? "오늘의 흐름" : cleanSuffix))"
     }
 
     private static var isUserIdle: Bool {

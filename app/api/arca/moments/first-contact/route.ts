@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import Anthropic from "@anthropic-ai/sdk";
+import { compatClient } from "@/lib/anthropic-compat";
 
 import { resolveIdentity } from "@/lib/arca/identity";
 import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
-import { anthropicKey, claudeModel } from "@/lib/config";
+import { openAiKey } from "@/lib/config";
 import {
   buildFirstContactMoment,
   pickHook,
@@ -62,13 +62,13 @@ export async function POST(request: NextRequest) {
   const moment = buildFirstContactMoment({ name, signals, lang });
   let provider: "deterministic" | "claude" = "deterministic";
 
-  const key = anthropicKey();
+  const key = openAiKey();
   const hook = pickHook(signals, new Date());
   if (key && body.polish === true && hook) {
     try {
-      const client = new Anthropic({ apiKey: key });
+      const client = compatClient();
       const response = await client.messages.create({
-        model: claudeModel(),
+        model: "",
         max_tokens: 700,
         system: FIRST_CONTACT_SYSTEM_PROMPT,
         messages: [
@@ -76,8 +76,8 @@ export async function POST(request: NextRequest) {
         ],
       });
       const text = response.content
-        .filter((block) => block.type === "text")
-        .map((block) => block.text)
+        .filter((block: { type: string }) => block.type === "text")
+        .map((block: { text?: string }) => block.text)
         .join("\n")
         .trim();
       // The polish is wording only. If the model dropped the evidence or

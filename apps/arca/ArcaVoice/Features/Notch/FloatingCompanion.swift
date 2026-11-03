@@ -211,7 +211,7 @@ private struct FloatingOrbView: View {
                                 .buttonStyle(.arcaPress)
                             } else {
                                 Button { tour.next() } label: {
-                                    Text(tour.isLast ? L("끝", "Done") : L("다음", "Next"))
+                                    Text(tour.isLast ? L("완료", "Done") : L("다음", "Next"))
                                         .font(.system(.callout, design: .rounded, weight: .bold))
                                         .padding(.horizontal, 16).padding(.vertical, 7)
                                         .background(ArcaSkins.current.mid, in: Capsule())
@@ -239,7 +239,7 @@ private struct FloatingOrbView: View {
                                 .foregroundStyle(isRecording ? ArcaTheme.recording : .white)
                         }
                         .buttonStyle(.plain)
-                        .help(isRecording ? L("녹음 정지", "Stop recording") : L("녹음 시작", "Start recording"))
+                        .help(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
                         Button {
                             NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
                         } label: {
@@ -274,14 +274,14 @@ private struct FloatingOrbView: View {
                 .frame(width: size * 1.6, height: size * 1.6)
         }
         .buttonStyle(.plain)
-        .help(L("ARCA와 대화 · 드래그해서 옮기기", "Talk to ARCA · drag to move"))
+        .help(L("눌러서 대화하고, 끌어서 옮겨요", "Click to talk, drag to move"))
         .contextMenu {
             Button(L("채팅 열기", "Open chat")) { NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil) }
-            Button(isRecording ? L("녹음 정지", "Stop recording") : L("녹음 시작", "Start recording")) {
+            Button(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record")) {
                 if isRecording { services.stopRecording() } else { services.startRecording() }
             }
             Divider()
-            Button(L("숨기기 (설정에서 다시 켤 수 있어요)", "Hide (turn back on in Settings)")) {
+            Button(L("숨기기 (설정에서 다시 켤 수 있어요)", "Hide (turn it back on in Settings)")) {
                 services.setFloatingCompanion(enabled: false)
             }
         }

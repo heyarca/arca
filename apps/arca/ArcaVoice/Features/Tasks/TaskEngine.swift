@@ -13,7 +13,71 @@ final class TaskEngine {
 
     /// How many tosses are executing right now — surfaces drive the
     /// "ARCA is hard at work" states (notch eyes, row faces) off this.
-    private(set) var runningCount = 0
+    /// Chat tasks on the desk count too.
+    var runningCount: Int { tossCount + deskRunning }
+    private var tossCount = 0
+    private var deskRunning = 0
+    /// A chat task just finished — the pet celebrates once.
+    private(set) var lastFinishedAt: Date?
+
+    /// Chat-spawned tasks: each runs on its own, up to four at once, and
+    /// anything external stops at 확인 필요 until the user taps 승인.
+    private(set) var desk: TaskDesk?
+
+    func configureDesk(context: ModelContext) {
+        guard desk == nil else { return }
+        let desk = TaskDesk(context: context, work: { [weak self] task, draftOnly, log in
+            guard let self else { throw TaskError.noKey }
+            return try await self.work(task, draftOnly: draftOnly, log: log)
+        }, send: { [weak self] task in
+            guard let self else { throw TaskError.noKey }
+            return try await self.sendApproved(task)
+        })
+        desk.onChange = { [weak self] task in
+            guard let self else { return }
+            if self.deskRunning > desk.runningCount, task.state == .done || task.state == .needsUser {
+                self.lastFinishedAt = .now
+            }
+            self.deskRunning = desk.runningCount
+            RelaySync.shared.scheduleSync()
+        }
+        self.desk = desk
+        desk.recoverInterrupted()
+    }
+
+    /// Starts (or restarts) a chat task on the desk.
+    func start(_ task: TodoTask) {
+        // 맡기기 on something ARCA judged "yours" is the user's say-so — run
+        // it, but as a draft that waits for them.
+        if task.actionKind == .manual { task.actionKind = .broad }
+        desk?.start(task)
+    }
+
+    func approve(_ task: TodoTask) {
+        Task { @MainActor in await desk?.approve(task) }
+    }
+
+    func cancel(_ task: TodoTask) {
+        desk?.cancel(task)
+    }
+
+    struct MeetingProposal {
+        let meeting: String
+        let taskIDs: [UUID]
+    }
+    private var meetingProposals: [MeetingProposal] = []
+
+    /// A finished meeting's to-dos, waiting for a chat to offer them.
+    func proposeFromMeeting(_ title: String, tasks: [TodoTask]) {
+        meetingProposals.append(MeetingProposal(meeting: title, taskIDs: tasks.map(\.uid)))
+        NotificationCenter.default.post(name: .arcaMeetingTasks, object: nil)
+    }
+
+    /// Hands the pending proposals to exactly one chat.
+    func takeMeetingProposals() -> [MeetingProposal] {
+        defer { meetingProposals = [] }
+        return meetingProposals
+    }
 
     private var anthropicKey: String? {
         let k = ArcaCloud.anthropicKey; return (k?.isEmpty == false) ? k : nil
@@ -25,8 +89,8 @@ final class TaskEngine {
     /// Runs ARCA's autonomy judgment for a task and stores the verdict.
     func classify(_ task: TodoTask) async {
         guard let key = anthropicKey else {
-            task.autonomyRationale = L("Anthropic 키가 없어요 (설정에서 추가해 주세요)",
-                                       "No Anthropic key (add one in Settings)")
+            task.autonomyRationale = L("Anthropic 키가 없어요. 설정에서 키를 넣어 주세요",
+                                       "No Anthropic key. Add one in Settings")
             return
         }
         do {
@@ -52,7 +116,7 @@ final class TaskEngine {
     func toss(_ task: TodoTask, approved: Bool = false) {
         guard approved ? !task.actionKind.isManual : task.isTossable() else { return }
         task.state = .running
-        task.resultMarkdown = L("▸ 시작합니다…", "▸ Starting…")
+        task.resultMarkdown = L("▸ 시작했어요", "▸ Started")
         task.touch()
         try? task.modelContext?.save()
         // Push the running state now, not just the outcome — the other
@@ -60,8 +124,8 @@ final class TaskEngine {
         RelaySync.shared.scheduleSync()
 
         Task { @MainActor in
-            runningCount += 1
-            defer { runningCount -= 1 }
+            tossCount += 1
+            defer { tossCount -= 1 }
             do {
                 switch task.actionKind {
                 case .research, .draft:
@@ -85,14 +149,14 @@ final class TaskEngine {
                     if GitHubRelay() != nil {
                         // The phone can't drive Codex — relay it to the Mac agent.
                         task.state = .tossed
-                        task.resultMarkdown = L("Mac으로 보냈어요. ARCA가 거기서 실행할 거예요.",
-                                                "Sent to your Mac — ARCA will run it there.")
+                        task.resultMarkdown = L("맥으로 보냈어요. 맥의 ARCA가 처리해요.",
+                                                "Sent to your Mac. ARCA will run it there.")
                     } else {
                         // No Mac to hand it to: do the part ARCA can do here —
                         // the ready-to-send draft — and leave the send to the user.
                         let draft = try await runWithClaude(task, asDraft: true)
                         task.resultMarkdown = L("초안을 준비했어요. 확인하고 보내 주세요.\n\n",
-                                                "Draft's ready — check it and send it.\n\n") + draft
+                                                "Draft's ready. Check it and send it.\n\n") + draft
                         task.state = .needsUser
                         BrainClient.track("task_tossed")
                     }
@@ -101,8 +165,8 @@ final class TaskEngine {
                     task.state = .needsUser
                 }
             } catch {
-                task.resultMarkdown = L("실패: \(Self.friendlyMessage(for: error))",
-                                        "Failed: \(Self.friendlyMessage(for: error))")
+                task.resultMarkdown = L("처리하지 못했어요. \(Self.friendlyMessage(for: error))",
+                                        "Couldn't finish this. \(Self.friendlyMessage(for: error))")
                 task.state = .failed
                 BrainClient.track("execution_failed")
             }
@@ -118,6 +182,59 @@ final class TaskEngine {
                 SummaryNotifier.taskHandled(title: task.title, needsReview: task.state == .needsUser)
             }
             #endif
+        }
+    }
+
+    /// One chat task's work: a plan line, then the deliverable, each step
+    /// logged as it happens. External actions come back as a ready draft.
+    private func work(_ task: TodoTask, draftOnly: Bool,
+                      log: @escaping @MainActor (String) -> Void) async throws -> TaskDesk.Outcome {
+        log(L("요청 읽기: ", "Reading the ask: ") + String((task.detail.isEmpty ? task.title : task.detail).prefix(140)))
+        log(draftOnly ? L("초안 쓰는 중", "Writing the draft")
+                      : task.actionKind == .research ? L("찾아보는 중", "Looking it up")
+                                                     : L("작성하는 중", "Writing"))
+        let result = try await runWithClaude(task, asDraft: draftOnly)
+        log(L("결과 확인", "Checking the result"))
+        return draftOnly ? .needsApproval(result) : .done(result)
+    }
+
+    /// Performs an approved external action. Mail goes out through the
+    /// user's connected Gmail; anything else is handed back as a ready draft
+    /// for the user to send — ARCA never claims a send it didn't make.
+    private func sendApproved(_ task: TodoTask) async throws -> String {
+        let draft = task.resultMarkdown ?? ""
+        if let to = Self.firstEmail(in: task.title + "\n" + task.detail + "\n" + draft),
+           let sender = ComposioEmailSender.fromArcaConfig() {
+            let email = EmailActionDraft(to: to, subject: task.title, body: draft)
+            try await sender.send(to: to, subject: email.subject, htmlBody: email.htmlBody)
+            BrainClient.track("task_tossed")
+            return L("보냈어요 — \(to)", "Sent — \(to)")
+        }
+        #if os(macOS)
+        var log = ""
+        for await line in CodexBridge.run(task: task.title + "\n\n" + draft) {
+            log += (log.isEmpty ? "" : "\n") + line
+        }
+        return String(log.suffix(400))
+        #else
+        if GitHubRelay() != nil {
+            return L("Mac으로 보냈어요. ARCA가 거기서 보낼 거예요.", "Sent to your Mac — ARCA will send it there.")
+        }
+        throw SendError.noChannel
+        #endif
+    }
+
+    static func firstEmail(in text: String) -> String? {
+        guard let range = text.range(of: #"[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#,
+                                     options: .regularExpression) else { return nil }
+        return String(text[range])
+    }
+
+    enum SendError: LocalizedError {
+        case noChannel
+        var errorDescription: String? {
+            L("보낼 연결이 없어요 — 초안을 복사해서 직접 보내 주세요.",
+              "No way to send from here — copy the draft and send it yourself.")
         }
     }
 
@@ -169,11 +286,15 @@ final class TaskEngine {
     private static func friendlyMessage(for error: Error) -> String {
         let description = error.localizedDescription
         if description.lowercased().contains("credit balance") {
-            return L("Anthropic 크레딧이 비었어요 — 크레딧을 채우면 AI 기능이 다시 켜져요.",
-                     "Anthropic credit balance is empty — add credits to enable AI features.")
+            return L("Anthropic 크레딧이 떨어졌어요. 크레딧을 채우면 다시 쓸 수 있어요.",
+                     "Your Anthropic credits ran out. Add credits to keep going.")
         }
         return String(description.prefix(140))
     }
 
     enum TaskError: Error { case noKey }
+}
+
+extension Notification.Name {
+    static let arcaMeetingTasks = Notification.Name("arca.meetingTasks")
 }

@@ -26,39 +26,39 @@ struct SkillsView: View {
 
     private var skills: [Skill] {
         [
-            Skill(id: "brain", name: L("브레인 — 기억 엮기", "Brain — weave memory"),
-                  blurb: L("회의·대화에서 배운 것을 하나의 기억 그래프로 엮고, 숨은 연결을 찾아요.", "Weaves what it learns into one memory graph and finds hidden links."),
+            Skill(id: "brain", name: L("브레인", "Brain"),
+                  blurb: L("회의와 대화에서 알게 된 것을 하나로 이어요. 숨은 연결도 찾아요.", "Links what it learns from meetings and chats. Finds hidden connections too."),
                   symbol: "brain.head.profile", tint: Color(hex: 0x9B7BFF), event: .insightWoven, requirement: .anthropic,
                   tryPrompt: L("내 기억에서 최근 프로젝트 관련 내용을 찾아서 정리해줘", "Search my memory for recent project notes and organize them")),
-            Skill(id: "ears", name: L("귀 — 회의 요약", "Ears — meeting notes"),
-                  blurb: L("녹음을 전사하고 TL;DR·결정·액션 아이템으로 정리해요.", "Transcribes recordings into a TL;DR, decisions and action items."),
+            Skill(id: "ears", name: L("회의 요약", "Meeting notes"),
+                  blurb: L("녹음을 받아쓰고 요약, 결정, 할 일로 정리해요.", "Transcribes recordings into a summary, decisions and to-dos."),
                   symbol: "waveform", tint: Color(hex: 0xFF7A1A), event: .meetingSummarized, requirement: .anthropic, tryPrompt: nil),
             Skill(id: "diarize", name: L("화자 분리", "Speaker separation"),
-                  blurb: L("여러 사람이 말해도 누가 말했는지 가려내요.", "Tells speakers apart in a room."),
+                  blurb: L("여러 명이 말해도 누가 말했는지 구분해요.", "Tells who said what, even with many people."),
                   symbol: "person.2.wave.2", tint: Color(hex: 0xFF6FA8), event: nil, requirement: .openAI, tryPrompt: nil),
-            Skill(id: "eyes", name: L("눈 — 하루 리포트", "Eyes — day report"),
-                  blurb: L("5분마다 화면을 살짝 보고 저녁에 하루의 흐름을 리포트해요.", "Glances at the screen and reports how the day flowed each evening."),
+            Skill(id: "eyes", name: L("하루 리포트", "Day report"),
+                  blurb: L("5분마다 화면을 보고, 저녁에 하루를 정리해서 알려줘요.", "Checks your screen every 5 minutes and sums up your day each evening."),
                   symbol: "eye.fill", tint: Color(hex: 0x4C8DFF), event: .dayReport, requirement: .screenRecording, tryPrompt: nil),
             Skill(id: "todo", name: L("할 일 맡기기", "Hand off to-dos"),
-                  blurb: L("대화에서 할 일을 만들고, 루틴은 대신 처리해요.", "Creates to-dos from chat and handles the routine ones."),
+                  blurb: L("대화에서 할 일을 만들어요. 반복되는 일은 대신 처리해요.", "Makes to-dos from chat. Handles the routine ones for you."),
                   symbol: "checklist", tint: Color(hex: 0x3DC26F), event: .todoDone, requirement: .none,
                   tryPrompt: L("내일 오전까지 IR 덱 초안 다시 보기 할 일 만들어줘", "Create a to-do to review the IR deck draft by tomorrow morning")),
             Skill(id: "web", name: L("웹 검색", "Web search"),
-                  blurb: L("최신 정보가 필요하면 직접 검색해서 근거를 붙여요.", "Searches the web and cites sources when something is current."),
+                  blurb: L("최신 정보는 웹에서 찾고 출처를 함께 보여줘요.", "Looks up current info on the web and shows sources."),
                   symbol: "magnifyingglass", tint: Color(hex: 0xFFC531), event: nil, requirement: .anthropic,
                   tryPrompt: L("오늘 환율(USD/KRW) 확인해서 알려줘", "Check today's USD/KRW rate")),
             Skill(id: "notes", name: L("문서 작성", "Write documents"),
-                  blurb: L("리포트·초안을 마크다운 노트로 만들어 볼트에 저장해요.", "Turns reports and drafts into markdown notes in your vault."),
+                  blurb: L("리포트와 초안을 노트로 만들어 저장해요.", "Saves reports and drafts as notes."),
                   symbol: "doc.badge.plus", tint: Color(hex: 0x2ED3DE), event: .noteSaved, requirement: .anthropic,
                   tryPrompt: L("최근 회의 3개를 바탕으로 주간 리포트를 써서 노트로 저장해줘", "Write a weekly report from my last three meetings and save it as a note")),
             Skill(id: "browser", name: L("브라우저 작업", "Browser tasks"),
-                  blurb: L("내 브라우저 안에서 여러 단계 작업을 대신 해요.", "Runs multi-step tasks inside your own browser."),
+                  blurb: L("브라우저에서 여러 단계 작업을 대신 해요.", "Does multi-step tasks in your browser for you."),
                   symbol: "globe", tint: Color(hex: 0x477EE9), event: .browserTask, requirement: .none, tryPrompt: nil),
             Skill(id: "gmail", name: L("메일 보내기", "Send email"),
-                  blurb: L("회의록을 메일로 보내고, 답장 초안을 만들어요.", "Emails notes and drafts replies."),
+                  blurb: L("회의록을 메일로 보내요. 답장 초안도 써요.", "Emails meeting notes. Drafts replies too."),
                   symbol: "envelope", tint: Color(hex: 0xEA4335), event: nil, requirement: .connector("GMAIL"), tryPrompt: nil),
             Skill(id: "calendar", name: L("일정 등록", "Calendar"),
-                  blurb: L("대화에서 바로 일정을 만들어요 — 되묻지 않고.", "Creates events straight from chat — no confirmation loop."),
+                  blurb: L("대화에서 바로 일정을 만들어요. 다시 묻지 않아요.", "Adds events straight from chat. No extra questions."),
                   symbol: "calendar", tint: Color(hex: 0x34A853), event: nil, requirement: .connector("GOOGLECALENDAR"),
                   tryPrompt: L("내일 오후 3시 팀 싱크 1시간 잡아줘", "Book a one-hour team sync tomorrow at 3 PM")),
         ]
@@ -86,12 +86,12 @@ struct SkillsView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 16) {
-            ArcaFace(mood: .happy, size: 64, halo: false)
+            ArcaAvatarView(size: 56)
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("스킬", "Skills"))
                     .font(.system(.title2, design: .rounded, weight: .bold))
-                Text(L("Lv.\(progress.level) · 쓸수록 자라요. 잠긴 스킬은 키나 연결 하나로 깨어나요.",
-                       "Lv.\(progress.level) · Grows with use. Locked skills wake with one key or connection."))
+                Text(L("Lv.\(progress.level) · 쓸수록 자라요. 잠긴 스킬은 키를 넣거나 앱을 연결하면 열려요.",
+                       "Lv.\(progress.level) · Grows as you use it. Add a key or connect an app to unlock skills."))
                     .font(.callout).foregroundStyle(.white.opacity(0.6))
                 LevelStrip(progress: progress)
             }
@@ -141,7 +141,7 @@ private struct SkillCard: View {
                                 .foregroundStyle(i < skillLevel ? skill.tint : .white.opacity(0.2))
                         }
                         if uses > 0 {
-                            Text(L("\(uses)회", "\(uses)×")).font(.caption2).foregroundStyle(.white.opacity(0.4))
+                            Text(L("\(uses)회", "\(uses)×")).font(.caption).foregroundStyle(.white.opacity(0.4))
                         }
                     }
                 }
@@ -172,13 +172,13 @@ private struct SkillCard: View {
     }
 
     private var statusText: String {
-        if awake { return L("깨어 있음", "Awake") }
+        if awake { return L("쓸 수 있어요", "Ready") }
         switch skill.requirement {
-        case .anthropic: return L("Anthropic 키 필요 · 설정", "Needs Anthropic key · Settings")
-        case .openAI: return L("OpenAI 키 필요 · 설정", "Needs OpenAI key · Settings")
-        case .connector(let slug): return L("\(slug.capitalized) 연결 필요 · 커넥터", "Connect \(slug.capitalized) · Connectors")
-        case .screenRecording: return L("화면 기록 권한 + 하루 기록 켜기", "Screen Recording + Day log on")
-        case .none: return L("깨어 있음", "Awake")
+        case .anthropic: return L("설정에서 Anthropic 키를 넣어주세요", "Add an Anthropic key in Settings")
+        case .openAI: return L("설정에서 OpenAI 키를 넣어주세요", "Add an OpenAI key in Settings")
+        case .connector(let slug): return L("연결된 앱에서 \(slug.capitalized) 연결하기", "Connect \(slug.capitalized) in Connected apps")
+        case .screenRecording: return L("화면 기록과 하루 기록을 켜주세요", "Turn on Screen Recording and Day log")
+        case .none: return L("쓸 수 있어요", "Ready")
         }
     }
 }
@@ -200,7 +200,7 @@ struct LevelStrip: View {
             }
             .frame(width: 160, height: 8)
             Text("\(progress.xpIntoLevel)/\(progress.xpPerLevel) XP")
-                .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
             Label("\(progress.coins)", systemImage: "circle.hexagongrid.circle.fill")
                 .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(Color(hex: 0xFFC531))

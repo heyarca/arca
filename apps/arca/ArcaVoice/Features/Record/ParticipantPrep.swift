@@ -86,8 +86,8 @@ final class ParticipantPrep {
     /// iPhone has, since it can't see a meeting app's window.
     func pullFromCalendar(ownerName: String) async {
         guard let reader = ComposioCalendarReader.fromArcaConfig() else {
-            status = L("캘린더가 연결되어 있지 않아요 (설정 → 커넥터).",
-                       "No calendar connected yet (Settings → Connectors).")
+            status = L("설정 → 커넥터에서 캘린더를 연결하면 불러올 수 있어요.",
+                       "Connect a calendar in Settings → Connectors to pull names.")
             return
         }
         isPulling = true
@@ -100,8 +100,8 @@ final class ParticipantPrep {
                 start: now.addingTimeInterval(-4 * 3600),
                 end: now.addingTimeInterval(4 * 3600))
             guard let event = CalendarOverlapScorer.currentOrNext(in: events, at: now) else {
-                status = L("지금 시간대에 잡힌 회의를 못 찾았어요.",
-                           "No meeting found around now.")
+                status = L("지금 잡힌 회의를 찾지 못했어요.",
+                           "Couldn't find a meeting around now.")
                 return
             }
             calendarEventTitle = event.title
@@ -116,15 +116,15 @@ final class ParticipantPrep {
                 return MeetingParticipant(name: name, email: attendee.email, origin: .calendar)
             }
             guard !pulled.isEmpty else {
-                status = L("\"\(event.title)\"에 참석자가 없어요.",
+                status = L("\"\(event.title)\"에는 참석자가 없어요.",
                            "\"\(event.title)\" has no attendees listed.")
                 return
             }
             participants = participants.merging(pulled)
             status = nil
         } catch {
-            status = L("캘린더를 못 읽었어요: \(error.localizedDescription)",
-                       "Couldn't read the calendar: \(error.localizedDescription)")
+            status = L("캘린더를 읽지 못했어요. \(error.localizedDescription)",
+                       "Couldn't read the calendar. \(error.localizedDescription)")
         }
     }
 
@@ -138,22 +138,22 @@ final class ParticipantPrep {
             // macOS only applies a Screen Recording grant to processes launched
             // after the grant — a long-running ARCA still reads as ungranted
             // even right after the user flips it on in Settings.
-            status = L("화면 기록 권한이 필요해요. 설정 → 권한에서 이미 켜져 있다면 ARCA를 껐다 다시 켜보세요.",
-                       "Screen Recording permission is needed. If it's already on in Settings → Permissions, quit and reopen ARCA.")
+            status = L("화면 기록 권한을 켜면 읽을 수 있어요. 이미 켰다면 ARCA를 다시 시작해주세요.",
+                       "Turn on Screen Recording to read names. If it's already on, restart ARCA.")
             return
         }
         isPulling = true
         defer { isPulling = false }
         guard let roster = await MeetingRosterWatcher.readRosterNow() else {
-            status = L("화면에서 참석자를 못 읽었어요. 회의 창이 보이게 두고 다시 눌러주세요.",
-                       "Couldn't read participants from the screen. Bring the meeting window into view and try again.")
+            status = L("화면에서 참석자를 읽지 못했어요. 회의 창을 띄우고 다시 눌러주세요.",
+                       "Couldn't read names from the screen. Bring the meeting window up and try again.")
             return
         }
         let names = roster.participants
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0.caseInsensitiveCompare(ownerName) != .orderedSame }
         guard !names.isEmpty else {
-            status = L("회의 화면에서 이름을 못 찾았어요.", "No names found on the meeting screen.")
+            status = L("회의 화면에서 이름을 찾지 못했어요.", "Couldn't find names on the meeting screen.")
             return
         }
         participants = participants.merging(names.map { MeetingParticipant(name: $0, origin: .screen) })
@@ -173,11 +173,11 @@ struct ParticipantPrepView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(meetingLabel.map { L("\($0) 회의 — 누가 있나요?", "\($0) meeting — who's here?") }
+                Text(meetingLabel.map { L("\($0) 회의에 누가 있나요?", "Who's in this \($0) meeting?") }
                      ?? L("누가 있나요?", "Who's here?"))
                     .font(.system(.title3, design: .rounded, weight: .bold))
-                Text(L("이름을 넣어두면 전사에서 정확히 표기되고, 회의록에 참석자로 남고, 회의록을 바로 보낼 수 있어요.",
-                       "Names entered here are spelled correctly in the transcript, recorded as attendees, and become who the minutes go to."))
+                Text(L("이름을 넣으면 받아쓰기에 정확히 적혀요. 회의록에 참석자로 남고, 회의록도 바로 보낼 수 있어요.",
+                       "Names you add are spelled right in the transcript. They show up as attendees, and you can send them the notes."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -192,7 +192,7 @@ struct ParticipantPrepView: View {
                 ParticipantChips(participants: prep.participants) { prep.remove($0) }
             }
 
-            TextField(L("이름 입력 후 return (쉼표로 여러 명)",
+            TextField(L("이름을 쓰고 return (여러 명은 쉼표로)",
                         "Type a name and press return (commas for several)"),
                       text: $prep.draft)
                 .textFieldStyle(.roundedBorder)
@@ -202,13 +202,13 @@ struct ParticipantPrepView: View {
                 Button {
                     Task { await prep.pullFromCalendar(ownerName: ownerName) }
                 } label: {
-                    Label(L("캘린더에서", "From calendar"), systemImage: "calendar.badge.plus")
+                    Label(L("캘린더에서 불러오기", "From calendar"), systemImage: "calendar.badge.plus")
                 }
                 #if os(macOS)
                 Button {
                     Task { await prep.pullFromScreen(ownerName: ownerName) }
                 } label: {
-                    Label(L("회의 화면에서", "From meeting screen"), systemImage: "person.2.badge.gearshape")
+                    Label(L("회의 화면에서 불러오기", "From meeting screen"), systemImage: "person.2.badge.gearshape")
                 }
                 #endif
                 if prep.isPulling { ProgressView().controlSize(.small) }
@@ -227,13 +227,13 @@ struct ParticipantPrepView: View {
                 // Skipping must stay one click away: a meeting that already
                 // started is worth more recorded-and-unlabelled than missed
                 // while someone types names.
-                Button(L("건너뛰고 녹음", "Skip and record")) {
+                Button(L("건너뛰고 녹음하기", "Skip and record")) {
                     prep.commitDraft()
                     onStart()
                 }
                 Spacer()
                 Button(L("취소", "Cancel"), role: .cancel, action: onCancel)
-                Button(L("녹음 시작", "Start recording")) {
+                Button(L("녹음하기", "Record")) {
                     prep.commitDraft()
                     onStart()
                 }

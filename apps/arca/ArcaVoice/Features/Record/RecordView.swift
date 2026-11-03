@@ -27,7 +27,12 @@ struct RecordView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .alert(L("녹음 오류", "Recording error"), isPresented: .constant(coordinator.errorMessage != nil)) {
+        // v5: the ember brightens while ARCA is listening.
+        .background {
+            ArcaBackground(glow: .init(x: 0.5, y: 0.2),
+                           intensity: coordinator.phase == .idle ? 0.5 : 0.85, grain: 0.34)
+        }
+        .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: .constant(coordinator.errorMessage != nil)) {
             Button(L("확인", "OK")) { coordinator.errorMessage = nil }
         } message: {
             Text(coordinator.errorMessage ?? "")
@@ -39,10 +44,10 @@ struct RecordView: View {
             Spacer()
             recordButton
             VStack(spacing: 6) {
-                Text(L("회의를 시작할까요?", "Ready to record?"))
-                    .font(.system(.title2, design: .rounded, weight: .bold))
-                Text(L("ARCA를 누르면 바로 듣기 시작해요. 끝나면 요약·결정·액션 아이템이 정리돼요.",
-                       "Tap ARCA and it starts listening. When you stop, you get the summary, decisions and action items."))
+                Text(L("녹음할 준비가 됐어요", "Ready to record"))
+                    .arcaText(.title1)
+                Text(L("ARCA를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
+                       "Tap ARCA to start listening. When you stop, you get the summary, decisions and to-dos."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -57,7 +62,7 @@ struct RecordView: View {
                     Image(systemName: coordinator.includeSystemAudio ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(coordinator.includeSystemAudio ? ArcaSkins.current.mid : .secondary)
                     Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
-                    Text(L("상대방 소리도 함께 (영상 통화·회의)", "Include the other side (calls & meetings)"))
+                    Text(L("상대방 목소리도 녹음하기 (영상 통화·회의)", "Record the other side too (calls and meetings)"))
                         .font(.system(.callout, design: .rounded, weight: .medium))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 9)
@@ -150,10 +155,11 @@ struct RecordView: View {
                         Text(startedAt, style: .timer)
                             .contentTransition(.numericText())
                     } else {
-                        Text("일시중지")
+                        Text(L("일시정지", "Paused"))
                     }
                 }
-                .font(.system(.title3, design: .monospaced, weight: .medium))
+                .font(.system(size: 34, weight: .light))
+                .monospacedDigit()
                 .foregroundStyle(isAudioFlowing ? .primary : .secondary)
             }
 
@@ -173,8 +179,8 @@ struct RecordView: View {
                 }
             } label: {
                 Label(coordinator.phase == .stopping
-                        ? L("마무리하고 있어요…", "Finishing up…")
-                        : L("녹음 종료", "Stop recording"),
+                        ? L("마무리하는 중이에요", "Finishing up")
+                        : L("녹음 끝내기", "Stop recording"),
                       systemImage: "stop.circle.fill")
                     .font(.headline)
             }
@@ -244,9 +250,8 @@ struct RecordView: View {
                 Circle()
                     .fill(ArcaSkins.current.mid.opacity(0.10))
                     .frame(width: 176, height: 176)
-                ArcaFace(mood: .listening, size: 128, halo: true, followsPointer: true)
-                    .frame(width: 150, height: 150)
-                Label(L("녹음 시작", "Start"), systemImage: "waveform")
+                ArcaMascot.full.image(width: 120)
+                Label(L("녹음하기", "Record"), systemImage: "waveform")
                     .font(.system(.caption, design: .rounded, weight: .bold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(ArcaSkins.current.mid, in: Capsule())

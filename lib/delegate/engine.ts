@@ -7,11 +7,11 @@
 // completion. runDelegation streams each step so the UI can show the loop
 // happening in real time.
 
-import Anthropic from "@anthropic-ai/sdk";
+import { compatClient } from "@/lib/anthropic-compat";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 
-import { analysisProvider, anthropicKey, claudeModel } from "@/lib/config";
+import { openAiKey } from "@/lib/config";
 import { getMemory, listMemories, newMemoryId, saveMemory } from "@/lib/secondbrain/store";
 import type { Memory, MemorySummary } from "@/lib/types";
 
@@ -208,9 +208,9 @@ function memoryContext(memories: Memory[]): string {
 }
 
 async function draftWithClaude(command: string, memories: Memory[]): Promise<Drafted> {
-  const client = new Anthropic();
+  const client = compatClient();
   const response = await client.messages.parse({
-    model: claudeModel(),
+    model: "",
     max_tokens: 4000,
     output_config: { format: zodOutputFormat(delegateSchema) },
     system: DELEGATE_SYSTEM,
@@ -302,7 +302,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function* runDelegation(command: string): AsyncGenerator<DelegationEvent> {
   const startedAt = Date.now();
   const provider: "claude" | "demo" =
-    anthropicKey() && analysisProvider() === "claude" ? "claude" : "demo";
+    openAiKey() ? "claude" : "demo";
   // Demo reasoning is instant; a short beat per step keeps the streamed loop
   // legible instead of collapsing into a single flash.
   const beat = provider === "demo" ? 650 : 120;

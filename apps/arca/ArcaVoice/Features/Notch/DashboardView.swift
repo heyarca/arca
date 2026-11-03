@@ -81,8 +81,8 @@ struct DashboardView: View {
             .background(ArcaTheme.recording.opacity(0.9), in: Capsule())
         }
         .buttonStyle(.arcaPress)
-        .help(L("녹음 시작 — 실시간 기록, 화자 분리",
-                "Start recording — live transcript, speakers separated"))
+        .help(L("녹음하기. 말하는 사람별로 바로 받아써요",
+                "Record. Transcribes live, by speaker"))
     }
 
     private var miniEyes: some View {
@@ -100,7 +100,7 @@ struct DashboardView: View {
                       lineWidth: 3, trackOpacity: 0.16)
                 .frame(width: 16, height: 16)
             Text(vitals.ringScore.map(String.init) ?? "—")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(vitals.ringScore == nil ? .white.opacity(0.45) : .white)
         }
         .padding(.horizontal, 9)
@@ -111,8 +111,8 @@ struct DashboardView: View {
 
     private var vitalsTooltip: String {
         guard vitals.ringScore != nil else {
-            return L("아직 측정된 컨디션이 없어요 — 아이폰 ARCA에서 건강 권한을 허용하면 여기에 들어옵니다.",
-                     "No reading yet — allow Health access in ARCA on your iPhone and it shows up here.")
+            return L("아이폰 ARCA에서 건강 데이터를 허용하면 여기에 컨디션이 보여요.",
+                     "Allow Health access in ARCA on your iPhone to see your condition here.")
         }
         var line = vitals.ringLabel
         if let next = vitals.nextFocusWindow() {
@@ -126,13 +126,13 @@ struct DashboardView: View {
     @ViewBuilder private var syncHealth: some View {
         if let error = relay.lastError {
             Label {
-                Text(L("동기화 실패 — \(error)", "Sync failing — \(error)"))
+                Text(L("동기화하지 못했어요. \(error)", "Couldn't sync. \(error)"))
                     .lineLimit(1)
                     .truncationMode(.tail)
             } icon: {
                 Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
             }
-            .font(.caption2)
+            .font(.caption)
             .foregroundStyle(.orange)
             .frame(maxWidth: 260, alignment: .trailing)
             .help(error)
@@ -144,7 +144,7 @@ struct DashboardView: View {
             } icon: {
                 Image(systemName: "arrow.triangle.2.circlepath")
             }
-            .font(.caption2)
+            .font(.caption)
             .foregroundStyle(.white.opacity(0.45))
         }
     }
@@ -230,18 +230,18 @@ private struct AIUsageSnapshot {
 
     static let loading = AIUsageSnapshot(
         items: [
-            AIUsageItem(id: "loading-codex", name: "Codex", connectionLabel: L("확인 중", "checking"), weeklyLabel: L("7일 사용량 ...", "7d usage ..."), remainingLabel: L("한도 확인 중", "quota pending"), tint: .white.opacity(0.45)),
-            AIUsageItem(id: "loading-claude", name: "Claude", connectionLabel: L("확인 중", "checking"), weeklyLabel: L("7일 사용량 ...", "7d usage ..."), remainingLabel: L("잔액 확인 중", "balance pending"), tint: .white.opacity(0.45)),
+            AIUsageItem(id: "loading-codex", name: "Codex", connectionLabel: L("확인 중", "Checking"), weeklyLabel: L("7일 사용량", "7d usage"), remainingLabel: L("한도 확인 중", "Checking quota"), tint: .white.opacity(0.45)),
+            AIUsageItem(id: "loading-claude", name: "Claude", connectionLabel: L("확인 중", "Checking"), weeklyLabel: L("7일 사용량", "7d usage"), remainingLabel: L("잔액 확인 중", "Checking balance"), tint: .white.opacity(0.45)),
         ],
         updatedAt: nil
     )
 
     var updatedLabel: String {
-        guard let updatedAt else { return L("새로고침 중", "refreshing") }
+        guard let updatedAt else { return L("불러오는 중", "Loading") }
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         return L("\(formatter.string(from: updatedAt)) 업데이트",
-                 "updated \(formatter.string(from: updatedAt))")
+                 "Updated \(formatter.string(from: updatedAt))")
     }
 
     static func load() async -> AIUsageSnapshot {
@@ -252,31 +252,31 @@ private struct AIUsageSnapshot {
                 AIUsageItem(
                     id: "codex",
                     name: "Codex",
-                    connectionLabel: codex.isAuthenticated ? L("인증됨", "auth") : L("인증 없음", "no auth"),
+                    connectionLabel: codex.isAuthenticated ? L("로그인됨", "Signed in") : L("로그인 안 됨", "Signed out"),
                     weeklyLabel: codex.weeklyTokens > 0
                         ? L("\(Self.compact(codex.weeklyTokens)) 토큰 / 7일", "\(Self.compact(codex.weeklyTokens)) tok / 7d")
-                        : L("로컬 기록 없음 / 7일", "no local tokens / 7d"),
-                    remainingLabel: L("남은 한도는 비공개", "remaining hidden by auth"),
+                        : L("7일 기록 없음", "No use in 7d"),
+                    remainingLabel: L("남은 한도는 볼 수 없어요", "Quota not shown"),
                     tint: codex.isAuthenticated ? ArcaTheme.idle : .white.opacity(0.35)
                 ),
                 AIUsageItem(
                     id: "claude",
                     name: "Claude",
-                    connectionLabel: apiUsage.hasAnthropicKey ? L("API 키", "API key") : L("키 없음", "no key"),
+                    connectionLabel: apiUsage.hasAnthropicKey ? L("API 키", "API key") : L("키 없음", "No key"),
                     weeklyLabel: apiUsage.anthropicTokens > 0
                         ? L("\(Self.compact(apiUsage.anthropicTokens)) 토큰 / 7일", "\(Self.compact(apiUsage.anthropicTokens)) tok / 7d")
-                        : L("ARCA 기록 없음 / 7일", "no ARCA log / 7d"),
-                    remainingLabel: L("잔액은 API 연결 필요", "billing balance needs API"),
+                        : L("7일 기록 없음", "No use in 7d"),
+                    remainingLabel: L("잔액은 볼 수 없어요", "Balance not shown"),
                     tint: apiUsage.hasAnthropicKey ? .orange : .white.opacity(0.35)
                 ),
                 AIUsageItem(
                     id: "openai",
                     name: "OpenAI",
-                    connectionLabel: apiUsage.hasOpenAIKey ? L("API 키", "API key") : L("키 없음", "no key"),
+                    connectionLabel: apiUsage.hasOpenAIKey ? L("API 키", "API key") : L("키 없음", "No key"),
                     weeklyLabel: apiUsage.openAITokens > 0
                         ? L("\(Self.compact(apiUsage.openAITokens)) 토큰 / 7일", "\(Self.compact(apiUsage.openAITokens)) tok / 7d")
-                        : L("ARCA 기록 없음 / 7일", "no ARCA log / 7d"),
-                    remainingLabel: L("잔액은 API 연결 필요", "billing balance needs API"),
+                        : L("7일 기록 없음", "No use in 7d"),
+                    remainingLabel: L("잔액은 볼 수 없어요", "Balance not shown"),
                     tint: apiUsage.hasOpenAIKey ? .green : .white.opacity(0.35)
                 ),
             ],
@@ -448,8 +448,8 @@ private struct ChatLogColumn: View {
             }
             .overlay {
                 if log.isEmpty {
-                    Text(L("아직 대화가 없어요.\n스크린샷을 노치에 끌어다 놓거나,\n새 대화를 시작해 보세요.",
-                           "No conversations yet.\nDrag a screenshot onto the notch,\nor start a new chat."))
+                    Text(L("스크린샷을 노치에 끌어다 놓으면\n여기서 대화가 시작돼요.",
+                           "Drop a screenshot on the notch\nto start a chat here."))
                         .font(.caption)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.4))
@@ -500,8 +500,8 @@ private struct ZoneToggle: View {
         }
         .buttonStyle(.arcaPress)
         .help(zone.isActive
-              ? L("포커스 모드를 끝내고 리포트 받기", "End focus mode and get the report")
-              : L("포커스 모드 시작 — 방해는 ARCA가 막아요", "Start focus mode — ARCA guards interruptions"))
+              ? L("ZONE을 끝내고 리포트 받기", "End ZONE and get the report")
+              : L("ZONE 시작하기. 방해 알림은 ARCA가 막아요", "Start ZONE. ARCA holds back interruptions"))
     }
 }
 #endif

@@ -6,10 +6,14 @@ public struct OpenAIChat: Sendable {
     private let apiKey: String
     private let model: String
     private let endpoint = URL(string: "https://api.openai.com/v1/responses")!
+    /// Memory, vitals and the ARCA manual — the Claude path always had them;
+    /// this fallback answered with the bare persona.
+    private let extraSystem: String
 
-    public init(apiKey: String, model: String = "gpt-4o-mini") {
+    public init(apiKey: String, model: String = "gpt-4o-mini", extraSystem: String = "") {
         self.apiKey = apiKey
         self.model = model
+        self.extraSystem = extraSystem
     }
 
     public func reply(to messages: [ChatMessage], maxTokens: Int = 1500) async throws -> String {
@@ -20,7 +24,7 @@ public struct OpenAIChat: Sendable {
 
         let body: [String: Any] = [
             "model": model,
-            "instructions": ClaudeChat.systemPrompt,
+            "instructions": ClaudeChat.systemPrompt + extraSystem,
             "max_output_tokens": maxTokens,
             "input": messages.map(Self.wireMessage),
         ]
@@ -50,7 +54,7 @@ public struct OpenAIChat: Sendable {
                 let mediaType = part.mediaType ?? "image/jpeg"
                 let base64 = (part.imageData ?? Data()).base64EncodedString()
                 return ["type": "input_image", "image_url": "data:\(mediaType);base64,\(base64)"]
-            case .image, .thought, .tool:
+            case .image, .thought, .tool, .task:
                 return nil
             }
         }

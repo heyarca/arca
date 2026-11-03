@@ -3,7 +3,6 @@
 import { analysisProvider } from "@/lib/config";
 import type { MemoryAnalysis, Transcript } from "@/lib/types";
 
-import { analyzeWithClaude } from "./claude";
 import { analyzeDemo } from "./demo";
 import { analyzeWithOpenAI } from "./openai";
 
@@ -27,9 +26,7 @@ export async function analyze(
   }
 
   try {
-    return provider === "claude"
-      ? await analyzeWithClaude(transcript, fileName)
-      : await analyzeWithOpenAI(transcript, fileName);
+    return await analyzeWithOpenAI(transcript, fileName);
   } catch (error) {
     const analysis = analyzeDemo(transcript, fileName);
     analysis.warning = `${provider} analysis failed, so ARCA used demo analysis: ${truncate(errorMessage(error))}`;

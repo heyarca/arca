@@ -28,9 +28,6 @@
 	<string>ARCA records voice notes from your wrist.</string>
 	<key>UIBackgroundModes</key>
 	<array>
-		<!-- Primary mechanism: an audio session started in the foreground
-		     keeps running after the app backgrounds, so lowering your wrist
-		     no longer kills the recording. -->
 		<string>audio</string>
 	</array>
 	<key>WKApplication</key>
