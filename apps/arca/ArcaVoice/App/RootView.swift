@@ -30,12 +30,22 @@ struct RootView: View {
             Tab(value: AppTab.home) {
                 HomeView().analyticsScreen("홈")
             } label: {
-                Label(L("홈", "Home"), image: "TabHome")
+                Label {
+                    Text(L("홈", "Home"))
+                } icon: {
+                    Image("TabHome")
+                        .renderingMode(.original)
+                }
             }
             Tab(value: AppTab.chat) {
                 ChatTabView().analyticsScreen("채팅")
             } label: {
-                Label(L("채팅", "Chat"), image: "TabChat")
+                Label {
+                    Text(L("채팅", "Chat"))
+                } icon: {
+                    Image("TabChat")
+                        .renderingMode(.template)
+                }
             }
             Tab(value: AppTab.tasks) {
                 TaskListView().analyticsScreen("할 일")
