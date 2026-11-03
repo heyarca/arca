@@ -13,13 +13,11 @@
     "*/10 * * * * /bin/bash /Users/octo/.hermes/profiles/arca/scripts/macbook_pending_fixes.sh"
   ],
   "observed_state": {
-    "status": "waiting_ssh_unreachable",
-    "updated_at": "2026-11-03T20:03:14+09:00",
-    "next_retry_at": "2026-11-03T20:10:00+09:00",
+    "status": "waiting_macbook_offline",
+    "updated_at": "2026-11-03T20:10:01+09:00",
+    "next_retry_at": "2026-11-03T20:20:00+09:00",
     "source_commit": "2e5c976b4345087c85855902b86463d375dd6af2",
     "host": "minsungpark@100.75.0.125",
-    "remote_root": "/tmp/arca-ios-icons-2e5c976-build",
-    "exit_code": 255,
-    "error": "ssh: connect to host 100.75.0.125 port 22: Operation timed out"
+    "remote_root": "/tmp/arca-ios-icons-2e5c976-build"
   }
 }
