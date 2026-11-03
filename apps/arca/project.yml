@@ -39,6 +39,8 @@ targets:
       path: ArcaVoice/Support/Info.plist
       properties:
         CFBundleDisplayName: ARCA
+        # Encryption is provided solely by Apple OS frameworks (CryptoKit/TLS).
+        ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
         NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.

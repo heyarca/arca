@@ -64,7 +64,7 @@ struct NotchView: View {
     /// Width of each flank beside the notch for band surfaces.
     private var bandSideWidth: CGFloat {
         switch surface {
-        case .recording, .stopping: return 150
+        case .recording, .stopping: return 120
         default: return 44
         }
     }
@@ -199,11 +199,10 @@ struct NotchView: View {
             HStack {
                 Spacer(minLength: 0)
                 if !(notchStyle == "clean" && surface == .idle) {
-                    // Never animated: the band is on screen all day, through
-                    // hours-long recordings. The expression carries the state.
+                    // A low-rate living companion, even when another app is focused.
                     ArcaPet(size: max(22, geometry.notchHeight * 0.95),
                             mood: PetMood(bandMood),
-                            animated: false)
+                            desktopCompanion: true)
                         .contentShape(Circle())
                         .onTapGesture { agent.hoverOpen() }
                         .padding(.trailing, 6)
@@ -232,13 +231,12 @@ struct NotchView: View {
         switch surface {
         case .recording:
             HStack(spacing: 6) {
-                Circle().fill(.red)
-                    .frame(width: 6, height: 6)
-                    .opacity(breathing ? 0.45 : 1)
+                Circle().fill(.white.opacity(0.5))
+                    .frame(width: 4, height: 4)
                 if let startedAt = coordinator.startedAt {
                     Text(startedAt, style: .timer)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(0.65))
                 }
                 Button {
                     agent.stopRecording()
@@ -247,7 +245,7 @@ struct NotchView: View {
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 16, height: 16)
-                        .background(.red.opacity(0.85), in: Circle())
+                        .background(.white.opacity(0.14), in: Circle())
                 }
                 .buttonStyle(.arcaPress)
             }
@@ -304,17 +302,12 @@ struct NotchView: View {
 
         case .recording, .stopping:
             HStack(spacing: 12) {
-                miniFace(happy: true)
-                    .scaleEffect(breathing ? 1.1 : 1.0)
+                ArcaPet(size: 30, mood: .listening, desktopCompanion: true)
                 if surface == .stopping {
                     Text(L("마무리하는 중이에요", "Wrapping up"))
                         .font(.system(.callout, weight: .semibold))
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(L("듣고 있어요", "Listening"))
-                        .font(.system(.callout, weight: .semibold))
-                        .foregroundStyle(.green)
-                        .opacity(breathing ? 0.6 : 1.0)
                     if let startedAt = coordinator.startedAt {
                         Text(startedAt, style: .timer)
                             .font(.system(.callout, design: .monospaced))
@@ -330,7 +323,7 @@ struct NotchView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
-                            .background(.red.opacity(0.85), in: Circle())
+                            .background(.white.opacity(0.14), in: Circle())
                     }
                     .buttonStyle(.arcaPress)
                 }
@@ -449,66 +442,12 @@ struct NotchView: View {
     }
 
     private var idleEyes: some View {
-        let state = idleState
-        let glow: Color = switch state {
-        case .plain: ArcaTheme.ember
-        case .working: ArcaTheme.o1
-        case .zone: ArcaFace.zoneViolet
-        }
-        return HStack(spacing: 12) {
-            ForEach(0..<2, id: \.self) { _ in
-                switch state {
-                case .zone:
-                    // Closed violet crescents — guarding, do not disturb.
-                    MiniHappyArc()
-                        .stroke(ArcaFace.zoneViolet,
-                                style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-                        .frame(width: 11, height: 5)
-                        .scaleEffect(y: -1)
-                        .shadow(color: ArcaFace.zoneViolet.opacity(0.9), radius: 3)
-                case .working:
-                    // Determined squint in the skin's color — hard at work. The
-                    // glow is a fixed radius on purpose: "working" lasts hours,
-                    // and animating a shadow radius on an always-visible surface
-                    // is what the CPU reports were pointing at. Shape and color
-                    // carry the state; motion doesn't have to.
-                    DomeEye()
-                        .fill(ArcaTheme.o1)
-                        .frame(width: 10, height: 6)
-                        .shadow(color: ArcaTheme.ember.opacity(0.9), radius: 3)
-                case .plain:
-                    DomeEye()
-                        .fill(eyeFill)
-                        .frame(width: 9, height: 13)
-                        .scaleEffect(y: blinkAmount, anchor: .bottom)
-                        .shadow(color: glow.opacity(0.8), radius: 2.5)
-                }
-            }
-        }
-        // Eyes drift after the cursor — Dasai-Mochi lazy, never snappy.
-        .offset(x: agent.pointerLook.x * 3,
-                y: -3 + agent.pointerLook.y * 1.8)
-        .animation(.easeOut(duration: 0.5), value: agent.pointerLook)
-        .frame(height: geometry.hasNotch ? 22 : 30)
+        ArcaPet(size: 30, mood: PetMood(bandMood), desktopCompanion: true)
+            .frame(height: geometry.hasNotch ? 22 : 30)
     }
 
     private func miniFace(happy: Bool) -> some View {
-        HStack(spacing: 6) {
-            ForEach(0..<2, id: \.self) { _ in
-                if happy {
-                    MiniHappyArc()
-                        .stroke(eyeFill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .frame(width: 10, height: 6)
-                        .shadow(color: ArcaTheme.ember.opacity(0.8), radius: 2)
-                } else {
-                    DomeEye()
-                        .fill(eyeFill)
-                        .frame(width: 8, height: 11)
-                        .scaleEffect(y: blinkAmount, anchor: .bottom)
-                        .shadow(color: ArcaTheme.ember.opacity(0.7), radius: 2)
-                }
-            }
-        }
+        ArcaPet(size: 30, mood: happy ? .done : .idle, desktopCompanion: true)
     }
 
     private func promptRow(icon: String, tint: Color, title: String, subtitle: String,

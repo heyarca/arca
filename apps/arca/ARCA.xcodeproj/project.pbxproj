@@ -114,6 +114,7 @@
 		4ABD1B8AAFC88AC21B5DF3FB /* ProposalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CC3F34FA123DBE59A89954C /* ProposalEngine.swift */; };
 		4B33069A5489B1B5FBB17C69 /* ActionPlanRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B14D4BC1777B3D6288A88F /* ActionPlanRunner.swift */; };
 		4B7502399FFA6BDC0326E4FD /* MacOnboardingGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2811B721CA690FB4D6214CBA /* MacOnboardingGate.swift */; };
+		4B86E951328C8EE0249A36DA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F170B521AAE3E0648270D31B /* Assets.xcassets */; };
 		4BD52201F16F6D14A33A18EC /* PlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B2CBF93C5CC21FC4946997 /* PlanViews.swift */; };
 		4C46864E8A6096F4B331E272 /* BrowserAgentWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69C443D872DC2F85C9D8C9D /* BrowserAgentWindow.swift */; };
 		4D8D4024DAC7671D6C7D3C5C /* ObsidianExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47D3EC43CFA5109F60636F4 /* ObsidianExporter.swift */; };
@@ -676,6 +677,7 @@
 		EE3D17BAB77EB7A2054C849E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		EE87B57917E47D51D3017668 /* SharedInboxProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedInboxProcessor.swift; sourceTree = "<group>"; };
 		EF038E0787776F6E8E323E0D /* SessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDetailView.swift; sourceTree = "<group>"; };
+		F170B521AAE3E0648270D31B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F523CD6A3D6CADC8B5C54D79 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		F78A32E703ECAAC127268AFC /* FaceRecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceRecordView.swift; sourceTree = "<group>"; };
 		F842220B887A99DAB0CC81B2 /* MeetingChatSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingChatSheet.swift; sourceTree = "<group>"; };
@@ -849,6 +851,7 @@
 			children = (
 				680F23C0E945A90AD4D6CE3B /* ArcaVoiceWidgets.entitlements */,
 				64DC3EBEA6736025A0FFAE93 /* ArcaVoiceWidgetsBundle.swift */,
+				F170B521AAE3E0648270D31B /* Assets.xcassets */,
 				AD204029AF2329934E3322BD /* Info.plist */,
 				A682151C405E802D8E34197D /* RecordingIntents.swift */,
 				32119B9D537A00E6D116EA27 /* RecordingLiveActivity.swift */,
@@ -1185,6 +1188,7 @@
 			buildConfigurationList = 3AAD5AA870CB5DF393802D33 /* Build configuration list for PBXNativeTarget "ArcaVoiceWidgets" */;
 			buildPhases = (
 				2A204108F0435C02D9D4210B /* Sources */,
+				7F0469565538ECE3473F9148 /* Resources */,
 				864F21736BCE7C67EA4096AA /* Frameworks */,
 			);
 			buildRules = (
@@ -1417,6 +1421,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				744C52DB68A38DC3A355E0D6 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7F0469565538ECE3473F9148 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4B86E951328C8EE0249A36DA /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

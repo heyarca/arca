@@ -180,7 +180,7 @@ enum PetLife {
     static func pose(t: Double, mood: PetMood, tapAge: Double = .infinity,
                      moodAge: Double = .infinity, finger: CGPoint? = nil, tilt: CGPoint = .zero) -> PetPose {
         var p = PetPose()
-        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 1.3 : mood == .excited ? 1.6 : 2.4
+        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 2.8 : mood == .excited ? 1.6 : 2.4
         p.breath = sin(t * 2 * .pi / period)
         p.tail = wag(t)
 
@@ -212,11 +212,11 @@ enum PetLife {
         case .idle:
             break
         case .listening:
-            p.pupil = 1.18
+            p.pupil = 1
             look = finger ?? CGPoint(x: look.x * 0.25, y: -0.1)
             p.lid = min(p.lid, 0.6)
-            p.perk = 0.8 + 0.2 * sin(t * 5)
-            p.tilt = sin(t * 2.4) * 3.5
+            p.perk = 0.2 + 0.05 * sin(t * 2)
+            p.tilt = sin(t * 1.2) * 1.5
         case .thinking:
             let k = (t * 0.5).truncatingRemainder(dividingBy: 1)
             look = CGPoint(x: k < 0.5 ? 0.75 : -0.6, y: -0.85)
@@ -286,7 +286,6 @@ struct ArcaPetFrame: View {
                     .opacity(1 - pose.height * 0.55)
                     .offset(y: s * (baseline - 0.5))
             }
-            if mood == .listening { rings(s) }
 
             ZStack {
                 sprite(s)
@@ -381,14 +380,14 @@ struct ArcaPetFrame: View {
         }
 
         let bright = pose.pupil > 1                    // listening / excited: taller, brighter
-        let w = r.width * 0.46
+        let w = r.width * (size < 64 ? 0.58 : 0.46)
         var h = w * (bright ? 1.75 : 1.5)
         if mood == .thinking { h *= 0.86 }             // slight squint, still a pill
         if mood == .working { h *= 0.9 }
         h = max(h, w * 1.15)                           // never a dot outside a blink
         h *= 1 - pose.lid                              // blink squashes to a line
         // Gaze moves the whole shape; feet stay put.
-        let c = CGPoint(x: r.midX + pose.look.x * r.width * 0.12, y: r.midY + pose.look.y * r.height * 0.14)
+        let c = CGPoint(x: r.midX + pose.look.x * r.width * 0.26, y: r.midY + pose.look.y * r.height * 0.24)
         // A soft capsule; squashes cleanly into the blink line.
         let e = CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
         let pill = Path(roundedRect: e, cornerRadius: min(w, h) / 2)
@@ -407,20 +406,6 @@ struct ArcaPetFrame: View {
             star.addQuadCurve(to: CGPoint(x: sc.x, y: sc.y - a), control: CGPoint(x: sc.x - b, y: sc.y - b))
             paint(star)
         }
-    }
-
-    private func rings(_ s: CGFloat) -> some View {
-        ZStack {
-            ForEach(0..<3, id: \.self) { i in
-                let phase = (t / 1.8 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
-                Circle()
-                    .stroke(Color(red: 1, green: 0.48, blue: 0.18).opacity((1 - phase) * (0.25 + level * 0.5)),
-                            lineWidth: 1.5 + level * 2)
-                    .frame(width: s * (0.8 + phase * (0.45 + level * 0.35)))
-            }
-        }
-        .offset(y: s * 0.06)
-        .allowsHitTesting(false)
     }
 
     private func thinkingDots(_ s: CGFloat) -> some View {
@@ -526,6 +511,8 @@ struct ArcaPet: View {
     var level: Double = 0
     /// Small or static spots (avatars, lists) skip the clock entirely.
     var animated = true
+    /// Desktop panels remain visible while another app owns focus.
+    var desktopCompanion = false
     var onTap: (() -> Void)?
     var onLongPress: (() -> Void)?
 
@@ -543,7 +530,7 @@ struct ArcaPet: View {
     var body: some View {
         Group {
             if animated && !reduceMotion {
-                TimelineView(.animation(minimumInterval: frameInterval, paused: scenePhase != .active)) { ctx in
+                TimelineView(.animation(minimumInterval: frameInterval, paused: !desktopCompanion && scenePhase != .active)) { ctx in
                     frame(at: ctx.date)
                 }
             } else {
@@ -555,6 +542,18 @@ struct ArcaPet: View {
         .contentShape(Circle().scale(0.8))
         .modifier(PetGestures(enabled: interactive, size: size,
                               onTap: poke, onLongPress: hold, finger: $finger))
+        #if os(macOS)
+        .onContinuousHover { phase in
+            guard desktopCompanion else { return }
+            switch phase {
+            case .active(let location):
+                finger = CGPoint(x: max(-1, min(1, (location.x - size / 2) / (size / 2))),
+                                 y: max(-1, min(1, (location.y - size / 2) / (size / 2))))
+            case .ended:
+                finger = nil
+            }
+        }
+        #endif
         .onChange(of: mood) { _, _ in moodAt = .now }
         #if os(iOS)
         .onAppear { if animated && interactive && !reduceMotion { tilt.start() } }
@@ -564,6 +563,7 @@ struct ArcaPet: View {
 
     /// 30 fps resting, 60 while something is moving fast, 15 asleep.
     private var frameInterval: Double {
+        if desktopCompanion { return 1 / 24 }
         if mood == .sleeping { return 1 / 15 }
         if mood == .listening || mood == .excited || mood == .working || mood == .needsYou || finger != nil { return 1 / 60 }
         if let tapAt, Date.now.timeIntervalSince(tapAt) < 1.2 { return 1 / 60 }
@@ -580,6 +580,11 @@ struct ArcaPet: View {
                                 tapAge: tapAt.map { date.timeIntervalSince($0) } ?? .infinity,
                                 moodAge: date.timeIntervalSince(moodAt),
                                 finger: finger, tilt: tiltPoint)
+        if desktopCompanion && !still && mood == .idle {
+            // Head tilt remains legible at menu-bar size; keep hops inside the band.
+            pose.tilt = pose.look.x * 7 + sin(t * 1.7) * 2
+            pose.height *= 0.25
+        }
         if still { pose.lid = 0; pose.height = 0; pose.squash = mood == .sleeping ? 0.05 : 0; pose.breath = 0 }
         return ArcaPetFrame(size: size, t: t, mood: mood, pose: pose, level: level)
     }

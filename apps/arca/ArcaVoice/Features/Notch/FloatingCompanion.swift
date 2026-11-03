@@ -272,7 +272,7 @@ private struct FloatingOrbView: View {
         } label: {
             ArcaPet(size: size * 1.25,
                     mood: isRecording ? .listening : (tour.isActive ? .excited : .idle),
-                    level: services.coordinator.micLevel)
+                    level: services.coordinator.micLevel, desktopCompanion: true)
                 .frame(width: size * 1.6, height: size * 1.6)
         }
         .buttonStyle(.plain)
