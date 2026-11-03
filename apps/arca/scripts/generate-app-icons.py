@@ -7,6 +7,7 @@ own transparent, inset rounded tile rather than reusing the iOS master.
 from pathlib import Path
 import json
 import math
+import re
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,13 @@ OUTPUT = ASSETS / 'AppIcon.appiconset'
 SCALE = 2
 N = 1024 * SCALE
 
+# Read the live renderer's selected appearance so static assets cannot keep old eyes.
+renderer = (ROOT / 'ArcaVoice/DesignSystem/ArcaPet.swift').read_text()
+EYE_SPREAD = float(re.search(r'static var eyeSpread: Double = ([-\d.]+)', renderer)[1])
+EYE_SCALE = float(re.search(r'static var eyeScale: Double = ([\d.]+)', renderer)[1])
 
-def character():
+
+def character(glyph_width=0.46):
     pet = Image.open(ASSETS / 'PetBody.imageset/PetBody.png').convert('RGBA')
     pet = pet.resize((640 * SCALE, 640 * SCALE), Image.Resampling.LANCZOS)
     eyes = Image.new('RGBA', pet.size)
@@ -26,9 +32,9 @@ def character():
     height = (0.106 + 0.120) / 2 * 640
     for x, y, w, h, side in [(0.133, 0.566, 0.169, 0.106, -1),
                               (0.482, 0.574, 0.212, 0.120, 1)]:
-        cx = (x + w / 2) * 640 + side * width * 0.12
+        cx = (x + w / 2) * 640 + side * width * EYE_SPREAD
         cy = (y + h / 2) * 640 + height * 0.18
-        ew, eh = width * 0.50, width * 0.50 * 1.5
+        ew, eh = width * glyph_width * EYE_SCALE, width * glyph_width * EYE_SCALE * 1.5
         box = tuple(v * SCALE for v in (cx-ew/2, cy-eh/2, cx+ew/2, cy+eh/2))
         draw.rounded_rectangle(box, radius=ew/2*SCALE, fill=(255, 248, 230, 255))
     glow = eyes.filter(ImageFilter.GaussianBlur(5 * SCALE))
@@ -65,7 +71,12 @@ def master(mac=False):
 
 
 def main():
+    # Watch uses its own light renderer. Fail before emitting assets if it drifts.
+    watch = (ROOT / 'ArcaVoiceWatch/FaceRecordView.swift').read_text()
+    assert float(re.search(r'let eyeSpread: CGFloat = ([-\d.]+)', watch)[1]) == EYE_SPREAD
+    assert float(re.search(r'let eyeScale: CGFloat = ([\d.]+)', watch)[1]) == EYE_SCALE
     ios, mac = master(), master(mac=True)
+    character(glyph_width=0.58).save(ROOT / 'ArcaVoiceWidgets/Assets.xcassets/WidgetPet.imageset/WidgetPet.png')
     ios.convert('RGB').save(OUTPUT / 'icon-1024.png')
     for size in (16,32,64,128,256,512,1024):
         mac.resize((size,size), Image.Resampling.LANCZOS).save(OUTPUT/f'icon-mac-{size}.png')

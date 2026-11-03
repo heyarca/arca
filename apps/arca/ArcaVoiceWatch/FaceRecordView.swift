@@ -238,12 +238,20 @@ private struct WatchJellyCompanion: View {
                 ZStack {
                     Image("PetBody").resizable().scaledToFit()
                     Canvas { context, _ in
-                        let eyes: [(CGFloat, CGFloat)] = [(0.199, 0.639), (0.611, 0.651)]
+                        // B+ / 1.3x selected by Min, matching ArcaPetFrame on phone and Mac.
+                        let eyeSpread: CGFloat = -0.14
+                        let eyeScale: CGFloat = 1.3
+                        let boxWidth: CGFloat = (0.169 + 0.212) / 2
+                        let boxHeight: CGFloat = (0.106 + 0.120) / 2
+                        let eyes: [(CGFloat, CGFloat)] = [
+                            (0.133 + 0.169 / 2 - boxWidth * eyeSpread, 0.566 + 0.106 / 2 + boxHeight * 0.18),
+                            (0.482 + 0.212 / 2 + boxWidth * eyeSpread, 0.574 + 0.120 / 2 + boxHeight * 0.18)
+                        ]
                         let cream = Color(red: 1, green: 0.97, blue: 0.9)
                         for (x, y) in eyes {
                             let center = CGPoint(x: x * size + glance.x * size * 0.025,
                                                  y: y * size + glance.y * size * 0.018)
-                            let width = size * 0.095
+                            let width = size * boxWidth * (size < 64 ? 0.58 : 0.46) * eyeScale
                             if speaking {
                                 var arc = Path()
                                 arc.move(to: CGPoint(x: center.x - width / 2, y: center.y + width * 0.25))
