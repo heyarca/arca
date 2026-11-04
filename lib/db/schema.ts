@@ -254,6 +254,8 @@ export const profiles = pgTable("profiles", {
   userId: uuid("user_id").primaryKey().references(() => users.id),
   displayName: text("display_name"),
   headline: text("headline"),
+  /** Role / team line from ARCA for Teams onboarding (free text). */
+  role: text("role"),
   company: text("company"),
   companyUrl: text("company_url"),
   avatarUrl: text("avatar_url"),

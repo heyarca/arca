@@ -40,7 +40,9 @@ export async function GET(request: NextRequest) {
   // `native`: the iPhone/Mac app's in-app sign-in sheet, which waits for an
   // `arca://linked` redirect to close itself.
   const flowParam = request.nextUrl.searchParams.get("flow");
-  const flow = flowParam === "device" || flowParam === "native" ? flowParam : "app";
+  // `desktop`: ARCA for Teams (Electron), same as `native` but its own
+  // `arca-teams://` scheme so it never opens the ARCA Mac app instead.
+  const flow = flowParam === "device" || flowParam === "native" || flowParam === "desktop" ? flowParam : "app";
   const state = randomBytes(24).toString("base64url");
   const redirectUri = `${request.nextUrl.origin}/api/arca/auth/google/callback`;
 

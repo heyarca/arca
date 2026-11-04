@@ -4,7 +4,7 @@ import { exchangeGoogleCode, linkOrCreateGoogleUser } from "@/lib/arca/google";
 import { claimDevice } from "@/lib/arca/identity";
 import { issueSession, setSessionCookie } from "@/lib/arca/session";
 import { GOOGLE_HINT_COOKIE } from "@/lib/commitments/identity";
-import { hasConfirmedProfile } from "@/lib/commitments/profile";
+import { hasConfirmedProfile, seedProfileFromGoogle } from "@/lib/commitments/profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,11 +23,12 @@ const APP_ONBOARDING = "/arca/app/onboarding";
  * browser never dead-ends on raw JSON.
  */
 export async function GET(request: NextRequest) {
-  const nativeFlow = request.cookies.get(STATE_COOKIE)?.value.split(".")[2] === "native";
+  const cookieFlow = request.cookies.get(STATE_COOKIE)?.value.split(".")[2];
+  const nativeScheme = cookieFlow === "native" ? "arca" : cookieFlow === "desktop" ? "arca-teams" : null;
   const errorRedirect = (code: string) => {
     const res = NextResponse.redirect(
-      nativeFlow
-        ? `arca://linked?error=${code}`
+      nativeScheme
+        ? `${nativeScheme}://linked?error=${code}`
         : new URL(`${ONBOARDING}?step=signin&error=${code}`, request.nextUrl.origin),
     );
     res.cookies.delete(STATE_COOKIE);
@@ -65,6 +66,11 @@ export async function GET(request: NextRequest) {
   try {
     const linked = await linkOrCreateGoogleUser(identity);
 
+    // Profile seeding must never block sign-in.
+    await seedProfileFromGoogle(linked.userId, identity).catch((err) =>
+      console.error("arca.auth.google_profile_seed_failed", err instanceof Error ? err.message : err),
+    );
+
     if (deviceId) {
       await claimDevice(deviceId, linked.userId, linked.organizationId);
     }
@@ -87,8 +93,8 @@ export async function GET(request: NextRequest) {
     }
     // The in-app sheet closes on `arca://`; the device is already claimed
     // above, so the app only needs to hear who signed in.
-    const res = flow === "native"
-      ? NextResponse.redirect(`arca://linked?${new URLSearchParams({
+    const res = nativeScheme
+      ? NextResponse.redirect(`${nativeScheme}://linked?${new URLSearchParams({
           email: linked.email ?? "",
           name: identity.name ?? "",
         })}`)

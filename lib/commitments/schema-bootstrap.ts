@@ -53,6 +53,8 @@ const STATEMENTS = [
      "node_id" uuid REFERENCES "public"."commitment_nodes"("id"),
      "rail" text NOT NULL, "value" text NOT NULL, "note" text
    );`,
+  // ARCA for Teams desktop onboarding: "role / team" line.
+  `ALTER TABLE "profiles" ADD COLUMN IF NOT EXISTS "role" text;`,
   `CREATE INDEX IF NOT EXISTS "commitments_user_created_idx" ON "commitments" USING btree ("user_id","created_at");`,
   `CREATE INDEX IF NOT EXISTS "commitment_nodes_commitment_idx" ON "commitment_nodes" USING btree ("commitment_id","position");`,
   `CREATE INDEX IF NOT EXISTS "feedback_events_user_at_idx" ON "feedback_events" USING btree ("user_id","at");`,
