@@ -15,6 +15,34 @@ final class RecordingCoordinator {
     }
 
     private(set) var phase: Phase = .idle
+    /// True while `start()` awaits the microphone. `phase` is still `.idle`
+    /// then, so without this every tap in that window opened its own capture
+    /// — and only the last one could ever be stopped (11-05: two captures
+    /// open at once, one of them keeping the mic after the user's stop).
+    private(set) var isStarting = false
+    /// A stop that arrived while the mic was still opening.
+    private var stopRequestedWhileStarting = false
+    /// When the user last asked to stop — a tap right after is the same
+    /// gesture repeating, not a new recording.
+    private(set) var lastStopAt: Date?
+
+    /// The phase including the start window, for `RecordingControl.decide`.
+    var controlPhase: RecordingControl.Phase {
+        if isStarting { return .starting }
+        switch phase {
+        case .idle: return .idle
+        case .recording: return .recording
+        case .stopping: return .stopping
+        }
+    }
+
+    /// The user pressed stop before the mic finished opening: `start()`
+    /// closes the capture as soon as it opens instead of recording.
+    func cancelPendingStart() {
+        guard isStarting else { return }
+        stopRequestedWhileStarting = true
+        lastStopAt = .now
+    }
     private(set) var startedAt: Date?
     /// Whether audio is really reaching disk. The UI reads this instead of
     /// assuming that a non-nil `startedAt` means a live recording — an
@@ -103,7 +131,10 @@ final class RecordingCoordinator {
 
     func start(modelContext: ModelContext, locale: Locale,
                languageHints: [String] = [], meetingApp: String? = nil) async {
-        guard phase == .idle else { return }
+        guard phase == .idle, !isStarting else { return }
+        isStarting = true
+        stopRequestedWhileStarting = false
+        defer { isStarting = false }
         errorMessage = nil
         finalizedSegments = []
         volatileSegments = [:]
@@ -114,6 +145,12 @@ final class RecordingCoordinator {
         liveRecord = nil
         self.languageHints = languageHints
         self.meetingApp = meetingApp
+
+        // Idle means nothing records. A capture still open here is one the
+        // app lost track of, and it would hold the mic forever.
+        if await ContinuousCapture.stopOthers(keeping: nil) > 0 {
+            DebugTrace.log("record: closed an orphaned capture before starting")
+        }
 
         let engine = makeDefaultCaptureEngine()
         var channels = engine.availableChannels
@@ -128,6 +165,22 @@ final class RecordingCoordinator {
             let session = ContinuousCapture(
                 engine: engine, config: CaptureConfig(channels: channels, outputDirectory: directory))
             try await session.start()
+            if stopRequestedWhileStarting {
+                // Stop won the race: release the mic now, keep nothing.
+                _ = try? await session.stop()
+                try? FileManager.default.removeItem(at: directory)
+                DebugTrace.log("record: stop arrived while the mic was opening — closed it")
+                #if os(iOS)
+                await liveActivity.end()
+                #endif
+                return
+            }
+            if let stale = captureSession {
+                // Never drop a live capture on the floor: an unreferenced one
+                // keeps the mic open with nothing left that can stop it.
+                DebugTrace.log("record: a capture was still open at start — closing it")
+                Task.detached { _ = try? await stale.stop() }
+            }
             captureSession = session
             directoryName = dirName
             startedAt = .now
@@ -209,6 +262,10 @@ final class RecordingCoordinator {
     /// shared by a fresh start and a resume after a kill.
     private func attachLivePipeline(_ session: ContinuousCapture, channels: Set<CaptureChannel>,
                                     locale: Locale) {
+        healthTask?.cancel()
+        routerTask?.cancel()
+        for task in transcriberTasks { task.cancel() }
+        transcriberTasks = []
         // Capture reports interruptions here so the surface can stop
         // claiming to record when the audio engine is down.
         healthTask = Task { @MainActor [weak self] in
@@ -436,6 +493,11 @@ final class RecordingCoordinator {
     @discardableResult
     func stop(modelContext: ModelContext, ownerName: String) async -> RecordingSession? {
         guard phase != .stopping else { return nil }
+        if isStarting {
+            // The mic is still opening; `start()` closes it the moment it does.
+            cancelPendingStart()
+            return nil
+        }
         guard phase == .recording, let session = captureSession, let directoryName else {
             // Inconsistent state (recording flag without a live session) must
             // reset rather than silently return and wedge the timer.
@@ -443,6 +505,7 @@ final class RecordingCoordinator {
             return nil
         }
         phase = .stopping
+        lastStopAt = .now
         // The user ended it: a kill from here on must not bring it back.
         Self.inProgressDirectory = nil
         pausedNoticeScheduled = false
@@ -452,7 +515,9 @@ final class RecordingCoordinator {
         startedAt = nil
 
         #if os(iOS)
-        liveActivity.end()
+        // In parallel with the capture stop: the Lock Screen must not keep a
+        // counting timer while the files are folded and saved.
+        Task { await liveActivity.end() }
         #endif
         // A typed roster is a snapshot like any other, so everything
         // downstream — vocabulary hints for the cloud pass, and the 1:1 rename
@@ -541,6 +606,8 @@ final class RecordingCoordinator {
             phase = .idle
             startedAt = nil
             recordingStartedAt = nil
+            // The user stopped: no capture may outlive that, owned or not.
+            sweepOrphanCaptures()
             RelaySync.shared.uploadCaptureTrace(directoryName: directoryName, since: startedAtSnapshot)
             FinalPassRunner.run(record: record, files: artifacts.files, userNotes: roughNotes,
                                 // Read now, not at start: the live pass has
@@ -616,9 +683,21 @@ final class RecordingCoordinator {
         recordingStartedAt = nil
         Self.inProgressDirectory = nil
         phase = .idle
+        sweepOrphanCaptures()
         #if os(iOS)
-        liveActivity.end()
+        Task { await liveActivity.end() }
         #endif
+    }
+
+    /// Closes any capture this coordinator doesn't own. Only while idle and
+    /// not starting, with the snapshot taken right here on the main actor —
+    /// so a recording the user starts a moment later is never in it.
+    func sweepOrphanCaptures() {
+        guard phase == .idle, !isStarting else { return }
+        let orphans = ContinuousCapture.openCaptures()
+        guard !orphans.isEmpty else { return }
+        DebugTrace.log("record: closing \(orphans.count) capture(s) nothing owns")
+        Task.detached { await ContinuousCapture.stopAll(orphans) }
     }
 
     /// Runs an async throwing operation with a hard deadline.

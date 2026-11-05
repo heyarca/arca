@@ -42,6 +42,50 @@ public actor ContinuousCapture: CaptureSession {
     public nonisolated let resumedOffset: TimeInterval
     private var observers: [NSObjectProtocol] = []
 
+    // MARK: - Every live capture, so none can be orphaned
+
+    /// Captures between `start()`/`resume()` and `stop()`. Held strongly on
+    /// purpose: a capture nobody references any more still owns the mic, and
+    /// this is the only handle left to close it. 11-05: two overlapping taps
+    /// each opened one, the app kept the second, and the first recorded on
+    /// after the user's stop with the orange dot on.
+    private nonisolated(unsafe) static var registry: [ObjectIdentifier: ContinuousCapture] = [:]
+    private static let registryLock = NSLock()
+
+    private nonisolated static func register(_ capture: ContinuousCapture) {
+        registryLock.withLock { registry[ObjectIdentifier(capture)] = capture }
+    }
+
+    private nonisolated static func unregister(_ capture: ContinuousCapture) {
+        _ = registryLock.withLock { registry.removeValue(forKey: ObjectIdentifier(capture)) }
+    }
+
+    /// How many captures are open in this process right now.
+    public nonisolated static var liveCount: Int { registryLock.withLock { registry.count } }
+
+    /// The open captures right now, other than `keeping`. Synchronous so a
+    /// caller can take the snapshot in the same breath as checking that
+    /// nothing is starting — a capture registered later is never in it.
+    public nonisolated static func openCaptures(except keeping: ContinuousCapture? = nil) -> [ContinuousCapture] {
+        registryLock.withLock { registry.values.filter { $0 !== keeping } }
+    }
+
+    /// Closes every open capture except `keeping`. Returns how many it closed.
+    @discardableResult
+    public static func stopOthers(keeping: ContinuousCapture?) async -> Int {
+        await stopAll(openCaptures(except: keeping))
+    }
+
+    /// Closes exactly these captures (a snapshot from `openCaptures`).
+    @discardableResult
+    public static func stopAll(_ doomed: [ContinuousCapture]) async -> Int {
+        for capture in doomed {
+            CaptureTrace.log("continuous: closing a capture nothing owns any more")
+            _ = try? await capture.stop()
+        }
+        return doomed.count
+    }
+
     static let maxRetryDelay: TimeInterval = 30
     static let restartReason = L(
         "녹음이 잠깐 멈췄어요 — 다시 붙이는 중이에요. 지금까지 녹음은 저장돼 있어요.",
@@ -65,7 +109,14 @@ public actor ContinuousCapture: CaptureSession {
     /// A user's fresh start: the first part must open, or the start fails the
     /// way it always did (permission denied, no input).
     public func start() async throws {
-        try await startPart()
+        Self.register(self)
+        do {
+            try await startPart()
+        } catch {
+            Self.unregister(self)
+            throw error
+        }
+        guard !stopped else { return }
         registerTriggers()
     }
 
@@ -73,6 +124,8 @@ public actor ContinuousCapture: CaptureSession {
     /// be available yet (launched in the background), so it keeps trying like
     /// any other restart until it is.
     public func resume() {
+        guard !stopped else { return }
+        Self.register(self)
         registerTriggers()
         healthContinuation.yield(.interrupted(reason: Self.restartReason))
         scheduleRestart()
@@ -85,8 +138,21 @@ public actor ContinuousCapture: CaptureSession {
         scheduleRestart()
     }
 
+    /// Safe to call more than once and from several places at once (the
+    /// user's stop, a reset, the orphan sweep): every caller waits for the
+    /// same single teardown, so a file is never folded while still open.
     public func stop() async throws -> CaptureArtifacts {
+        if let stopTask { return try await stopTask.value }
+        let task = Task { try await self.performStop() }
+        stopTask = task
+        return try await task.value
+    }
+
+    private var stopTask: Task<CaptureArtifacts, Error>?
+
+    private func performStop() async throws -> CaptureArtifacts {
         stopped = true
+        defer { Self.unregister(self) }
         restartTask?.cancel()
         restartTask = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }

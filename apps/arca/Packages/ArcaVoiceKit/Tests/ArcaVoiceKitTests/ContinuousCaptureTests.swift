@@ -6,7 +6,8 @@ import ArcaVoiceCore
 
 /// The rule: only the user's stop ends a recording. A capture that died past
 /// every in-place recovery used to close the whole session.
-@Suite struct ContinuousCaptureTests {
+// Serialized: the open-capture registry is process-wide.
+@Suite(.serialized) struct ContinuousCaptureTests {
     /// A capture whose death the test controls. Writes a real CAF so the
     /// parts can be consolidated like the real thing.
     final class FakeSession: CaptureSession, @unchecked Sendable {
@@ -184,6 +185,78 @@ import ArcaVoiceCore
         let artifacts = try await capture.stop()
         #expect(abs(try seconds(try #require(artifacts.files[.microphone])) - 3) < 0.05)
         #expect(abs(artifacts.duration - 3) < 0.05)
+    }
+
+    /// "다시 붙이는 중" must never bring the mic back after the user's stop:
+    /// late retry triggers (app active, route change), a dead-part event from
+    /// the old part, or a restart loop mid-backoff all stay closed.
+    @Test func reconnectNeverRestartsAfterAnExplicitStop() async throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = FakeEngine()
+        let gate = AsyncStream<Void>.makeStream()
+        // The restart loop parks in its backoff sleep until the test says go.
+        let capture = ContinuousCapture(engine: engine, config: config(dir), sleep: { _ in
+            for await _ in gate.stream { return }
+        })
+        try await capture.start()
+        engine.failNext(1)
+        let firstPart = engine.session(0)
+        firstPart.healthOut.yield(.stopped(reason: "route change"))
+        await waitUntil { engine.attempts == 2 }   // one failed reconnect, now sleeping
+
+        _ = try await capture.stop()
+        let attemptsAtStop = engine.attempts
+
+        gate.continuation.yield()                  // backoff ends after the stop
+        await capture.retryNow()                   // app became active / route changed
+        firstPart.healthOut.yield(.stopped(reason: "late event"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(engine.attempts == attemptsAtStop)
+        #expect(engine.sessionCount == 1)
+        gate.continuation.finish()
+    }
+
+    /// 11-05: two taps opened two captures; the app kept one, and the other
+    /// recorded on after the user's stop. Every open capture is reachable
+    /// until it stops, so a sweep can close the one nobody owns.
+    @Test func anUnownedCaptureCanStillBeClosed() async throws {
+        let dirA = try tempDirectory(), dirB = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dirA); try? FileManager.default.removeItem(at: dirB) }
+        let engine = FakeEngine()
+        let before = ContinuousCapture.openCaptures().count
+        var lost: ContinuousCapture? = ContinuousCapture(engine: engine, config: config(dirA), sleep: { _ in })
+        try await lost!.start()
+        let kept = ContinuousCapture(engine: engine, config: config(dirB), sleep: { _ in })
+        try await kept.start()
+        lost = nil  // the app overwrote its only reference
+        #expect(ContinuousCapture.openCaptures().count == before + 2)
+
+        let lostSession = engine.session(0)
+        let closed = await ContinuousCapture.stopOthers(keeping: kept)
+        #expect(closed == before + 1)
+        #expect(ContinuousCapture.openCaptures(except: kept).isEmpty)
+        #expect(ContinuousCapture.openCaptures().count == 1)
+        // The lost capture's part was really stopped (its stream finished).
+        var drained = 0
+        for await _ in lostSession.buffers { drained += 1 }
+        #expect(drained <= 1)
+        _ = try await kept.stop()
+        #expect(ContinuousCapture.openCaptures().count == before)
+    }
+
+    @Test func stoppingTwiceTearsDownOnce() async throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = FakeEngine()
+        let capture = ContinuousCapture(engine: engine, config: config(dir), sleep: { _ in })
+        try await capture.start()
+        async let a = capture.stop()
+        async let b = capture.stop()
+        let (first, second) = try await (a, b)
+        #expect(first.files == second.files)
+        #expect(abs(first.duration - 1) < 0.05)
+        #expect(abs(try seconds(try #require(first.files[.microphone])) - 1) < 0.05)
     }
 
     @Test func retryDelayBacksOffToThirtySeconds() {

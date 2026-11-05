@@ -18,6 +18,13 @@ struct ActivityLook {
     var startedAt: Date
     var detail: String?
     var pose: String?
+    /// iOS marks the activity stale when the app stopped refreshing it (killed,
+    /// or the recording ended without reaching it). A stale recording face
+    /// must not keep counting as if it were still listening.
+    var isStale: Bool = false
+
+    /// The timer runs only while the app vouches for the recording.
+    var showsTimer: Bool { isRecording && !isStale }
 
     /// A pose only while resting — recording and working faces stay as they are.
     var restingPose: String? { isRecording || detail != nil ? nil : pose }
@@ -25,6 +32,7 @@ struct ActivityLook {
     /// The second line. Never empty: recording always says what's happening.
     var subtitle: String {
         if isRecording {
+            if isStale { return WidgetCopy.pick("앱을 열어 확인해 주세요", "Open ARCA to check") }
             if isPaused { return WidgetCopy.pick("잠깐 멈췄어요, 다시 붙이는 중", "Paused, reconnecting") }
             // Short on purpose: the timer and stop button share this row.
             return WidgetCopy.pick("녹음 중", "Recording")
@@ -33,7 +41,7 @@ struct ActivityLook {
     }
 
     var subtitleColor: Color {
-        if isRecording { return isPaused ? .orange : .white.opacity(0.72) }
+        if isRecording { return isPaused || isStale ? .orange : .white.opacity(0.72) }
         return ArcaTint.orange
     }
 }
@@ -84,7 +92,7 @@ struct StopRecordingButton: View {
     var diameter: CGFloat = 32
 
     var body: some View {
-        Button(intent: ArcaToggleRecordingIntent()) {
+        Button(intent: ArcaStopRecordingIntent()) {
             Image(systemName: "stop.fill")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white.opacity(0.9))
@@ -110,7 +118,7 @@ struct LockScreenActivityView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 HStack(spacing: 5) {
-                    if look.isRecording && !look.isPaused {
+                    if look.showsTimer && !look.isPaused {
                         Circle().fill(Color.red).frame(width: 6, height: 6)
                     }
                     Text(look.subtitle)
@@ -123,11 +131,13 @@ struct LockScreenActivityView: View {
             .layoutPriority(1)
             Spacer(minLength: 6)
             if look.isRecording {
-                ElapsedTimer(since: look.startedAt, size: 20)
-                    .foregroundStyle(.white)
+                if look.showsTimer {
+                    ElapsedTimer(since: look.startedAt, size: 20)
+                        .foregroundStyle(.white)
+                }
                 StopRecordingButton(diameter: 32)
             } else {
-                Button(intent: ArcaToggleRecordingIntent()) {
+                Button(intent: ArcaStartRecordingIntent()) {
                     Image(systemName: "mic.fill")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
@@ -149,10 +159,12 @@ struct IslandExpandedTrailing: View {
 
     var body: some View {
         if look.isRecording {
-            ElapsedTimer(since: look.startedAt, size: 20)
-                .foregroundStyle(.white)
+            if look.showsTimer {
+                ElapsedTimer(since: look.startedAt, size: 20)
+                    .foregroundStyle(.white)
+            }
         } else {
-            Button(intent: ArcaToggleRecordingIntent()) {
+            Button(intent: ArcaStartRecordingIntent()) {
                 Label(WidgetCopy.pick("녹음", "Record"), systemImage: "mic.fill")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
@@ -206,7 +218,7 @@ struct IslandCompactTrailing: View {
     let look: ActivityLook
 
     var body: some View {
-        if look.isRecording {
+        if look.showsTimer {
             ElapsedTimer(since: look.startedAt, size: 12, width: 50)
                 .foregroundStyle(.white.opacity(0.8))
         }

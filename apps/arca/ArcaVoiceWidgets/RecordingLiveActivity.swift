@@ -11,10 +11,10 @@ import ArcaVoiceKit
 struct RecordingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RecordingActivityAttributes.self) { context in
-            LockScreenActivityView(look: context.state.look)
+            LockScreenActivityView(look: context.state.look(stale: context.isStale))
                 .activityBackgroundTint(Color.black.opacity(0.85))
         } dynamicIsland: { context in
-            let look = context.state.look
+            let look = context.state.look(stale: context.isStale)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     CompanionGlyph(pose: look.restingPose)
@@ -42,8 +42,8 @@ struct RecordingLiveActivity: Widget {
 }
 
 private extension RecordingActivityAttributes.ContentState {
-    var look: ActivityLook {
+    func look(stale: Bool) -> ActivityLook {
         ActivityLook(isRecording: isRecording, isPaused: isPaused, startedAt: startedAt,
-                     detail: detail, pose: pose)
+                     detail: detail, pose: pose, isStale: stale)
     }
 }
