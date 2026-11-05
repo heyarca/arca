@@ -47,21 +47,25 @@ export type ForMeRow = {
   kind: ConversationKind;
 };
 
+/** Who is reading: a connected person (their token) or the org's bot. */
+export type Reader = { userId: string } | "bot";
+
 export interface SlackMemoryStore {
   upsertPeople(org: string, people: { slackUserId: string; name: string }[]): Promise<void>;
-  /** Conversations a person's token listed; also records that this person can see them. */
-  addConversations(org: string, userId: string, convs: { channelId: string; name: string | null; kind: ConversationKind }[]): Promise<void>;
+  /** Conversations a reader listed. A person's listing also records that they can see them;
+   *  the bot's marks them bot-readable (who may see private ones is granted separately). */
+  addConversations(org: string, reader: Reader, convs: { channelId: string; name: string | null; kind: ConversationKind }[]): Promise<void>;
   /** A conversation seen via an event (known done: history came from the backfill or starts now). */
   ensureConversation(org: string, channelId: string, kind: ConversationKind): Promise<void>;
   grantAccess(org: string, channelId: string, userIds: string[]): Promise<void>;
   /** Re-run: re-check everything this person can see for newer messages. */
-  reopenFor(org: string, userId: string): Promise<void>;
-  nextConversation(org: string, userId: string): Promise<{ channelId: string; historyCursor: string | null } | null>;
+  reopenFor(org: string, reader: Reader): Promise<void>;
+  nextConversation(org: string, reader: Reader): Promise<{ channelId: string; historyCursor: string | null } | null>;
   latestTopLevelTs(org: string, channelId: string): Promise<string | null>;
   setHistory(org: string, channelId: string, state: { historyCursor: string | null; historyDone: boolean; error: string | null }): Promise<void>;
   /** Idempotent on (channel, ts); returns how many were new. */
   saveMessages(org: string, rows: MessageRow[]): Promise<number>;
-  nextThread(org: string, userId: string): Promise<{ channelId: string; ts: string } | null>;
+  nextThread(org: string, reader: Reader): Promise<{ channelId: string; ts: string } | null>;
   markThreadDone(org: string, channelId: string, ts: string): Promise<void>;
   editMessage(org: string, channelId: string, ts: string, text: string): Promise<void>;
   deleteMessage(org: string, channelId: string, ts: string): Promise<void>;
@@ -82,6 +86,8 @@ async function ready() {
 
 const visibleTo = (org: string, userId: string) =>
   sql`select channel_id from slack_conversation_access a where a.organization_id = ${org} and a.user_id = ${userId}`;
+const readable = (org: string, reader: Reader) =>
+  reader === "bot" ? sql`select channel_id from slack_conversations b where b.organization_id = ${org} and b.bot_readable` : visibleTo(org, reader.userId);
 
 export const supabaseSlackStore: SlackMemoryStore = {
   async upsertPeople(org, people) {
@@ -92,13 +98,20 @@ export const supabaseSlackStore: SlackMemoryStore = {
       .onConflictDoUpdate({ target: [slackUsers.organizationId, slackUsers.slackUserId], set: { name: sql`excluded.name` } });
   },
 
-  async addConversations(org, userId, convs) {
+  async addConversations(org, reader, convs) {
     if (!convs.length) return;
     const database = await ready();
+    if (reader === "bot") {
+      await database
+        .insert(slackConversations)
+        .values(convs.map((c) => ({ organizationId: org, ...c, botReadable: true })))
+        .onConflictDoUpdate({ target: [slackConversations.organizationId, slackConversations.channelId], set: { botReadable: true } });
+      return;
+    }
     await database.insert(slackConversations).values(convs.map((c) => ({ organizationId: org, ...c }))).onConflictDoNothing();
     await database
       .insert(slackConversationAccess)
-      .values(convs.map((c) => ({ organizationId: org, channelId: c.channelId, userId })))
+      .values(convs.map((c) => ({ organizationId: org, channelId: c.channelId, userId: reader.userId })))
       .onConflictDoNothing();
   },
 
@@ -114,18 +127,18 @@ export const supabaseSlackStore: SlackMemoryStore = {
       .onConflictDoNothing();
   },
 
-  async reopenFor(org, userId) {
+  async reopenFor(org, reader) {
     await (await ready())
       .update(slackConversations)
       .set({ historyDone: false, historyCursor: null })
-      .where(and(eq(slackConversations.organizationId, org), sql`${slackConversations.channelId} in (${visibleTo(org, userId)})`));
+      .where(and(eq(slackConversations.organizationId, org), sql`${slackConversations.channelId} in (${readable(org, reader)})`));
   },
 
-  async nextConversation(org, userId) {
+  async nextConversation(org, reader) {
     const [c] = await (await ready())
       .select({ channelId: slackConversations.channelId, historyCursor: slackConversations.historyCursor })
       .from(slackConversations)
-      .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.historyDone, false), sql`${slackConversations.channelId} in (${visibleTo(org, userId)})`))
+      .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.historyDone, false), sql`${slackConversations.channelId} in (${readable(org, reader)})`))
       .limit(1);
     return c ?? null;
   },
@@ -154,11 +167,11 @@ export const supabaseSlackStore: SlackMemoryStore = {
     return inserted.length;
   },
 
-  async nextThread(org, userId) {
+  async nextThread(org, reader) {
     const [p] = await (await ready())
       .select({ channelId: slackMessages.channelId, ts: slackMessages.ts })
       .from(slackMessages)
-      .where(and(eq(slackMessages.organizationId, org), eq(slackMessages.repliesDone, false), sql`${slackMessages.channelId} in (${visibleTo(org, userId)})`))
+      .where(and(eq(slackMessages.organizationId, org), eq(slackMessages.repliesDone, false), sql`${slackMessages.channelId} in (${readable(org, reader)})`))
       .limit(1);
     return p ?? null;
   },

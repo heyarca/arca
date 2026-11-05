@@ -87,6 +87,35 @@ assert.ok(!forB.some((m) => m.text.includes("비밀")));
 const bCounts = await supabaseSlackStore.counts(O, B);
 assert.equal(bCounts.stored, 4, "B's counts exclude the DM");
 
+// Bot side: public channels it joined + a private channel it was invited to (B is a member, A is not). Never DMs.
+hist.CPRIV = [{ ts: t(6), user: "UB", text: "비공개 채널: 다음 주 런칭 일정" }];
+hist.COTHER = [{ ts: t(7), user: "UB", text: "봇이 없는 채널" }];
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (url: string, init: { body: URLSearchParams; headers: Record<string, string> }) => {
+  const method = String(url).split("/api/")[1];
+  const p = Object.fromEntries(init.body);
+  if (init.headers.authorization.endsWith("BOT")) {
+    if (method === "conversations.list") {
+      assert.ok(!p.types.includes("im"), "bot never lists DMs");
+      return Response.json({ ok: true, channels: [{ id: "CGEN", name: "general", is_member: true }, { id: "COTHER", name: "other", is_member: false }, { id: "CPRIV", name: "launch", is_private: true, is_member: true }] });
+    }
+    if (method === "conversations.members") return Response.json({ ok: true, members: ["UB", "UBOT"] });
+  }
+  return realFetch(url, init as never);
+}) as typeof fetch;
+await d.execute(sql`update slack_apps set bot_token = ${seal("tok-BOT")} where organization_id = ${O}`);
+await runBackfills(Date.now() + 30_000); // auto-queues and runs the bot job
+const bot = (await d.execute(sql`select status from slack_bot_backfills where organization_id = ${O}`)) as unknown as { status: string }[];
+console.log("bot job:", bot[0]?.status);
+assert.equal(bot[0]?.status, "done");
+const conv = (await d.execute(sql`select channel_id, bot_readable from slack_conversations where organization_id = ${O} order by channel_id`)) as unknown as { channel_id: string; bot_readable: boolean }[];
+console.log("bot readable:", conv.filter((c) => c.bot_readable).map((c) => c.channel_id));
+assert.deepEqual(conv.filter((c) => c.bot_readable).map((c) => c.channel_id).sort(), ["CGEN", "CPRIV"]);
+const access = (await d.execute(sql`select user_id from slack_conversation_access where organization_id = ${O} and channel_id = 'CPRIV'`)) as unknown as { user_id: string }[];
+assert.deepEqual(access.map((a) => a.user_id), [B], "only B (a member) can see the private channel");
+const privMsg = (await d.execute(sql`select count(*)::int n from slack_messages where organization_id = ${O} and channel_id = 'CPRIV'`)) as unknown as { n: number }[];
+assert.equal(privMsg[0].n, 1);
+
 process.env.ARCA_SLACK_STORE_TEAMS = "";
 assert.equal(await queueBackfill(A, O), false, "gate off → no backfill");
 console.log("PASS");

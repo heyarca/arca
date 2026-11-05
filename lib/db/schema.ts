@@ -424,6 +424,8 @@ export const slackConversations = pgTable(
     kind: text("kind").notNull(),
     historyCursor: text("history_cursor"),
     historyDone: boolean("history_done").notNull().default(false),
+    /** The org's bot can read it (public channels it joined, private ones it was /invite'd to). */
+    botReadable: boolean("bot_readable").notNull().default(false),
     error: text("error"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -507,4 +509,23 @@ export const slackGlobalApp = pgTable("slack_global_app", {
   clientSecret: text("client_secret").notNull(),
   signingSecret: text("signing_secret").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** The bot-side backfill, one per org: public channels and channels the bot was invited to. */
+export const slackBotBackfills = pgTable("slack_bot_backfills", {
+  organizationId: uuid("organization_id").primaryKey().references(() => organizations.id),
+  status: text("status").notNull().default("queued"),
+  usersCursor: text("users_cursor"),
+  usersDone: boolean("users_done").notNull().default(false),
+  listCursor: text("list_cursor"),
+  listDone: boolean("list_done").notNull().default(false),
+  messagesImported: integer("messages_imported").notNull().default(0),
+  apiCalls: integer("api_calls").notNull().default(0),
+  rateLimitHits: integer("rate_limit_hits").notNull().default(0),
+  lastError: text("last_error"),
+  retryAfter: timestamp("retry_after", { withTimezone: true }),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
 });

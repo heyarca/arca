@@ -27,9 +27,12 @@ export async function GET(request: NextRequest) {
   try {
     const { teamName } = await completeOAuth(state, code, request.nextUrl.origin);
     // Start reading history right away; the per-minute cron picks up the rest.
-    await queueBackfill(state.userId, state.organizationId);
-    after(() => runBackfills(Date.now() + 270_000, state.userId));
-    return page("Slack이 연결됐어요", `${teamName ?? "Slack"} 워크스페이스와 연결했어요. 지난 기록을 가져오기 시작했어요. 이 창을 닫고 ARCA for Teams로 돌아가세요.`);
+    const reading = await queueBackfill(state.userId, state.organizationId);
+    if (reading) after(() => runBackfills(Date.now() + 270_000, state.userId));
+    return page(
+      "Slack이 연결됐어요",
+      `${teamName ?? "Slack"} 워크스페이스와 연결했어요.${reading ? " 지난 기록을 가져오기 시작했어요." : ""} 이 창을 닫고 ARCA for Teams로 돌아가세요.`,
+    );
   } catch (err) {
     return page("Slack 연결에 실패했어요", err instanceof Error ? err.message : "잠시 후 다시 시도해 주세요.", 400);
   }

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { isResponse, requireMember } from "@/lib/commitments/auth";
 import { isAdminOf, orgInfo } from "@/lib/commitments/org";
 import { getGlobalApp, getSlackApp, saveSlackApp, slackEventsUrl, slackManifest, slackRedirectUri } from "@/lib/commitments/slack";
-import { progress, purgeSlack } from "@/lib/commitments/slack-sync";
+import { botProgress, progress, purgeSlack } from "@/lib/commitments/slack-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
     isAdmin,
     // Org-wide counts only: no message content, no DM names.
     orgProgress: isAdmin && app ? await progress(member.organizationId, null) : null,
+    botProgress: isAdmin && app ? await botProgress(member.organizationId) : null,
     eventsUrl: slackEventsUrl(request.nextUrl.origin),
     redirectUrl: slackRedirectUri(request.nextUrl.origin),
     manifest: slackManifest(request.nextUrl.origin),

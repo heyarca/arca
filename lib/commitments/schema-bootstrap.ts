@@ -117,6 +117,15 @@ const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS "slack_global_app" (
      "id" text PRIMARY KEY NOT NULL, "client_id" text NOT NULL, "client_secret" text NOT NULL, "signing_secret" text NOT NULL,
      "updated_at" timestamp with time zone DEFAULT now() NOT NULL);`,
+  `ALTER TABLE "slack_conversations" ADD COLUMN IF NOT EXISTS "bot_readable" boolean DEFAULT false NOT NULL;`,
+  `CREATE TABLE IF NOT EXISTS "slack_bot_backfills" (
+     "organization_id" uuid PRIMARY KEY NOT NULL REFERENCES "public"."organizations"("id"),
+     "status" text DEFAULT 'queued' NOT NULL, "users_cursor" text, "users_done" boolean DEFAULT false NOT NULL,
+     "list_cursor" text, "list_done" boolean DEFAULT false NOT NULL,
+     "messages_imported" integer DEFAULT 0 NOT NULL, "api_calls" integer DEFAULT 0 NOT NULL, "rate_limit_hits" integer DEFAULT 0 NOT NULL,
+     "last_error" text, "retry_after" timestamp with time zone, "lease_until" timestamp with time zone,
+     "started_at" timestamp with time zone DEFAULT now() NOT NULL, "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+     "finished_at" timestamp with time zone);`,
   // ARCA for Teams desktop recordings.
   `CREATE TABLE IF NOT EXISTS "meetings" (
      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
