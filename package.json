@@ -11,7 +11,9 @@
     "test:brain": "node --experimental-strip-types --test lib/brain/logic.test.ts lib/brain/metrics.test.ts",
     "slack-agent:smoke": "node scripts/slack-agent-smoke.mjs",
     "slack-agent:smoke:owner-mention": "SLACK_AGENT_SMOKE_SCENARIO=owner-mention node scripts/slack-agent-smoke.mjs",
-    "test:moments": "node --experimental-strip-types --test lib/moments/first-contact.test.ts"
+    "test:moments": "node --experimental-strip-types --test lib/moments/first-contact.test.ts",
+    "test:people": "node --experimental-strip-types --test lib/people/logic.test.ts && node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/people/store.test.ts",
+    "check:people-bootstrap": "python3 scripts/people-bootstrap.py --check"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.104.1",
