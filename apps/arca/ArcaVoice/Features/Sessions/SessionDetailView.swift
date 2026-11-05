@@ -590,6 +590,21 @@ struct SessionDetailView: View {
 
         session.touch()
         try? modelContext.save()
+        linkSpeakerToPerson(name: trimmedName, email: record.email)
+    }
+
+    /// docs/ARCA-PEOPLE.md §6 step 4: a speaker named with an email becomes
+    /// (or matches) a person in ARCA Brain, with this meeting as an encounter.
+    /// Name-only speakers are not sent — with no identity the server could not
+    /// tell this 김철수 from last week's, and each meeting would mint another
+    /// row. Fire-and-forget: the local rename already happened.
+    private func linkSpeakerToPerson(name: String, email: String?) {
+        guard let email, !email.isEmpty, PeopleClient.isAvailable else { return }
+        let ref = session.directoryName
+        let at = session.createdAt
+        Task.detached {
+            _ = await PeopleClient.linkSpeaker(name: name, email: email, meetingRef: ref, meetingAt: at)
+        }
     }
 
     private func addParticipantOnly(name: String, email: String) {
