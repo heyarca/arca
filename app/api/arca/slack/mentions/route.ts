@@ -15,6 +15,7 @@ export async function GET(request: NextRequest) {
   try {
     return NextResponse.json({ items: await mentionsFor(member, conn) });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Slack 검색 실패" }, { status: 502 });
+    console.error("arca.slack.mentions_failed", err instanceof Error ? err.message.slice(0, 500) : err);
+    return NextResponse.json({ error: "Slack 메시지를 불러오지 못했어요. 잠시 후 다시 시도해 주세요." }, { status: 502 });
   }
 }

@@ -207,7 +207,7 @@ export async function mentionsFor(member: { userId: string; organizationId: stri
     from slack_messages m
     join slack_conversations c on c.organization_id = m.organization_id and c.channel_id = m.channel_id
     left join slack_users u on u.organization_id = m.organization_id and u.slack_user_id = m.slack_user_id
-    where m.organization_id = ${member.organizationId} and m.at >= ${since}
+    where m.organization_id = ${member.organizationId} and m.at >= ${since.toISOString()}::timestamptz
       and m.slack_user_id is distinct from ${conn.slackUserId}
       and (m.text like ${`%<@${conn.slackUserId}>%`} or c.kind = 'im')
       and (c.kind = 'public' or exists (select 1 from slack_conversation_access a
