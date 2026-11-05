@@ -1039,7 +1039,8 @@ async function drawTeamSettings() {
   if (!box) return;
   const { org, members } = S.team;
   const admin = org?.isAdmin;
-  const solo = members.length <= 1;
+  // Joining another team is for someone still on their own (not an admin who already invites).
+  const solo = members.length <= 1 && !org?.joinCode;
   box.className = "";
   box.innerHTML = `
     <div style="display:grid;gap:14px">
