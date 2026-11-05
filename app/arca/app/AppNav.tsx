@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const LINKS = [
   { href: "/arca/app", label: "약속" },
+  { href: "/arca/app/people", label: "사람" },
   { href: "/arca/app/capture", label: "캡처" },
   { href: "/arca/app/a2a", label: "ARCA ↔ ARCA" },
 ];

@@ -611,3 +611,110 @@ textarea.field {
     padding: 28px 0 90px;
   }
 }
+
+/* people (docs/ARCA-PEOPLE.md §6 step 5) */
+.people-search {
+  width: min(320px, 100%);
+}
+.person-card h4 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.person-unverified {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--ter);
+}
+.person-section + .person-section {
+  margin-top: 40px;
+}
+.person-h {
+  margin: 0 0 14px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ter);
+}
+.person-body {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: 15px;
+}
+.person-entries {
+  margin-top: 16px;
+}
+.person-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-left: 1.5px solid var(--line-2);
+}
+.person-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 14px;
+  padding: 10px 0 10px 20px;
+  font-size: 14.5px;
+}
+.person-timeline li::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 16px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.person-timeline .when {
+  color: var(--ter);
+  font-variant-numeric: tabular-nums;
+}
+.person-mini {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.person-edit {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 32px;
+}
+.person-edit label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ter);
+}
+.person-edit .row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  /* Four section links no longer fit beside the account links at phone
+     width; scroll them instead of breaking words mid-syllable. */
+  .app-nav-links {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .app-nav-links a,
+  .app-nav-me a {
+    white-space: nowrap;
+  }
+  .person-timeline li {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .person-edit .row {
+    grid-template-columns: 1fr;
+  }
+}
