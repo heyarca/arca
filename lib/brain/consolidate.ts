@@ -135,24 +135,45 @@ async function loadPeopleIndex(client: DbClient, owner: string): Promise<PeopleI
     .where(and(eq(people.owner, owner), isNull(people.mergedInto)))
     .orderBy(sql`${people.lastMetAt} desc nulls last`)
     .limit(MAX_PEOPLE_INDEX);
+  // Every merged row's name is an alias of its live root, however many
+  // merges deep (a → b → c makes "a" an alias of c, not of retired b).
   const merged = await client
-    .select({ name: people.name, into: people.mergedInto })
+    .select({ id: people.id, name: people.name, into: people.mergedInto })
     .from(people)
     .where(and(eq(people.owner, owner), sql`${people.mergedInto} is not null`));
+  const parent = new Map(merged.map((m) => [m.id, m.into!]));
+  const root = (id: string) => {
+    let cur = id;
+    for (let hop = 0; hop < 16 && parent.has(cur); hop++) cur = parent.get(cur)!;
+    return cur;
+  };
   const aliases = new Map<string, string[]>();
   for (const m of merged) {
-    if (!m.into) continue;
-    const list = aliases.get(m.into) ?? [];
+    const r = root(m.id);
+    const list = aliases.get(r) ?? [];
     if (!list.includes(m.name)) list.push(m.name);
-    aliases.set(m.into, list);
+    aliases.set(r, list);
   }
   const bound = await client
     .select({ slug: memoryPages.slug })
     .from(memoryPages)
     .where(and(eq(memoryPages.owner, owner), sql`${memoryPages.personId} is not null`));
+  // Slugs for routing come from every live person, not only the capped
+  // index shown to the model: a linked entry about someone met long ago
+  // must still carry its tag.
+  const allLive = await client
+    .select({ id: people.id, slug: people.slug })
+    .from(people)
+    .where(and(eq(people.owner, owner), isNull(people.mergedInto)));
+  const slugByPerson = new Map(allLive.map((p) => [p.id, p.slug]));
+  // A link to a retired row routes to the live root's slug.
+  for (const m of merged) {
+    const s = slugByPerson.get(root(m.id));
+    if (s) slugByPerson.set(m.id, s);
+  }
   return {
     index: live.map((p) => ({ slug: p.slug, name: p.name, company: p.company, aliases: aliases.get(p.id) ?? [] })),
-    slugByPerson: new Map(live.map((p) => [p.id, p.slug])),
+    slugByPerson,
     boundSlugs: new Set(bound.map((b) => b.slug)),
   };
 }
@@ -270,8 +291,12 @@ async function consolidateOwner(client: DbClient, anthropic: ReturnType<typeof c
       throw new Error(`model wrote no pages or views for ${pending.length} entries; batch left pending`);
     }
 
+    // Live people only: a retired row maps to its root's slug too, and must
+    // never become the binding of a newly written page.
+    const liveIds = new Set((await client.select({ id: people.id }).from(people)
+      .where(and(eq(people.owner, owner), isNull(people.mergedInto)))).map((r) => r.id));
     const personBySlug = new Map<string, string>();
-    for (const [id, slug] of slugByPerson) personBySlug.set(slug, id);
+    for (const [id, slug] of slugByPerson) if (liveIds.has(id)) personBySlug.set(slug, id);
     for (const page of sanitized.pages) {
       await client
         .insert(memoryPages)
