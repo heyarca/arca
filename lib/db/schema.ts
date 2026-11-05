@@ -349,3 +349,26 @@ export const feedbackEvents = pgTable(
   },
   (table) => [index("feedback_events_user_at_idx").on(table.userId, table.at)],
 );
+
+/** ARCA for Teams: a meeting recorded in the desktop app. Transcribed through
+ *  /api/arca/transcribe, summarized by the commitment extractor (Korean summary
+ *  + action items). Action items become board tasks only when someone says so. */
+export type MeetingActionItem = { title: string; due: string | null; counterpart: string | null; quote: string | null };
+
+export const meetings = pgTable(
+  "meetings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    organizationId: uuid("organization_id").references(() => organizations.id),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    actionItems: jsonb("action_items").$type<MeetingActionItem[]>().notNull().default([]),
+    transcript: text("transcript").notNull(),
+    durationSec: integer("duration_sec"),
+    provider: text("provider"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("meetings_user_started_idx").on(table.userId, table.startedAt)],
+);

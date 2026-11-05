@@ -59,6 +59,18 @@ const STATEMENTS = [
   `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "organization_id" uuid REFERENCES "public"."organizations"("id");`,
   `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "assignee_id" uuid REFERENCES "public"."users"("id");`,
   `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "source_ref" text;`,
+  // ARCA for Teams desktop recordings.
+  `CREATE TABLE IF NOT EXISTS "meetings" (
+     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+     "user_id" uuid NOT NULL REFERENCES "public"."users"("id"),
+     "organization_id" uuid REFERENCES "public"."organizations"("id"),
+     "title" text NOT NULL, "summary" text NOT NULL,
+     "action_items" jsonb DEFAULT '[]'::jsonb NOT NULL,
+     "transcript" text NOT NULL, "duration_sec" integer, "provider" text,
+     "started_at" timestamp with time zone NOT NULL,
+     "created_at" timestamp with time zone DEFAULT now() NOT NULL
+   );`,
+  `CREATE INDEX IF NOT EXISTS "meetings_user_started_idx" ON "meetings" USING btree ("user_id","started_at");`,
   `CREATE INDEX IF NOT EXISTS "commitments_org_created_idx" ON "commitments" USING btree ("organization_id","created_at");`,
   `CREATE INDEX IF NOT EXISTS "commitments_user_created_idx" ON "commitments" USING btree ("user_id","created_at");`,
   `CREATE INDEX IF NOT EXISTS "commitment_nodes_commitment_idx" ON "commitment_nodes" USING btree ("commitment_id","position");`,
