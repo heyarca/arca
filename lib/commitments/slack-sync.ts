@@ -416,7 +416,29 @@ async function readAll(database: Db, store: SlackMemoryStore, c: ReadCtx) {
       }
     }
 
-    const finished = job.listDone && timeLeft();
+    // Threads left over when a run ended mid-thread-loop and no conversation remains.
+    let pendingThread = job.listDone ? await store.nextThread(org, reader) : null;
+    while (pendingThread && timeLeft()) {
+      const parent = pendingThread;
+      let rc = "";
+      try {
+        do {
+          const r = await call<{ messages?: RawMessage[]; has_more?: boolean }>("conversations.replies", { channel: parent.channelId, ts: parent.ts, limit: "200", ...(rc ? { cursor: rc } : {}) });
+          imported += await store.saveMessages(org, (r.messages ?? []).filter((m) => m.ts !== parent.ts).map((m) => messageRow(parent.channelId, m)).filter((x) => x !== null));
+          rc = r.has_more ? (r.response_metadata?.next_cursor ?? "") : "";
+        } while (rc && timeLeft());
+      } catch (err) {
+        if (err instanceof RateLimited) throw err;
+        const code = err instanceof Error ? err.message : String(err);
+        if (FATAL.includes(code)) throw err;
+        rc = "";
+      }
+      if (!rc) await store.markThreadDone(org, parent.channelId, parent.ts);
+      await save({});
+      pendingThread = await store.nextThread(org, reader);
+    }
+
+    const finished = job.listDone && timeLeft() && !pendingThread && !(await store.nextConversation(org, reader));
     await save(finished ? { status: "done", finishedAt: new Date(), lastError: null, retryAfter: null } : { status: "running" });
   } catch (err) {
     if (err instanceof RateLimited) {
