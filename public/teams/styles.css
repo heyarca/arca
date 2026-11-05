@@ -255,7 +255,10 @@ input[type=date].input { height: 36px; padding: 0 10px; width: auto; }
 @media (max-width: 760px) {
   .shell { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
   .side { order: 2; flex-direction: row; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); }
-  .side-brand, .side-foot { display: none; }
+  .side-brand, .side-foot .pill, .me div { display: none; }
+  .side-foot { margin: 0; display: flex; align-items: center; }
+  .me { width: auto; padding: 8px 12px; }
+  .me .avatar.sm { width: 28px; height: 28px; }
   .nav { grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
   .nav button { flex-direction: column; height: 50px; gap: 3px; justify-content: center; font-size: 11px; padding: 0; }
   .nav button.on { background: transparent; box-shadow: none; color: var(--accent); }
