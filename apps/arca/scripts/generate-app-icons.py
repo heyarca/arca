@@ -76,7 +76,9 @@ def main():
     assert float(re.search(r'let eyeSpread: CGFloat = ([-\d.]+)', watch)[1]) == EYE_SPREAD
     assert float(re.search(r'let eyeScale: CGFloat = ([\d.]+)', watch)[1]) == EYE_SCALE
     ios, mac = master(), master(mac=True)
-    character(glyph_width=0.58).save(ROOT / 'ArcaVoiceWidgets/Assets.xcassets/WidgetPet.imageset/WidgetPet.png')
+    character(glyph_width=0.58).save(ROOT / 'docs/icon-fix/WidgetPet-source.png')
+    # Live Activity art must stay small (48pt @1-3x) or ActivityKit draws a gray box.
+    __import__('subprocess').run([str(ROOT / 'scripts/make-widget-pet.sh')], check=True)
     ios.convert('RGB').save(OUTPUT / 'icon-1024.png')
     for size in (16,32,64,128,256,512,1024):
         mac.resize((size,size), Image.Resampling.LANCZOS).save(OUTPUT/f'icon-mac-{size}.png')

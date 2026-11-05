@@ -14,7 +14,7 @@ p.add_argument('--generate', action='store_true')
 a = p.parse_args(); a.out.mkdir(parents=True, exist_ok=True)
 root_view = (ROOT/'ArcaVoice/App/RootView.swift').read_text()
 activity = (ROOT/'ArcaVoiceWidgets/RecordingLiveActivity.swift').read_text()
-source = Image.open(ROOT/'ArcaVoiceWidgets/Assets.xcassets/WidgetPet.imageset/WidgetPet.png').convert('RGBA')
+source = Image.open(ROOT/'docs/icon-fix/WidgetPet-source.png').convert('RGBA')
 assert source.getpixel((0,0))[3] == 0
 assert source.getpixel((source.width-1,source.height-1))[3] == 0
 for scale in (1,2,3):
@@ -49,7 +49,7 @@ assert '.overlay(' not in current and 'scaleEffect(pose == nil ? 1 : 0.84)' in c
 old=subprocess.check_output(['git','show',f'{BASE}:apps/arca/ArcaVoiceWidgets/RecordingLiveActivity.swift'],cwd=ROOT,text=True)
 legacy='struct LegacyGlyph: View {'+glyph(old)
 # Extraction preserves the actual old/new view bodies. Adapt only bundle lookup.
-adapt=lambda t:t.replace('Image("WidgetPet")','Image(nsImage: NSImage(contentsOf: AssetImages.root.appending(path: "ArcaVoiceWidgets/Assets.xcassets/WidgetPet.imageset/WidgetPet.png"))!)')
+adapt=lambda t:t.replace('Image("WidgetPet")','Image(nsImage: NSImage(contentsOf: AssetImages.root.appending(path: "docs/icon-fix/WidgetPet-source.png"))!)')
 pose=old.split('enum Pose {',1)[1].split('private extension RecordingActivityAttributes',1)[0]
 pose='enum Pose {'+pose
 # Caption localization is unrelated to the tested glyph; keep exact symbol switch.
