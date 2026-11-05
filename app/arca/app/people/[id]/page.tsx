@@ -28,12 +28,14 @@ export default function PersonPage() {
   const [editing, setEditing] = useState(false);
 
   const load = useCallback(async () => {
-    setError(null);
     try {
       const [detail, list] = await Promise.all([
         api<PersonDetail>(`/api/brain/people/${id}`),
         api<{ heardOf: HeardOf[] }>(`/api/brain/people`),
       ]);
+      // Cleared only once the data is back, so no state is set synchronously
+      // inside the effect that calls this.
+      setError(null);
       // A merged id resolves to the survivor; put the survivor in the URL.
       if (detail.person.id !== id) router.replace(`/arca/app/people/${detail.person.id}`);
       setD(detail);
@@ -44,7 +46,9 @@ export default function PersonPage() {
   }, [id, router]);
 
   useEffect(() => {
-    void load();
+    // Deferred a tick, as the list page does, so the effect itself sets no state.
+    const t = setTimeout(() => void load(), 0);
+    return () => clearTimeout(t);
   }, [load]);
 
   async function act(fn: () => Promise<unknown>) {
