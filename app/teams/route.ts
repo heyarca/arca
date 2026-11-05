@@ -10,11 +10,11 @@ const HTML = `<!doctype html>
     <title>ARCA for Teams</title>
     <link rel="icon" href="/teams/pet.png" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-    <link rel="stylesheet" href="/teams/styles.css?v=0.1.2" />
+    <link rel="stylesheet" href="/teams/styles.css?v=0.2.0" />
   </head>
   <body>
     <div id="root"></div>
-    <script src="/teams/app.js?v=0.1.2"></script>
+    <script src="/teams/app.js?v=0.2.0"></script>
   </body>
 </html>`;
 

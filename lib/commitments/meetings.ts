@@ -43,12 +43,14 @@ export async function createMeeting(
   return row;
 }
 
-/** A person's own recordings (meeting notes stay personal; only tasks are shared). */
+/** The organization's meeting notes: every member sees what any member recorded.
+ *  (Memory stays personal; it lives in memory_entries by owner.) */
 export async function listMeetings(member: Member) {
   const database = await ready();
   return database
     .select({
       id: meetings.id,
+      userId: meetings.userId,
       title: meetings.title,
       summary: meetings.summary,
       actionItems: meetings.actionItems,
@@ -56,7 +58,7 @@ export async function listMeetings(member: Member) {
       startedAt: meetings.startedAt,
     })
     .from(meetings)
-    .where(eq(meetings.userId, member.userId))
+    .where(eq(meetings.organizationId, member.organizationId))
     .orderBy(desc(meetings.startedAt))
     .limit(200);
 }
@@ -66,7 +68,7 @@ export async function getMeeting(member: Member, id: string) {
   const [row] = await database
     .select()
     .from(meetings)
-    .where(and(eq(meetings.id, id), eq(meetings.userId, member.userId)))
+    .where(and(eq(meetings.id, id), eq(meetings.organizationId, member.organizationId)))
     .limit(1);
   return row ?? null;
 }

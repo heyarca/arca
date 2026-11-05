@@ -11,6 +11,6 @@ export const TaskPatch = z.object({
 
 export const TaskCreate = TaskPatch.extend({
   title: z.string().trim().min(1).max(300),
-  sourceRef: z.string().max(200).nullable().optional(),
+  sourceRef: z.string().max(500).nullable().optional(),
   sourceQuote: z.string().max(2000).nullable().optional(),
 });

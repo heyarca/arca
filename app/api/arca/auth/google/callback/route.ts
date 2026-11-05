@@ -4,6 +4,7 @@ import { exchangeGoogleCode, linkOrCreateGoogleUser } from "@/lib/arca/google";
 import { claimDevice } from "@/lib/arca/identity";
 import { issueSession, setSessionCookie } from "@/lib/arca/session";
 import { GOOGLE_HINT_COOKIE } from "@/lib/commitments/identity";
+import { JOIN_COOKIE, joinByCode } from "@/lib/commitments/org";
 import { hasConfirmedProfile, seedProfileFromGoogle } from "@/lib/commitments/profile";
 
 export const runtime = "nodejs";
@@ -49,7 +50,7 @@ export async function GET(request: NextRequest) {
     return errorRedirect("google_state_expired");
   }
 
-  const [expectedState, deviceId, flow] = cookie.split(".");
+  const [expectedState, deviceId, flow, joinCode] = cookie.split(".");
   if (state !== expectedState) {
     return errorRedirect("google_state_mismatch");
   }
@@ -67,6 +68,17 @@ export async function GET(request: NextRequest) {
   // with a way forward, not a raw 500 — same guard as the magic-link callback.
   try {
     const linked = await linkOrCreateGoogleUser(identity);
+
+    // Invited: move into that org before the device and session are tied to one.
+    let joined = false;
+    if (joinCode) {
+      try {
+        linked.organizationId = (await joinByCode(linked.userId, joinCode)).id;
+        joined = true;
+      } catch (err) {
+        console.error("arca.auth.google_join_failed", err instanceof Error ? err.message : err);
+      }
+    }
 
     // Profile seeding must never block sign-in.
     await seedProfileFromGoogle(linked.userId, identity).catch((err) =>
@@ -102,6 +114,7 @@ export async function GET(request: NextRequest) {
         })}`)
       : NextResponse.redirect(new URL(dest, request.nextUrl.origin));
     res.cookies.delete(STATE_COOKIE);
+    if (joined) res.cookies.delete(JOIN_COOKIE);
     setSessionCookie(res, sessionToken);
     if (identity.name || identity.picture) {
       const hint = Buffer.from(JSON.stringify({ n: identity.name ?? null, p: identity.picture ?? null })).toString("base64url");

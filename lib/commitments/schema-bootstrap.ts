@@ -59,6 +59,25 @@ const STATEMENTS = [
   `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "organization_id" uuid REFERENCES "public"."organizations"("id");`,
   `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "assignee_id" uuid REFERENCES "public"."users"("id");`,
   `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "source_ref" text;`,
+  // ARCA for Teams org membership: admin + invite code.
+  `ALTER TABLE "organizations" ADD COLUMN IF NOT EXISTS "admin_user_id" uuid;`,
+  `ALTER TABLE "organizations" ADD COLUMN IF NOT EXISTS "join_code" text;`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "organizations_join_code_key" ON "organizations" ("join_code");`,
+  // ARCA for Teams ↔ Slack (customer in-house app + per-user tokens).
+  `CREATE TABLE IF NOT EXISTS "slack_apps" (
+     "organization_id" uuid PRIMARY KEY NOT NULL REFERENCES "public"."organizations"("id"),
+     "client_id" text NOT NULL, "client_secret" text NOT NULL,
+     "team_id" text, "team_name" text,
+     "created_by" uuid REFERENCES "public"."users"("id"),
+     "created_at" timestamp with time zone DEFAULT now() NOT NULL
+   );`,
+  `CREATE TABLE IF NOT EXISTS "slack_connections" (
+     "user_id" uuid PRIMARY KEY NOT NULL REFERENCES "public"."users"("id"),
+     "organization_id" uuid NOT NULL REFERENCES "public"."organizations"("id"),
+     "team_id" text NOT NULL, "team_name" text, "slack_user_id" text NOT NULL,
+     "access_token" text NOT NULL, "scope" text,
+     "created_at" timestamp with time zone DEFAULT now() NOT NULL
+   );`,
   // ARCA for Teams desktop recordings.
   `CREATE TABLE IF NOT EXISTS "meetings" (
      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

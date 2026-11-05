@@ -5,7 +5,7 @@
 
 const DESKTOP = Boolean(window.arca);
 const ASSET = DESKTOP ? "assets/" : "/teams/";
-const WEB_VERSION = "0.1.2";
+const WEB_VERSION = "0.2.0";
 const root = document.getElementById("root");
 const S = {
   boot: null,
@@ -25,6 +25,7 @@ const S = {
   rec: null,
   q: { memory: "", meetings: "" },
   boardFilter: "all",
+  slack: null,
 };
 
 /* ---------- transport: desktop IPC or web fetch ---------- */
@@ -475,11 +476,12 @@ async function renderBoard() {
     <div class="page wide">
       <div class="head">
         <h1>회사 할 일<small id="count"></small></h1>
-        <div class="seg" role="tablist">
+        <div style="display:flex;gap:8px;align-items:center">${S.slack?.connected ? `<button class="btn small" id="slack-import">Slack에서 가져오기</button>` : ""}<div class="seg" role="tablist">
           <button data-filter="all" class="${S.boardFilter === "all" ? "on" : ""}">전체</button>
           <button data-filter="mine" class="${S.boardFilter === "mine" ? "on" : ""}">내 담당</button>
-        </div>
+        </div></div>
       </div>
+      <div id="slack-panel"></div>
       <form class="adder" id="adder" autocomplete="off">
         <input class="input" id="t-title" maxlength="300" placeholder="할 일을 적고 Enter. 예: 무신사 상세페이지 사진 교체" aria-label="할 일" />
         <select class="select" id="t-who" aria-label="담당자">${memberOptions(S.team.me)}</select>
@@ -496,6 +498,8 @@ async function renderBoard() {
       drawBoard();
     }),
   );
+  $("#slack-import")?.addEventListener("click", drawSlackPanel);
+  if (!S.slack) loadSlack().then(() => S.view === "board" && S.slack?.connected && !$("#slack-import") && renderBoard()).catch(() => {});
   const title = $("#t-title");
   title.addEventListener("input", () => ($("#t-add").disabled = !title.value.trim()));
   $("#adder").addEventListener("submit", async (e) => {
@@ -543,7 +547,7 @@ function taskCard(t) {
       <div class="task-meta">
         ${who ? `<span class="who">${avatar(who, "xs")}${esc(memberName(who))}</span>` : `<span class="who" style="color:var(--faint)">담당자 없음</span>`}
         ${dueLabel(t.due, t.state === "done")}
-        ${t.sourceRef ? `<button class="badge meeting src" data-meeting="${esc(t.sourceRef)}">회의에서</button>` : ""}
+        ${t.sourceKind === "slack" ? `<button class="badge src" data-slack="${esc(t.sourceRef)}">Slack</button>` : t.sourceRef ? `<button class="badge meeting src" data-meeting="${esc(t.sourceRef)}">회의에서</button>` : ""}
       </div>
     </div>
   </div>`;
@@ -576,6 +580,12 @@ function drawBoard() {
       e.stopPropagation();
       const id = b.dataset.meeting;
       go("meetings", { meeting: { kind: S.meetings?.some((m) => m.id === id) ? "rec" : "mem", id } });
+    }),
+  );
+  box.querySelectorAll("[data-slack]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      window.open(b.dataset.slack, "_blank", "noopener");
     }),
   );
   box.querySelectorAll(".task[tabindex]").forEach((el) => {
@@ -644,7 +654,8 @@ function memoryMeetings() {
 }
 
 function allMeetings() {
-  const recs = (S.meetings || []).map((m) => ({ kind: "rec", id: m.id, at: m.startedAt, title: m.title, sub: m.summary, meta: m.durationSec ? fmtDuration(m.durationSec) : "", text: `${m.title} ${m.summary}` }));
+  const by = (m) => (S.team && m.userId && m.userId !== S.team.me ? memberName(memberOf(m.userId)) : "");
+  const recs = (S.meetings || []).map((m) => ({ kind: "rec", id: m.id, at: m.startedAt, title: m.title, sub: m.summary, meta: [by(m), m.durationSec ? fmtDuration(m.durationSec) : ""].filter(Boolean).join(" · "), text: `${m.title} ${m.summary}` }));
   const mems = memoryMeetings().map((m) => ({ kind: "mem", id: m.id, at: m.at, title: m.facts[0].text, sub: m.facts[1]?.text || "", meta: `${m.facts.length}개 항목`, text: m.facts.map((f) => f.text).join(" ") }));
   return [...recs, ...mems].sort((a, b) => b.at.localeCompare(a.at));
 }
@@ -729,7 +740,7 @@ async function renderRecording() {
     <div class="page doc">
       <button class="btn small ghost back" id="back">← 회의록</button>
       <h1>${esc(m.title)}</h1>
-      <p class="summary">${fmtDate(m.startedAt)} ${fmtTime(m.startedAt)}${m.durationSec ? ` · ${fmtDuration(m.durationSec)}` : ""}</p>
+      <p class="summary">${fmtDate(m.startedAt)} ${fmtTime(m.startedAt)}${m.durationSec ? ` · ${fmtDuration(m.durationSec)}` : ""}${m.userId && m.userId !== S.team.me ? ` · ${esc(memberName(memberOf(m.userId)))}님이 녹음` : ""}</p>
       <section class="block"><h2>요약</h2><p class="selectable">${esc(m.summary)}</p></section>
       <section class="block"><h2>할 일 ${m.actionItems.length || ""}</h2>
         ${m.actionItems.length
@@ -990,12 +1001,16 @@ function renderSettings() {
     <div class="page settings">
       <div class="head"><h1>프로필 · 설정</h1></div>
       <section><h2>프로필</h2><div style="display:grid;gap:16px;max-width:440px">${profileForm(me())}</div></section>
-      <section><h2>계정</h2><dl class="kv"><dt>Google 계정</dt><dd>${esc(S.me.email)}</dd><dt>조직 ID</dt><dd>${esc(S.me.organizationId)}</dd></dl>
+      <section><h2>팀</h2><div id="team-box" class="loading" style="padding:0;text-align:left">불러오는 중…</div></section>
+      <section><h2>Slack</h2><div id="slack-box" class="hint">불러오는 중…</div></section>
+      <section><h2>계정</h2><dl class="kv"><dt>Google 계정</dt><dd>${esc(S.me.email)}</dd></dl>
         <div><button class="btn small" id="logout">로그아웃</button></div></section>
       <section><h2>앱</h2><dl class="kv"><dt>버전</dt><dd>${DESKTOP ? "" : "웹 "}v${esc(S.boot.version)}</dd>${DESKTOP ? `<dt>업데이트</dt><dd>${status}</dd>` : ""}</dl>
         ${up?.state === "ready" ? `<div><button class="btn small primary" id="restart2">지금 다시 시작해 업데이트</button></div>` : ""}</section>
     </div>`;
   bindProfileForm(me());
+  drawTeamSettings();
+  drawSlackSettings();
   $("#logout").addEventListener("click", async () => {
     if (S.rec) return toast("녹음 중에는 로그아웃할 수 없어요.");
     if (!confirm("로그아웃할까요?")) return;
@@ -1006,6 +1021,229 @@ function renderSettings() {
     render();
   });
   $("#restart2")?.addEventListener("click", () => window.arca.installUpdate());
+}
+
+/* ---------- team: members, invite link, join with a code ---------- */
+
+const PLAN_KO = { free: "무료", pro: "개인", team: "팀 요금제" };
+
+async function drawTeamSettings() {
+  try {
+    await loadTeam(true);
+  } catch (e) {
+    const box = $("#team-box");
+    if (box) box.textContent = e.message;
+    return;
+  }
+  const box = $("#team-box");
+  if (!box) return;
+  const { org, members } = S.team;
+  const admin = org?.isAdmin;
+  const solo = members.length <= 1;
+  box.className = "";
+  box.innerHTML = `
+    <div style="display:grid;gap:14px">
+      <dl class="kv"><dt>팀 이름</dt><dd>${esc(org?.name || "")}</dd><dt>요금제</dt><dd>${esc(PLAN_KO[org?.plan] || org?.plan || "")}</dd></dl>
+      <div class="members">${members
+        .map(
+          (m) => `<div class="member">${avatar(m, "sm")}<div><strong>${esc(memberName(m))}${m.userId === S.team.me ? " (나)" : ""}</strong><span>${esc(m.email)}${m.role ? ` · ${esc(m.role)}` : ""}</span></div>
+            ${m.userId === org?.adminUserId ? `<span class="badge admin">관리자</span>` : ""}
+            ${admin && m.userId !== S.team.me ? `<button class="btn small ghost danger" data-remove="${m.userId}">내보내기</button>` : ""}</div>`,
+        )
+        .join("")}</div>
+      ${admin
+        ? org.joinCode
+          ? `<div class="field"><label>초대 링크 · 이 링크로 로그인한 사람은 이 팀에 들어와요</label>
+              <div class="invite-box"><input class="input" id="invite-link" readonly value="${esc(inviteLink(org.joinCode))}" /><button class="btn small" id="copy-invite">복사</button></div>
+              <span class="hint">초대 코드 <b class="code">${esc(org.joinCode)}</b> · <button class="link" id="rotate-invite">새 링크로 바꾸기</button> (예전 링크는 더 이상 안 돼요)</span></div>`
+          : `<div><button class="btn small primary" id="make-invite">초대 링크 만들기</button></div>`
+        : ""}
+      ${solo
+        ? `<div class="field"><label for="join-code">초대 코드로 다른 팀에 합류</label>
+            <div class="invite-box"><input class="input" id="join-code" maxlength="20" placeholder="예: K7PX2MQA" autocomplete="off" /><button class="btn small" id="join">합류</button></div></div>`
+        : ""}
+    </div>`;
+  const invite = async (rotate) => {
+    if (rotate && !confirm("새 초대 링크를 만들까요? 지금 링크는 더 이상 쓸 수 없어요.")) return;
+    try {
+      await call("POST", "/api/arca/team/invite", rotate ? { rotate: true } : {});
+      drawTeamSettings();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  $("#make-invite")?.addEventListener("click", () => invite(false));
+  $("#rotate-invite")?.addEventListener("click", () => invite(true));
+  $("#copy-invite")?.addEventListener("click", async () => {
+    const input = $("#invite-link");
+    try {
+      await navigator.clipboard.writeText(input.value);
+    } catch {
+      input.select();
+      document.execCommand("copy");
+    }
+    toast("초대 링크를 복사했어요");
+  });
+  $$("[data-remove]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const m = memberOf(b.dataset.remove);
+      if (!confirm(`${memberName(m)}님을 팀에서 내보낼까요? 이 분의 메모리는 그대로 남고, 팀 할 일과 회의록은 더 이상 못 봐요.`)) return;
+      try {
+        await call("DELETE", `/api/arca/team/members/${b.dataset.remove}`);
+        toast("팀에서 내보냈어요");
+        drawTeamSettings();
+      } catch (e) {
+        fail(e);
+      }
+    }),
+  );
+  $("#join")?.addEventListener("click", async () => {
+    const code = $("#join-code").value.trim();
+    if (!code) return;
+    try {
+      const { org: joined } = await call("POST", "/api/arca/team/join", { code });
+      S.me.organizationId = joined.id;
+      Object.assign(S, { team: null, meetings: null });
+      toast(`${joined.name} 팀에 들어왔어요`);
+      renderShell();
+    } catch (e) {
+      fail(e);
+    }
+  });
+}
+
+const API_ORIGIN = DESKTOP ? "https://arca-the-zone-bio.vercel.app" : location.origin;
+const inviteLink = (code) => `${API_ORIGIN}/teams/join/${code}`;
+
+/* ---------- Slack: per-person connection, mentions → 할 일 ---------- */
+
+async function loadSlack() {
+  S.slack = await call("GET", "/api/arca/slack/me");
+  return S.slack;
+}
+
+async function drawSlackPanel() {
+  const panel = $("#slack-panel");
+  if (!panel) return;
+  if (panel.dataset.open) {
+    delete panel.dataset.open;
+    panel.innerHTML = "";
+    return;
+  }
+  panel.dataset.open = "1";
+  panel.innerHTML = `<div class="slack-panel"><div class="loading" style="padding:16px">Slack에서 나를 멘션한 메시지를 찾는 중…</div></div>`;
+  let items;
+  try {
+    items = (await call("GET", "/api/arca/slack/mentions")).items;
+  } catch (e) {
+    panel.innerHTML = `<div class="slack-panel"><p class="error" style="margin:0">${esc(e.message)}</p></div>`;
+    return;
+  }
+  const have = new Set(S.team.tasks.map((t) => t.sourceRef));
+  panel.innerHTML = `<div class="slack-panel">
+    <div class="slack-head"><strong>최근 2주 동안 나를 멘션한 Slack 메시지</strong><button class="btn small ghost" id="slack-close">닫기</button></div>
+    ${items.length
+      ? `<div class="list">${items
+          .map(
+            (m, i) => `<div class="row fact"><div><div class="text selectable">${esc(m.text)}</div>
+              <div class="meta" style="margin-top:4px">${[m.from, m.channel, `${fmtDate(m.at)} ${fmtTime(m.at)}`].filter(Boolean).map(esc).join(" · ")}</div></div>
+              ${have.has(m.permalink) ? `<span class="made">할 일에 있음</span>` : `<button class="btn small" data-slack-item="${i}">할 일로</button>`}</div>`,
+          )
+          .join("")}</div>`
+      : `<p class="note" style="margin:0">최근 2주 동안 나를 멘션한 메시지가 없어요.</p>`}
+  </div>`;
+  $("#slack-close").addEventListener("click", drawSlackPanel);
+  $$("[data-slack-item]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const m = items[Number(b.dataset.slackItem)];
+      b.disabled = true;
+      try {
+        await addTask({ title: m.text.replace(/\s+/g, " ").slice(0, 200), sourceRef: m.permalink, sourceQuote: m.text.slice(0, 2000) });
+        b.outerHTML = `<span class="made">할 일에 있음</span>`;
+        drawBoard();
+      } catch (err) {
+        fail(err);
+        b.disabled = false;
+      }
+    }),
+  );
+}
+
+async function drawSlackSettings() {
+  const box = $("#slack-box");
+  if (!box) return;
+  let app, mine;
+  try {
+    [app, mine] = await Promise.all([call("GET", "/api/arca/slack/app"), loadSlack()]);
+  } catch (e) {
+    box.textContent = e.message;
+    return;
+  }
+  box.className = "";
+  if (!app.configured) {
+    box.innerHTML = app.isAdmin
+      ? `<div style="display:grid;gap:12px;max-width:560px">
+          <p class="hint" style="margin:0">팀의 Slack 워크스페이스에 ARCA 전용 앱을 하나 만들면, 팀원마다 자기 Slack을 연결해 나를 멘션한 메시지를 할 일로 가져올 수 있어요.</p>
+          <ol class="steps">
+            <li>Slack 관리자가 <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a> › Create New App › From a manifest › 워크스페이스 선택 › 아래 매니페스트를 붙여 넣고 Create</li>
+            <li>만든 앱의 Basic Information › App Credentials에서 Client ID와 Client Secret을 아래에 입력</li>
+          </ol>
+          <div><button class="btn small" id="copy-manifest">매니페스트 복사</button></div>
+          <div class="row2"><input class="input" id="slack-id" placeholder="Client ID" autocomplete="off" /><input class="input" id="slack-secret" type="password" placeholder="Client Secret" autocomplete="off" /></div>
+          <div><button class="btn small primary" id="slack-save">Slack 앱 등록</button></div>
+        </div>`
+      : `<p class="hint" style="margin:0">팀 관리자가 Slack 앱을 등록하면 여기서 내 Slack을 연결할 수 있어요.</p>`;
+    $("#copy-manifest")?.addEventListener("click", async () => {
+      const text = JSON.stringify(app.manifest, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("매니페스트를 복사했어요");
+      } catch {
+        prompt("매니페스트를 복사해 주세요", text);
+      }
+    });
+    $("#slack-save")?.addEventListener("click", async () => {
+      try {
+        await call("PUT", "/api/arca/slack/app", { clientId: $("#slack-id").value, clientSecret: $("#slack-secret").value });
+        toast("Slack 앱을 등록했어요");
+        drawSlackSettings();
+      } catch (e) {
+        fail(e);
+      }
+    });
+    return;
+  }
+  box.innerHTML = `<div style="display:grid;gap:10px;max-width:560px">
+    ${mine.connected
+      ? `<p style="margin:0"><span class="badge admin">연결됨</span> ${esc(mine.teamName || "Slack")} 워크스페이스. 할 일 화면의 “Slack에서 가져오기”로 나를 멘션한 메시지를 할 일로 만들 수 있어요.</p>
+         <div><button class="btn small" id="slack-off">연결 해제</button></div>`
+      : `<p class="hint" style="margin:0">내 Slack 계정을 연결하면 나를 멘션한 메시지를 할 일로 가져올 수 있어요. ARCA는 메시지를 검색만 하고 보내지 않아요.</p>
+         <div><button class="btn small primary" id="slack-on">Slack 연결</button></div>`}
+    ${app.isAdmin ? `<span class="hint">팀 Slack 앱${app.teamName ? ` · ${esc(app.teamName)}` : ""} · <button class="link" id="slack-unregister">등록 해제</button></span>` : ""}
+  </div>`;
+  $("#slack-on")?.addEventListener("click", async () => {
+    try {
+      const { url } = await call("POST", "/api/arca/slack/connect");
+      window.open(url, "_blank", "noopener");
+      toast("브라우저에서 Slack 허용을 누르면 연결돼요");
+      for (let i = 0; i < 60 && S.view === "settings"; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        if ((await loadSlack()).connected) return drawSlackSettings();
+      }
+    } catch (e) {
+      fail(e);
+    }
+  });
+  $("#slack-off")?.addEventListener("click", async () => {
+    if (!confirm("Slack 연결을 해제할까요?")) return;
+    await call("DELETE", "/api/arca/slack/me").catch(fail);
+    drawSlackSettings();
+  });
+  $("#slack-unregister")?.addEventListener("click", async () => {
+    if (!confirm("팀의 Slack 앱 등록을 해제할까요? 팀원 모두의 Slack 연결도 끊겨요.")) return;
+    await call("DELETE", "/api/arca/slack/app").catch(fail);
+    drawSlackSettings();
+  });
 }
 
 /* ---------- desktop: sign-in events, updates & the version gate ---------- */

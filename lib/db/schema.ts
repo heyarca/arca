@@ -33,6 +33,11 @@ export const organizations = pgTable("organizations", {
   /** Set by the weekly recap cron (Phase F) after a send — dedupes so a
    *  re-run within the same week (retry, manual trigger) doesn't double-send. */
   digestSentAt: timestamp("digest_sent_at", { withTimezone: true }),
+  /** ARCA for Teams: who manages members and invites. Null on a solo org,
+   *  whose one member is its admin. Plain uuid (no FK) to avoid an org↔user cycle. */
+  adminUserId: uuid("admin_user_id"),
+  /** ARCA for Teams invite code; signing in with it joins this org. */
+  joinCode: text("join_code").unique(),
 });
 
 export const users = pgTable("users", {
@@ -372,3 +377,27 @@ export const meetings = pgTable(
   },
   (table) => [index("meetings_user_started_idx").on(table.userId, table.startedAt)],
 );
+
+/** ARCA for Teams ↔ the customer's own in-house Slack app (one per org).
+ *  The client secret is encrypted with lib/commitments/slack.ts's sealing key. */
+export const slackApps = pgTable("slack_apps", {
+  organizationId: uuid("organization_id").primaryKey().references(() => organizations.id),
+  clientId: text("client_id").notNull(),
+  clientSecret: text("client_secret").notNull(),
+  teamId: text("team_id"),
+  teamName: text("team_name"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A person's Slack user token (search:read), encrypted. One per user. */
+export const slackConnections = pgTable("slack_connections", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  teamId: text("team_id").notNull(),
+  teamName: text("team_name"),
+  slackUserId: text("slack_user_id").notNull(),
+  accessToken: text("access_token").notNull(),
+  scope: text("scope"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

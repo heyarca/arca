@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { buildGoogleAuthUrl, hasGoogleOAuth } from "@/lib/arca/google";
 import { verifyDeviceToken } from "@/lib/arca/device";
+import { isCode, JOIN_COOKIE, normalizeCode } from "@/lib/commitments/org";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +49,10 @@ export async function GET(request: NextRequest) {
   const redirectUri = `${request.nextUrl.origin}/api/arca/auth/google/callback`;
 
   const response = NextResponse.redirect(buildGoogleAuthUrl(redirectUri, state));
-  response.cookies.set(STATE_COOKIE, `${state}.${deviceId ?? ""}.${flow}`, {
+  // ARCA for Teams invite: `?join=CODE`, or the cookie the invite page set in
+  // this browser (the desktop app signs in through the same default browser).
+  const join = normalizeCode(request.nextUrl.searchParams.get("join") ?? request.cookies.get(JOIN_COOKIE)?.value ?? "");
+  response.cookies.set(STATE_COOKIE, `${state}.${deviceId ?? ""}.${flow}.${isCode(join) ? join : ""}`, {
     httpOnly: true,
     secure: process.env.VERCEL_ENV === "production",
     sameSite: "lax",

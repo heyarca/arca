@@ -123,7 +123,7 @@ export async function createTask(member: Member, input: TaskInput & { title: str
       due: input.due ?? null,
       assigneeId: input.assigneeId ?? null,
       status: statusFor(input.state ?? "todo"),
-      sourceKind: input.sourceRef ? "meeting" : "board",
+      sourceKind: !input.sourceRef ? "board" : /^https:\/\/[a-z0-9-]+\.slack\.com\//.test(input.sourceRef) ? "slack" : "meeting",
       sourceRef: input.sourceRef ?? null,
       sourceQuote: input.sourceQuote?.slice(0, 2000) ?? null,
     })
@@ -160,7 +160,7 @@ export async function deleteTask(member: Member, id: string): Promise<boolean> {
       and(
         eq(commitments.id, id),
         eq(commitments.organizationId, member.organizationId),
-        inArray(commitments.sourceKind, ["board", "meeting"]),
+        inArray(commitments.sourceKind, ["board", "meeting", "slack"]),
       ),
     )
     .returning({ id: commitments.id });
