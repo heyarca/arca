@@ -284,6 +284,11 @@ export async function upsertPerson(
   }
 
   const fields = withIdentityContacts(fieldsFromInput({ ...input, name }), ids);
+  // Two creates for the same name at once would both see the same free slug
+  // and one insert would fail on people_owner_slug_live_uniq. Allocation is
+  // serialized per owner for the rest of this transaction; the lock is
+  // released at commit, after the row is visible to the next allocator.
+  await x.execute(sql`select pg_advisory_xact_lock(hashtext(${`people-slug:${owner}`}))`);
   const slug = uniquePersonSlug(name, await takenSlugs(x, owner));
   const [created] = await x
     .insert(people)
@@ -318,12 +323,21 @@ export interface EncounterInput {
 export const ENCOUNTER_VIA = new Set(["ring", "card", "qr", "link", "meeting", "chat", "manual"]);
 export const ENCOUNTER_SOURCES = new Set(["connect", "ring-web", "meeting", "chat", "manual"]);
 
-/** Recomputes the person's rollup columns from its encounters. Locks the
- *  person row first, so two encounters committing at once cannot each read
- *  the other's absence and write a stale count or an older consent answer.
- *  Callers run inside a transaction; the lock is held until it commits. */
-export async function refreshRollup(x: Exec, personId: string): Promise<void> {
+/** Takes the person row's write lock for the rest of the transaction.
+ *  Must come BEFORE inserting an encounter: the insert's foreign key takes a
+ *  share lock on the person, and two transactions each holding that share
+ *  lock then both asking for the write lock deadlock (seen in the
+ *  concurrent-encounters test). Taking the write lock first queues them. */
+export async function lockPerson(x: Exec, personId: string): Promise<void> {
   await x.execute(sql`select 1 from people where id = ${personId} for update`);
+}
+
+/** Recomputes the person's rollup columns from its encounters. Locks the
+ *  person row, so two encounters committing at once cannot each read the
+ *  other's absence and write a stale count or an older consent answer.
+ *  Re-locking a row this transaction already holds is a no-op. */
+export async function refreshRollup(x: Exec, personId: string): Promise<void> {
+  await lockPerson(x, personId);
   const rows = await x
     .select({ at: encounters.at, recordingConsent: encounters.recordingConsent })
     .from(encounters)
@@ -371,6 +385,7 @@ export async function addEncounter(
     note: input.note?.trim() || null,
   };
 
+  await lockPerson(x, personId);
   const inserted = await x.insert(encounters).values(values).onConflictDoNothing().returning();
   if (inserted.length > 0) {
     await refreshRollup(x, personId);
@@ -526,6 +541,27 @@ export async function rewritePageRefs(x: Exec, owner: string, from: string, to: 
       .set({ body: rewriteSlugRefs(r.body, from, to), edges: rewriteEdges(r.edges, from, to, r.slug) })
       .where(and(eq(memoryPages.owner, owner), eq(memoryPages.slug, r.slug)));
   }
+}
+
+/**
+ * A slug for parking a page mid-move that no page uses in any of `owners`.
+ * `base-merging-<n>` is only a convention, so the name is checked rather
+ * than assumed free: an existing `foo-merging-1` page would otherwise trip
+ * the (owner, slug) key and roll the whole merge or promotion back.
+ * Stays within the 80-char slug limit by shortening `base` when needed.
+ */
+export async function freeStagingSlug(x: Exec, owners: readonly string[], base: string): Promise<string> {
+  for (let n = 1; n < 1000; n++) {
+    const suffix = `-merging-${n}`;
+    const candidate = `${base.slice(0, 80 - suffix.length)}${suffix}`;
+    const [hit] = await x
+      .select({ slug: memoryPages.slug })
+      .from(memoryPages)
+      .where(and(inArray(memoryPages.owner, [...owners]), eq(memoryPages.slug, candidate)))
+      .limit(1);
+    if (!hit) return candidate;
+  }
+  throw new PeopleError(500, `no free staging slug for ${base}`);
 }
 
 /** Merges page `loserSlug` into `winnerSlug` within one owner, then deletes
@@ -697,7 +733,7 @@ export async function mergePersonRows(
     if (loserOwner !== winnerOwner) {
       // Cross-owner (promotion): bring the page under the winner's owner
       // first, under a slug that cannot collide, then merge within one owner.
-      const staging = `${loserPage.slug}-merging-${loser.id.slice(0, 8)}`;
+      const staging = await freeStagingSlug(x, [loserOwner, winnerOwner], loserPage.slug);
       await x
         .update(memoryPages)
         .set({ owner: winnerOwner, slug: staging, personId: null })

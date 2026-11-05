@@ -500,19 +500,29 @@ describe("people store (Postgres)", { skip }, () => {
   describe("review fixes", () => {
     it("rollups serialize: concurrent encounters count every row", async () => {
       const { person } = await tx((t) => m.store.upsertPerson(t, OWNER, { name: "Sora" }, "trusted"));
-      await Promise.all(
-        Array.from({ length: 8 }, (_, i) =>
-          tx((t) =>
-            m.store.addEncounter(t, OWNER, person.id, {
-              at: new Date(Date.UTC(2026, 10, 1 + i)),
-              via: "ring",
-              source: "connect",
-              sourceRef: `c-${i}`,
-              recordingConsent: i === 7 ? false : true,
+      // Separate connections, as separate serverless instances would use;
+      // the app pool's single connection would serialize them by itself.
+      const postgres = (await import("postgres")).default;
+      const { drizzle } = await import("drizzle-orm/postgres-js");
+      const conns = Array.from({ length: 8 }, () => postgres(URL_!, { prepare: false, max: 1 }));
+      try {
+        await Promise.all(
+          conns.map((c, i) =>
+            drizzle(c, { schema: m.schema }).transaction(async (t) => {
+              await t.execute(m.orm.sql`select pg_sleep(0.05)`);
+              return m.store.addEncounter(t as never, OWNER, person.id, {
+                at: new Date(Date.UTC(2026, 10, 1 + i)),
+                via: "ring",
+                source: "connect",
+                sourceRef: `c-${i}`,
+                recordingConsent: i === 7 ? false : true,
+              });
             }),
           ),
-        ),
-      );
+        );
+      } finally {
+        await Promise.all(conns.map((c) => c.end()));
+      }
       const live = await m.store.resolveLive(client, OWNER, person.id);
       assert.equal(live?.encounterCount, 8);
       assert.equal(live?.recordingConsent, false, "the latest answer wins");
@@ -544,6 +554,45 @@ describe("people store (Postgres)", { skip }, () => {
       await client.insert(m.schema.connectHandles).values({ owner: OWNER, handle: "min", relayOwnerId: RELAY_SORA });
       await assert.rejects(tx((t) => m.store.upsertPerson(t, OWNER, { name: "Min", handle: "min" }, "trusted")), /that card is yours/);
       await assert.rejects(tx((t) => m.store.upsertPerson(t, OWNER, { name: "Min", arcaOwner: RELAY_SORA }, "trusted")), /that card is yours/);
+    });
+
+    it("concurrent same-name creates each get their own slug", async () => {
+      // The app's pool has one connection (lib/db/client.ts), which would run
+      // these one after another. Production is many serverless instances, so
+      // race them on separate connections the way those instances would.
+      const postgres = (await import("postgres")).default;
+      const { drizzle } = await import("drizzle-orm/postgres-js");
+      const conns = Array.from({ length: 6 }, () => postgres(URL_!, { prepare: false, max: 1 }));
+      try {
+        const dbs = conns.map((c) => drizzle(c, { schema: m.schema }));
+        const rows = await Promise.all(
+          dbs.map((d) => d.transaction(async (t) => {
+            // Hold every transaction open until all have started, so their
+            // slug reads overlap instead of finishing one by one.
+            await t.execute(m.orm.sql`select pg_sleep(0.05)`);
+            return m.store.upsertPerson(t as never, OWNER, { name: "Kim" }, "trusted");
+          })),
+        );
+        const slugs = rows.map((r) => r.person.slug).sort();
+        assert.equal(new Set(slugs).size, 6, `duplicate slugs: ${slugs}`);
+        assert.ok(slugs.includes("people/kim"));
+      } finally {
+        await Promise.all(conns.map((c) => c.end()));
+      }
+    });
+
+    it("promotion survives a page already named like a staging slug", async () => {
+      await client.insert(m.schema.memoryPages).values([
+        { owner: OWNER, slug: "objects/foo", title: "F", summary: "acc", body: "- acc" },
+        { owner: OWNER, slug: "objects/foo-merging-1", title: "F1", summary: "taken", body: "- unrelated" },
+        { owner: DEVICE, slug: "objects/foo", title: "F", summary: "dev", body: "- dev" },
+      ]);
+      const r = await m.promote.promoteOwner(client, DEVICE, OWNER, USER_ID);
+      assert.equal(r.pagesMerged, 1);
+      const pages = await client.select().from(m.schema.memoryPages).where(m.orm.eq(m.schema.memoryPages.owner, OWNER));
+      const by = new Map(pages.map((p) => [p.slug, p]));
+      assert.match(by.get("objects/foo")!.body, /- dev/);
+      assert.equal(by.get("objects/foo-merging-1")!.body, "- unrelated", "the unrelated page is untouched");
     });
 
     it("a page-only promotion still queues a rebuild", async () => {
