@@ -47,19 +47,41 @@ public struct PersonLinkResult: Sendable, Equatable {
 public enum PeopleClient {
     public static var isAvailable: Bool { BrainClient.isAvailable }
 
-    /// Everyone this owner has met, most recent first.
-    public static func list(query: String? = nil) async -> [BrainPerson]? {
-        guard var request = BrainClient.request("people") else { return nil }
-        if let q = query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty,
-           let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            parts.queryItems = [URLQueryItem(name: "q", value: q)]
-            request.url = parts.url
-        }
-        struct Reply: Decodable { let people: [BrainPerson] }
+    /// One page of the people this owner has met, most recent first, and the
+    /// offset of the next page (nil on the last).
+    public struct Page: Sendable, Equatable {
+        public var people: [BrainPerson]
+        public var nextOffset: Int?
+    }
+
+    public static func page(query: String? = nil, offset: Int = 0) async -> Page? {
+        guard var request = BrainClient.request("people"),
+              let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var items: [URLQueryItem] = []
+        if let q = query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
+        if offset > 0 { items.append(URLQueryItem(name: "offset", value: String(offset))) }
+        parts.queryItems = items.isEmpty ? nil : items
+        request.url = parts.url
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let reply = try? decoder.decode(Reply.self, from: data) else { return nil }
-        return reply.people
+              let reply = try? decoder.decode(PageReply.self, from: data) else { return nil }
+        return Page(people: reply.people, nextOffset: reply.nextOffset)
+    }
+
+    struct PageReply: Decodable { let people: [BrainPerson]; let nextOffset: Int? }
+
+    /// Everyone this owner has met, following every page. `limit` stops a
+    /// very large CRM from being pulled whole into memory by accident.
+    public static func list(query: String? = nil, limit: Int = 2_000) async -> [BrainPerson]? {
+        var all: [BrainPerson] = []
+        var offset = 0
+        while all.count < limit {
+            guard let page = await page(query: query, offset: offset) else { return all.isEmpty ? nil : all }
+            all += page.people
+            guard let next = page.nextOffset, next > offset else { break }
+            offset = next
+        }
+        return Array(all.prefix(limit))
     }
 
     /// Links a meeting speaker to a person: finds them by email (or creates

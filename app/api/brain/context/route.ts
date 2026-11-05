@@ -65,12 +65,19 @@ export async function GET(req: Request): Promise<Response> {
     const detail = peopleClient ? await personDetail(peopleClient, owner, personParam, userId) : null;
     if (detail) {
       const p = detail.person;
+      // The person is part of this context, so a profile edit, a new
+      // meeting, or a rewritten page must move updatedAt too.
+      track(p.updatedAt);
+      if (p.lastMetAt) track(p.lastMetAt);
+      if (detail.page) track(new Date(detail.page.updatedAt));
+      for (const e of detail.entries) track(new Date(e.createdAt));
       person = {
         id: p.id,
         slug: p.slug,
         name: p.name,
         company: p.company,
         role: p.role,
+        bio: p.bio,
         emails: p.emails,
         phones: p.phones,
         recordingConsent: p.recordingConsent,

@@ -46,6 +46,13 @@ import Testing
         #expect(reply.person.encounterCount == 1)
     }
 
+    @Test func decodesAPageWithItsNextOffset() throws {
+        let more = try PeopleClient.decoder.decode(PeopleClient.PageReply.self, from: Data(#"{"people":[],"nextOffset":100,"heardOf":[]}"#.utf8))
+        #expect(more.nextOffset == 100)
+        let last = try PeopleClient.decoder.decode(PeopleClient.PageReply.self, from: Data(#"{"people":[],"nextOffset":null,"heardOf":[]}"#.utf8))
+        #expect(last.nextOffset == nil)
+    }
+
     @Test func failedLinksQueueOncePerMeetingAndPerson() throws {
         let defaults = try #require(UserDefaults(suiteName: "people-queue-\(UUID().uuidString)"))
         let a = PeopleClient.linkSpeakerBody(name: "Sora", email: "s@v.vc", meetingRef: "m1", meetingAt: Date(timeIntervalSince1970: 0))

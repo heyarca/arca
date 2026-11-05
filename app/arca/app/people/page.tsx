@@ -42,6 +42,14 @@ export default function PeoplePage() {
     return () => clearTimeout(t);
   }, [q, load]);
 
+  // A new query invalidates the old list's paging: "더 보기" with the old
+  // offset would fetch the new query from the middle and append it to the
+  // old results. It comes back with the new query's first page.
+  function onQuery(next: string) {
+    setQ(next);
+    setNextOffset(null);
+  }
+
   return (
     <>
       <div className="app-head">
@@ -55,7 +63,7 @@ export default function PeoplePage() {
           className="field people-search"
           placeholder="이름, 회사, 이메일"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => onQuery(e.target.value)}
           aria-label="사람 검색"
         />
       </div>
