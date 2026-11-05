@@ -65,29 +65,79 @@ public enum PeopleClient {
     /// Links a meeting speaker to a person: finds them by email (or creates
     /// them), and records that they were in this meeting. `meetingRef` makes
     /// a repeat of the same assignment a no-op on the server.
+    ///
+    /// A failure (offline, server down) queues the link, and the next launch
+    /// retries it — the local rename already happened, and the person and
+    /// encounter must still reach ARCA eventually.
     public static func linkSpeaker(name: String, email: String?, meetingRef: String, meetingAt: Date) async -> PersonLinkResult? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, var request = BrainClient.request("people", method: "POST") else { return nil }
+        guard !trimmed.isEmpty else { return nil }
         let body = Self.linkSpeakerBody(name: trimmed, email: email, meetingRef: meetingRef, meetingAt: meetingAt)
-        guard let data = try? encoder.encode(body) else { return nil }
+        if let result = await send(body) {
+            dequeue(body)
+            return result
+        }
+        enqueue(body)
+        return nil
+    }
+
+    /// Retries every queued speaker link once. Safe to call repeatedly: the
+    /// server dedupes the encounter on meetingRef.
+    public static func flushPendingSpeakerLinks() async {
+        for body in pendingSpeakerLinks() where await send(body) != nil { dequeue(body) }
+    }
+
+    private static func send(_ body: LinkSpeakerBody) async -> PersonLinkResult? {
+        guard var request = BrainClient.request("people", method: "POST"),
+              let data = try? encoder.encode(body) else { return nil }
         request.httpBody = data
-        struct Reply: Decodable { let person: BrainPerson; let created: Bool }
         guard let (raw, response) = try? await URLSession.shared.data(for: request),
-              let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 201,
-              let reply = try? decoder.decode(Reply.self, from: raw) else { return nil }
+              let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        // 4xx other than 408/429 will never succeed on retry: drop it.
+        if (400..<500).contains(status), status != 408, status != 429 { dequeue(body); return nil }
+        guard status == 200 || status == 201, let reply = try? decoder.decode(LinkReply.self, from: raw) else { return nil }
         return PersonLinkResult(person: reply.person, created: reply.created)
+    }
+
+    struct LinkReply: Decodable { let person: BrainPerson; let created: Bool }
+
+    // MARK: - Retry queue (per ARCA account, like the brain event queue)
+
+    static let pendingKey = "peoplePendingSpeakerLinks"
+    static let maxPending = 200
+
+    static func pendingSpeakerLinks(defaults: UserDefaults = .standard) -> [LinkSpeakerBody] {
+        guard let text = AccountDefaults.string(pendingKey, defaults: defaults), let data = text.data(using: .utf8) else { return [] }
+        return (try? decoder.decode([LinkSpeakerBody].self, from: data)) ?? []
+    }
+
+    static func enqueue(_ body: LinkSpeakerBody, defaults: UserDefaults = .standard) {
+        var all = pendingSpeakerLinks(defaults: defaults).filter { $0.encounter.sourceRef != body.encounter.sourceRef || $0.emails != body.emails }
+        all.append(body)
+        save(Array(all.suffix(maxPending)), defaults: defaults)
+    }
+
+    static func dequeue(_ body: LinkSpeakerBody, defaults: UserDefaults = .standard) {
+        let all = pendingSpeakerLinks(defaults: defaults)
+        let rest = all.filter { $0 != body }
+        if rest.count != all.count { save(rest, defaults: defaults) }
+    }
+
+    private static func save(_ all: [LinkSpeakerBody], defaults: UserDefaults) {
+        let text = (try? encoder.encode(all)).flatMap { String(data: $0, encoding: .utf8) }
+        AccountDefaults.set(all.isEmpty ? nil : text, for: pendingKey, defaults: defaults)
     }
 
     // MARK: - Pure request shapes (unit-tested)
 
-    struct EncounterBody: Encodable, Equatable {
+    struct EncounterBody: Codable, Equatable {
         let at: Date
         let via: String
         let source: String
         let sourceRef: String
     }
 
-    struct LinkSpeakerBody: Encodable, Equatable {
+    struct LinkSpeakerBody: Codable, Equatable {
         let name: String
         let emails: [String]?
         let encounter: EncounterBody
@@ -152,10 +202,27 @@ extension PeopleClient {
             let name = speaker.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !name.isEmpty else { continue }
             let tokens = name.split(whereSeparator: { $0 == " " }).map(String.init).filter { $0.count >= 2 }
-            let mentioned = haystack.contains(name) || tokens.contains { haystack.contains($0) }
+            let mentioned = mentions(haystack, name) || tokens.contains { mentions(haystack, $0) }
             let ref = BrainPersonRef(email: email)
             if mentioned, !out.contains(ref) { out.append(ref) }
         }
         return out
+    }
+
+    /// `needle` appears as a whole word: not preceded by a letter or digit,
+    /// and not followed by a Latin letter or digit ("Ann" must not match
+    /// "annual"). A following Hangul syllable is allowed, because Korean
+    /// attaches particles to names ("김철수가", "소라님").
+    static func mentions(_ haystack: String, _ needle: String) -> Bool {
+        var search = haystack.startIndex..<haystack.endIndex
+        while let r = haystack.range(of: needle, range: search) {
+            let before = r.lowerBound == haystack.startIndex ? nil : haystack[haystack.index(before: r.lowerBound)]
+            let after = r.upperBound == haystack.endIndex ? nil : haystack[r.upperBound]
+            let okBefore = before.map { !($0.isLetter || $0.isNumber) } ?? true
+            let okAfter = after.map { c in !(c.isNumber || (c.isLetter && c.isASCII)) } ?? true
+            if okBefore && okAfter { return true }
+            search = r.upperBound..<haystack.endIndex
+        }
+        return false
     }
 }

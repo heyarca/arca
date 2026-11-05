@@ -33,6 +33,31 @@ import Testing
         #expect(body.emails == nil)
     }
 
+    @Test func decodesTheCreateOrMatchReply() throws {
+        // POST /api/brain/people returns the list-summary shape (lib/people/store.ts summarize).
+        let raw = """
+        {"person":{"id":"6f1c2b9e-1111-4222-8333-944455556666","slug":"people/sora-lee","name":"Sora Lee","company":null,
+          "role":null,"photoUrl":null,"avatar":null,"emails":["sora@voyager.vc"],"phones":[],"recordingConsent":null,
+          "firstMetAt":"2026-11-05T05:00:00.000Z","lastMetAt":"2026-11-05T05:00:00.000Z","encounterCount":1,
+          "lastPlace":null,"verified":true},"created":true,"conflicts":[],"suggestions":[],"encounter":null,"encounterCreated":true}
+        """
+        let reply = try PeopleClient.decoder.decode(PeopleClient.LinkReply.self, from: Data(raw.utf8))
+        #expect(reply.created)
+        #expect(reply.person.encounterCount == 1)
+    }
+
+    @Test func failedLinksQueueOncePerMeetingAndPerson() throws {
+        let defaults = try #require(UserDefaults(suiteName: "people-queue-\(UUID().uuidString)"))
+        let a = PeopleClient.linkSpeakerBody(name: "Sora", email: "s@v.vc", meetingRef: "m1", meetingAt: Date(timeIntervalSince1970: 0))
+        let b = PeopleClient.linkSpeakerBody(name: "Kim", email: "k@t.im", meetingRef: "m1", meetingAt: Date(timeIntervalSince1970: 0))
+        PeopleClient.enqueue(a, defaults: defaults)
+        PeopleClient.enqueue(a, defaults: defaults)
+        PeopleClient.enqueue(b, defaults: defaults)
+        #expect(PeopleClient.pendingSpeakerLinks(defaults: defaults) == [a, b])
+        PeopleClient.dequeue(a, defaults: defaults)
+        #expect(PeopleClient.pendingSpeakerLinks(defaults: defaults) == [b])
+    }
+
     @Test func decodesServerPeopleWithFractionalDates() throws {
         let raw = """
         {"people":[{"id":"6f1c2b9e-1111-4222-8333-944455556666","slug":"people/sora-lee","name":"Sora Lee",
@@ -62,6 +87,15 @@ import Testing
         #expect(PeopleClient.refs(forFact: "Sora wants the deck by Friday", speakers: speakers) == [BrainPersonRef(email: "sora@voyager.vc")])
         #expect(PeopleClient.refs(forFact: "김철수가 견적을 다시 보내기로 함", speakers: speakers) == [BrainPersonRef(email: "cs@toss.im")])
         #expect(PeopleClient.refs(forFact: "Pricing moves to annual plans", speakers: speakers).isEmpty)
+    }
+
+    @Test func matchesWholeWordsOnly() {
+        let ann = [NamedSpeaker(name: "Ann", email: "ann@x.io")]
+        #expect(PeopleClient.refs(forFact: "Pricing moves to annual plans", speakers: ann).isEmpty)
+        #expect(PeopleClient.refs(forFact: "Ann will send it", speakers: ann) == [BrainPersonRef(email: "ann@x.io")])
+        #expect(PeopleClient.refs(forFact: "Talked with Ann.", speakers: ann) == [BrainPersonRef(email: "ann@x.io")])
+        let kim = [NamedSpeaker(name: "김철수", email: "cs@toss.im")]
+        #expect(PeopleClient.refs(forFact: "김철수님이 승인함", speakers: kim) == [BrainPersonRef(email: "cs@toss.im")])
     }
 
     @Test func skipsSpeakersWithoutAnEmail() {

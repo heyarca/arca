@@ -90,6 +90,14 @@ public enum ArcaCloudAccount {
         return await mint()
     }
 
+    /// Re-publishes the token this install already holds for ARCA Connect.
+    /// Called at launch so an install that minted its token before the bridge
+    /// existed (or before Connect was installed) still shares it. Never mints:
+    /// a cold start must not wait on the network.
+    public static func publishStoredTokenForConnect() {
+        if let token = storedToken { SharedAccountBridge.publish(token) }
+    }
+
     /// Forgets this install's cloud identity. The next `linkCode()` mints a
     /// fresh one — which is a *different* device to the backend, so the account
     /// link is left behind with the old id.
