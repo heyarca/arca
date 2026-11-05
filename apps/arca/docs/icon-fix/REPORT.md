@@ -80,3 +80,11 @@ Its new independent hook runs **before** the legacy DONE/offline early exits and
 - `/usr/bin/python3 .../retry-icon-ios-build.py --self-test` passes tick-boundary, remote-syntax, snapshot-tamper, mocked-offline and overlap-lock tests. `retry-verification.json` independently records exact tar commit/checksum, unchanged icon/app sources, preserved legacy script plus only the retry hook, existing cron expression, and observed live state. These are workflow tests, **not** an iOS build.
 
 **Still unresolved:** actual full iOS/Watch compilation and archive, signing/installability, and physical iPhone/ActivityKit visual verification. The icon source patch is preserved without unrelated app changes; no release authorization is implied by this retry.
+
+## 2026-11-05 — Lock Screen gray square: root cause found and fixed
+
+- Reproduced on the iPhone 17 Pro simulator (iOS 26.4) from baseline 4ddd386: the Lock Screen banner and compact island showed a tilted **gray square** with the pose badge, the same thing Min saw on the phone.
+- Cause: `WidgetPet` was one 1136x1114 universal PNG (~800KB). ActivityKit will not draw a Live Activity image that big, so it shows a gray placeholder instead. Template mode was not the cause.
+- Fix: the widget catalog now ships 48pt @1x/@2x/@3x rasters (5-31KB) made by `scripts/make-widget-pet.sh`. Full-size art lives in `docs/icon-fix/WidgetPet-source.png`.
+- Proof: `lockscreen-before-after.png`, simulator screenshots of the real Live Activity (left = baseline, right = fix). These are simulator captures, not a phone screenshot.
+- `scripts/retry-icon-ios-build.py` is retired. `scripts/autoship/` (a cron driver on the Mac mini that builds on the MacBook) ships every change to apps/arca on METHEZONE/mac-sync.
