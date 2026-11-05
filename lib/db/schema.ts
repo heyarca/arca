@@ -294,10 +294,18 @@ export const commitments = pgTable(
     /** Drag-bounded delegation scope: inclusive node positions. Null = not scoped. */
     scopeStart: integer("scope_start"),
     scopeEnd: integer("scope_end"),
+    /** ARCA for Teams board: set = shared with this organization (null = personal). */
+    organizationId: uuid("organization_id").references(() => organizations.id),
+    assigneeId: uuid("assignee_id").references(() => users.id),
+    /** Where it came from, e.g. the recording a meeting fact belongs to. */
+    sourceRef: text("source_ref"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("commitments_user_created_idx").on(table.userId, table.createdAt)],
+  (table) => [
+    index("commitments_user_created_idx").on(table.userId, table.createdAt),
+    index("commitments_org_created_idx").on(table.organizationId, table.createdAt),
+  ],
 );
 
 export const commitmentNodes = pgTable(

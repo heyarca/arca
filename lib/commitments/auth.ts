@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { deviceIdFromRequest } from "@/lib/arca/device";
+import { deviceAccount } from "@/lib/arca/identity";
 import { sessionFromRequest, type SessionClaims } from "@/lib/arca/session";
 
 /** Session-only guard for the commitment loop (no device tokens here — the
@@ -12,4 +14,15 @@ export async function requireSession(request: Request): Promise<SessionClaims | 
 
 export function isResponse(x: unknown): x is NextResponse {
   return x instanceof NextResponse;
+}
+
+/** Board access: a web session, or a desktop install whose device token is
+ *  linked to an account. An unlinked device has no organization yet → 401. */
+export async function requireMember(request: Request): Promise<{ userId: string; organizationId: string } | NextResponse> {
+  const session = await sessionFromRequest(request);
+  if (session) return { userId: session.userId, organizationId: session.organizationId };
+  const deviceId = deviceIdFromRequest(request);
+  const account = deviceId ? await deviceAccount(deviceId) : null;
+  if (!account) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  return { userId: account.userId, organizationId: account.organizationId };
 }

@@ -42,7 +42,8 @@ export async function GET(request: NextRequest) {
   const flowParam = request.nextUrl.searchParams.get("flow");
   // `desktop`: ARCA for Teams (Electron), same as `native` but its own
   // `arca-teams://` scheme so it never opens the ARCA Mac app instead.
-  const flow = flowParam === "device" || flowParam === "native" || flowParam === "desktop" ? flowParam : "app";
+  // `teams`: the ARCA for Teams web app at /teams (a normal web session).
+  const flow = ["device", "native", "desktop", "teams"].includes(flowParam ?? "") ? flowParam! : "app";
   const state = randomBytes(24).toString("base64url");
   const redirectUri = `${request.nextUrl.origin}/api/arca/auth/google/callback`;
 

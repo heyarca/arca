@@ -55,6 +55,11 @@ const STATEMENTS = [
    );`,
   // ARCA for Teams desktop onboarding: "role / team" line.
   `ALTER TABLE "profiles" ADD COLUMN IF NOT EXISTS "role" text;`,
+  // ARCA for Teams company board: a commitment shared with an organization.
+  `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "organization_id" uuid REFERENCES "public"."organizations"("id");`,
+  `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "assignee_id" uuid REFERENCES "public"."users"("id");`,
+  `ALTER TABLE "commitments" ADD COLUMN IF NOT EXISTS "source_ref" text;`,
+  `CREATE INDEX IF NOT EXISTS "commitments_org_created_idx" ON "commitments" USING btree ("organization_id","created_at");`,
   `CREATE INDEX IF NOT EXISTS "commitments_user_created_idx" ON "commitments" USING btree ("user_id","created_at");`,
   `CREATE INDEX IF NOT EXISTS "commitment_nodes_commitment_idx" ON "commitment_nodes" USING btree ("commitment_id","position");`,
   `CREATE INDEX IF NOT EXISTS "feedback_events_user_at_idx" ON "feedback_events" USING btree ("user_id","at");`,

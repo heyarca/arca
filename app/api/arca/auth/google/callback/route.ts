@@ -13,6 +13,8 @@ const STATE_COOKIE = "arca_google_oauth";
 const ONBOARDING = "/arca/onboarding";
 const APP_HOME = "/arca/app";
 const APP_ONBOARDING = "/arca/app/onboarding";
+/** ARCA for Teams web app; it runs its own profile onboarding. */
+const TEAMS = "/teams";
 
 /**
  * Step 2 of Google sign-in: Google redirects back here with `code` + `state`.
@@ -29,7 +31,7 @@ export async function GET(request: NextRequest) {
     const res = NextResponse.redirect(
       nativeScheme
         ? `${nativeScheme}://linked?error=${code}`
-        : new URL(`${ONBOARDING}?step=signin&error=${code}`, request.nextUrl.origin),
+        : new URL(cookieFlow === "teams" ? `${TEAMS}?error=${code}` : `${ONBOARDING}?step=signin&error=${code}`, request.nextUrl.origin),
     );
     res.cookies.delete(STATE_COOKIE);
     return res;
@@ -83,8 +85,8 @@ export async function GET(request: NextRequest) {
 
     // Device-link flow (Mac/iPhone app) keeps its old destination; the web
     // app goes to identity onboarding until a profile is confirmed.
-    let dest = flow === "device" ? `${ONBOARDING}?step=device` : APP_ONBOARDING;
-    if (flow !== "device") {
+    let dest = flow === "device" ? `${ONBOARDING}?step=device` : flow === "teams" ? TEAMS : APP_ONBOARDING;
+    if (flow !== "device" && flow !== "teams") {
       try {
         if (await hasConfirmedProfile(linked.userId)) dest = APP_HOME;
       } catch {
