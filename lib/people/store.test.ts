@@ -138,7 +138,7 @@ describe("people store (Postgres)", { skip }, () => {
       const input = { id: "ring-1", name: "Jiwoo", email: "jiwoo@toss.im", occurredAt: "2026-11-05T03:00:00Z", location: { label: "SoMa" } };
       assert.equal(await m.writers.ringWebIntake(input, "ME@thezonebio.com"), true);
       assert.equal(await m.writers.ringWebIntake(input, "me@thezonebio.com"), true);
-      const list = await m.store.listPeople(client, OWNER);
+      const list = (await m.store.listPeople(client, OWNER)).people;
       assert.equal(list.length, 1);
       assert.equal(list[0].encounterCount, 1, "same ring id is one encounter");
       assert.equal(list[0].lastPlace, "SoMa");
@@ -179,6 +179,10 @@ describe("people store (Postgres)", { skip }, () => {
       await assert.rejects(
         tx((t) => m.store.addEncounter(t, OWNER, person.id, { at: new Date(), via: "telepathy", source: "connect" })),
         /unknown via/,
+      );
+      await assert.rejects(
+        tx((t) => m.store.addEncounter(t, OWNER, person.id, { at: new Date(), via: "ring", source: "carrier-pigeon" })),
+        /unknown source/,
       );
     });
   });
@@ -401,7 +405,7 @@ describe("people store (Postgres)", { skip }, () => {
       assert.ok(sora!.entries.some((e) => e.text === "dev fact"));
       assert.equal(sora!.encounters.length, 1);
 
-      const kims = (await m.store.listPeople(client, OWNER)).filter((p) => p.name === "Kim");
+      const kims = (await m.store.listPeople(client, OWNER)).people.filter((p) => p.name === "Kim");
       assert.equal(kims.length, 2);
       const movedKim = kims.find((k) => k.id === devKim.id)!;
       assert.equal(movedKim.slug, "people/kim-2");
@@ -437,7 +441,7 @@ describe("people store (Postgres)", { skip }, () => {
       await tx((t) => m.store.upsertPerson(t, "device:dev-claim", { name: "Jiwoo", emails: ["j@toss.im"] }, "trusted"));
       const { claimDevice } = await import("../arca/identity.ts");
       await claimDevice("dev-claim", USER_ID, ORG_ID);
-      const list = await m.store.listPeople(client, OWNER);
+      const list = (await m.store.listPeople(client, OWNER)).people;
       assert.deepEqual(list.map((p) => p.name), ["Jiwoo"]);
     });
   });
@@ -490,6 +494,66 @@ describe("people store (Postgres)", { skip }, () => {
       assert.equal(by.get(sora.slug)?.personId, sora.id, "a met person's first page is created bound");
       assert.equal(by.get("people/heard-of")?.personId, null, "a prose name stays unbound");
       assert.equal((await client.select().from(m.schema.people)).length, 2, "consolidation never creates people");
+    });
+  });
+
+  describe("review fixes", () => {
+    it("rollups serialize: concurrent encounters count every row", async () => {
+      const { person } = await tx((t) => m.store.upsertPerson(t, OWNER, { name: "Sora" }, "trusted"));
+      await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          tx((t) =>
+            m.store.addEncounter(t, OWNER, person.id, {
+              at: new Date(Date.UTC(2026, 10, 1 + i)),
+              via: "ring",
+              source: "connect",
+              sourceRef: `c-${i}`,
+              recordingConsent: i === 7 ? false : true,
+            }),
+          ),
+        ),
+      );
+      const live = await m.store.resolveLive(client, OWNER, person.id);
+      assert.equal(live?.encounterCount, 8);
+      assert.equal(live?.recordingConsent, false, "the latest answer wins");
+    });
+
+    it("patch refuses a contact that identifies someone else", async () => {
+      const a = (await tx((t) => m.store.upsertPerson(t, OWNER, { name: "A", emails: ["a@x.io"] }, "trusted"))).person;
+      const b = (await tx((t) => m.store.upsertPerson(t, OWNER, { name: "B" }, "trusted"))).person;
+      await assert.rejects(tx((t) => m.store.patchPerson(t, OWNER, b.id, { emails: ["a@x.io"] })), /belongs to another person/);
+      const bAfter = await m.store.resolveLive(client, OWNER, b.id);
+      assert.deepEqual(bAfter?.emails, [], "nothing was written");
+      assert.equal((await m.store.findByIdentities(client, OWNER, { emails: ["a@x.io"] }))[0].id, a.id);
+    });
+
+    it("search runs in SQL across every row and pages", async () => {
+      for (let i = 0; i < 5; i++) await tx((t) => m.store.upsertPerson(t, OWNER, { name: `Filler ${i}` }, "trusted"));
+      await tx((t) => m.store.upsertPerson(t, OWNER, { name: "Needle", emails: ["needle@hay.io"] }, "trusted"));
+      const first = await m.store.listPeople(client, OWNER, undefined, 0, 2);
+      assert.equal(first.people.length, 2);
+      assert.equal(first.nextOffset, 2);
+      const byEmail = await m.store.listPeople(client, OWNER, "HAY.IO", 0, 2);
+      assert.deepEqual(byEmail.people.map((p) => p.name), ["Needle"]);
+      assert.equal(byEmail.nextOffset, null);
+      const literal = await m.store.listPeople(client, OWNER, "%", 0, 50);
+      assert.equal(literal.people.length, 0, "% is matched literally, not as a wildcard");
+    });
+
+    it("the owner's own card never becomes a person", async () => {
+      await client.insert(m.schema.connectHandles).values({ owner: OWNER, handle: "min", relayOwnerId: RELAY_SORA });
+      await assert.rejects(tx((t) => m.store.upsertPerson(t, OWNER, { name: "Min", handle: "min" }, "trusted")), /that card is yours/);
+      await assert.rejects(tx((t) => m.store.upsertPerson(t, OWNER, { name: "Min", arcaOwner: RELAY_SORA }, "trusted")), /that card is yours/);
+    });
+
+    it("a page-only promotion still queues a rebuild", async () => {
+      await client.insert(m.schema.memoryPages).values([
+        { owner: OWNER, slug: "objects/notion", title: "N", summary: "acc", body: "- acc" },
+        { owner: DEVICE, slug: "objects/notion", title: "N", summary: "dev", body: "- dev" },
+      ]);
+      const r = await m.promote.promoteOwner(client, DEVICE, OWNER, USER_ID);
+      assert.equal(r.pagesMerged, 1);
+      assert.equal(r.moved, true);
     });
   });
 

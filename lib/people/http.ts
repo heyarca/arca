@@ -7,6 +7,7 @@
 import { ZodError, type ZodType } from "zod";
 
 import { resolveOwner } from "@/lib/brain/owner";
+import { hasDatabase } from "@/lib/db/client";
 import { PeopleError, peopleDb, type Database } from "./store";
 
 export interface PeopleContext {
@@ -18,10 +19,13 @@ export interface PeopleContext {
 
 /** The DB and owner for a request, or the Response to return instead. */
 export async function peopleContext(req: Request): Promise<PeopleContext | Response> {
-  const client = await peopleDb();
-  if (!client) return Response.json({ error: "ARCA Brain has no database configured" }, { status: 503 });
+  if (!hasDatabase()) return Response.json({ error: "ARCA Brain has no database configured" }, { status: 503 });
+  // Owner first: an unauthenticated request must not be the one that runs
+  // the schema bootstrap on a cold runtime.
   const owner = await resolveOwner(req);
   if (!owner) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const client = await peopleDb();
+  if (!client) return Response.json({ error: "ARCA Brain has no database configured" }, { status: 503 });
   const userId = owner.startsWith("user:") ? owner.slice(5) : null;
   return { client, owner, userId };
 }

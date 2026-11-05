@@ -77,7 +77,8 @@ export async function GET(req: Request): Promise<Response> {
         encounters: detail.encounters.slice(0, 10).map((e) => ({ at: e.at.toISOString(), place: e.place, via: e.via })),
         page: detail.page,
         entries: detail.entries.slice(0, 20),
-        commitments: { open: detail.commitments.open, proposed: detail.commitments.proposed },
+        // Capped like encounters and entries: this goes into a chat prompt.
+        commitments: { open: detail.commitments.open.slice(0, 10), proposed: detail.commitments.proposed.slice(0, 10) },
       };
     }
   }

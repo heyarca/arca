@@ -126,7 +126,14 @@ export function ensurePeopleSchema(): Promise<void> {
     const database = db();
     if (!database) return;
     // commitments.person_id is added here, so commitments must exist first.
-    await ensureCommitmentSchema();
+    // A failure there must not leave this promise rejected for the life of
+    // the runtime: reset so the next request retries.
+    try {
+      await ensureCommitmentSchema();
+    } catch (err) {
+      ready = null;
+      throw err;
+    }
     for (const statement of PEOPLE_SCHEMA_STATEMENTS) {
       try {
         await database.execute(sql.raw(statement));

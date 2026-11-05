@@ -18,6 +18,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   commitments,
+  connectHandles,
   encounters,
   memoryEntries,
   memoryEntryPeople,
@@ -32,6 +33,8 @@ import {
   mergeIntake,
   mergePageContent,
   nameKey,
+  normalizeArcaOwner,
+  normalizeHandle,
   rewriteEdges,
   rewriteSlugRefs,
   rollupEncounters,
@@ -217,6 +220,25 @@ function withIdentityContacts(fields: PersonFields, ids: readonly Identity[]): P
  * any identity because every caller of this function recorded a real meeting
  * (§5.2); prose-sourced names never reach it.
  */
+/** True when `input` names the owner's own ARCA Connect card (§3,
+ *  connect_handles) — the owner never gets a people row (§4 rules). */
+export async function isOwnCard(x: Exec, owner: string, input: { arcaOwner?: string | null; handle?: string | null }): Promise<boolean> {
+  const relay = normalizeArcaOwner(input.arcaOwner);
+  const handle = normalizeHandle(input.handle);
+  if (!relay && !handle) return false;
+  const [row] = await x
+    .select({ h: connectHandles.handle })
+    .from(connectHandles)
+    .where(
+      and(
+        eq(connectHandles.owner, owner),
+        or(relay ? eq(connectHandles.relayOwnerId, relay) : undefined, handle ? eq(connectHandles.handle, handle) : undefined),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
 export async function upsertPerson(
   x: Exec,
   owner: string,
@@ -226,6 +248,7 @@ export async function upsertPerson(
   const name = input.name?.trim();
   if (!name) throw new PeopleError(400, "name is required");
   if (name.length > 120) throw new PeopleError(400, "name is too long");
+  if (await isOwnCard(x, owner, input)) throw new PeopleError(409, "that card is yours");
 
   const ids = identitiesOf({
     arcaOwner: input.arcaOwner,
@@ -295,8 +318,12 @@ export interface EncounterInput {
 export const ENCOUNTER_VIA = new Set(["ring", "card", "qr", "link", "meeting", "chat", "manual"]);
 export const ENCOUNTER_SOURCES = new Set(["connect", "ring-web", "meeting", "chat", "manual"]);
 
-/** Recomputes the person's rollup columns from its encounters. */
+/** Recomputes the person's rollup columns from its encounters. Locks the
+ *  person row first, so two encounters committing at once cannot each read
+ *  the other's absence and write a stale count or an older consent answer.
+ *  Callers run inside a transaction; the lock is held until it commits. */
 export async function refreshRollup(x: Exec, personId: string): Promise<void> {
+  await x.execute(sql`select 1 from people where id = ${personId} for update`);
   const rows = await x
     .select({ at: encounters.at, recordingConsent: encounters.recordingConsent })
     .from(encounters)
@@ -766,20 +793,40 @@ export interface PersonSummary {
   verified: boolean;
 }
 
-export async function listPeople(x: Exec, owner: string, q?: string): Promise<PersonSummary[]> {
+export const PEOPLE_PAGE_SIZE = 100;
+
+export interface PeoplePage {
+  people: PersonSummary[];
+  /** Pass back as `offset` for the next page; null when this is the last. */
+  nextOffset: number | null;
+}
+
+/** Live people, most recently met first. `q` is matched in SQL against
+ *  name, company, role, slug and every email, so a search sees everyone,
+ *  not only the first page. */
+export async function listPeople(x: Exec, owner: string, q?: string, offset = 0, limit = PEOPLE_PAGE_SIZE): Promise<PeoplePage> {
+  const needle = q?.trim();
+  const pattern = needle ? `%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   const rows = await x
     .select()
     .from(people)
-    .where(and(eq(people.owner, owner), isNull(people.mergedInto)))
-    .orderBy(sql`${people.lastMetAt} desc nulls last`, desc(people.createdAt))
-    .limit(500);
-  const needle = q?.trim().toLowerCase();
-  const filtered = needle
-    ? rows.filter((r) =>
-        [r.name, r.company ?? "", r.role ?? "", ...r.emails, r.slug].some((v) => v.toLowerCase().includes(needle)),
-      )
-    : rows;
-  if (filtered.length === 0) return [];
+    .where(
+      and(
+        eq(people.owner, owner),
+        isNull(people.mergedInto),
+        pattern
+          ? sql`(${people.name} ilike ${pattern} or coalesce(${people.company}, '') ilike ${pattern}
+                 or coalesce(${people.role}, '') ilike ${pattern} or ${people.slug} ilike ${pattern}
+                 or exists (select 1 from unnest(${people.emails}) e where e ilike ${pattern}))`
+          : undefined,
+      ),
+    )
+    .orderBy(sql`${people.lastMetAt} desc nulls last`, desc(people.createdAt), asc(people.id))
+    .limit(limit + 1)
+    .offset(offset);
+  const hasMore = rows.length > limit;
+  const filtered = hasMore ? rows.slice(0, limit) : rows;
+  if (filtered.length === 0) return { people: [], nextOffset: null };
 
   const ids = filtered.map((r) => r.id);
   const identityRows = await x
@@ -796,7 +843,7 @@ export async function listPeople(x: Exec, owner: string, q?: string): Promise<Pe
   const placeBy = new Map<string, string>();
   for (const p of lastPlaces) if (p.place && !placeBy.has(p.personId)) placeBy.set(p.personId, p.place);
 
-  return filtered.map((r) => ({
+  const summaries = filtered.map((r) => ({
     id: r.id,
     slug: r.slug,
     name: r.name,
@@ -813,6 +860,40 @@ export async function listPeople(x: Exec, owner: string, q?: string): Promise<Pe
     lastPlace: placeBy.get(r.id) ?? null,
     verified: verified.has(r.id),
   }));
+  return { people: summaries, nextOffset: hasMore ? offset + limit : null };
+}
+
+/** One live row as a PersonSummary — the shape every client decodes, so a
+ *  create-or-match response and a list entry are interchangeable. */
+export async function summarize(x: Exec, owner: string, row: PersonRow): Promise<PersonSummary> {
+  const [identity] = await x
+    .select({ k: personIdentities.kind })
+    .from(personIdentities)
+    .where(and(eq(personIdentities.owner, owner), eq(personIdentities.personId, row.id)))
+    .limit(1);
+  const [last] = await x
+    .select({ place: encounters.place })
+    .from(encounters)
+    .where(and(eq(encounters.owner, owner), eq(encounters.personId, row.id), sql`${encounters.place} is not null`))
+    .orderBy(desc(encounters.at))
+    .limit(1);
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    company: row.company,
+    role: row.role,
+    photoUrl: row.photoUrl,
+    avatar: row.avatar,
+    emails: row.emails,
+    phones: row.phones,
+    recordingConsent: row.recordingConsent,
+    firstMetAt: row.firstMetAt?.toISOString() ?? null,
+    lastMetAt: row.lastMetAt?.toISOString() ?? null,
+    encounterCount: row.encounterCount,
+    lastPlace: last?.place ?? null,
+    verified: Boolean(identity),
+  };
 }
 
 /** Unbound `people/` pages: names consolidation heard but nobody has met. */
@@ -960,7 +1041,26 @@ export async function patchPerson(x: Exec, owner: string, id: string, patch: Per
   if (patch.links !== undefined) set.links = patch.links.map((l) => l.trim()).filter(Boolean);
 
   // Contact edits keep the identity index in step: removing an email from
-  // the card removes it as a way to match this person.
+  // the card removes it as a way to match this person. A contact that
+  // already identifies someone else is refused rather than written to the
+  // card while the index silently keeps pointing at the other person.
+  const wanted = identitiesOf({ emails: patch.emails ?? [], phones: patch.phones ?? [] });
+  if (wanted.length > 0) {
+    const taken = await x
+      .select({ kind: personIdentities.kind, value: personIdentities.value, personId: personIdentities.personId })
+      .from(personIdentities)
+      .where(
+        and(
+          eq(personIdentities.owner, owner),
+          ne(personIdentities.personId, person.id),
+          or(...wanted.map((i) => and(eq(personIdentities.kind, i.kind), eq(personIdentities.value, i.value)))),
+        ),
+      );
+    if (taken.length > 0) {
+      const t = taken[0];
+      throw new PeopleError(409, `${t.kind} ${t.value} already belongs to another person (${t.personId}); merge them instead`);
+    }
+  }
   const nextIds: Identity[] = [];
   if (patch.emails !== undefined) {
     const emails = identitiesOf({ emails: patch.emails }).map((i) => i.value);

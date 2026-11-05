@@ -87,7 +87,7 @@ export async function promoteOwner(client: Database, from: string, to: string, u
       tx.update(memoryRuns).set({ owner: to }).where(eq(memoryRuns.owner, from)).returning({ id: memoryRuns.id }),
       tx.update(connectHandles).set({ owner: to }).where(eq(connectHandles.owner, from)).returning({ h: connectHandles.handle }),
     ]);
-    result.moved = moves.some((rows) => rows.length > 0) || result.peopleMerged > 0;
+    result.moved = moves.some((rows) => rows.length > 0) || result.peopleMerged > 0 || result.pagesMerged > 0;
 
     if (result.moved) {
       // Views were rebuilt from the account side only; this entry makes the
