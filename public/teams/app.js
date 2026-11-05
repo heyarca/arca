@@ -2,7 +2,7 @@
    (github.com/METHEZONE/arca-teams renderer), authenticated by the web session
    cookie instead of a device token. Plain DOM, no build step. */
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const root = document.getElementById("root");
 const S = {
   me: null,
@@ -110,11 +110,9 @@ async function loadProfile() {
   }
 }
 
-const needsOnboarding = () => !S.profile?.confirmedAt || !S.profile?.displayName?.trim();
-
 function render(state) {
   if (!S.me) return renderLogin(state);
-  if (needsOnboarding()) return renderOnboarding();
+  // No onboarding gate: Google sign-in seeds the name and photo; edit in 프로필.
   renderShell();
 }
 
@@ -210,25 +208,13 @@ function squareThumb(file, size) {
   });
 }
 
-function renderOnboarding() {
-  const p = { ...(S.profile || {}) };
-  root.innerHTML = `
-    <div class="center"><div class="card onboard">
-      ${pet(64)}
-      <h1>반가워요. 프로필을 만들어 주세요</h1>
-      <p>동료와 ARCA가 당신을 알아볼 수 있도록요. 언제든 바꿀 수 있어요.</p>
-      ${profileForm(p, "시작하기")}
-    </div></div>`;
-  bindProfileForm(p, render);
-  $("#name").focus();
-}
-
 /* ---------- shell ---------- */
 
 const NAV = [["board", "할 일"], ["meetings", "회의록"], ["memory", "메모리"], ["settings", "프로필"]];
 
 function renderShell() {
-  const p = S.profile;
+  const p = { ...(S.profile || {}) };
+  if (!p.displayName?.trim()) p.displayName = S.hint?.name || S.me.email.split("@")[0];
   root.innerHTML = `
     <div class="shell">
       <aside class="side">
@@ -692,11 +678,11 @@ function renderSettings() {
   main().innerHTML = `
     <div class="page settings">
       <div class="head"><h1>프로필</h1></div>
-      <section><div style="display:grid;gap:16px;max-width:440px">${profileForm(S.profile, "저장")}</div></section>
+      <section><div style="display:grid;gap:16px;max-width:440px">${profileForm(S.profile || {}, "저장")}</div></section>
       <section><h2>계정</h2><dl class="kv"><dt>Google 계정</dt><dd>${esc(S.me.email)}</dd><dt>조직 ID</dt><dd>${esc(S.me.organizationId)}</dd><dt>버전</dt><dd>웹 v${VERSION}</dd></dl>
         <div><button class="btn small" id="logout">로그아웃</button></div></section>
     </div>`;
-  bindProfileForm(S.profile, () => {
+  bindProfileForm(S.profile || {}, () => {
     renderShell();
     toast("프로필을 저장했어요");
   });
@@ -709,7 +695,7 @@ function renderSettings() {
 
 window.addEventListener("hashchange", () => {
   const view = location.hash.slice(1);
-  if (S.me && !needsOnboarding() && NAV.some(([k]) => k === view) && view !== S.view) go(view);
+  if (S.me && NAV.some(([k]) => k === view) && view !== S.view) go(view);
 });
 
 start();
