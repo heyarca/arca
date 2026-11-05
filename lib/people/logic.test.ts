@@ -104,14 +104,24 @@ describe("slugs", () => {
     assert.equal(uniquePersonSlug("Sora", taken), "people/sora");
   });
 
-  it("caps long names so a suffix still fits the 80-char slug limit", () => {
-    const slug = uniquePersonSlug("x".repeat(200), new Set());
-    assert.ok(slug.length <= 76, `slug too long: ${slug.length}`);
+  it("keeps even the largest suffix inside the 80-char slug limit", () => {
+    const base = uniquePersonSlug("x".repeat(200), new Set());
+    // Occupy base, -2 … -9998 so the helper must reach its last candidate.
+    const taken = new Set([base, ...Array.from({ length: 9_997 }, (_, i) => `${base}-${i + 2}`)]);
+    const last = uniquePersonSlug("x".repeat(200), taken);
+    assert.equal(last, `${base}-9999`);
+    assert.ok(last.length <= 80, `slug too long: ${last.length}`);
+    taken.add(last);
+    assert.throws(() => uniquePersonSlug("x".repeat(200), taken), /no free slug/);
   });
 
   it("rewrites whole slug references only", () => {
     const text = "→ people/kim and → people/kim-cs, also people/kim.";
     assert.equal(rewriteSlugRefs(text, "people/kim", "people/kim-2"), "→ people/kim-2 and → people/kim-cs, also people/kim-2.");
+  });
+
+  it("leaves deeper pages under the same prefix alone", () => {
+    assert.equal(rewriteSlugRefs("→ people/kim/team, → people/kim", "people/kim", "people/kim-2"), "→ people/kim/team, → people/kim-2");
   });
 
   it("rewrites edges without duplicates or self-edges", () => {

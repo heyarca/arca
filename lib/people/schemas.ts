@@ -16,6 +16,15 @@ const handleSchema = z
   .transform((v) => v.toLowerCase())
   .pipe(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "invalid handle"));
 
+/** Relay owner ids are server-minted UUIDs (lib/people/logic.ts
+ *  normalizeArcaOwner). Anything else would pass here, be dropped by the
+ *  matcher, and let the same person be created again on every submission. */
+const relayOwnerSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toLowerCase())
+  .pipe(z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "invalid relay owner id"));
+
 /** RFC 3339 with an offset, and a real calendar date: `new Date()` would
  *  turn 2026-02-31 into March 3 without complaint. */
 export const isoDateTime = z.iso.datetime({ offset: true });
@@ -24,7 +33,7 @@ export const socialsSchema = z.record(z.string().max(40), z.string().max(300)).r
 
 export const personInputSchema = z.object({
   name: str(120).min(1),
-  arcaOwner: optStr(64),
+  arcaOwner: relayOwnerSchema.nullish(),
   handle: handleSchema.nullish(),
   company: optStr(120),
   role: optStr(120),
@@ -80,7 +89,7 @@ export const bindPageBodySchema = z.object({
 
 export const connectHandleBodySchema = z.object({
   handle: handleSchema,
-  relayOwnerId: str(64).min(1),
+  relayOwnerId: relayOwnerSchema,
 });
 
 /** One person reference on a remember entry or a commitment. */
@@ -88,7 +97,7 @@ export const personRefSchema = z
   .object({
     id: z.string().uuid().optional(),
     handle: handleSchema.optional(),
-    arcaOwner: str(64).optional(),
+    arcaOwner: relayOwnerSchema.optional(),
     email: str(254).optional(),
     phone: str(40).optional(),
   })

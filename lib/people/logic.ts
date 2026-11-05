@@ -107,6 +107,11 @@ const SEGMENT_REGEX = /^[a-z0-9가-힣][a-z0-9가-힣-]*$/;
 const MAX_SLUG = 80;
 const PREFIX = "people/";
 
+/** Longest suffix uniquePersonSlug can append: "-" plus the digits of the
+ *  last candidate it tries. Kept in one place so the bound cannot drift. */
+const MAX_SUFFIX_N = 9_999;
+const SUFFIX_ROOM = `-${MAX_SUFFIX_N}`.length;
+
 export function slugSegment(name: string): string {
   const seg = name
     .normalize("NFC")
@@ -114,7 +119,7 @@ export function slugSegment(name: string): string {
     .replace(/[^a-z0-9가-힣]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
-    .slice(0, MAX_SLUG - PREFIX.length - 4); // room for a "-NNN" suffix
+    .slice(0, MAX_SLUG - PREFIX.length - SUFFIX_ROOM); // room for any suffix
   const trimmed = seg.replace(/-$/, "");
   return SEGMENT_REGEX.test(trimmed) ? trimmed : "person";
 }
@@ -125,7 +130,7 @@ export function slugSegment(name: string): string {
 export function uniquePersonSlug(name: string, taken: ReadonlySet<string>): string {
   const base = `${PREFIX}${slugSegment(name)}`;
   if (!taken.has(base)) return base;
-  for (let n = 2; n < 10_000; n++) {
+  for (let n = 2; n <= MAX_SUFFIX_N; n++) {
     const candidate = `${base}-${n}`;
     if (!taken.has(candidate)) return candidate;
   }
@@ -138,7 +143,9 @@ export function uniquePersonSlug(name: string, taken: ReadonlySet<string>): stri
 export function rewriteSlugRefs(text: string, from: string, to: string): string {
   if (from === to) return text;
   const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<![a-z0-9가-힣/-])${escaped}(?![a-z0-9가-힣-])`, "g");
+  // "/" blocks on the right too: `people/kim/team` is a different page, not
+  // a reference to `people/kim` followed by text.
+  const re = new RegExp(`(?<![a-z0-9가-힣/-])${escaped}(?![a-z0-9가-힣/-])`, "g");
   return text.replace(re, to);
 }
 
