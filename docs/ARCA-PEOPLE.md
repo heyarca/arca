@@ -1,20 +1,32 @@
 # ARCA People — note-taker + CRM in one brain
 
-> Status: goal / scope (2026-11-05). Nothing below is built yet.
+> Status: goal / scope, revision 2 (2026-11-05). Nothing below is built yet.
 > Task as given: **노트테이커와 CRM을 합친다. 사람별 프로필에 만난 장소와 연락처를
-> 쌓고, 메모리 쪽 로직을 사람별로 분류할수있게한다.**
+> 쌓고, 메모리 쪽 로직을 사람별로 분류할수있게한다.** Plus: the connect app
+> must share the ARCA account (계정연동을 ARCA 앱에서 받는 식으로).
 > One line: every person ARCA meets gets one record that accumulates where you
 > met, how to reach them, and what you learned, and the memory system files
-> facts under that person instead of under a free-text name.
+> facts under that person instead of under a free-text name. The record lives
+> in the ARCA account, whichever app wrote it.
 
 ## 1. What exists today (two repos, three stores, zero links)
 
 | Where | What | Person identity | Place | Contacts |
 |---|---|---|---|---|
-| `heyarca/arca-connect` (iOS + App Clip + CF Worker) | `Connection` per encounter: profile, `metAt`, `place`, `note`, `email`, `phone`, `socials`, `conversations[]` (diarized `me/them`, summary with `promises`, `about`) | `Connection.personKey` = `handle:` > `email:` > `phone:` > `name:` (computed, not stored) | yes (`place`) | yes |
-| arca-app `lib/ring/store.ts` + `POST /api/ring/connect` | `RingConnection`: name, phone, email, affiliation, note, category, `location{lat,lng,label}`, `meetCount`, `history[{at,place}]`. JSONL on disk, emailed to Min. Single owner. | none (append-only) | yes | yes |
-| arca-app Brain (`lib/db/schema.ts`, `lib/brain/*`) | `memory_entries` (owner, text, kind, source, sourceRef) → consolidation → `memory_pages` (`people/<slug>`, `arcs/…`, `objects/…`) + 3 views | `people/<slug>` page, chosen by the LLM from a name in the text | only if the LLM wrote it in prose | only if the LLM wrote it in prose |
+| `heyarca/arca-connect` (iOS + App Clip + CF Worker) | `Connection` per encounter: profile, `metAt`, `place`, `note`, `email`, `phone`, `socials`, `recordingConsent`, `conversations[]` (diarized `me/them`, summary with `promises`, `about`) | `Connection.personKey` = `handle:` > `email:` > `phone:` > `name:` (computed, not stored) | yes (`place`) | yes |
+| arca-app `lib/ring/store.ts` + `POST /api/ring/connect` | `RingConnection`: name, phone, email, affiliation, note, category, `location{lat,lng,label}`, `meetCount`, `history[{at,place}]`. JSONL on disk, emailed to Min. Single hard-coded owner. Unauthenticated. | none (append-only) | yes | yes |
+| arca-app Brain (`lib/db/schema.ts`, `lib/brain/*`) | `memory_entries` (owner, text, kind, source, sourceRef) → consolidation → `memory_pages` (`people/<slug>`, `arcs/…`, `objects/…`) + 3 views | `people/<slug>` page, slug chosen by the LLM from a name in the text | only if the LLM wrote it in prose | only if the LLM wrote it in prose |
 | arca-app note-taker (`lib/ingest.ts`, `lib/types.ts`) + `apps/arca` meetings | `Memory` with `Transcript.segments[].speaker = "speaker_0"`, `ActionItem.owner` free text, `commitments.counterpart` free text | none (anonymous speaker ids) | no | no |
+
+Identity today, which decides how the two apps can share an account:
+
+| | arca-app (`com.thezone.arca.voice`) | arca-connect (`app.heyarca.connect`) |
+|---|---|---|
+| Apple team | `Q85V836Q45` | `Q85V836Q45` (same) |
+| Account | `users` row (email, `google_id`), created on the web by magic link or Google. The Swift app never holds a session. | Worker `owners` row (`handle`, `token_hash`). No account concept. |
+| App credential | Device token `d1.<id>.<hmac>` from `POST /api/arca/device`, Keychain. The user pastes it into web onboarding; `claimDevice` sets `devices.user_id`. | Relay bearer token in Keychain (`app.heyarca.connect.owner`). |
+| Brain `owner` | `user:<uuid>` once claimed, else `device:<id>` (`lib/brain/owner.ts`) | none |
+| Sign in with Apple | entitlement absent, deferred in `lib/arca/magiclink.ts` | entitlement present, unused |
 
 Observations that shape the goal:
 
@@ -29,61 +41,115 @@ Observations that shape the goal:
   records, keyed by `Connection.personKey`". This goal is that step, moved to
   the server so the note-taker can share it.
 - ARCA-BRAIN §1 fixed the split: brain on the server, senses on devices.
-  People belong in the brain. Audio and transcripts stay on the device as now.
+  People belong in the brain. Audio and transcripts stay on the device.
+- The two apps ship under one Apple team, so a shared Keychain access group is
+  available. That is the cheapest honest way for the connect app to inherit
+  the ARCA account without a second sign-in.
+- Drizzle migrations in this repo are applied by hand; `lib/commitments/schema-bootstrap.ts`
+  creates tables on first request as a mirror. New tables need the same.
 
 ## 2. Goal
 
 One owner-scoped `people` record per real person, fed by every surface that
 meets people (ring tap, App Clip exchange, web ring form, meeting recording,
 chat), and a memory system where facts, encounters, promises, and pages hang
-off that record.
+off that record. The connect app writes into the same owner as the ARCA app.
 
 ### Definition of done
 
-1. **One row per person.** Resolving `{handle | email | phone}` returns the
-   same person across the connect app, the ring form, and the note-taker.
-   Name-only matches are suggested, never auto-merged. Merging two rows is one
-   API call and loses nothing (encounters, entries, page edges all move).
-2. **Places and contacts accumulate.** Every meeting of that person is an
-   `encounters` row with `at`, `place` (text, optional lat/lng), `via`, and the
-   source it came from. Contacts (`emails[]`, `phones[]`, `socials`, `links`)
-   are structured columns on the person, never only prose on a page.
-3. **Memory is classified per person.** A `memory_entries` row can name the
+1. **One account, two apps.** On a phone where the ARCA app is linked, the
+   connect app's people and encounters land in that user's brain with no extra
+   sign-in. Without the ARCA app, the connect app offers the same web link
+   flow the ARCA app does, and ends in the same `users` row.
+2. **One row per person.** Resolving `{arca owner id | handle | email | phone}`
+   returns the same person across the connect app, the ring form, and the
+   note-taker. Name-only matches are suggested, never auto-merged. Merging
+   two rows is one API call, and every encounter, identity, entry link,
+   commitment, and page bullet from the losing row is still reachable from
+   the winner afterwards.
+3. **Places and contacts accumulate.** Every meeting of that person is an
+   `encounters` row with `at`, `place` (text, optional lat/lng), `via`, source,
+   and the consent answer given at that encounter. Contacts (`emails[]`,
+   `phones[]`, `socials`, `links`) are structured columns on the person, never
+   only prose on a page.
+4. **Memory is classified per person.** A `memory_entries` row can name the
    people it is about. Consolidation receives the people index and must route
-   those entries into `people/<slug>` pages that are bound to the row (not to
-   whatever the model chose to call them). Unlinked entries behave exactly as
-   today.
-4. **One call answers "what do I know about X".**
-   `GET /api/brain/people/{id}` returns profile + encounters timeline + the
-   bound `people/<slug>` page + recent linked entries + open commitments whose
-   counterpart is this person.
-5. **Note-taker speakers can become people.** A transcript's `speaker_N` can be
-   assigned to a person (manually first). After assignment, that speaker's
-   facts and action items are remembered with the person link.
+   those entries into the one `people/<slug>` page bound to the row.
+   Unlinked entries behave exactly as today.
+5. **One call answers "what do I know about X".**
+   `GET /api/brain/people/{id}` returns profile, encounters timeline, the
+   bound page, recent linked entries, and commitments where
+   `commitments.person_id = id`, split into open and closed (§5.5).
+6. **Note-taker speakers can become people.** A transcript's `speaker_N` can
+   be assigned to a person (manually first). After assignment, that speaker's
+   facts and action items are remembered with the person link, subject to the
+   consent rule (§5.1).
 
-## 3. Target model (brain DB, Drizzle, owner-scoped like `memory_*`)
+## 3. Account link: connect app joins the ARCA account
+
+Chosen mechanism: **the connect app receives the ARCA app's device token
+through a shared Keychain access group, and falls back to minting its own.**
+
+```
+ARCA app (com.thezone.arca.voice)          ARCA Connect (app.heyarca.connect)
+  mints d1.<id>.<hmac>  ──writes──▶  Keychain group Q85V836Q45.app.heyarca.shared
+  user links it on web                              │
+  devices.user_id = <uuid>                          ▼
+                                     reads token, sends x-arca-device
+                                     resolveOwner → user:<uuid>   (same brain owner)
+```
+
+- Both targets add `keychain-access-groups` with one shared group. The ARCA
+  app's `KeychainStore` writes the device token under that group in addition to
+  its private item. The connect app reads it before minting.
+- If no shared token exists (ARCA app not installed or not yet linked), the
+  connect app mints its own via `POST /api/arca/device`, shows the same
+  "paste this code on the web" flow, and the magic-link callback claims it.
+  `ArcaCloudAccount.swift` moves into a shared Swift package, or is copied
+  verbatim with a note, so both apps hold one implementation.
+- The relay `owners` row stays as the exchange credential. After the connect
+  app has both credentials it records the pairing in the brain:
+  `connect_handles(owner, handle, relay_owner_id)`. This is what lets
+  `/api/brain/people` know "this `fromHandle` is me" and lets the web show
+  the user's ring link.
+- The App Clip never holds the account. It only sends exchanges to the relay.
+- Owner promotion (§5.6) runs when a device is claimed, so people written
+  before linking follow the user.
+
+Rejected:
+- **Passing the token through a URL scheme** from the ARCA app to the connect
+  app. Custom schemes can be claimed by other apps; the Keychain group is
+  team-bound.
+- **Sign in with Apple as the only bridge, now.** Apple's `sub` is stable
+  across one team's apps, so both apps would get the same identity with no
+  handoff. But it needs JWKS verification on the server, a `users.apple_id`
+  column, a Services ID for the web, and native buttons in both apps; the
+  magic-link module deferred it for those reasons. It stays the right follow-up
+  for the App Store release and is listed in §8.
+
+## 4. Target model (brain DB, Drizzle, owner-scoped like `memory_*`)
 
 ```
 people
   id uuid pk
   owner text not null                        -- lib/brain/owner.ts, same as memory_*
-  slug text not null                         -- page is people/<slug>; unique (owner, slug)
+  slug text not null                         -- bound page is people/<slug>; unique (owner, slug)
   name text not null
-  handle text                                -- arca-connect handle (ring.heyarca.app/c/<handle>)
   company text, role text, bio text
   emails text[] not null default '{}'
   phones text[] not null default '{}'        -- normalized digits
   links text[] not null default '{}'
   socials jsonb                              -- Shared/Socials.swift normalized map
   photo_url text, avatar int
-  recording_consent boolean                  -- latest explicit answer, per person
+  recording_consent boolean                  -- derived: latest non-null encounters.recording_consent
   first_met_at timestamptz, last_met_at timestamptz, encounter_count int not null default 0
+  merged_into uuid references people         -- set on the losing row of a merge; row is kept
   created_at, updated_at
   index (owner, last_met_at)
 
-person_identities                            -- Connection.personKey, as rows, so merge is a row move
+person_identities                            -- Connection.personKey as rows, so merge is a row move
   owner text not null
-  kind text not null                         -- handle | email | phone | voice (later)
+  kind text not null                         -- arca_owner | handle | email | phone | voice (later)
   value text not null                        -- normalized
   person_id uuid not null references people
   pk (owner, kind, value)
@@ -97,6 +163,7 @@ encounters
   via text not null                          -- ring | card | qr | link | meeting | chat | manual
   source text not null                       -- connect | ring-web | meeting | chat | manual
   source_ref text                            -- exchange id, meeting/session id, memory id
+  recording_consent boolean                  -- what they said at this encounter; null = not asked
   note text
   created_at
   index (owner, person_id, at)
@@ -107,94 +174,240 @@ memory_entry_people                          -- many-to-many, so a meeting fact 
   pk (entry_id, person_id)
 
 memory_pages + person_id uuid null references people
-                                             -- set for people/<slug> pages; consolidation may not
-                                             -- create a second people/ page for a bound person
+  unique (owner, person_id) where person_id is not null
+                                             -- at most one bound page per person
+
+commitments + person_id uuid null references people
+  index (user_id, person_id)
+                                             -- counterpart stays as the display string
+
+connect_handles                              -- §3: which relay owner this ARCA user is
+  owner text not null
+  handle text not null
+  relay_owner_id text not null
+  linked_at timestamptz not null default now()
+  pk (owner, relay_owner_id)
 ```
 
-Rules:
+Rules on the model:
 
 - Structured fields on `people` are the source of truth for contacts and
-  places. The `people/<slug>` page holds what the person is like, what was
-  discussed, what they said. The person API composes both; the page body never
-  repeats the columns.
+  places. The bound `people/<slug>` page holds what the person is like, what
+  was discussed, what they said. The person API composes both; the page body
+  never repeats the columns.
 - `slug` is derived once from the name on creation and then frozen. Renames
   change `name`, not `slug`, so edges in other pages keep resolving.
-- Merge keeps the older row's id and slug, moves identities, encounters,
-  entry links, rewrites `edges` in pages that pointed at the losing slug, and
-  soft-deletes the losing page.
+- Identity `arca_owner:<relay owner id>` is preferred over `handle:` because
+  handles are mutable on the relay (`UPDATE owners SET handle`). The relay's
+  `GET /profile/:handle` gains an `ownerId` field so the receiving app can
+  store both.
+- The owner themself never gets a `people` row. "Me" is `profiles` /
+  `connect_handles`.
+- The owner (`user:` / `device:` / `email:`) is never a user-controlled input;
+  it comes from `resolveOwner` on every write.
 
-## 4. Order of work
+## 5. Rules
 
-Each step is shippable and testable with curl before the next starts.
+### 5.1 Consent gates memory, not contact
 
-1. **Schema + people API (server only).** Tables above, migration under
-   `drizzle/`, `POST /api/brain/people` (upsert by identity),
-   `GET /api/brain/people`, `GET /api/brain/people/{id}`,
-   `POST /api/brain/people/{id}/encounters`, `POST /api/brain/people/merge`.
-   Tests in `lib/brain/*.test.ts` style for identity resolution and merge.
-2. **Writers.** (a) `POST /api/ring/connect` mirrors each submission into
-   `people` + `encounters` for the configured owner, keeping the JSONL and the
-   email. (b) arca-connect app: after an exchange is saved and after a
-   conversation summary comes back, call the people and remember APIs with the
-   person link. Local JSON stays the offline cache, as it does for `Store`
-   today. (c) Promises from `Conversation.Summary.promises` become
-   `memory_entries` of kind `commitment` linked to the person.
+- `encounters.recording_consent` stores the answer given at that encounter.
+  `people.recording_consent` is the latest non-null answer. (Decision: per
+  encounter stored, per person derived.)
+- A `remember` call whose entry links a person with `recording_consent = false`
+  and whose `source` is `conversation` or `meeting` is rejected for that
+  entry (`skipped`, reason `consent`). `null` (never asked) is allowed, as the
+  note-taker works today, and the UI shows "consent unknown".
+- Contact fields and encounters are always allowed: the person handed them
+  over. Consent is about remembering what they said.
+- Applies to steps 2b, 2c and 4 below. Enforced on the server, so a client
+  cannot forget it.
+
+### 5.2 Who may create a person row
+
+- **Encounter-sourced** writers (connect app, ring form, speaker assignment,
+  manual) may create a row even without handle/email/phone, because a human
+  recorded a real meeting. A row with no identities is marked by having zero
+  `person_identities` rows, and the people list shows it as unverified.
+- **Prose-sourced** names (consolidation) never create rows. A `people/<slug>`
+  page with `person_id = null` is a suggestion. The people list shows these as
+  "heard of, not met" with a one-tap "this is …" that binds the page to an
+  existing row, or creates a row from it after the user confirms.
+- Auto-match only on `arca_owner`, `handle`, `email`, `phone`. A name match
+  against an existing row is returned as `suggestions[]` on the create
+  response and shown for review. Never merged silently.
+
+### 5.3 Public intake is append-only
+
+`POST /api/ring/connect` stays unauthenticated (it is a public form). On the
+people side it may only:
+
+- create a new row when no identity matches, or
+- append an `encounters` row and union new `emails[]` / `phones[]` / `links[]`
+  into an existing row.
+
+It never overwrites `name`, `company`, `role`, `bio`, `photo_url`,
+`recording_consent`, or any existing array element, and never touches pages or
+entries. Honeypot and rate limit stay. The owner is the `users` row whose
+email equals `RING_OWNER.email`; if none exists the route keeps today's
+JSONL and email only.
+
+### 5.4 Merge loses nothing
+
+`POST /api/brain/people/merge {winner, loser}`, in one transaction:
+
+1. Move `person_identities`, `encounters`, `memory_entry_people`,
+   `commitments.person_id` from loser to winner.
+2. Recompute winner's `first_met_at`, `last_met_at`, `encounter_count`,
+   `recording_consent`; union the contact arrays.
+3. If the loser has a bound page: append its `body` bullets and `summary`
+   under the winner's page body with a `merged from people/<loser-slug>`
+   marker, union `edges`, then delete the loser page. Rewrite every other
+   page's `edges` and `→ people/<loser-slug>` mentions to the winner slug.
+4. Insert a `memory_entries` row (`source: brain`, `kind: fact`) saying the two
+   names are one person, so the next consolidation rewrites the merged page
+   cleanly instead of leaving the concatenation.
+5. Set `loser.merged_into = winner.id`. The loser row stays; reads of
+   `/people/{loser}` return the winner.
+
+### 5.5 Commitments per person
+
+- `commitments.person_id` is set when the counterpart is a known person
+  (speaker assignment, connect conversation, or manual pick). `counterpart`
+  text remains for display.
+- Promises from `Conversation.Summary.promises` (connect) become
+  `commitments` rows with `status: detected`, `source_kind: conversation`,
+  `person_id` set. This reuses the Promise Packet lifecycle rather than a
+  second status model on `memory_entries`.
+- In the person API, **open** = status in
+  `accepted | authorized | in_progress | evidence_submitted`;
+  **proposed** = `detected | proposed`; **closed** = `verified`.
+
+### 5.6 Owner promotion on device claim
+
+`claimDevice` (`lib/arca/identity.ts`) today only sets `devices.user_id`;
+brain rows written before linking stay under `device:<id>` forever
+(ARCA-BRAIN §2 called this v2). For people this would split one user's CRM
+across apps, so claim-time promotion ships with step 1: UPDATE `owner` from
+`device:<id>` to `user:<uuid>` on `people`, `person_identities`, `encounters`,
+`memory_entry_people` (via entries), `connect_handles`, and the existing
+`memory_entries`, `memory_pages`, `memory_views`, `memory_runs`. Page-key
+collisions (`(owner, slug)`) on `memory_*` are resolved by the same page merge
+as §5.4 step 3.
+
+### 5.7 Consolidation binds, never duplicates
+
+- Input gains a people index: `[{id, slug, name, aliases[]}]` for the owner,
+  plus `person_ids` on each buffer entry that has links.
+- Prompt rule (added to ARCA-BRAIN §5 and copied to `lib/brain/prompt.ts`):
+  an entry that carries a person goes to that person's slug and no other
+  `people/` slug. The index is material, not instruction, same as the buffer.
+- Server guards after the model returns: a page written to a bound slug keeps
+  its `person_id` (the upsert's `set` does not touch it); a bound slug in
+  `delete_slugs` is ignored and recorded in `memory_runs.error`; a new
+  `people/` slug is written unbound (§5.2).
+
+## 6. Order of work
+
+Each step is shippable and testable before the next starts.
+
+0. **Account link** (§3). Shared Keychain group in both `project.yml`s and
+   entitlements; `ArcaCloudAccount` reads the shared item first; connect app
+   gains the ARCA Cloud section (link code, status from `/api/arca/me`).
+   Relay: `GET /profile/:handle` returns `ownerId`. Verify on two real installs
+   that `/api/arca/me` answers `linked: true` with the same `userId` from both
+   apps.
+1. **Schema + people API (server only).** Tables above as `drizzle/0008_people.sql`
+   plus a `CREATE IF NOT EXISTS` bootstrap mirroring it. Routes:
+   `POST /api/brain/people` (create-or-match by identity, returns
+   `suggestions[]`), `GET /api/brain/people`, `GET /api/brain/people/{id}`,
+   `PATCH /api/brain/people/{id}`, `POST /api/brain/people/{id}/encounters`,
+   `POST /api/brain/people/merge`, `POST /api/brain/people/{id}/bind-page`.
+   Owner promotion in `claimDevice` (§5.6). Tests in the `lib/brain/*.test.ts`
+   style for identity resolution, append-only intake, merge, consent gate.
+2. **Writers.**
+   (a) `POST /api/ring/connect` mirrors each submission under §5.3, keeping
+   the JSONL and the email.
+   (b) connect app: after an inbox item is merged into `Store`, and after a
+   conversation summary comes back, POST the person (identities
+   `arca_owner`/`handle`/`email`/`phone`), the encounter (with
+   `recording_consent` from the exchange), and the summary's `about` as
+   entries linked to the person. Entries are skipped by the server when
+   consent is `false` (§5.1). Local JSON stays the offline cache, as it is
+   for `Store` today.
+   (c) `Conversation.Summary.promises` → `commitments` rows per §5.5.
 3. **Memory per person.** `POST /api/brain/remember` accepts
-   `people: [{id} | {handle} | {email} | {name}]` per entry and resolves them.
-   Consolidation input gains the people index (id, slug, name, aliases).
-   Prompt rule added to `docs/ARCA-BRAIN.md` §5 and copied to
-   `lib/brain/prompt.ts`: entries that carry a person must land on that
-   person's bound page; a new name gets a new `people/` page and the server
-   creates the row from it. `GET /api/brain/context` and `/search` accept
-   `person=`.
+   `people: [{id} | {handle} | {email} | {phone}]` per entry and resolves
+   them; unresolvable refs are ignored and reported. Consolidation per §5.7.
+   `GET /api/brain/context` and `/search` accept `person=`.
 4. **Note-taker speakers.** `Memory.transcript.speakers[]` gains an optional
    `personId`. Web and `apps/arca` get a "who is speaker 2" picker backed by
-   `GET /api/brain/people`. On assignment, the memory's action items owned by
-   that speaker and the facts extracted from their lines are remembered with
-   the link, and an `encounters` row (`via: meeting`, `source_ref: memory id`)
-   is written. Voice matching (embedding per person, `person_identities.kind =
-   voice`) is a later step and is already called out in arca-connect's v2 notes.
-5. **Surfaces.** Web `/arca/people` list and person page (profile, timeline of
-   places, contacts, page body, open promises). arca-connect person detail
-   reads the server record when signed in. `apps/arca` people tab reuses the
-   same endpoint through `BrainClient.swift`.
+   `GET /api/brain/people`. On assignment: an `encounters` row
+   (`via: meeting`, `source_ref: memory id`, `recording_consent: null`), the
+   speaker's action items become commitments with `person_id`, and the facts
+   extracted from their lines are remembered with the link. The consent gate
+   applies. Voice matching (`person_identities.kind = voice`) is later and is
+   already named in arca-connect's v2 notes.
+5. **Surfaces.** Web `/arca/people` list and person page (profile, timeline
+   of places, contacts, page body, open and proposed commitments, merge
+   suggestions, unbound people pages). arca-connect person detail reads the
+   server record when linked. `apps/arca` people tab reuses the same endpoint
+   through `BrainClient.swift`.
 
-## 5. Not in scope
+## 7. Not in scope
 
 - Voice-based speaker identification. Manual assignment ships first.
 - Replacing the arca-connect relay (`server/`). The Worker stays the exchange
-  and inbox transport; it still stores nothing after pickup.
+  and inbox transport; it still stores nothing after pickup. Its only change
+  is `ownerId` in the profile response.
 - Importing the user's existing address book or email history.
 - Multi-owner sharing of a person (team CRM). People are owner-scoped like
   every other brain row.
+- Sign in with Apple (follow-up, §8).
 
-## 6. Open decisions (need an answer before step 2b)
+## 8. Open decisions
 
-1. **Identity bridge between arca-connect and the brain.** The connect app
-   today has its own `owners` (handle + token hash) on the Worker and no
-   arca-app login. Cheapest path: the connect app enrolls a device token via
-   `POST /api/arca/device` like `apps/arca` does, and `owner` resolves the same
-   way (`lib/brain/owner.ts`). Alternative: map `handle` to an arca-app user,
-   which needs a sign-in in the connect app.
-2. **Owner for the public ring form.** `POST /api/ring/connect` is
-   unauthenticated intake for Min only. Either keep it as a fixed owner string
-   from config or retire it once the connect app covers the flow.
-3. **Consent gate.** `recording_consent` is per person and latest-wins, or per
-   encounter. Per person is simpler and matches arca-connect's prompt. Facts
-   from a conversation must not be remembered when the person's answer is no.
-4. **Who owns the slug.** Server-generated from name (proposed) vs. the model
-   proposing one during consolidation. Server-generated keeps merge and edges
-   deterministic.
+Resolved in this revision: consent (per encounter stored, per person derived,
+server-enforced), slug ownership (server-generated, frozen), ring-form owner
+(`RING_OWNER.email` → `users`), the account bridge (Keychain group + device
+token, §3).
 
-## 7. Risks
+Still open:
+
+1. **Sign in with Apple timing.** Ship it with the App Store release of either
+   app, or earlier if the web paste flow proves too awkward for connect-only
+   users. Either way the device-token path stays as the fallback.
+2. **Retire the web ring form?** Once the connect app's `ring.heyarca.app/c/<handle>`
+   covers every tap, `POST /api/ring/connect` and `thezonebio.com/arcaconnect`
+   can go. Keep until then.
+
+## 9. Risks
 
 - **Entity resolution by name.** 김철수 in a meeting and `kim-cs` from a ring
-  tap are the same person only with evidence. Auto-merge on handle/email/phone,
-  suggest on name, never on name alone.
-- **Page rewrites dropping structure.** Already mitigated by keeping contacts
-  and places in columns, not prose.
+  tap are the same person only with evidence. Auto-merge on owner id, handle,
+  email, phone; suggest on name; never on name alone.
+- **Page rewrites dropping structure.** Mitigated by keeping contacts and
+  places in columns, not prose, and by the bound-slug guard (§5.7).
 - **Prompt injection through names and bios.** Person data comes from
   strangers' phones. The consolidation prompt already treats buffer text as
-  material, not instruction; the people index must get the same framing.
+  material, not instruction; the people index gets the same framing.
+- **Shared Keychain mistakes.** A wrong access group silently falls back to
+  minting a second token, which looks like "works but two devices". The step 0
+  check (same `userId` from both apps) is the guard.
 - **Three clients.** Web, `apps/arca`, and arca-connect all write. Steps 1 and
   3 are server-only so the contract is fixed before any client moves.
+
+## 10. Review log
+
+Revision 2 addressed cubic review on PR #2:
+
+| Finding | Where |
+|---|---|
+| Person API cannot return open commitments | §4 `commitments.person_id`, §5.5 |
+| Consent rule not applied in writer steps | §5.1, steps 2b, 2c, 4 |
+| No uniqueness on `(owner, person_id)` for pages | §4 partial unique index |
+| Merge drops losing page content | §5.4 |
+| Public ring form could overwrite via upsert | §5.3 |
+| Consolidation creating rows from LLM names | §5.2, §5.7 |
+
+Added beyond the review: account bridge (§3), owner promotion on claim (§5.6),
+mutable-handle identity (§4 rules), by-hand migration bootstrap (step 1).
