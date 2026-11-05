@@ -30,7 +30,7 @@ import {
   personIdentities,
 } from "@/lib/db/schema";
 import { uniquePersonSlug } from "./logic";
-import { linkEntry, mergePages, mergePersonRows, rewritePageRefs, type Database, type Tx } from "./store";
+import { freeStagingSlug, linkEntry, mergePages, mergePersonRows, rewritePageRefs, type Database, type Tx } from "./store";
 
 export interface PromotionResult {
   from: string;
@@ -199,9 +199,8 @@ async function mergeClashingPages(tx: Tx, from: string, to: string): Promise<num
     join memory_pages t on t.owner = ${to} and t.slug = f.slug
     where f.owner = ${from}
   `);
-  let n = 0;
   for (const c of clashes) {
-    const staging = `${c.slug}-merging-${++n}`;
+    const staging = await freeStagingSlug(tx, [from, to], c.slug);
     await tx
       .update(memoryPages)
       .set({ owner: to, slug: staging, personId: null })
