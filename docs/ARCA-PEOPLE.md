@@ -1,6 +1,6 @@
 # ARCA People — note-taker + CRM in one brain
 
-> Status: goal / scope, revision 2 (2026-11-05). Nothing below is built yet.
+> Status: goal / scope, revision 3 (2026-11-05). Nothing below is built yet.
 > Task as given: **노트테이커와 CRM을 합친다. 사람별 프로필에 만난 장소와 연락처를
 > 쌓고, 메모리 쪽 로직을 사람별로 분류할수있게한다.** Plus: the connect app
 > must share the ARCA account (계정연동을 ARCA 앱에서 받는 식으로).
@@ -287,12 +287,34 @@ JSONL and email only.
 `claimDevice` (`lib/arca/identity.ts`) today only sets `devices.user_id`;
 brain rows written before linking stay under `device:<id>` forever
 (ARCA-BRAIN §2 called this v2). For people this would split one user's CRM
-across apps, so claim-time promotion ships with step 1: UPDATE `owner` from
-`device:<id>` to `user:<uuid>` on `people`, `person_identities`, `encounters`,
-`memory_entry_people` (via entries), `connect_handles`, and the existing
-`memory_entries`, `memory_pages`, `memory_views`, `memory_runs`. Page-key
-collisions (`(owner, slug)`) on `memory_*` are resolved by the same page merge
-as §5.4 step 3.
+across apps, so claim-time promotion ships with step 1, as one function
+`promoteOwner(from: "device:<id>", to: "user:<uuid>")` run inside one
+transaction at the end of `claimDevice`.
+
+A plain `UPDATE … SET owner` is not enough: the second device a user links,
+or a device that consolidated before its account did, already shares keys
+with the target owner. Every table with an owner-scoped key gets a rule, and
+the steps run in this order so that later steps see fewer collisions:
+
+| Table, key | On collision between `from` and `to` |
+|---|---|
+| `person_identities (owner, kind, value)` | Same real identity on both sides means the same person. Run the §5.4 merge with the `to` row as winner and the `from` row as loser, across owners. Do this first. |
+| `people (owner, slug)` | After step 1, a remaining slug clash is two rows with no shared identity. Re-slug the `from` row with a numeric suffix (`kim-cs-2`), rename its bound page to the new slug, rewrite `→ people/…` mentions and `edges` in the `from` owner's pages, and record a merge suggestion. This is the one exception to the frozen-slug rule. |
+| `memory_pages (owner, slug)` | §5.4 step 3 page merge, `to` page as winner, including bound people pages whose person just merged. |
+| `memory_pages (owner, person_id)` partial unique | Cannot collide after the two steps above: a person has one bound page per owner, and merged people already merged their pages. Assert, do not handle. |
+| `memory_views (owner, name)` | Keep the `to` row, delete the `from` row. Views are derived from pages and entries, which all moved, so nothing is lost. Promotion ends by inserting one `memory_entries` row (`source: brain`) stating that the device's memory joined the account and by queuing a run-now consolidation for `to`, so the three views are rewritten with the merged page index. |
+| `connect_handles (owner, relay_owner_id)` | Delete the `from` row; the pairing is already recorded. |
+| `memory_entry_people (entry_id, person_id)` | No owner column. When people merged in step 1, links were moved with `ON CONFLICT DO NOTHING`. |
+| `memory_entries`, `encounters`, `memory_runs` | Surrogate keys. Plain `UPDATE owner`. |
+
+Then the plain `UPDATE owner` runs on every remaining `from` row in every
+table above. Idempotent by construction: a second claim of the same device
+finds no `from` rows and does nothing. A device re-claimed to a different
+account finds nothing either, because its rows already belong to the first
+account; moving them again is not promotion and is not done here.
+
+Callers today are the magic-link callback and `POST /api/arca/device/link`,
+both per-request, so the work stays bounded by one device's history.
 
 ### 5.7 Consolidation binds, never duplicates
 
@@ -411,3 +433,9 @@ Revision 2 addressed cubic review on PR #2:
 
 Added beyond the review: account bridge (§3), owner promotion on claim (§5.6),
 mutable-handle identity (§4 rules), by-hand migration bootstrap (step 1).
+
+Revision 3 addressed cubic's second pass:
+
+| Finding | Where |
+|---|---|
+| Promotion aborts on `memory_views (owner, name)` and the new unique keys | §5.6 per-table collision table, ordered steps, one transaction |
