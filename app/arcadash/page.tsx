@@ -167,7 +167,7 @@ export default function ArcaDash() {
         <div style={{ opacity: 0.55, fontSize: 13, lineHeight: 1.7 }}>
           <p style={{ margin: 0 }}>공개 다운로드 페이지: /download (DMG · zip · TestFlight, 전부 추적 링크)</p>
           <p style={{ margin: 0 }}>iPhone/Watch는 승인 없이 TestFlight 공개 링크로: https://testflight.apple.com/join/U78MNCxj</p>
-          <p style={{ margin: 0 }}>Mac 빌드 파일은 ARCA_BETA_DMG_URL / ARCA_BETA_ZIP_URL(GitHub Releases latest)에서 내려갑니다. 새 릴리스를 올리면 링크는 그대로 최신을 가리킵니다.</p>
+          <p style={{ margin: 0 }}>공식 Mac 빌드는 ARCA_MAC_DMG_URL / ARCA_MAC_ZIP_URL 또는 GitHub Releases latest의 ARCA-mac 파일에서 내려갑니다. 서명된 베타 초대 링크는 기존 베타 채널을 사용합니다.</p>
         </div>
       </div>
     </main>
