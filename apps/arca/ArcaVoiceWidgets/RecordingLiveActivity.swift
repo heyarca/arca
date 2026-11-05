@@ -132,11 +132,7 @@ struct RecordingLiveActivity: Widget {
                         .foregroundStyle(.white.opacity(0.75))
                         .frame(width: 44)
                 } else {
-                    Image(systemName: context.state.detail == nil ? Pose.symbol(context.state.pose) : "brain.head.profile")
-                        .font(.system(size: 11, weight: .bold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.pulse, isActive: context.state.detail != nil)
-                        .foregroundStyle(Color(red: 1.0, green: 0.478, blue: 0.102))
+                    EmptyView()
                 }
             } minimal: {
                 CompanionGlyph(pose: context.state.restingPose)
@@ -148,26 +144,18 @@ struct RecordingLiveActivity: Widget {
 }
 
 /// The same jelly companion as the app, rendered statically for WidgetKit.
-/// Resting activity props remain informative without a perpetual animation clock.
+/// Keep tiny island glyphs free of badges; pose metadata belongs in the expanded row.
+/// Inset rotated poses so their pixels stay inside the compact/minimal allocation.
 private struct CompanionGlyph: View {
     var pose: String? = nil
 
     var body: some View {
         Image("WidgetPet")
+            .renderingMode(.original)
             .resizable()
             .scaledToFit()
             .rotationEffect(.degrees(pose == "music" ? 9 : pose == "sleep" ? -10 : pose == "stretch" ? -5 : 0))
-            .overlay(alignment: .bottomTrailing) {
-                if let pose {
-                    Image(systemName: Pose.symbol(pose))
-                        .font(.system(size: 7, weight: .black))
-                        .foregroundStyle(.white)
-                        .padding(1.6)
-                        .background(Circle().fill(Color(red: 1.0, green: 0.478, blue: 0.102)))
-                        .offset(x: 1, y: 2)
-                        .id(pose)
-                }
-            }
+            .scaleEffect(pose == nil ? 1 : 0.84)
             .accessibilityHidden(true)
     }
 }
