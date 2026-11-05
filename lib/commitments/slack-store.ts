@@ -34,7 +34,8 @@ export type MessageRow = {
   at: Date;
 };
 
-export type ConversationKind = "public" | "private" | "mpim" | "im";
+/** "shared" = Slack Connect channel with other companies: listed, never read or stored. */
+export type ConversationKind = "public" | "private" | "mpim" | "im" | "shared";
 
 export type ForMeRow = {
   channelId: string;
@@ -58,6 +59,8 @@ export interface SlackMemoryStore {
   /** A conversation seen via an event (known done: history came from the backfill or starts now). */
   ensureConversation(org: string, channelId: string, kind: ConversationKind): Promise<void>;
   grantAccess(org: string, channelId: string, userIds: string[]): Promise<void>;
+  /** Slack Connect channels shared with other companies are never stored. */
+  isExcluded(org: string, channelId: string): Promise<boolean>;
   /** Re-run: re-check everything this person can see for newer messages. */
   reopenFor(org: string, reader: Reader): Promise<void>;
   nextConversation(org: string, reader: Reader): Promise<{ channelId: string; historyCursor: string | null } | null>;
@@ -127,6 +130,15 @@ export const supabaseSlackStore: SlackMemoryStore = {
       .onConflictDoNothing();
   },
 
+  async isExcluded(org, channelId) {
+    const [c] = await (await ready())
+      .select({ kind: slackConversations.kind })
+      .from(slackConversations)
+      .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.channelId, channelId)))
+      .limit(1);
+    return c?.kind === "shared";
+  },
+
   async reopenFor(org, reader) {
     await (await ready())
       .update(slackConversations)
@@ -138,7 +150,7 @@ export const supabaseSlackStore: SlackMemoryStore = {
     const [c] = await (await ready())
       .select({ channelId: slackConversations.channelId, historyCursor: slackConversations.historyCursor })
       .from(slackConversations)
-      .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.historyDone, false), sql`${slackConversations.channelId} in (${readable(org, reader)})`))
+      .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.historyDone, false), sql`${slackConversations.kind} <> 'shared'`, sql`${slackConversations.channelId} in (${readable(org, reader)})`))
       .limit(1);
     return c ?? null;
   },

@@ -41,11 +41,11 @@ export function slackRedirectUri(origin: string) {
 export function slackManifest(origin: string) {
   return {
     display_information: {
-      name: "ARCA for Teams",
+      name: "Arca for Teams",
       description: "업무 기록을 읽어 회사 기억과 할 일로 정리해요. Slack에 글을 쓰지 않아요.",
       background_color: "#e8590c",
     },
-    features: { bot_user: { display_name: "ARCA", always_online: true } },
+    features: { bot_user: { display_name: "Arca", always_online: true } },
     oauth_config: {
       redirect_urls: [slackRedirectUri(origin)],
       scopes: { user: SLACK_USER_SCOPES, bot: SLACK_BOT_SCOPES },
@@ -205,7 +205,7 @@ export async function completeOAuth(state: { userId: string; organizationId: str
   // "Add to Slack": the org has no in-house app, so it gets a copy of our distributed app's credentials.
   if (state.install && !(await getSlackApp(state.organizationId))) {
     const global = await getGlobalApp();
-    if (!global) throw new Error("ARCA Slack 앱이 아직 준비되지 않았어요.");
+    if (!global) throw new Error("Arca Slack 앱이 아직 준비되지 않았어요.");
     await (await ready()).insert(slackApps).values({
       organizationId: state.organizationId, clientId: global.clientId, clientSecret: global.clientSecret,
       signingSecret: global.signingSecret, createdBy: state.userId, distributed: true,

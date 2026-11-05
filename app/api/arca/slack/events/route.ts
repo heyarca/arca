@@ -60,6 +60,8 @@ export async function POST(req: Request): Promise<Response> {
   if (!ev || ev.type !== "message" || !ev.channel || !storeAllowed(app.teamId)) return new Response("ok");
   const org = app.organizationId;
 
+  if (await store.isExcluded(org, ev.channel)) return new Response("ok");
+
   if (ev.subtype === "message_deleted" && ev.deleted_ts) {
     await store.deleteMessage(org, ev.channel, ev.deleted_ts);
     return new Response("ok");

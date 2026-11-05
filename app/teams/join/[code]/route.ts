@@ -12,7 +12,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const page = (body: string) => `<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex" />
-<title>ARCA for Teams 초대</title><link rel="icon" href="/teams/pet.png" />
+<title>Arca for Teams 초대</title><link rel="icon" href="/teams/pet.png" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
 <link rel="stylesheet" href="/teams/styles.css?v=0.2.0" />
 </head><body><div class="center"><div class="card invite">
@@ -33,7 +33,7 @@ export async function GET(_request: NextRequest, ctx: Ctx) {
   const name = esc(org.name);
   const res = new Response(
     page(`<h1 class="brand" style="font-size:24px">${name}<span> 팀에 초대받았어요</span></h1>
-      <p class="lede">ARCA for Teams를 설치하고 Google로 로그인하면 바로 ${name} 팀으로 들어가요.</p>
+      <p class="lede">Arca for Teams를 설치하고 Google로 로그인하면 바로 ${name} 팀으로 들어가요.</p>
       <div class="dl">
         <a class="btn primary" href="https://teams.heyarca.app/mac">Mac (Apple 칩)</a>
         <a class="btn" href="https://teams.heyarca.app/mac-intel">Mac (Intel)</a>

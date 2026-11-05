@@ -24,7 +24,7 @@ const gone = () => page("이 링크는 쓸 수 없어요", `<p>이미 사용했�
 export async function GET(_req: NextRequest, ctx: Ctx) {
   const link = await registrationLink((await ctx.params).token);
   if (!link) return gone();
-  const target = link.kind === "distributed" ? "ARCA for Teams (배포용)" : esc((await orgInfo(link.organizationId!))?.name ?? "팀");
+  const target = link.kind === "distributed" ? "Arca for Teams (배포용)" : esc((await orgInfo(link.organizationId!))?.name ?? "팀");
   return page(
     `${target} Slack 앱 등록`,
     `<p>Slack 앱 설정 페이지의 Basic Information › App Credentials에 있는 값 세 개를 붙여 넣어 주세요. 저장하면 암호화되고, 이 링크는 바로 사용할 수 없게 돼요.</p>

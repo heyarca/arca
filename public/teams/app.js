@@ -1,11 +1,11 @@
-/* ARCA for Teams — one renderer for the desktop app (Electron, window.arca holds
+/* Arca for Teams — one renderer for the desktop app (Electron, window.arca holds
    the device token in the main process) and the web fallback at /teams (session
    cookie). Copies live in METHEZONE/arca public/teams/app.js and
    arca-teams renderer/app.js; keep them identical. Plain DOM, no build step. */
 
 const DESKTOP = Boolean(window.arca);
 const ASSET = DESKTOP ? "assets/" : "/teams/";
-const WEB_VERSION = "0.2.2";
+const WEB_VERSION = "0.2.3";
 const root = document.getElementById("root");
 const S = {
   boot: null,
@@ -217,13 +217,13 @@ function renderLogin(state = {}) {
   root.innerHTML = `
     <div class="center"><div class="card">
       ${pet(120)}
-      <h1 class="brand">ARCA <span>for Teams</span></h1>
+      <h1 class="brand">Arca <span>for Teams</span></h1>
       <p class="lede">팀의 회의와 기억, 할 일을 한곳에서.</p>
       ${state.waiting
         ? `<div class="waiting"><div class="spinner"></div><div>브라우저에서 Google 로그인을 마치면 자동으로 이어져요.</div><button class="link" id="cancel">취소</button></div>`
         : `<button class="btn google" id="google">${ICON.google}Google로 계속하기</button>`}
       ${state.error ? `<div class="error">${esc(state.error)}</div>` : ""}
-      ${S.boot.offline ? `<div class="error">ARCA 서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.</div>` : ""}
+      ${S.boot.offline ? `<div class="error">Arca 서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.</div>` : ""}
     </div></div>
     <div class="foot">v${esc(S.boot.version)}</div>`;
   $("#google")?.addEventListener("click", async () => {
@@ -253,7 +253,7 @@ function renderShell() {
   root.innerHTML = `
     <div class="shell">
       <aside class="side">
-        <div class="side-brand">${pet()}ARCA for Teams</div>
+        <div class="side-brand">${pet()}Arca for Teams</div>
         <nav class="nav">
           ${NAV.map(([k, label]) => `<button data-view="${k}" class="${S.view === k ? "on" : ""}" aria-current="${S.view === k ? "page" : "false"}">${ICON[k]}${label}${k === "home" && S.rec ? `<i class="live" aria-label="녹음 중"></i>` : ""}</button>`).join("")}
         </nav>
@@ -294,9 +294,9 @@ function renderHome() {
   const r = S.rec;
   const last = S.meetings?.[0];
   const state = !r
-    ? `<strong>ARCA를 누르면 회의 녹음을 시작해요</strong><p>다시 누르면 끝나요. ARCA가 정리한 회의록이 회의록에 쌓여요.</p>`
+    ? `<strong>Arca를 누르면 회의 녹음을 시작해요</strong><p>다시 누르면 끝나요. Arca가 정리한 회의록이 회의록에 쌓여요.</p>`
     : r.phase === "recording"
-      ? `<strong class="rec-time"><i class="live"></i><span id="clock">${fmtClock((Date.now() - r.startedAt) / 1000)}</span></strong><p>녹음 중이에요. ARCA를 다시 누르면 끝나요.</p>`
+      ? `<strong class="rec-time"><i class="live"></i><span id="clock">${fmtClock((Date.now() - r.startedAt) / 1000)}</span></strong><p>녹음 중이에요. Arca를 다시 누르면 끝나요.</p>`
       : r.phase === "processing"
         ? `<strong>회의록을 정리하고 있어요</strong><p id="progress">${progressText(r)}</p>`
         : `<strong>회의록을 만들지 못했어요</strong><p>${esc(r.error)}</p><div class="row-btns"><button class="btn small primary" id="retry">다시 시도</button><button class="btn small ghost danger" id="discard">녹음 버리기</button></div>`;
@@ -325,7 +325,7 @@ function progressText(r) {
 }
 
 async function startRecording() {
-  if (!(await T.micAccess())) return toast("마이크 권한이 필요해요. 시스템 설정 > 개인정보 보호 > 마이크에서 ARCA for Teams를 켜 주세요.");
+  if (!(await T.micAccess())) return toast("마이크 권한이 필요해요. 시스템 설정 > 개인정보 보호 > 마이크에서 Arca for Teams를 켜 주세요.");
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -637,7 +637,7 @@ async function addTask(body) {
 
 /* ---------- meetings (회의록) ---------- */
 
-// Meetings from the ARCA phone/Mac app = the facts it extracted from one
+// Meetings from the Arca phone/Mac app = the facts it extracted from one
 // recording (same sourceRef). Recordings made here are full meeting notes.
 function memoryMeetings() {
   const groups = new Map();
@@ -684,7 +684,7 @@ function drawMeetings() {
   $("#count").textContent = all.length || "";
   const box = $("#list");
   if (!all.length) {
-    box.innerHTML = emptyState("아직 회의록이 없어요", "홈에서 ARCA를 누르면 회의 녹음이 시작되고, 끝나면 정리된 회의록이 여기에 쌓여요.");
+    box.innerHTML = emptyState("아직 회의록이 없어요", "홈에서 Arca를 누르면 회의 녹음이 시작되고, 끝나면 정리된 회의록이 여기에 쌓여요.");
     return;
   }
   if (!list.length) {
@@ -780,14 +780,14 @@ function renderMemoryMeeting() {
     <div class="page doc">
       <button class="btn small ghost back" id="back">← 회의록</button>
       <h1>${fmtDate(m.at)} 회의</h1>
-      <p class="summary">${fmtTime(m.at)} · ARCA 앱이 이 회의에서 기억한 ${m.facts.length}개 항목</p>
+      <p class="summary">${fmtTime(m.at)} · Arca 앱이 이 회의에서 기억한 ${m.facts.length}개 항목</p>
       <div class="list">${m.facts
         .map(
           (f) => `<div class="row fact"><div class="text selectable">${esc(f.text)}</div>
             ${made.has(f.text) ? `<span class="made">할 일에 있음</span>` : `<button class="btn small" data-task-from="${f.id}">할 일로 만들기</button>`}</div>`,
         )
         .join("")}</div>
-      <p class="note">회의 원문과 전체 요약은 녹음한 기기의 ARCA 앱에 있어요. 여기에는 ARCA가 기억한 핵심만 보여요.</p>
+      <p class="note">회의 원문과 전체 요약은 녹음한 기기의 Arca 앱에 있어요. 여기에는 Arca가 기억한 핵심만 보여요.</p>
     </div>`;
   $("#back").addEventListener("click", backToMeetings);
   $$("[data-task-from]").forEach((b) =>
@@ -820,7 +820,7 @@ async function renderMemory() {
     <div class="page">
       <div class="head"><h1>메모리<small id="count"></small></h1>${searchBox("memory", "메모리 검색")}</div>
       <div class="composer">
-        <textarea class="textarea" id="new" maxlength="500" placeholder="ARCA가 기억할 내용을 적어 주세요. 예: 체리 신제품 런칭은 12월 첫 주" aria-label="새 메모리"></textarea>
+        <textarea class="textarea" id="new" maxlength="500" placeholder="Arca가 기억할 내용을 적어 주세요. 예: 체리 신제품 런칭은 12월 첫 주" aria-label="새 메모리"></textarea>
         <div class="composer-row"><span class="hint">⌘/Ctrl + Enter로 저장</span><button class="btn small primary" id="add" disabled>기억하기</button></div>
       </div>
       <div id="entries"></div>
@@ -963,7 +963,7 @@ function bindProfileForm(base) {
         company: base.company ?? null,
         companyUrl: base.companyUrl ?? null,
         avatarUrl: draft.avatarUrl ?? null,
-        sources: [...(base.sources || []).filter((s) => s.kind !== "user"), { kind: "user", label: "ARCA for Teams", confidence: 1 }],
+        sources: [...(base.sources || []).filter((s) => s.kind !== "user"), { kind: "user", label: "Arca for Teams", confidence: 1 }],
       };
       S.profile = (await call("PUT", "/api/arca/profile", body)).profile;
       S.team = null; // member names/photos changed
@@ -1184,14 +1184,14 @@ async function drawSlackSettings() {
   if (!app.configured) {
     box.innerHTML = app.isAdmin
       ? `<div style="display:grid;gap:12px;max-width:560px">
-          <p class="hint" style="margin:0">팀의 Slack 워크스페이스에 ARCA 전용 앱을 하나 만들면, 팀원마다 자기 Slack을 연결해 지난 기록까지 회사 기억으로 가져오고, 나를 멘션한 메시지를 할 일로 만들 수 있어요. ARCA는 Slack에 글을 쓰지 않아요.</p>
+          <p class="hint" style="margin:0">팀의 Slack 워크스페이스에 Arca 전용 앱을 하나 만들면, 팀원마다 자기 Slack을 연결해 지난 기록까지 회사 기억으로 가져오고, 나를 멘션한 메시지를 할 일로 만들 수 있어요. Arca는 Slack에 글을 쓰지 않아요.</p>
           <ol class="steps">
             <li>Slack 관리자가 <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a> › Create New App › From a manifest › 워크스페이스 선택 › 아래 매니페스트를 붙여 넣고 Create</li>
             <li>Install to Workspace로 설치(모든 읽기 권한 허용)</li>
             <li>만든 앱의 Basic Information › App Credentials에서 Client ID, Client Secret, Signing Secret을 아래에 입력</li>
             <li>새 메시지를 실시간으로 받으려면 Event Subscriptions의 Request URL이 <b class="code">${esc(app.eventsUrl)}</b> 인지 확인</li>
           </ol>
-          ${app.distributedAvailable ? `<div style="display:grid;gap:6px"><div><button class="btn small primary" id="slack-add">Slack에 추가</button></div><span class="hint">ARCA가 만든 앱을 바로 설치해요. Slack 정책상 이 방식은 지난 기록을 대화마다 최근 일부만 가져오고, 새 메시지는 모두 받아요. 회사 전용 앱을 만들면 지난 기록 전체를 가져올 수 있어요(아래).</span></div>` : ""}
+          ${app.distributedAvailable ? `<div style="display:grid;gap:6px"><div><button class="btn small primary" id="slack-add">Slack에 추가</button></div><span class="hint">Arca가 만든 앱을 바로 설치해요. Slack 정책상 이 방식은 지난 기록을 대화마다 최근 일부만 가져오고, 새 메시지는 모두 받아요. 회사 전용 앱을 만들면 지난 기록 전체를 가져올 수 있어요(아래).</span></div>` : ""}
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="copy-manifest">매니페스트 복사</button><button class="btn small" id="slack-reglink">등록 링크 만들기</button></div>
           <div id="reglink-box"></div>
           <div class="row2"><input class="input" id="slack-id" placeholder="Client ID" autocomplete="off" /><input class="input" id="slack-secret" type="password" placeholder="Client Secret" autocomplete="off" /></div>
@@ -1254,7 +1254,7 @@ async function drawSlackSettings() {
       ? `<p style="margin:0"><span class="badge admin">연결됨</span> ${esc(mine.teamName || "Slack")} 워크스페이스. 내가 볼 수 있는 대화의 지난 기록을 회사 기억으로 가져와요. 내 DM과 비공개 채널은 그 대화에 있는 사람에게만 보여요.</p>
          <p class="hint" style="margin:0" id="slack-progress">${line(mine.backfill)}</p>
          <div style="display:flex;gap:8px"><button class="btn small" id="slack-again">다시 가져오기</button><button class="btn small ghost" id="slack-off">연결 해제</button></div>`
-      : `<p class="hint" style="margin:0">내 Slack 계정을 연결하면 내가 볼 수 있는 대화의 지난 기록을 가져오고, 나를 멘션한 메시지를 할 일로 만들 수 있어요. ARCA는 읽기만 하고 Slack에 글을 쓰지 않아요.</p>
+      : `<p class="hint" style="margin:0">내 Slack 계정을 연결하면 내가 볼 수 있는 대화의 지난 기록을 가져오고, 나를 멘션한 메시지를 할 일로 만들 수 있어요. Arca는 읽기만 하고 Slack에 글을 쓰지 않아요.</p>
          <div><button class="btn small primary" id="slack-on">Slack 연결</button></div>`}
     ${app.isAdmin
       ? `<div class="hint" style="display:grid;gap:6px">

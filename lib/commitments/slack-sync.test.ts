@@ -26,4 +26,5 @@ it("keeps real messages, drops join noise, marks threads that still need replies
   assert.equal(reply.threadTs, "1.2");
   assert.match(messageRow("C", { ts: "1.4", user: "U1", text: "", files: [{ name: "a.pdf" }] })!.text, /a\.pdf/);
   assert.deepEqual(["im", "mpim", "private", "public"], [{ is_im: true }, { is_mpim: true }, { is_private: true }, {}].map(conversationKind));
+  assert.equal(conversationKind({ is_private: true, is_ext_shared: true }), "shared");
 });

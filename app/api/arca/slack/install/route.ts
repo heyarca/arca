@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
   if (!org || !isAdminOf(org, member.userId)) return NextResponse.json({ error: "관리자만 Slack에 추가할 수 있어요." }, { status: 403 });
   if (await getSlackApp(member.organizationId)) return NextResponse.json({ error: "이미 Slack 앱이 연결돼 있어요." }, { status: 409 });
   const global = await getGlobalApp();
-  if (!global) return NextResponse.json({ error: "ARCA Slack 앱이 아직 준비되지 않았어요." }, { status: 503 });
+  if (!global) return NextResponse.json({ error: "Arca Slack 앱이 아직 준비되지 않았어요." }, { status: 503 });
   const url = new URL("https://slack.com/oauth/v2/authorize");
   url.searchParams.set("client_id", global.clientId);
   url.searchParams.set("scope", SLACK_BOT_SCOPES.join(","));

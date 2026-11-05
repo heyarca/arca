@@ -20,10 +20,10 @@ const page = (title: string, body: string, status = 200) =>
 /** Slack sends the person back here after they allow (or cancel) the connection. */
 export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
-  if (q.get("error")) return page("Slack 연결을 취소했어요", "ARCA for Teams로 돌아가 다시 시도할 수 있어요.", 400);
+  if (q.get("error")) return page("Slack 연결을 취소했어요", "Arca for Teams로 돌아가 다시 시도할 수 있어요.", 400);
   const state = verifyState(q.get("state") ?? "");
   const code = q.get("code");
-  if (!state || !code) return page("연결 링크가 만료됐어요", "ARCA for Teams에서 Slack 연결을 다시 눌러 주세요.", 400);
+  if (!state || !code) return page("연결 링크가 만료됐어요", "Arca for Teams에서 Slack 연결을 다시 눌러 주세요.", 400);
   try {
     const { teamName } = await completeOAuth(state, code, request.nextUrl.origin);
     // Start reading history right away; the per-minute cron picks up the rest.
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     if (reading) after(() => runBackfills(Date.now() + 270_000, state.userId));
     return page(
       "Slack이 연결됐어요",
-      `${teamName ?? "Slack"} 워크스페이스와 연결했어요.${reading ? " 지난 기록을 가져오기 시작했어요." : ""} 이 창을 닫고 ARCA for Teams로 돌아가세요.`,
+      `${teamName ?? "Slack"} 워크스페이스와 연결했어요.${reading ? " 지난 기록을 가져오기 시작했어요." : ""} 이 창을 닫고 Arca for Teams로 돌아가세요.`,
     );
   } catch (err) {
     return page("Slack 연결에 실패했어요", err instanceof Error ? err.message : "잠시 후 다시 시도해 주세요.", 400);

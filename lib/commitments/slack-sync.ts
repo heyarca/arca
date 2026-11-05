@@ -94,7 +94,9 @@ export function messageRow(channelId: string, m: RawMessage): MessageRow | null 
   };
 }
 
-export function conversationKind(c: { is_im?: boolean; is_mpim?: boolean; is_private?: boolean }): ConversationKind {
+export function conversationKind(c: { is_im?: boolean; is_mpim?: boolean; is_private?: boolean; is_ext_shared?: boolean }): ConversationKind {
+  // Other companies' people never agreed to Arca reading their messages.
+  if (c.is_ext_shared) return "shared";
   return c.is_im ? "im" : c.is_mpim ? "mpim" : c.is_private ? "private" : "public";
 }
 
@@ -344,7 +346,7 @@ async function readAll(database: Db, store: SlackMemoryStore, c: ReadCtx) {
     // 2. Every conversation this reader can see.
     cursor = job.listCursor ?? "";
     while (!job.listDone && timeLeft()) {
-      const r = await call<{ channels?: { id: string; name?: string; user?: string; is_im?: boolean; is_mpim?: boolean; is_private?: boolean; is_member?: boolean }[] }>("conversations.list", {
+      const r = await call<{ channels?: { id: string; name?: string; user?: string; is_im?: boolean; is_mpim?: boolean; is_private?: boolean; is_member?: boolean; is_ext_shared?: boolean }[] }>("conversations.list", {
         types: c.listTypes,
         exclude_archived: "false",
         limit: "200",
@@ -355,7 +357,7 @@ async function readAll(database: Db, store: SlackMemoryStore, c: ReadCtx) {
       await store.addConversations(org, reader, chans.map((ch) => ({ channelId: ch.id, name: ch.name ?? (ch.user ? `dm:${ch.user}` : null), kind: conversationKind(ch) })));
       if (reader === "bot") {
         // A private channel the bot was invited to: only ARCA members who are in it may see it.
-        for (const ch of chans.filter((x) => x.is_private)) await grantMembers(database, store, call, org, ch.id);
+        for (const ch of chans.filter((x) => x.is_private && !x.is_ext_shared)) await grantMembers(database, store, call, org, ch.id);
       }
       cursor = r.response_metadata?.next_cursor ?? "";
       job.listDone = !cursor;

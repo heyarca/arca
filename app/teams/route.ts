@@ -7,14 +7,14 @@ const HTML = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
     <meta name="theme-color" content="#fbf8f4" />
-    <title>ARCA for Teams</title>
+    <title>Arca for Teams</title>
     <link rel="icon" href="/teams/pet.png" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-    <link rel="stylesheet" href="/teams/styles.css?v=0.2.2" />
+    <link rel="stylesheet" href="/teams/styles.css?v=0.2.3" />
   </head>
   <body>
     <div id="root"></div>
-    <script src="/teams/app.js?v=0.2.2"></script>
+    <script src="/teams/app.js?v=0.2.3"></script>
   </body>
 </html>`;
 
