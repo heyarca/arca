@@ -83,7 +83,10 @@ public enum ArcaCloudAccount {
     /// The code the user pastes into web onboarding, minting one on first use.
     /// nil when the cloud is unreachable or doesn't serve these routes.
     public static func linkCode() async -> String? {
-        if let existing = storedToken { return existing }
+        if let existing = storedToken {
+            SharedAccountBridge.publish(existing)
+            return existing
+        }
         return await mint()
     }
 
@@ -91,6 +94,7 @@ public enum ArcaCloudAccount {
     /// fresh one — which is a *different* device to the backend, so the account
     /// link is left behind with the old id.
     public static func forget() {
+        if let token = storedToken { SharedAccountBridge.withdraw(ifMatching: token) }
         KeychainStore.delete(.arcaDevice)
     }
 
@@ -103,6 +107,7 @@ public enum ArcaCloudAccount {
               let token = decodeMintedToken(from: data)
         else { return nil }
         try? KeychainStore.set(token, for: .arcaDevice)
+        SharedAccountBridge.publish(token)
         return token
     }
 
