@@ -211,12 +211,14 @@
 		782EFC269E0629B7DCECAF4E /* ObsidianImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3579E1E01B619CAAF06566 /* ObsidianImporter.swift */; };
 		786B1AC912D50EF59A2C67A5 /* AmbientOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6374B4731CD9794ADC3D1902 /* AmbientOps.swift */; };
 		78AAA360D7EE64FF8DBDD87F /* VitalsRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 113834A824878A4554AD2328 /* VitalsRelay.swift */; };
+		78C0B474574959A7AFB0E3E6 /* LiveActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 639AF413AD3B18F420354954 /* LiveActivityViews.swift */; };
 		79100E3B9D8189CB91B099EC /* HatchOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1E8C4B355B25B526FC2496 /* HatchOnboardingView.swift */; };
 		7B5194BFEF0F620A717CA485 /* NightlyDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5544B905C9F4B84834415444 /* NightlyDigest.swift */; };
 		7B7BF3007706C25DFD0755FE /* ChatTaskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E366469C6C6BCAA53861FB3 /* ChatTaskCard.swift */; };
 		7BD8DE659AF6152FC713481B /* ImageDownscaler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0141182B1EC364988D1301EE /* ImageDownscaler.swift */; };
 		7CC4774607EB4733E5EF326C /* VitalsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AF49E49651BBE466E45012 /* VitalsEngine.swift */; };
 		7D0054A8227A9A4818BDF47E /* CompanionProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799893AA765465142E125D54 /* CompanionProgress.swift */; };
+		7D54F3717479662E176EBE81 /* WidgetPetImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A1635A9C63A87E11FB9084 /* WidgetPetImage.swift */; };
 		7D8A5BFDE07CEFF22C0C9B9C /* SpiritFace.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7E68E616D117C86DBBEAF2 /* SpiritFace.swift */; };
 		7DC818AE12E1F68F4A76023C /* FloatingCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */; };
 		7E7CC7577CE2CC6717BC8503 /* WatchTodoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B965481A000F53C052B305F /* WatchTodoStore.swift */; };
@@ -576,6 +578,7 @@
 		5E366469C6C6BCAA53861FB3 /* ChatTaskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTaskCard.swift; sourceTree = "<group>"; };
 		5ECA8BE946E00F193BAC998B /* ChatWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatWindowView.swift; sourceTree = "<group>"; };
 		6374B4731CD9794ADC3D1902 /* AmbientOps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmbientOps.swift; sourceTree = "<group>"; };
+		639AF413AD3B18F420354954 /* LiveActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityViews.swift; sourceTree = "<group>"; };
 		64AF49E49651BBE466E45012 /* VitalsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VitalsEngine.swift; sourceTree = "<group>"; };
 		64DC3EBEA6736025A0FFAE93 /* ArcaVoiceWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaVoiceWidgetsBundle.swift; sourceTree = "<group>"; };
 		66775A4E16A10D9E7C87C23A /* MacPermissionCoach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPermissionCoach.swift; sourceTree = "<group>"; };
@@ -607,6 +610,7 @@
 		944F799FBFBD4F5DCE3019C7 /* ScreenGrab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenGrab.swift; sourceTree = "<group>"; };
 		9616C74E40C61399BFFF316E /* ContextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextView.swift; sourceTree = "<group>"; };
 		96268CC8284FD42543FCFD79 /* CallLab-macOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "CallLab-macOS.entitlements"; sourceTree = "<group>"; };
+		96A1635A9C63A87E11FB9084 /* WidgetPetImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPetImage.swift; sourceTree = "<group>"; };
 		96B2CBF93C5CC21FC4946997 /* PlanViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanViews.swift; sourceTree = "<group>"; };
 		98D3841C6F1FB855B1D3919B /* ScreenshotWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotWatcher.swift; sourceTree = "<group>"; };
 		9908E22F15766999C2B7DD2B /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
@@ -853,9 +857,11 @@
 				64DC3EBEA6736025A0FFAE93 /* ArcaVoiceWidgetsBundle.swift */,
 				F170B521AAE3E0648270D31B /* Assets.xcassets */,
 				AD204029AF2329934E3322BD /* Info.plist */,
+				639AF413AD3B18F420354954 /* LiveActivityViews.swift */,
 				A682151C405E802D8E34197D /* RecordingIntents.swift */,
 				32119B9D537A00E6D116EA27 /* RecordingLiveActivity.swift */,
 				7789DEEB3D5D740130D28C07 /* VitalsWidget.swift */,
+				96A1635A9C63A87E11FB9084 /* WidgetPetImage.swift */,
 			);
 			path = ArcaVoiceWidgets;
 			sourceTree = "<group>";
@@ -1187,6 +1193,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 3AAD5AA870CB5DF393802D33 /* Build configuration list for PBXNativeTarget "ArcaVoiceWidgets" */;
 			buildPhases = (
+				454B5176E01AAB6D7D279BA8 /* Check widget assets */,
 				2A204108F0435C02D9D4210B /* Sources */,
 				7F0469565538ECE3473F9148 /* Resources */,
 				864F21736BCE7C67EA4096AA /* Frameworks */,
@@ -1444,6 +1451,28 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		454B5176E01AAB6D7D279BA8 /* Check widget assets */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Check widget assets";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/bash \"$SRCROOT/scripts/check-widget-assets.sh\" \"$SRCROOT\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		2030BBB2C59F8FBC3EE2DC54 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1592,9 +1621,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				09E4EB92F8B681714B2CDC3A /* ArcaVoiceWidgetsBundle.swift in Sources */,
+				78C0B474574959A7AFB0E3E6 /* LiveActivityViews.swift in Sources */,
 				2A540D8A36A52CF650EF0A35 /* RecordingIntents.swift in Sources */,
 				560B7C76DCC15F93BA691BB5 /* RecordingLiveActivity.swift in Sources */,
 				536A0AD4438A9250E5E50AF8 /* VitalsWidget.swift in Sources */,
+				7D54F3717479662E176EBE81 /* WidgetPetImage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1954,6 +1985,7 @@
 				CODE_SIGN_ENTITLEMENTS = ArcaVoiceWidgets/ArcaVoiceWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = Q85V836Q45;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ArcaVoiceWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2093,6 +2125,7 @@
 				CODE_SIGN_ENTITLEMENTS = ArcaVoiceWidgets/ArcaVoiceWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = Q85V836Q45;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ArcaVoiceWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
