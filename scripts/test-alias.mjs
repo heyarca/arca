@@ -6,7 +6,7 @@
 //   node --experimental-strip-types --import ./scripts/test-alias.mjs --test …
 
 import { existsSync, statSync } from "node:fs";
-import { registerHooks } from "node:module";
+import * as nodeModule from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
@@ -17,6 +17,14 @@ function resolveFile(base) {
     if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   }
   return null;
+}
+
+// registerHooks arrived in Node 22.15 (package.json engines). Say so plainly
+// instead of failing on an undefined function during preload.
+const { registerHooks } = nodeModule;
+if (typeof registerHooks !== "function") {
+  console.error(`scripts/test-alias.mjs needs Node >= 22.15 (module.registerHooks); this is ${process.version}.`);
+  process.exit(1);
 }
 
 registerHooks({

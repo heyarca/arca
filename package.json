@@ -40,5 +40,8 @@
     "eslint-config-next": "^16.2.10",
     "puppeteer-core": "^25.2.1",
     "typescript": "latest"
+  },
+  "engines": {
+    "node": ">=22.15"
   }
 }
