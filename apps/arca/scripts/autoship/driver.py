@@ -143,10 +143,12 @@ def main():
     f = git('-C', str(MIRROR), 'fetch', '-q', 'origin', f'+refs/heads/{BRANCH}:refs/heads/{BRANCH}', timeout=600)
     if f.returncode:
         log(f'fetch failed {f.stderr.strip()[:200]}'); return
-    tree = git('-C', str(MIRROR), 'rev-parse', f'{sha}:apps/arca').stdout.strip()
+    # App content only: scripts/ and docs/ changes don't ship a new build.
+    ls = git('-C', str(MIRROR), 'ls-tree', f'{sha}:apps/arca').stdout.splitlines()
+    import hashlib
+    tree = hashlib.sha1('\n'.join(l for l in ls if l.split('\t')[-1] not in ('scripts', 'docs')).encode()).hexdigest() if ls else ''
     if not force and tree and tree == s.get('last_uploaded_tree'):
-        if s.get('last_seen_sha') != sha:
-            s['last_seen_sha'] = sha; save(s)
+        s['last_seen_sha'] = sha; s['last_checked_at'] = now().isoformat(timespec='seconds'); save(s)
         return
     if subprocess.run(SSH + ['true'], capture_output=True, timeout=30).returncode:
         log('macbook offline; waiting'); return

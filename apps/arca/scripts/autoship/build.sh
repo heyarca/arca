@@ -17,6 +17,8 @@ trap 'rm -f $ROOT/release.pid; security list-keychains -d user -s $ORIG_KC >/dev
 free_kb=$(df -k / | awk 'NR==2{print $4}')
 if [ "$free_kb" -lt $((6*1024*1024)) ]; then echo "WAIT disk<6G"; exit 75; fi
 if pgrep -x xcodebuild >/dev/null; then echo "BUSY another xcodebuild"; exit 75; fi
+# stale snapshots/archives from earlier failed runs
+for d in $ROOT/src-* $ROOT/ARCA-*.xcarchive $ROOT/export-*; do [ -e "$d" ] && [ "$d" != "$SRC" ] && rm -rf "$d"; done
 cd "$SRC/apps/arca" || { echo "no source"; exit 2; }
 xcodegen generate >$LOG 2>&1 || { echo "xcodegen failed"; exit 3; }
 security list-keychains -d user -s $K ~/Library/Keychains/login.keychain-db

@@ -88,3 +88,5 @@ Its new independent hook runs **before** the legacy DONE/offline early exits and
 - Fix: the widget catalog now ships 48pt @1x/@2x/@3x rasters (5-31KB) made by `scripts/make-widget-pet.sh`. Full-size art lives in `docs/icon-fix/WidgetPet-source.png`.
 - Proof: `lockscreen-before-after.png`, simulator screenshots of the real Live Activity (left = baseline, right = fix). These are simulator captures, not a phone screenshot.
 - `scripts/retry-icon-ios-build.py` is retired. `scripts/autoship/` (a cron driver on the Mac mini that builds on the MacBook) ships every change to apps/arca on METHEZONE/mac-sync.
+- Shipped as TestFlight build 37 (mac-sync 3e0625b). Internal and external are both IN_BETA_TESTING, and beta review was APPROVED automatically.
+- Autoship: a Mac mini cron runs `driver.py` every 30 minutes (`~/.hermes/profiles/arca/autoship/`). The MacBook runs `build.sh` to archive and upload. The CI keychain now holds the Apple Distribution identity, so export signs over SSH. `export-only.sh` handles manual recovery. Changes that touch only scripts/ or docs/ don't trigger a build.
