@@ -3,7 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { meetings, type MeetingActionItem } from "@/lib/db/schema";
 import type { Member } from "./board";
-import { extractCommitments } from "./llm";
+import { meetingNotes } from "./llm";
 import { ensureCommitmentSchema } from "./schema-bootstrap";
 
 async function ready() {
@@ -13,23 +13,17 @@ async function ready() {
   return database;
 }
 
-/** First sentence of the summary, short enough for a list row. */
-export function meetingTitle(summary: string): string {
-  const first = summary.split(/(?<=[.!?。])\s+|\n/)[0]?.trim() || summary.trim();
-  return first.length > 60 ? `${first.slice(0, 59)}…` : first || "회의";
-}
-
-/** transcript → the existing commitment extractor (Korean summary + promises) → one meeting row. */
+/** transcript → Korean meeting notes (title, summary, everyone's action items) → one meeting row. */
 export async function createMeeting(
   member: Member,
   input: { transcript: string; startedAt: Date; durationSec: number | null },
 ) {
-  const extraction = await extractCommitments(input.transcript);
-  const actionItems: MeetingActionItem[] = extraction.commitments.map((c) => ({
-    title: c.title,
-    due: c.due,
-    counterpart: c.counterpart,
-    quote: c.sourceQuote || null,
+  const notes = await meetingNotes(input.transcript);
+  const actionItems: MeetingActionItem[] = notes.actionItems.map((a) => ({
+    title: a.title,
+    due: a.due,
+    counterpart: a.owner,
+    quote: a.quote,
   }));
   const database = await ready();
   const [row] = await database
@@ -37,12 +31,12 @@ export async function createMeeting(
     .values({
       userId: member.userId,
       organizationId: member.organizationId,
-      title: meetingTitle(extraction.summary),
-      summary: extraction.summary,
+      title: notes.title.trim().slice(0, 80) || "회의",
+      summary: notes.summary,
       actionItems,
       transcript: input.transcript.slice(0, 200_000),
       durationSec: input.durationSec,
-      provider: extraction.provider,
+      provider: notes.provider,
       startedAt: input.startedAt,
     })
     .returning();

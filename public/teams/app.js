@@ -1,21 +1,77 @@
-/* ARCA for Teams — web (v0.1). Same screens and API as the desktop app
-   (github.com/METHEZONE/arca-teams renderer), authenticated by the web session
-   cookie instead of a device token. Plain DOM, no build step. */
+/* ARCA for Teams — one renderer for the desktop app (Electron, window.arca holds
+   the device token in the main process) and the web fallback at /teams (session
+   cookie). Copies live in METHEZONE/arca public/teams/app.js and
+   arca-teams renderer/app.js; keep them identical. Plain DOM, no build step. */
 
-const VERSION = "0.1.1";
+const DESKTOP = Boolean(window.arca);
+const ASSET = DESKTOP ? "assets/" : "/teams/";
+const WEB_VERSION = "0.1.2";
 const root = document.getElementById("root");
 const S = {
+  boot: null,
+  update: null,
+  gate: { blocked: false },
   me: null,
+  hint: null,
   profile: null,
-  view: "board",
+  view: "home",
   entries: null,
   team: null, // { members, tasks, me }
-  openMeeting: null,
+  meetings: null, // desktop recordings (server meeting notes)
+  openMeeting: null, // { kind: "rec" | "mem", id }
   editingEntry: null,
   editingTask: null,
+  memoryShown: 30,
+  rec: null,
   q: { memory: "", meetings: "" },
   boardFilter: "all",
 };
+
+/* ---------- transport: desktop IPC or web fetch ---------- */
+
+async function webFetch(method, path, body, form) {
+  try {
+    const res = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers: body ? { "content-type": "application/json" } : {},
+      body: form || (body ? JSON.stringify(body) : undefined),
+    });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  } catch {
+    return { status: 0, data: { error: "인터넷 연결을 확인해 주세요." } };
+  }
+}
+
+const T = DESKTOP
+  ? {
+      boot: () => window.arca.boot(),
+      api: (m, p, b) => window.arca.api(m, p, b),
+      upload: async (p, fields, blob, name) => window.arca.upload(p, fields, await blob.arrayBuffer(), name, blob.type),
+      signIn: () => window.arca.signIn(),
+      cancelSignIn: () => window.arca.cancelSignIn(),
+      signOut: () => window.arca.signOut(),
+      micAccess: () => window.arca.micAccess(),
+      setRecording: (on) => window.arca.setRecording(on),
+    }
+  : {
+      boot: async () => {
+        const { status, data } = await webFetch("GET", "/api/arca/me");
+        return { version: WEB_VERSION, platform: "web", gate: { blocked: false }, me: status === 200 && data.linked ? data : null, offline: status === 0 };
+      },
+      api: (m, p, b) => webFetch(m, p, b),
+      upload: (p, fields, blob, name) => {
+        const form = new FormData();
+        for (const [k, v] of Object.entries(fields)) form.set(k, v);
+        form.set("file", blob, name);
+        return webFetch("POST", p, null, form);
+      },
+      signIn: () => location.assign("/api/arca/auth/google?flow=teams"),
+      cancelSignIn: () => {},
+      signOut: () => fetch("/api/arca/auth/logout", { credentials: "same-origin", redirect: "manual" }).catch(() => {}),
+      micAccess: async () => true,
+      setRecording: (on) => (window.onbeforeunload = on ? (e) => (e.preventDefault(), (e.returnValue = "")) : null),
+    };
 
 /* ---------- helpers ---------- */
 
@@ -28,25 +84,21 @@ const fmtDate = (iso) => {
   return d.toLocaleDateString("ko-KR", { year: sameYear ? undefined : "numeric", month: "long", day: "numeric", weekday: "short" });
 };
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+const fmtClock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+const fmtDuration = (sec) => (sec >= 3600 ? `${Math.floor(sec / 3600)}시간 ${Math.round((sec % 3600) / 60)}분` : sec >= 60 ? `${Math.round(sec / 60)}분` : `${sec}초`);
 const todayKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
 async function call(method, path, body) {
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body ? { "content-type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
+  const { status, data = {} } = await T.api(method, path, body);
+  if (status === 401) {
     S.me = null;
     render();
     throw new Error("로그인이 필요해요.");
   }
-  if (res.status >= 400) throw new Error(data.error || `요청 실패 (${res.status})`);
+  if (status === 0 || status >= 400) throw new Error(data.error || `요청 실패 (${status})`);
   return data;
 }
 
@@ -59,22 +111,21 @@ function toast(text) {
   el.textContent = text;
   document.body.appendChild(el);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.remove(), 2400);
+  toastTimer = setTimeout(() => el.remove(), 2600);
 }
-
 const fail = (e) => toast(e.message || "문제가 생겼어요. 다시 시도해 주세요.");
 
-const pet = (size) => `<div class="pet" ${size ? `style="--s:${size}px"` : ""}><img src="/teams/pet.png" alt="" /><i></i><i></i></div>`;
+const pet = (size) => `<div class="pet" ${size ? `style="--s:${size}px"` : ""}><img src="${ASSET}pet.png" alt="" /><i></i><i></i></div>`;
 const avatar = (p, cls = "") => {
   const name = p?.displayName || p?.email || "";
-  return `<div class="avatar ${cls}">${p?.avatarUrl ? `<img src="${esc(p.avatarUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />` : esc(name.trim().charAt(0).toUpperCase() || "·")}</div>`;
+  return `<div class="avatar ${cls}">${p?.avatarUrl ? `<img src="${esc(p.avatarUrl)}" alt="" referrerpolicy="no-referrer" />` : esc(name.trim().charAt(0).toUpperCase() || "·")}</div>`;
 };
 
 const ICON = {
+  home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 19Z"/><path d="M9.5 20.5v-6h5v6"/></svg>`,
   board: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M9.5 4v16M15 4v16"/></svg>`,
   meetings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
   memory: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.7 2.4 4.8.8.7 1.1 1.4 1.1 2.2v.5h5v-.5c0-.8.3-1.5 1.1-2.2C16.8 12.7 18 11.2 18 9a6 6 0 0 0-6-6Z"/><path d="M9.5 20h5"/></svg>`,
-  settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-4 4.3-6 8-6s6.8 2 8 6"/></svg>`,
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
   check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
   google: `<svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2A11.9 11.9 0 0 1 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3a12 12 0 0 1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`,
@@ -83,23 +134,32 @@ const ICON = {
 const SOURCE_KO = { meeting: "회의", chat: "채팅", desktop: "직접 입력", web: "직접 입력", manual: "직접 입력", mail: "메일", slack: "슬랙" };
 const sourceBadge = (s) => `<span class="badge ${s === "meeting" ? "meeting" : ""}">${esc(SOURCE_KO[s] || s)}</span>`;
 const STATES = [["todo", "할 일"], ["doing", "진행 중"], ["done", "완료"]];
+const NAV = [["home", "홈"], ["meetings", "회의록"], ["board", "할 일"], ["memory", "메모리"]];
+const VIEWS = ["home", "meetings", "board", "memory", "settings"];
 
 /* ---------- boot & routing ---------- */
 
 async function start() {
-  const err = new URLSearchParams(location.search).get("error");
+  S.boot = await T.boot();
+  document.body.classList.toggle("mac", S.boot.platform === "darwin");
+  S.gate = S.boot.gate;
+  S.me = S.boot.me;
+  const params = new URLSearchParams(location.search);
+  const err = params.get("error");
   if (err) history.replaceState(null, "", location.pathname);
-  try {
-    const res = await fetch("/api/arca/me", { credentials: "same-origin" });
-    const me = res.ok ? await res.json() : null;
-    S.me = me?.linked ? me : null;
-  } catch {
-    S.me = null;
-  }
-  if (S.me) await loadProfile();
   const hash = location.hash.slice(1);
-  if (["board", "meetings", "memory", "settings"].includes(hash)) S.view = hash;
+  if (VIEWS.includes(hash)) S.view = hash;
+  if (S.me) await signedIn();
   render(err ? { error: "Google 로그인이 취소되었거나 실패했어요. 다시 시도해 주세요." } : {});
+}
+
+// Profile first (the sidebar needs it), everything else warms in the background
+// so each tab opens on cached data.
+async function signedIn() {
+  await loadProfile();
+  loadEntries().catch(() => {});
+  loadTeam().catch(() => {});
+  loadMeetings().catch(() => {});
 }
 
 async function loadProfile() {
@@ -110,126 +170,30 @@ async function loadProfile() {
   }
 }
 
+// One in-flight request per list; callers await the same promise.
+const inflight = {};
+function once(key, fn) {
+  inflight[key] ||= fn().finally(() => delete inflight[key]);
+  return inflight[key];
+}
+async function loadEntries(force) {
+  if (S.entries && !force) return;
+  await once("entries", async () => (S.entries = (await call("GET", "/api/brain/entries")).entries));
+}
+async function loadTeam(force) {
+  if (S.team && !force) return;
+  await once("team", async () => (S.team = await call("GET", "/api/arca/team")));
+}
+async function loadMeetings(force) {
+  if (S.meetings && !force) return;
+  await once("meetings", async () => (S.meetings = (await call("GET", "/api/arca/team/meetings")).meetings));
+}
+
 function render(state) {
+  if (S.gate.blocked) return renderGate();
   if (!S.me) return renderLogin(state);
-  // No onboarding gate: Google sign-in seeds the name and photo; edit in 프로필.
+  // No onboarding gate: Google sign-in seeds the name and photo; edit in settings.
   renderShell();
-}
-
-/* ---------- login ---------- */
-
-function renderLogin(state = {}) {
-  root.innerHTML = `
-    <div class="center"><div class="card">
-      ${pet(120)}
-      <h1 class="brand">ARCA <span>for Teams</span></h1>
-      <p class="lede">팀의 회의와 기억, 할 일을 한곳에서.</p>
-      <a class="btn google" href="/api/arca/auth/google?flow=teams">${ICON.google}Google로 계속하기</a>
-      ${state.error ? `<div class="error">${esc(state.error)}</div>` : ""}
-    </div></div>
-    <div class="foot">v${VERSION}</div>`;
-}
-
-/* ---------- profile form (onboarding + settings) ---------- */
-
-function profileForm(p, submitLabel) {
-  return `
-    <div class="avatar-pick">
-      <div id="avatar">${avatar(p)}</div>
-      <div style="display:grid;gap:4px">
-        <button class="btn small" id="photo" type="button">사진 선택</button>
-        <span class="hint">선택 사항</span>
-      </div>
-      <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden />
-    </div>
-    <div class="field"><label for="name">이름 <b>*</b></label><input class="input" id="name" maxlength="120" value="${esc(p.displayName)}" placeholder="홍길동" autocomplete="name" /></div>
-    <div class="field"><label for="role">역할 / 팀</label><input class="input" id="role" maxlength="120" value="${esc(p.role)}" placeholder="예: 마케팅팀 · MD" /></div>
-    <div class="field"><label for="intro">한 줄 소개</label><input class="input" id="intro" maxlength="200" value="${esc(p.headline)}" placeholder="예: 신제품 런칭과 인플루언서 협업을 맡고 있어요" /></div>
-    <div class="error" id="form-error" hidden></div>
-    <button class="btn primary" id="save" disabled>${submitLabel}</button>`;
-}
-
-function bindProfileForm(base, onSaved) {
-  const draft = { ...base };
-  const nameEl = $("#name");
-  const save = $("#save");
-  const sync = () => (save.disabled = !nameEl.value.trim());
-  nameEl.addEventListener("input", sync);
-  sync();
-  $("#photo").addEventListener("click", () => $("#file").click());
-  $("#file").addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    draft.avatarUrl = await squareThumb(file, 256).catch(() => draft.avatarUrl);
-    draft.displayName = nameEl.value;
-    $("#avatar").innerHTML = avatar(draft);
-  });
-  save.addEventListener("click", async () => {
-    const name = nameEl.value.trim();
-    if (!name) return;
-    save.disabled = true;
-    const err = $("#form-error");
-    err.hidden = true;
-    try {
-      const body = {
-        displayName: name,
-        role: $("#role").value.trim() || null,
-        headline: $("#intro").value.trim() || null,
-        company: base.company ?? null,
-        companyUrl: base.companyUrl ?? null,
-        avatarUrl: draft.avatarUrl ?? null,
-        sources: [...(base.sources || []).filter((s) => s.kind !== "user"), { kind: "user", label: "ARCA for Teams", confidence: 1 }],
-      };
-      S.profile = (await call("PUT", "/api/arca/profile", body)).profile;
-      S.team = null; // member names/photos changed
-      onSaved();
-    } catch (e) {
-      err.textContent = e.message;
-      err.hidden = false;
-      save.disabled = false;
-    }
-  });
-}
-
-// Center-crop to a square JPEG data URL small enough to live in the profile row.
-function squareThumb(file, size) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement("canvas");
-      c.width = c.height = size;
-      const s = Math.min(img.width, img.height);
-      c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-      URL.revokeObjectURL(img.src);
-      resolve(c.toDataURL("image/jpeg", 0.85));
-    };
-    img.onerror = reject;
-    img.src = URL.createObjectURL(file);
-  });
-}
-
-/* ---------- shell ---------- */
-
-const NAV = [["board", "할 일"], ["meetings", "회의록"], ["memory", "메모리"], ["settings", "프로필"]];
-
-function renderShell() {
-  const p = { ...(S.profile || {}) };
-  if (!p.displayName?.trim()) p.displayName = S.hint?.name || S.me.email.split("@")[0];
-  root.innerHTML = `
-    <div class="shell">
-      <aside class="side">
-        <div class="side-brand">${pet()}ARCA for Teams</div>
-        <nav class="nav">
-          ${NAV.map(([k, label]) => `<button data-view="${k}" class="${S.view === k ? "on" : ""}" aria-current="${S.view === k ? "page" : "false"}">${ICON[k]}${label}</button>`).join("")}
-        </nav>
-        <div class="side-foot">
-          <div class="me">${avatar(p, "sm")}<div><strong>${esc(p.displayName)}</strong><span>${esc(p.role || S.me.email)}</span></div></div>
-        </div>
-      </aside>
-      <main class="main" id="main"></main>
-    </div>`;
-  $$("[data-view]").forEach((b) => b.addEventListener("click", () => go(b.dataset.view)));
-  ({ board: renderBoard, meetings: renderMeetings, memory: renderMemory, settings: renderSettings })[S.view]();
 }
 
 function go(view, extra = {}) {
@@ -241,12 +205,75 @@ function go(view, extra = {}) {
   main().scrollTop = 0;
 }
 
+window.addEventListener("hashchange", () => {
+  const view = location.hash.slice(1);
+  if (S.me && VIEWS.includes(view) && view !== S.view) go(view);
+});
+
+/* ---------- login ---------- */
+
+function renderLogin(state = {}) {
+  root.innerHTML = `
+    <div class="center"><div class="card">
+      ${pet(120)}
+      <h1 class="brand">ARCA <span>for Teams</span></h1>
+      <p class="lede">팀의 회의와 기억, 할 일을 한곳에서.</p>
+      ${state.waiting
+        ? `<div class="waiting"><div class="spinner"></div><div>브라우저에서 Google 로그인을 마치면 자동으로 이어져요.</div><button class="link" id="cancel">취소</button></div>`
+        : `<button class="btn google" id="google">${ICON.google}Google로 계속하기</button>`}
+      ${state.error ? `<div class="error">${esc(state.error)}</div>` : ""}
+      ${S.boot.offline ? `<div class="error">ARCA 서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.</div>` : ""}
+    </div></div>
+    <div class="foot">v${esc(S.boot.version)}</div>`;
+  $("#google")?.addEventListener("click", async () => {
+    if (DESKTOP) renderLogin({ waiting: true });
+    try {
+      await T.signIn();
+    } catch {
+      renderLogin({ error: "로그인을 시작하지 못했어요. 잠시 후 다시 시도해 주세요." });
+    }
+  });
+  $("#cancel")?.addEventListener("click", () => {
+    T.cancelSignIn();
+    renderLogin();
+  });
+}
+
+/* ---------- shell ---------- */
+
+function me() {
+  const p = { ...(S.profile || {}) };
+  if (!p.displayName?.trim()) p.displayName = S.hint?.name || S.me.email.split("@")[0];
+  return p;
+}
+
+function renderShell() {
+  const p = me();
+  root.innerHTML = `
+    <div class="shell">
+      <aside class="side">
+        <div class="side-brand">${pet()}ARCA for Teams</div>
+        <nav class="nav">
+          ${NAV.map(([k, label]) => `<button data-view="${k}" class="${S.view === k ? "on" : ""}" aria-current="${S.view === k ? "page" : "false"}">${ICON[k]}${label}${k === "home" && S.rec ? `<i class="live" aria-label="녹음 중"></i>` : ""}</button>`).join("")}
+        </nav>
+        <div class="side-foot">
+          ${S.update?.state === "ready" ? `<button class="pill" id="restart">업데이트 준비됨 · v${esc(S.update.version)}<b>다시 시작</b></button>` : ""}
+          <button class="me ${S.view === "settings" ? "on" : ""}" id="me" title="프로필 · 설정">${avatar(p, "sm")}<div><strong>${esc(p.displayName)}</strong><span>${esc(S.me.email)}</span></div></button>
+        </div>
+      </aside>
+      <main class="main" id="main"></main>
+    </div>`;
+  $$("[data-view]").forEach((b) => b.addEventListener("click", () => go(b.dataset.view)));
+  $("#me").addEventListener("click", () => go("settings"));
+  $("#restart")?.addEventListener("click", () => window.arca.installUpdate());
+  ({ home: renderHome, meetings: renderMeetings, board: renderBoard, memory: renderMemory, settings: renderSettings })[S.view]();
+}
+
 const main = () => $("#main");
 
 function searchBox(key, placeholder) {
   return `<div class="search">${ICON.search}<input class="input" id="q" type="search" placeholder="${placeholder}" value="${esc(S.q[key])}" aria-label="${placeholder}" /></div>`;
 }
-
 function bindSearch(key, redraw) {
   const q = $("#q");
   q.addEventListener("input", () => {
@@ -254,19 +281,167 @@ function bindSearch(key, redraw) {
     redraw();
   });
 }
-
 const matches = (q, ...fields) => !q || fields.some((f) => String(f || "").toLowerCase().includes(q.toLowerCase()));
 const emptyState = (title, body) => `<div class="empty">${pet()}<strong>${title}</strong><p>${body}</p></div>`;
 const loading = () => (main().innerHTML = `<div class="loading">불러오는 중…</div>`);
 
-async function loadEntries(force) {
-  if (S.entries && !force) return;
-  S.entries = (await call("GET", "/api/brain/entries")).entries;
+/* ---------- home: the pet is the record button ---------- */
+
+const SLICE_MS = 4 * 60 * 1000; // ~1MB of 32kbps opus, under the transcribe route's 4MB cap
+
+function renderHome() {
+  const r = S.rec;
+  const last = S.meetings?.[0];
+  const state = !r
+    ? `<strong>ARCA를 누르면 회의 녹음을 시작해요</strong><p>다시 누르면 끝나요. ARCA가 정리한 회의록이 회의록에 쌓여요.</p>`
+    : r.phase === "recording"
+      ? `<strong class="rec-time"><i class="live"></i><span id="clock">${fmtClock((Date.now() - r.startedAt) / 1000)}</span></strong><p>녹음 중이에요. ARCA를 다시 누르면 끝나요.</p>`
+      : r.phase === "processing"
+        ? `<strong>회의록을 정리하고 있어요</strong><p id="progress">${progressText(r)}</p>`
+        : `<strong>회의록을 만들지 못했어요</strong><p>${esc(r.error)}</p><div class="row-btns"><button class="btn small primary" id="retry">다시 시도</button><button class="btn small ghost danger" id="discard">녹음 버리기</button></div>`;
+  main().innerHTML = `
+    <div class="home">
+      <button class="pet-btn ${r ? r.phase : ""}" id="petbtn" ${r && r.phase !== "recording" ? "disabled" : ""} aria-label="${r?.phase === "recording" ? "녹음 끝내기" : "회의 녹음 시작"}">
+        <span class="ring"></span>${pet(220)}
+      </button>
+      <div class="home-state">${state}</div>
+      ${last && !r ? `<button class="last" id="last"><span>최근 회의록</span><strong>${esc(last.title)}</strong><em>${fmtDate(last.startedAt)} ${fmtTime(last.startedAt)}</em></button>` : ""}
+    </div>`;
+  $("#petbtn").addEventListener("click", () => (S.rec ? stopRecording() : startRecording()));
+  $("#last")?.addEventListener("click", () => go("meetings", { meeting: { kind: "rec", id: last.id } }));
+  $("#retry")?.addEventListener("click", () => finishRecording());
+  $("#discard")?.addEventListener("click", () => {
+    if (!confirm("이 녹음을 버릴까요? 되돌릴 수 없어요.")) return;
+    endRecording();
+    renderShell();
+  });
+  if (!S.meetings) loadMeetings().then(() => S.view === "home" && !S.rec && renderHome()).catch(() => {});
 }
 
-async function loadTeam(force) {
-  if (S.team && !force) return;
-  S.team = await call("GET", "/api/arca/team");
+function progressText(r) {
+  const done = r.chunks.filter((c) => c.text != null).length;
+  return r.summarizing ? "요약하고 할 일을 찾는 중…" : `음성을 글로 옮기는 중 · ${done}/${r.chunks.length}`;
+}
+
+async function startRecording() {
+  if (!(await T.micAccess())) return toast("마이크 권한이 필요해요. 시스템 설정 > 개인정보 보호 > 마이크에서 ARCA for Teams를 켜 주세요.");
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch {
+    return toast("마이크를 열지 못했어요. 마이크 권한과 연결을 확인해 주세요.");
+  }
+  S.rec = { stream, startedAt: Date.now(), startedIso: new Date().toISOString(), chunks: [], phase: "recording" };
+  T.setRecording(true);
+  slice();
+  S.rec.clock = setInterval(() => {
+    const el = document.getElementById("clock");
+    if (el && S.rec) el.textContent = fmtClock((Date.now() - S.rec.startedAt) / 1000);
+  }, 500);
+  renderShell();
+}
+
+// Each slice is its own self-contained file (a fresh MediaRecorder), so every
+// clip can be transcribed on its own while the meeting is still going.
+function slice() {
+  const r = S.rec;
+  const startedAt = Date.now();
+  const parts = [];
+  const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+  const recorder = new MediaRecorder(r.stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32000 });
+  recorder.ondataavailable = (e) => e.data.size && parts.push(e.data);
+  recorder.onstop = () => {
+    const seconds = (Date.now() - startedAt) / 1000;
+    // A sub-second tail is silence from the stop click; whisper rejects it anyway.
+    if (seconds >= 1.5 && parts.length) {
+      const chunk = { blob: new Blob(parts, { type: recorder.mimeType || "audio/webm" }), seconds, text: null };
+      r.chunks.push(chunk);
+      chunk.job = transcribe(chunk, r.chunks.length);
+    }
+    if (r.phase === "recording") slice();
+    else finishRecording();
+  };
+  recorder.start();
+  r.recorder = recorder;
+  r.sliceTimer = setTimeout(() => recorder.state === "recording" && recorder.stop(), SLICE_MS);
+}
+
+async function transcribe(chunk, n) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { status, data = {} } = await T.upload(
+      "/api/arca/transcribe",
+      { language: "ko", audioSeconds: String(Math.round(chunk.seconds)) },
+      chunk.blob,
+      `meeting-${n}.webm`,
+    );
+    if (status === 200) {
+      chunk.text = String(data.text || "").trim();
+      chunk.error = null;
+      const el = document.getElementById("progress");
+      if (el && S.rec) el.textContent = progressText(S.rec);
+      return;
+    }
+    chunk.error = status === 429 ? "이번 달 사용량을 다 썼어요. 관리자에게 요금제를 확인해 주세요." : data.error || `전사 실패 (${status})`;
+    if (status === 400 || status === 401 || status === 429) return;
+    await new Promise((res) => setTimeout(res, 1500 * (attempt + 1)));
+  }
+}
+
+function stopRecording() {
+  const r = S.rec;
+  if (!r || r.phase !== "recording") return;
+  r.phase = "processing";
+  clearTimeout(r.sliceTimer);
+  clearInterval(r.clock);
+  r.durationSec = Math.round((Date.now() - r.startedAt) / 1000);
+  r.recorder.stop(); // → onstop → finishRecording()
+  r.stream.getTracks().forEach((t) => t.stop());
+  renderShell();
+}
+
+async function finishRecording() {
+  const r = S.rec;
+  if (!r) return;
+  r.phase = "processing";
+  r.summarizing = false;
+  if (S.view === "home") renderHome();
+  // Retry clips that failed for a transient reason.
+  for (const c of r.chunks) if (c.text == null && !c.job) c.job = transcribe(c, r.chunks.indexOf(c) + 1);
+  await Promise.all(r.chunks.map((c) => c.job));
+  const failed = r.chunks.find((c) => c.text == null);
+  if (failed) {
+    r.chunks.forEach((c) => c.text == null && (c.job = null));
+    return recordingError(failed.error || "음성을 글로 옮기지 못했어요.");
+  }
+  const transcript = r.chunks.map((c) => c.text).filter(Boolean).join("\n");
+  if (!transcript) return recordingError("녹음에서 말소리를 찾지 못했어요. 마이크 입력을 확인해 주세요.");
+  r.summarizing = true;
+  if (S.view === "home") renderHome();
+  try {
+    const { meeting } = await call("POST", "/api/arca/team/meetings", { transcript, startedAt: r.startedIso, durationSec: r.durationSec });
+    endRecording();
+    S.meetings = [meeting, ...(S.meetings || [])];
+    toast("회의록이 만들어졌어요");
+    go("meetings", { meeting: { kind: "rec", id: meeting.id } });
+  } catch (e) {
+    recordingError(e.message);
+  }
+}
+
+function recordingError(message) {
+  S.rec.phase = "error";
+  S.rec.error = message;
+  if (S.view === "home") renderHome();
+  else toast(`회의록을 만들지 못했어요: ${message}`);
+}
+
+function endRecording() {
+  if (!S.rec) return;
+  clearInterval(S.rec.clock);
+  clearTimeout(S.rec.sliceTimer);
+  S.rec.stream.getTracks().forEach((t) => t.stop());
+  S.rec = null;
+  T.setRecording(false);
 }
 
 /* ---------- board (회사 공동 할 일) ---------- */
@@ -289,7 +464,7 @@ function dueLabel(due, done) {
 }
 
 async function renderBoard() {
-  loading();
+  if (!S.team) loading();
   try {
     await loadTeam();
   } catch (e) {
@@ -312,7 +487,7 @@ async function renderBoard() {
         <button class="btn accent small" id="t-add" style="height:36px" disabled>추가</button>
       </form>
       <div class="board" id="board"></div>
-      ${S.team.members.length < 2 ? `<p class="note">지금은 이 조직에 ${esc(memberName(S.team.members[0]))}님만 있어요. 같은 조직에 들어온 동료에게 할 일이 함께 보여요.</p>` : ""}
+      ${S.team.members.length < 2 ? `<p class="note">지금은 이 조직에 ${esc(memberName(S.team.members[0]))}님만 있어요. 같은 조직의 동료가 들어오면 할 일이 함께 보여요.</p>` : ""}
     </div>`;
   $$("[data-filter]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -329,11 +504,7 @@ async function renderBoard() {
     if (!text) return;
     $("#t-add").disabled = true;
     try {
-      const { task } = await call("POST", "/api/arca/team/tasks", {
-        title: text,
-        assigneeId: $("#t-who").value || null,
-        due: $("#t-due").value || null,
-      });
+      const { task } = await call("POST", "/api/arca/team/tasks", { title: text, assigneeId: $("#t-who").value || null, due: $("#t-due").value || null });
       S.team.tasks.unshift(task);
       title.value = "";
       $("#t-due").value = "";
@@ -403,7 +574,8 @@ function drawBoard() {
   box.querySelectorAll("[data-meeting]").forEach((b) =>
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      go("meetings", { meeting: b.dataset.meeting });
+      const id = b.dataset.meeting;
+      go("meetings", { meeting: { kind: S.meetings?.some((m) => m.id === id) ? "rec" : "mem", id } });
     }),
   );
   box.querySelectorAll(".task[tabindex]").forEach((el) => {
@@ -445,34 +617,47 @@ async function saveTask(t, patch) {
   }
 }
 
+async function addTask(body) {
+  await loadTeam();
+  const { task } = await call("POST", "/api/arca/team/tasks", { assigneeId: S.team.me, ...body });
+  S.team.tasks.unshift(task);
+  toast("회사 할 일에 추가했어요");
+  return task;
+}
+
 /* ---------- meetings (회의록) ---------- */
 
-// A meeting = the facts ARCA extracted from one recording (same sourceRef).
-function meetings() {
+// Meetings from the ARCA phone/Mac app = the facts it extracted from one
+// recording (same sourceRef). Recordings made here are full meeting notes.
+function memoryMeetings() {
   const groups = new Map();
-  for (const e of S.entries) {
+  for (const e of S.entries || []) {
     if (e.source !== "meeting") continue;
     const key = e.sourceRef || e.createdAt.slice(0, 10);
     if (!groups.has(key)) groups.set(key, { id: key, facts: [] });
     groups.get(key).facts.push(e);
   }
-  return [...groups.values()]
-    .map((g) => {
-      const facts = g.facts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      return { ...g, facts, at: facts[0].createdAt };
-    })
-    .sort((a, b) => b.at.localeCompare(a.at));
+  return [...groups.values()].map((g) => {
+    const facts = g.facts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return { ...g, facts, at: facts[0].createdAt };
+  });
+}
+
+function allMeetings() {
+  const recs = (S.meetings || []).map((m) => ({ kind: "rec", id: m.id, at: m.startedAt, title: m.title, sub: m.summary, meta: m.durationSec ? fmtDuration(m.durationSec) : "", text: `${m.title} ${m.summary}` }));
+  const mems = memoryMeetings().map((m) => ({ kind: "mem", id: m.id, at: m.at, title: m.facts[0].text, sub: m.facts[1]?.text || "", meta: `${m.facts.length}개 항목`, text: m.facts.map((f) => f.text).join(" ") }));
+  return [...recs, ...mems].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 async function renderMeetings() {
-  loading();
+  if (!S.entries || !S.meetings || !S.team) loading();
   try {
-    await Promise.all([loadEntries(), loadTeam()]);
+    await Promise.all([loadEntries(), loadTeam(), loadMeetings()]);
   } catch (e) {
     main().innerHTML = `<div class="page">${emptyState("회의록을 불러오지 못했어요", esc(e.message))}</div>`;
     return;
   }
-  if (S.openMeeting) return renderMeeting();
+  if (S.openMeeting) return S.openMeeting.kind === "rec" ? renderRecording() : renderMemoryMeeting();
   main().innerHTML = `
     <div class="page">
       <div class="head"><h1>회의록<small id="count"></small></h1>${searchBox("meetings", "회의 내용 검색")}</div>
@@ -483,19 +668,18 @@ async function renderMeetings() {
 }
 
 function drawMeetings() {
-  const all = meetings();
-  const list = all.filter((m) => matches(S.q.meetings, ...m.facts.map((f) => f.text)));
+  const all = allMeetings();
+  const list = all.filter((m) => matches(S.q.meetings, m.text));
   $("#count").textContent = all.length || "";
   const box = $("#list");
   if (!all.length) {
-    box.innerHTML = emptyState("아직 회의록이 없어요", "ARCA 앱으로 회의를 녹음하면 ARCA가 정리한 내용이 여기에 쌓여요.");
+    box.innerHTML = emptyState("아직 회의록이 없어요", "홈에서 ARCA를 누르면 회의 녹음이 시작되고, 끝나면 정리된 회의록이 여기에 쌓여요.");
     return;
   }
   if (!list.length) {
     box.innerHTML = emptyState("검색 결과가 없어요", `“${esc(S.q.meetings)}”에 맞는 회의가 없어요.`);
     return;
   }
-  // Group by day so a long history reads like a calendar.
   let day = "";
   const rows = [];
   for (const m of list) {
@@ -506,17 +690,18 @@ function drawMeetings() {
       day = d;
     }
     const tasks = S.team.tasks.filter((t) => t.sourceRef === m.id).length;
-    rows.push(`<div class="row click" data-open="${esc(m.id)}" tabindex="0">
+    rows.push(`<div class="row click" data-open="${m.kind}:${esc(m.id)}" tabindex="0">
       <div class="tile meeting">${ICON.meetings}</div>
-      <div style="min-width:0"><div class="row-title">${esc(m.facts[0].text)}</div><div class="row-sub">${m.facts.length}개 항목${m.facts[1] ? ` · ${esc(m.facts[1].text)}` : ""}</div></div>
+      <div style="min-width:0"><div class="row-title">${esc(m.title)}</div><div class="row-sub">${esc([m.meta, m.sub].filter(Boolean).join(" · "))}</div></div>
       <div class="row-date">${fmtTime(m.at)}${tasks ? ` · 할 일 ${tasks}` : ""}</div></div>`);
   }
   rows.push(`</div>`);
   box.innerHTML = rows.join("");
   box.querySelectorAll("[data-open]").forEach((el) => {
     const open = () => {
-      S.openMeeting = el.dataset.open;
-      renderMeeting();
+      const [kind, ...rest] = el.dataset.open.split(":");
+      S.openMeeting = { kind, id: rest.join(":") };
+      renderMeetings();
       main().scrollTop = 0;
     };
     el.addEventListener("click", open);
@@ -524,18 +709,67 @@ function drawMeetings() {
   });
 }
 
-function renderMeeting() {
-  const m = meetings().find((x) => x.id === S.openMeeting);
-  if (!m) {
-    S.openMeeting = null;
-    return renderMeetings();
+const backToMeetings = () => {
+  S.openMeeting = null;
+  renderMeetings();
+};
+
+async function renderRecording() {
+  main().innerHTML = `<div class="loading">불러오는 중…</div>`;
+  let m;
+  try {
+    m = (await call("GET", `/api/arca/team/meetings/${S.openMeeting.id}`)).meeting;
+  } catch (e) {
+    main().innerHTML = `<div class="page">${emptyState("회의록을 열지 못했어요", esc(e.message))}</div>`;
+    return;
   }
+  if (S.view !== "meetings" || S.openMeeting?.id !== m.id) return;
+  const made = new Set(S.team.tasks.filter((t) => t.sourceRef === m.id).map((t) => t.sourceQuote));
+  main().innerHTML = `
+    <div class="page doc">
+      <button class="btn small ghost back" id="back">← 회의록</button>
+      <h1>${esc(m.title)}</h1>
+      <p class="summary">${fmtDate(m.startedAt)} ${fmtTime(m.startedAt)}${m.durationSec ? ` · ${fmtDuration(m.durationSec)}` : ""}</p>
+      <section class="block"><h2>요약</h2><p class="selectable">${esc(m.summary)}</p></section>
+      <section class="block"><h2>할 일 ${m.actionItems.length || ""}</h2>
+        ${m.actionItems.length
+          ? `<div class="list">${m.actionItems
+              .map(
+                (a, i) => `<div class="row fact"><div><div class="text selectable">${esc(a.title)}</div>
+                  ${a.due || a.counterpart ? `<div class="meta" style="margin-top:4px">${[a.counterpart, a.due].filter(Boolean).map(esc).join(" · ")}</div>` : ""}</div>
+                  ${made.has(a.title) ? `<span class="made">할 일에 있음</span>` : `<button class="btn small" data-item="${i}">할 일로 만들기</button>`}</div>`,
+              )
+              .join("")}</div>`
+          : `<p class="note" style="margin:0">이 회의에서 정한 할 일은 찾지 못했어요.</p>`}
+      </section>
+      <details class="block"><summary>전체 녹취록</summary><div class="transcript selectable">${esc(m.transcript)}</div></details>
+    </div>`;
+  $("#back").addEventListener("click", backToMeetings);
+  $$("[data-item]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const a = m.actionItems[Number(b.dataset.item)];
+      b.disabled = true;
+      try {
+        const due = a.due ? ` (${a.due})` : "";
+        await addTask({ title: `${a.title}${due}`.slice(0, 300), sourceRef: m.id, sourceQuote: a.title });
+        b.outerHTML = `<span class="made">할 일에 있음</span>`;
+      } catch (err) {
+        fail(err);
+        b.disabled = false;
+      }
+    }),
+  );
+}
+
+function renderMemoryMeeting() {
+  const m = memoryMeetings().find((x) => x.id === S.openMeeting.id);
+  if (!m) return backToMeetings();
   const made = new Set(S.team.tasks.filter((t) => t.sourceRef === m.id).map((t) => t.sourceQuote));
   main().innerHTML = `
     <div class="page doc">
       <button class="btn small ghost back" id="back">← 회의록</button>
       <h1>${fmtDate(m.at)} 회의</h1>
-      <p class="summary">${fmtTime(m.at)} · ARCA가 이 회의에서 기억한 ${m.facts.length}개 항목</p>
+      <p class="summary">${fmtTime(m.at)} · ARCA 앱이 이 회의에서 기억한 ${m.facts.length}개 항목</p>
       <div class="list">${m.facts
         .map(
           (f) => `<div class="row fact"><div class="text selectable">${esc(f.text)}</div>
@@ -544,24 +778,14 @@ function renderMeeting() {
         .join("")}</div>
       <p class="note">회의 원문과 전체 요약은 녹음한 기기의 ARCA 앱에 있어요. 여기에는 ARCA가 기억한 핵심만 보여요.</p>
     </div>`;
-  $("#back").addEventListener("click", () => {
-    S.openMeeting = null;
-    renderMeetings();
-  });
+  $("#back").addEventListener("click", backToMeetings);
   $$("[data-task-from]").forEach((b) =>
     b.addEventListener("click", async () => {
       const f = m.facts.find((x) => x.id === b.dataset.taskFrom);
       b.disabled = true;
       try {
-        const { task } = await call("POST", "/api/arca/team/tasks", {
-          title: f.text.slice(0, 300),
-          assigneeId: S.team.me,
-          sourceRef: m.id,
-          sourceQuote: f.text,
-        });
-        S.team.tasks.unshift(task);
+        await addTask({ title: f.text.slice(0, 300), sourceRef: m.id, sourceQuote: f.text });
         b.outerHTML = `<span class="made">할 일에 있음</span>`;
-        toast("회사 할 일에 추가했어요");
       } catch (err) {
         fail(err);
         b.disabled = false;
@@ -573,13 +797,14 @@ function renderMeeting() {
 /* ---------- memory ---------- */
 
 async function renderMemory() {
-  loading();
+  if (!S.entries) loading();
   try {
     await loadEntries();
   } catch (e) {
     main().innerHTML = `<div class="page">${emptyState("메모리를 불러오지 못했어요", esc(e.message))}</div>`;
     return;
   }
+  S.memoryShown = 30;
   main().innerHTML = `
     <div class="page">
       <div class="head"><h1>메모리<small id="count"></small></h1>${searchBox("memory", "메모리 검색")}</div>
@@ -598,7 +823,7 @@ async function renderMemory() {
     if (!text) return;
     add.disabled = true;
     try {
-      await remember({ text, source: "web" });
+      await remember({ text, source: DESKTOP ? "desktop" : "web" });
       input.value = "";
       await loadEntries(true);
       drawEntries();
@@ -607,36 +832,46 @@ async function renderMemory() {
       add.disabled = false;
     }
   });
-  bindSearch("memory", drawEntries);
+  bindSearch("memory", () => ((S.memoryShown = 30), drawEntries()));
   drawEntries();
 }
 
 const remember = (e) => call("POST", "/api/brain/remember", { entries: [{ kind: "fact", ...e }] });
 
+function entryRow(e) {
+  if (S.editingEntry === e.id) {
+    return `<div class="row"><textarea class="textarea" id="edit" maxlength="500" aria-label="메모리 수정">${esc(e.text)}</textarea>
+      <div class="composer-row"><span></span><div><button class="btn small ghost" data-cancel>취소</button> <button class="btn small primary" data-save="${e.id}">저장</button></div></div></div>`;
+  }
+  return `<div class="row" tabindex="0"><div class="text selectable">${esc(e.text)}</div>
+    <div class="meta">${sourceBadge(e.source)}<span>${fmtDate(e.createdAt)}</span>
+      <span class="actions"><button class="btn small ghost" data-edit="${e.id}">수정</button><button class="btn small ghost danger" data-del="${e.id}">삭제</button></span></div></div>`;
+}
+
+// Renders 30 rows, then 30 more each time the end of the list scrolls into view.
 function drawEntries() {
   const list = S.entries.filter((e) => matches(S.q.memory, e.text));
   const box = $("#entries");
   $("#count").textContent = S.entries.length || "";
   if (!S.entries.length) {
-    box.innerHTML = emptyState("아직 기억한 내용이 없어요", "위 입력칸에 적거나, ARCA 앱으로 회의를 녹음하면 여기에 쌓여요.");
+    box.innerHTML = emptyState("아직 기억한 내용이 없어요", "위 입력칸에 적거나, 홈에서 회의를 녹음하면 여기에 쌓여요.");
     return;
   }
   if (!list.length) {
     box.innerHTML = emptyState("검색 결과가 없어요", `“${esc(S.q.memory)}”에 맞는 메모리가 없어요.`);
     return;
   }
-  // ponytail: renders up to 200 rows; the search box narrows the rest.
-  box.innerHTML = `<div class="list">${list
-    .slice(0, 200)
-    .map((e) =>
-      S.editingEntry === e.id
-        ? `<div class="row"><textarea class="textarea" id="edit" maxlength="500" aria-label="메모리 수정">${esc(e.text)}</textarea>
-             <div class="composer-row"><span></span><div><button class="btn small ghost" data-cancel>취소</button> <button class="btn small primary" data-save="${e.id}">저장</button></div></div></div>`
-        : `<div class="row" tabindex="0"><div class="text selectable">${esc(e.text)}</div>
-             <div class="meta">${sourceBadge(e.source)}<span>${fmtDate(e.createdAt)}</span></div>
-             <div class="actions"><button class="btn small ghost" data-edit="${e.id}">수정</button><button class="btn small ghost danger" data-del="${e.id}">삭제</button></div></div>`,
-    )
-    .join("")}</div>${list.length > 200 ? `<p class="note">최근 200개만 보여요. 검색으로 나머지를 찾을 수 있어요.</p>` : ""}`;
+  box.innerHTML = `<div class="list">${list.slice(0, S.memoryShown).map(entryRow).join("")}</div>${list.length > S.memoryShown ? `<div class="more" id="more">더 불러오는 중…</div>` : ""}`;
+  const more = $("#more");
+  if (more) {
+    const io = new IntersectionObserver((seen) => {
+      if (!seen.some((x) => x.isIntersecting)) return;
+      io.disconnect();
+      S.memoryShown += 30;
+      drawEntries();
+    });
+    io.observe(more);
+  }
   box.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => ((S.editingEntry = b.dataset.edit), drawEntries(), $("#edit").focus())));
   box.querySelector("[data-cancel]")?.addEventListener("click", () => ((S.editingEntry = null), drawEntries()));
   box.querySelector("[data-save]")?.addEventListener("click", async (ev) => {
@@ -645,8 +880,8 @@ function drawEntries() {
     ev.target.disabled = true;
     try {
       if (text && text !== old.text) {
-        // The memory ledger is append-only: an edit retires the old entry and
-        // records the corrected one in its place (same date, same source).
+        // The memory ledger is append-only: an edit records the corrected entry
+        // (same date, same source) and then retires the old one.
         await remember({ text, source: old.source, sourceRef: old.sourceRef, createdAt: old.createdAt });
         await call("DELETE", `/api/brain/entries/${old.id}`);
         await loadEntries(true);
@@ -672,30 +907,148 @@ function drawEntries() {
   );
 }
 
-/* ---------- profile & account ---------- */
+/* ---------- settings (opened from the profile block) ---------- */
 
-function renderSettings() {
-  main().innerHTML = `
-    <div class="page settings">
-      <div class="head"><h1>프로필</h1></div>
-      <section><div style="display:grid;gap:16px;max-width:440px">${profileForm(S.profile || {}, "저장")}</div></section>
-      <section><h2>계정</h2><dl class="kv"><dt>Google 계정</dt><dd>${esc(S.me.email)}</dd><dt>조직 ID</dt><dd>${esc(S.me.organizationId)}</dd><dt>버전</dt><dd>웹 v${VERSION}</dd></dl>
-        <div><button class="btn small" id="logout">로그아웃</button></div></section>
-    </div>`;
-  bindProfileForm(S.profile || {}, () => {
-    renderShell();
-    toast("프로필을 저장했어요");
+function profileForm(p) {
+  return `
+    <div class="avatar-pick">
+      <div id="avatar">${avatar(p)}</div>
+      <div style="display:grid;gap:4px">
+        <button class="btn small" id="photo" type="button">사진 바꾸기</button>
+        <span class="hint">Google 프로필 사진을 기본으로 써요</span>
+      </div>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden />
+    </div>
+    <div class="field"><label for="name">이름</label><input class="input" id="name" maxlength="120" value="${esc(p.displayName)}" placeholder="홍길동" autocomplete="name" /></div>
+    <div class="field"><label for="role">역할 / 팀</label><input class="input" id="role" maxlength="120" value="${esc(p.role)}" placeholder="예: 마케팅팀 · MD" /></div>
+    <div class="field"><label for="intro">한 줄 소개</label><input class="input" id="intro" maxlength="200" value="${esc(p.headline)}" placeholder="예: 신제품 런칭과 인플루언서 협업을 맡고 있어요" /></div>
+    <div class="error" id="form-error" hidden></div>
+    <div><button class="btn primary" id="save" disabled>저장</button></div>`;
+}
+
+function bindProfileForm(base) {
+  const draft = { ...base };
+  const nameEl = $("#name");
+  const save = $("#save");
+  const sync = () => (save.disabled = !nameEl.value.trim());
+  nameEl.addEventListener("input", sync);
+  sync();
+  $("#photo").addEventListener("click", () => $("#file").click());
+  $("#file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    draft.avatarUrl = await squareThumb(file, 256).catch(() => draft.avatarUrl);
+    draft.displayName = nameEl.value;
+    $("#avatar").innerHTML = avatar(draft);
   });
-  $("#logout").addEventListener("click", async () => {
-    if (!confirm("로그아웃할까요?")) return;
-    await fetch("/api/arca/auth/logout", { credentials: "same-origin", redirect: "manual" }).catch(() => {});
-    location.replace("/teams");
+  save.addEventListener("click", async () => {
+    const name = nameEl.value.trim();
+    if (!name) return;
+    save.disabled = true;
+    const err = $("#form-error");
+    err.hidden = true;
+    try {
+      const body = {
+        displayName: name,
+        role: $("#role").value.trim() || null,
+        headline: $("#intro").value.trim() || null,
+        company: base.company ?? null,
+        companyUrl: base.companyUrl ?? null,
+        avatarUrl: draft.avatarUrl ?? null,
+        sources: [...(base.sources || []).filter((s) => s.kind !== "user"), { kind: "user", label: "ARCA for Teams", confidence: 1 }],
+      };
+      S.profile = (await call("PUT", "/api/arca/profile", body)).profile;
+      S.team = null; // member names/photos changed
+      renderShell();
+      toast("프로필을 저장했어요");
+    } catch (e) {
+      err.textContent = e.message;
+      err.hidden = false;
+      save.disabled = false;
+    }
   });
 }
 
-window.addEventListener("hashchange", () => {
-  const view = location.hash.slice(1);
-  if (S.me && NAV.some(([k]) => k === view) && view !== S.view) go(view);
-});
+// Center-crop to a square JPEG data URL small enough to live in the profile row.
+function squareThumb(file, size) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const s = Math.min(img.width, img.height);
+      c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function renderSettings() {
+  const up = S.update;
+  const status = !up ? "최신 버전이에요" : up.state === "downloading" ? `새 버전을 내려받는 중${up.percent != null ? ` · ${up.percent}%` : ""}` : up.state === "ready" ? `v${up.version} 준비됨 · 다음 실행 때 설치돼요` : "업데이트 확인 실패";
+  main().innerHTML = `
+    <div class="page settings">
+      <div class="head"><h1>프로필 · 설정</h1></div>
+      <section><h2>프로필</h2><div style="display:grid;gap:16px;max-width:440px">${profileForm(me())}</div></section>
+      <section><h2>계정</h2><dl class="kv"><dt>Google 계정</dt><dd>${esc(S.me.email)}</dd><dt>조직 ID</dt><dd>${esc(S.me.organizationId)}</dd></dl>
+        <div><button class="btn small" id="logout">로그아웃</button></div></section>
+      <section><h2>앱</h2><dl class="kv"><dt>버전</dt><dd>${DESKTOP ? "" : "웹 "}v${esc(S.boot.version)}</dd>${DESKTOP ? `<dt>업데이트</dt><dd>${status}</dd>` : ""}</dl>
+        ${up?.state === "ready" ? `<div><button class="btn small primary" id="restart2">지금 다시 시작해 업데이트</button></div>` : ""}</section>
+    </div>`;
+  bindProfileForm(me());
+  $("#logout").addEventListener("click", async () => {
+    if (S.rec) return toast("녹음 중에는 로그아웃할 수 없어요.");
+    if (!confirm("로그아웃할까요?")) return;
+    await T.signOut();
+    if (!DESKTOP) return location.replace("/teams");
+    Object.assign(S, { me: null, profile: null, entries: null, team: null, meetings: null, openMeeting: null, view: "home" });
+    S.boot.offline = false;
+    render();
+  });
+  $("#restart2")?.addEventListener("click", () => window.arca.installUpdate());
+}
+
+/* ---------- desktop: sign-in events, updates & the version gate ---------- */
+
+function renderGate() {
+  const up = S.update;
+  const pct = up?.percent ?? 0;
+  root.innerHTML = `
+    <div class="gate center"><div class="card">
+      ${pet(96)}
+      <h1 class="brand" style="font-size:22px">필수 업데이트가 있어요</h1>
+      <p class="lede">v${esc(S.gate.minVersion)} 이상이 필요해요. 설치가 끝나면 자동으로 다시 열려요.</p>
+      ${up?.state === "error"
+        ? `<div class="error">업데이트를 받지 못했어요. 인터넷 연결을 확인해 주세요.</div>`
+        : `<div class="bar"><div style="width:${up?.state === "ready" ? 100 : pct}%"></div></div><div class="hint">${up?.state === "ready" ? "설치 중…" : `내려받는 중 ${pct}%`}</div>`}
+    </div></div>
+    <div class="foot">현재 v${esc(S.boot.version)}</div>`;
+}
+
+if (DESKTOP) {
+  window.arca.onLinked(async (who) => {
+    S.me = who;
+    S.hint = who.hint;
+    await signedIn();
+    render();
+  });
+  window.arca.onAuthError(() => renderLogin({ error: "Google 로그인이 취소되었거나 실패했어요. 다시 시도해 주세요." }));
+  window.arca.onGate((g) => {
+    const changed = g.blocked !== S.gate.blocked;
+    S.gate = g;
+    if (changed && S.boot) render();
+  });
+  window.arca.onUpdate((u) => {
+    S.update = u.state === "downloading" && S.update?.state === "downloading" ? { ...S.update, ...u } : u;
+    if (!S.boot) return;
+    if (S.gate.blocked) return renderGate();
+    // Downloads are silent; only a finished one surfaces (the sidebar pill),
+    // and never mid-recording (re-rendering home would be harmless, but quiet wins).
+    if (u.state === "ready" && S.me && !S.rec) renderShell();
+  });
+}
 
 start();
