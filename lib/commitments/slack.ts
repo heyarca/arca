@@ -7,10 +7,11 @@
  */
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import { slackApps, slackConnections, slackUsers } from "@/lib/db/schema";
+import { slackApps, slackConnections, slackGlobalApp, slackRegistrationLinks } from "@/lib/db/schema";
+import { storeAllowed, supabaseSlackStore, type SlackMemoryStore } from "./slack-store";
 import { ensureCommitmentSchema } from "./schema-bootstrap";
 
 /** Read-only, everything a person can see (Min 11/5: staff pre-consented; the
@@ -83,19 +84,19 @@ export function unseal(sealed: string): string {
 
 /* ---------- OAuth state: who is connecting, signed, 10 minutes ---------- */
 
-export function signState(userId: string, organizationId: string): string {
-  const payload = Buffer.from(JSON.stringify({ u: userId, o: organizationId, e: Date.now() + 10 * 60_000 })).toString("base64url");
+export function signState(userId: string, organizationId: string, install = false): string {
+  const payload = Buffer.from(JSON.stringify({ u: userId, o: organizationId, e: Date.now() + 10 * 60_000, ...(install ? { i: 1 } : {}) })).toString("base64url");
   return `${payload}.${createHmac("sha256", key()).update(payload).digest("base64url")}`;
 }
 
-export function verifyState(state: string): { userId: string; organizationId: string } | null {
+export function verifyState(state: string): { userId: string; organizationId: string; install?: boolean } | null {
   const [payload, mac] = state.split(".");
   if (!payload || !mac) return null;
   const want = createHmac("sha256", key()).update(payload).digest();
   const got = Buffer.from(mac, "base64url");
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
-  const { u, o, e } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-  return Date.now() < e ? { userId: u, organizationId: o } : null;
+  const { u, o, e, i } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  return Date.now() < e ? { userId: u, organizationId: o, install: i === 1 } : null;
 }
 
 /* ---------- storage ---------- */
@@ -124,6 +125,59 @@ export async function saveSlackApp(organizationId: string, userId: string, clien
   await database.delete(slackConnections).where(eq(slackConnections.organizationId, organizationId));
 }
 
+export async function getGlobalApp() {
+  const database = await ready();
+  const [row] = await database.select().from(slackGlobalApp).where(eq(slackGlobalApp.id, "default")).limit(1);
+  return row ?? null;
+}
+
+/* ---------- one-time registration links ---------- */
+
+const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+
+export async function createRegistrationLink(origin: string, kind: "org" | "distributed", organizationId: string | null, createdBy: string | null) {
+  const token = randomBytes(24).toString("base64url");
+  await (await ready()).insert(slackRegistrationLinks).values({
+    tokenHash: hashToken(token), kind, organizationId, createdBy, expiresAt: new Date(Date.now() + 24 * 3600_000),
+  });
+  return `${origin}/teams/slack-register/${token}`;
+}
+
+export async function registrationLink(token: string) {
+  const [row] = await (await ready()).select().from(slackRegistrationLinks).where(eq(slackRegistrationLinks.tokenHash, hashToken(token))).limit(1);
+  if (!row || row.usedAt || row.expiresAt < new Date()) return null;
+  return row;
+}
+
+/** Uses the link once: stores the credentials sealed. Returns false if the link is gone. */
+export async function redeemRegistrationLink(token: string, creds: { clientId: string; clientSecret: string; signingSecret: string; botToken?: string | null }) {
+  const database = await ready();
+  // Claim first, so two submits can't both use it.
+  const [row] = await database
+    .update(slackRegistrationLinks)
+    .set({ usedAt: new Date() })
+    .where(and(eq(slackRegistrationLinks.tokenHash, hashToken(token)), isNull(slackRegistrationLinks.usedAt), gt(slackRegistrationLinks.expiresAt, new Date())))
+    .returning();
+  if (!row) return false;
+  if (row.kind === "distributed") {
+    const values = { id: "default", clientId: creds.clientId, clientSecret: seal(creds.clientSecret), signingSecret: seal(creds.signingSecret), updatedAt: new Date() };
+    await database.insert(slackGlobalApp).values(values).onConflictDoUpdate({ target: slackGlobalApp.id, set: values });
+  } else {
+    await saveSlackApp(row.organizationId!, row.createdBy!, creds.clientId, creds.clientSecret, creds.signingSecret);
+    // The in-house app's bot (installed by its owner): lets ARCA join public channels for live events.
+    if (creds.botToken) {
+      const auth = await slack<{ user_id?: string; team_id?: string; url?: string }>("auth.test", creds.botToken, {});
+      if (auth.ok) {
+        await database
+          .update(slackApps)
+          .set({ botToken: seal(creds.botToken), botUserId: auth.user_id ?? null, botJoinedAt: null, teamId: auth.team_id ?? null, teamDomain: auth.url ? new URL(auth.url).hostname.split(".")[0] : null })
+          .where(eq(slackApps.organizationId, row.organizationId!));
+      }
+    }
+  }
+  return true;
+}
+
 export async function getConnection(userId: string) {
   const database = await ready();
   const [row] = await database.select().from(slackConnections).where(eq(slackConnections.userId, userId)).limit(1);
@@ -147,7 +201,16 @@ async function slack<T>(method: string, token: string | null, params: Record<str
 }
 
 /** The OAuth redirect: trade the code for this person's user token and keep it sealed. */
-export async function completeOAuth(state: { userId: string; organizationId: string }, code: string, origin: string) {
+export async function completeOAuth(state: { userId: string; organizationId: string; install?: boolean }, code: string, origin: string) {
+  // "Add to Slack": the org has no in-house app, so it gets a copy of our distributed app's credentials.
+  if (state.install && !(await getSlackApp(state.organizationId))) {
+    const global = await getGlobalApp();
+    if (!global) throw new Error("ARCA Slack 앱이 아직 준비되지 않았어요.");
+    await (await ready()).insert(slackApps).values({
+      organizationId: state.organizationId, clientId: global.clientId, clientSecret: global.clientSecret,
+      signingSecret: global.signingSecret, createdBy: state.userId, distributed: true,
+    }).onConflictDoNothing();
+  }
   const app = await getSlackApp(state.organizationId);
   if (!app) throw new Error("이 팀에는 아직 Slack 앱이 등록되지 않았어요.");
   const r = await slack<{
@@ -197,35 +260,64 @@ export async function completeOAuth(state: { userId: string; organizationId: str
 export type SlackItem = { id: string; text: string; from: string | null; channel: string | null; permalink: string; at: string };
 
 /** Messages from the last two weeks that are for this person: they mention them,
- *  or someone wrote to them in a DM. Only conversations they can see. */
-export async function mentionsFor(member: { userId: string; organizationId: string }, conn: { slackUserId: string }, days = 14): Promise<SlackItem[]> {
-  const database = await ready();
+ *  or someone wrote to them in a DM. Stored memory when this team may be stored
+ *  here; otherwise a live search with the person's own token (nothing kept). */
+export async function mentionsFor(
+  member: { userId: string; organizationId: string },
+  conn: { slackUserId: string; accessToken: string },
+  days = 14,
+  store: SlackMemoryStore = supabaseSlackStore,
+): Promise<SlackItem[]> {
   const app = await getSlackApp(member.organizationId);
-  const since = new Date(Date.now() - days * 86400_000);
-  const rows = (await database.execute(sql`
-    select m.channel_id, m.ts, m.thread_ts, m.text, m.at, m.slack_user_id, u.name as from_name, c.name as channel_name, c.kind
-    from slack_messages m
-    join slack_conversations c on c.organization_id = m.organization_id and c.channel_id = m.channel_id
-    left join slack_users u on u.organization_id = m.organization_id and u.slack_user_id = m.slack_user_id
-    where m.organization_id = ${member.organizationId} and m.at >= ${since.toISOString()}::timestamptz
-      and m.slack_user_id is distinct from ${conn.slackUserId}
-      and (m.text like ${`%<@${conn.slackUserId}>%`} or c.kind = 'im')
-      and (c.kind = 'public' or exists (select 1 from slack_conversation_access a
-            where a.organization_id = m.organization_id and a.channel_id = m.channel_id and a.user_id = ${member.userId}))
-    order by m.at desc limit 60`)) as unknown as {
-    channel_id: string; ts: string; thread_ts: string | null; text: string; at: Date | string; from_name: string | null; channel_name: string | null; kind: string;
-  }[];
-  const names = new Map(
-    (await database.select().from(slackUsers).where(eq(slackUsers.organizationId, member.organizationId))).map((u) => [u.slackUserId, u.name]),
-  );
   const domain = app?.teamDomain ?? "app";
-  return rows.map((m) => ({
-    id: `${m.channel_id}:${m.ts}`,
+  const link = (channelId: string, ts: string, threadTs: string | null) =>
+    `https://${domain}.slack.com/archives/${channelId}/p${ts.replace(".", "")}${threadTs && threadTs !== ts ? `?thread_ts=${threadTs}&cid=${channelId}` : ""}`;
+  if (storeAllowed(app?.teamId)) {
+    const [rows, names] = await Promise.all([
+      store.forMe(member.organizationId, member.userId, conn.slackUserId, new Date(Date.now() - days * 86400_000), 60),
+      store.names(member.organizationId),
+    ]);
+    return rows.map((m) => ({
+      id: `${m.channelId}:${m.ts}`,
+      text: readable(m.text, names),
+      from: m.fromName,
+      channel: m.kind === "im" ? "DM" : m.kind === "mpim" ? "그룹 DM" : m.channelName ? `#${m.channelName}` : null,
+      permalink: link(m.channelId, m.ts, m.threadTs),
+      at: m.at.toISOString(),
+    }));
+  }
+  return liveMentions(conn, days);
+}
+
+type SearchMatch = { ts: string; text: string; user?: string; username?: string; permalink: string; channel?: { id: string; name?: string; is_im?: boolean } };
+
+/** search.messages with the person's own token: mentions of them, newest first. */
+async function liveMentions(conn: { slackUserId: string; accessToken: string }, days: number): Promise<SlackItem[]> {
+  const token = unseal(conn.accessToken);
+  const after = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+  const r = await slack<{ messages?: { matches?: SearchMatch[] } }>("search.messages", token, {
+    query: `<@${conn.slackUserId}> after:${after}`,
+    sort: "timestamp",
+    sort_dir: "desc",
+    count: "40",
+  });
+  if (!r.ok) throw new Error(`Slack 검색 실패: ${r.error}`);
+  const matches = (r.messages?.matches ?? []).filter((m) => m.user !== conn.slackUserId);
+  const ids = [...new Set(matches.flatMap((m) => [m.user, ...[...m.text.matchAll(/<@([A-Z0-9]+)>/g)].map((x) => x[1])]).filter(Boolean))] as string[];
+  const names = new Map<string, string>();
+  await Promise.all(
+    ids.slice(0, 40).map(async (id) => {
+      const u = await slack<{ user?: { real_name?: string; name?: string; profile?: { display_name?: string } } }>("users.info", token, { user: id });
+      if (u.ok && u.user) names.set(id, u.user.profile?.display_name || u.user.real_name || u.user.name || id);
+    }),
+  );
+  return matches.map((m) => ({
+    id: `${m.channel?.id ?? ""}:${m.ts}`,
     text: readable(m.text, names),
-    from: m.from_name,
-    channel: m.kind === "im" ? "DM" : m.kind === "mpim" ? "그룹 DM" : m.channel_name ? `#${m.channel_name}` : null,
-    permalink: `https://${domain}.slack.com/archives/${m.channel_id}/p${m.ts.replace(".", "")}${m.thread_ts && m.thread_ts !== m.ts ? `?thread_ts=${m.thread_ts}&cid=${m.channel_id}` : ""}`,
-    at: new Date(m.at).toISOString(),
+    from: (m.user && names.get(m.user)) || m.username || null,
+    channel: m.channel?.is_im ? "DM" : m.channel?.name ? `#${m.channel.name}` : null,
+    permalink: m.permalink,
+    at: new Date(Number(m.ts) * 1000).toISOString(),
   }));
 }
 

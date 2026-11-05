@@ -1,32 +1,30 @@
 /**
- * ARCA for Teams: full Slack history into company memory, per connected person.
+ * ARCA for Teams: Slack history into company memory, per connected person.
  *
  * Each connected member's user token lists every conversation that person can
  * see; we page through users.list → conversations.list → conversations.history
- * → conversations.replies, storing messages once per org (idempotent on
- * (channel, ts)). Progress is resumable: cursors live in the database and a
- * lease keeps two runners off the same job. A 429 stores Retry-After and the
- * job waits; the per-minute cron (and a kick right after "connect") resumes it.
+ * → conversations.replies and hand everything to a SlackMemoryStore (idempotent
+ * on (channel, ts)). Job state (cursors, counts, a lease so two runners never
+ * overlap) lives in slack_backfills. A 429 stores Retry-After and the job waits;
+ * the per-minute cron and a kick right after "connect" resume it.
+ *
+ * Where memory may be stored is gated: until Min decides where company brains
+ * live (intent/arca-teams-local-brain), only Slack teams listed in
+ * ARCA_SLACK_STORE_TEAMS are stored; everyone else gets live search instead.
  *
  * Visibility: public channels are company memory. Private channels, group DMs
- * and DMs are readable only by ARCA members who are in them
- * (slack_conversation_access) — never by other members or the admin view.
+ * and DMs are readable only by ARCA members who are in them.
  */
 
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import {
-  slackApps,
-  slackBackfills,
-  slackConnections,
-  slackConversationAccess,
-  slackConversations,
-  slackMessages,
-  slackUsers,
-} from "@/lib/db/schema";
+import { slackApps, slackBackfills, slackConnections } from "@/lib/db/schema";
 import { ensureCommitmentSchema } from "./schema-bootstrap";
 import { unseal } from "./slack";
+import { storeAllowed, supabaseSlackStore, type ConversationKind, type MessageRow, type SlackMemoryStore } from "./slack-store";
+
+export { storeAllowed };
 
 type Db = NonNullable<ReturnType<typeof db>>;
 
@@ -35,6 +33,12 @@ async function ready(): Promise<Db> {
   if (!database) throw new Error("DATABASE_URL is not set.");
   await ensureCommitmentSchema();
   return database;
+}
+
+/** A distributed (non-Marketplace) app gets ~1 history call/minute and 15 messages:
+ *  read a recent window per conversation, skip threads; live events stay complete. */
+export function recentOnly(app: { distributed?: boolean | null }): boolean {
+  return Boolean(app.distributed) && process.env.ARCA_SLACK_MARKETPLACE_APPROVED !== "true";
 }
 
 export class RateLimited extends Error {
@@ -58,12 +62,11 @@ export async function slackCall<T>(method: string, token: string, params: Record
   return data;
 }
 
-type RawMessage = {
+export type RawMessage = {
   ts: string;
   thread_ts?: string;
   user?: string;
   bot_id?: string;
-  username?: string;
   subtype?: string;
   text?: string;
   reply_count?: number;
@@ -73,14 +76,13 @@ type RawMessage = {
 /** Join/leave/topic noise is not company memory. */
 const SKIP_SUBTYPES = new Set(["channel_join", "channel_leave", "group_join", "group_leave", "channel_topic", "channel_purpose", "channel_name", "bot_add", "bot_remove"]);
 
-export function messageRow(organizationId: string, channelId: string, m: RawMessage) {
+export function messageRow(channelId: string, m: RawMessage): MessageRow | null {
   if (m.subtype && SKIP_SUBTYPES.has(m.subtype)) return null;
   const files = (m.files ?? []).map((f) => f.title || f.name).filter(Boolean);
   const text = [m.text ?? "", files.length ? `[파일: ${files.join(", ")}]` : ""].filter(Boolean).join("\n").trim();
   if (!text) return null;
   const replies = m.thread_ts === m.ts ? (m.reply_count ?? 0) : 0;
   return {
-    organizationId,
     channelId,
     ts: m.ts,
     threadTs: m.thread_ts ?? null,
@@ -92,21 +94,20 @@ export function messageRow(organizationId: string, channelId: string, m: RawMess
   };
 }
 
-export async function insertMessages(database: Db, rows: NonNullable<ReturnType<typeof messageRow>>[]): Promise<number> {
-  if (!rows.length) return 0;
-  const inserted = await database.insert(slackMessages).values(rows).onConflictDoNothing().returning({ ts: slackMessages.ts });
-  return inserted.length;
-}
-
-export function conversationKind(c: { is_im?: boolean; is_mpim?: boolean; is_private?: boolean }): string {
+export function conversationKind(c: { is_im?: boolean; is_mpim?: boolean; is_private?: boolean }): ConversationKind {
   return c.is_im ? "im" : c.is_mpim ? "mpim" : c.is_private ? "private" : "public";
 }
 
+const FATAL = ["invalid_auth", "token_revoked", "account_inactive", "not_authed"];
+
 /* ---------- jobs ---------- */
 
-/** (Re)start a person's backfill. A re-run keeps what is stored and fetches only what is new. */
-export async function queueBackfill(userId: string, organizationId: string) {
+/** (Re)start a person's backfill. A re-run keeps what is stored and fetches only what is new.
+ *  Returns false when this Slack team's memory may not be stored here. */
+export async function queueBackfill(userId: string, organizationId: string, store: SlackMemoryStore = supabaseSlackStore): Promise<boolean> {
   const database = await ready();
+  const [app] = await database.select({ teamId: slackApps.teamId }).from(slackApps).where(eq(slackApps.organizationId, organizationId)).limit(1);
+  if (!storeAllowed(app?.teamId)) return false;
   const values = {
     userId,
     organizationId,
@@ -125,22 +126,8 @@ export async function queueBackfill(userId: string, organizationId: string) {
     finishedAt: null,
   };
   await database.insert(slackBackfills).values(values).onConflictDoUpdate({ target: slackBackfills.userId, set: values });
-  // Conversations this person can see get re-checked for anything newer.
-  await database
-    .update(slackConversations)
-    .set({ historyDone: false, historyCursor: null })
-    .where(
-      and(
-        eq(slackConversations.organizationId, organizationId),
-        inArray(
-          slackConversations.channelId,
-          database
-            .select({ c: slackConversationAccess.channelId })
-            .from(slackConversationAccess)
-            .where(and(eq(slackConversationAccess.organizationId, organizationId), eq(slackConversationAccess.userId, userId))),
-        ),
-      ),
-    );
+  await store.reopenFor(organizationId, userId);
+  return true;
 }
 
 export type Progress = {
@@ -156,32 +143,22 @@ export type Progress = {
   finishedAt: string | null;
 };
 
-/** Progress for one person (their conversations) or, with userId null, the whole org (counts only). */
-export async function progress(organizationId: string, userId: string | null): Promise<Progress | null> {
+/** Progress for one person or, with userId null, the whole org (counts only, never content). */
+export async function progress(organizationId: string, userId: string | null, store: SlackMemoryStore = supabaseSlackStore): Promise<Progress | null> {
   const database = await ready();
   const jobs = await database
     .select()
     .from(slackBackfills)
     .where(userId ? eq(slackBackfills.userId, userId) : eq(slackBackfills.organizationId, organizationId));
   if (!jobs.length) return null;
-  const scope = userId
-    ? sql`c.channel_id in (select channel_id from slack_conversation_access a where a.organization_id = ${organizationId} and a.user_id = ${userId})`
-    : sql`true`;
-  const [counts] = (await database.execute(sql`
-    select count(*)::int total,
-           count(*) filter (where c.history_done and not exists (
-             select 1 from slack_messages m where m.organization_id = c.organization_id and m.channel_id = c.channel_id and not m.replies_done))::int done,
-           (select count(*)::int from slack_messages m where m.organization_id = ${organizationId} and m.channel_id in (
-             select channel_id from slack_conversations c2 where c2.organization_id = ${organizationId} and ${userId ? sql`c2.channel_id in (select channel_id from slack_conversation_access a where a.organization_id = ${organizationId} and a.user_id = ${userId})` : sql`true`})) stored
-    from slack_conversations c where c.organization_id = ${organizationId} and ${scope}`)) as unknown as { total: number; done: number; stored: number }[];
+  const counts = await store.counts(organizationId, userId);
   const order = ["error", "rate_limited", "running", "queued", "done"];
-  const status = jobs.map((j) => j.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
   return {
-    status,
-    conversationsTotal: counts?.total ?? 0,
-    conversationsDone: counts?.done ?? 0,
+    status: jobs.map((j) => j.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0],
+    conversationsTotal: counts.total,
+    conversationsDone: counts.done,
     messagesImported: jobs.reduce((n, j) => n + j.messagesImported, 0),
-    storedMessages: counts?.stored ?? 0,
+    storedMessages: counts.stored,
     apiCalls: jobs.reduce((n, j) => n + j.apiCalls, 0),
     rateLimitHits: jobs.reduce((n, j) => n + j.rateLimitHits, 0),
     lastError: jobs.map((j) => j.lastError).find(Boolean) ?? null,
@@ -193,17 +170,16 @@ export async function progress(organizationId: string, userId: string | null): P
 /* ---------- the runner ---------- */
 
 /** Works through pending backfills until the deadline. Safe to call concurrently. */
-export async function runBackfills(deadline: number, onlyUserId?: string): Promise<{ jobs: number; botJoined: number }> {
+export async function runBackfills(deadline: number, onlyUserId?: string, store: SlackMemoryStore = supabaseSlackStore): Promise<{ jobs: number; botJoined: number }> {
   const database = await ready();
   const botJoined = await joinPublicChannels(database, deadline).catch(() => 0);
-  const now = new Date();
   const due = await database
     .select({ userId: slackBackfills.userId })
     .from(slackBackfills)
     .where(
       and(
         inArray(slackBackfills.status, ["queued", "running", "rate_limited"]),
-        or(isNull(slackBackfills.retryAfter), lt(slackBackfills.retryAfter, now)),
+        or(isNull(slackBackfills.retryAfter), lt(slackBackfills.retryAfter, new Date())),
         onlyUserId ? eq(slackBackfills.userId, onlyUserId) : undefined,
       ),
     );
@@ -218,7 +194,7 @@ export async function runBackfills(deadline: number, onlyUserId?: string): Promi
       .returning();
     if (!job) continue;
     jobs++;
-    await runJob(database, job, deadline).finally(() =>
+    await runJob(database, store, job, deadline).finally(() =>
       database.update(slackBackfills).set({ leaseUntil: null, updatedAt: new Date() }).where(eq(slackBackfills.userId, userId)),
     );
   }
@@ -259,14 +235,16 @@ async function joinPublicChannels(database: Db, deadline: number): Promise<numbe
 
 type Job = typeof slackBackfills.$inferSelect;
 
-async function runJob(database: Db, job: Job, deadline: number) {
+async function runJob(database: Db, store: SlackMemoryStore, job: Job, deadline: number) {
   const [conn] = await database.select().from(slackConnections).where(eq(slackConnections.userId, job.userId)).limit(1);
-  if (!conn || conn.organizationId !== job.organizationId) {
-    await database.update(slackBackfills).set({ status: "error", lastError: "Slack 연결이 없어요" }).where(eq(slackBackfills.userId, job.userId));
+  const [app] = await database.select().from(slackApps).where(eq(slackApps.organizationId, job.organizationId)).limit(1);
+  if (!conn || !app || conn.organizationId !== job.organizationId || !storeAllowed(app.teamId)) {
+    await database.update(slackBackfills).set({ status: "error", lastError: "Slack 연결이 없거나 이 팀은 기록 저장이 꺼져 있어요" }).where(eq(slackBackfills.userId, job.userId));
     return;
   }
   const token = unseal(conn.accessToken);
   const org = job.organizationId;
+  const recent = recentOnly(app);
   let calls = 0;
   let imported = 0;
   const call = <T>(method: string, params: Record<string, string>) => (calls++, slackCall<T>(method, token, params));
@@ -282,12 +260,11 @@ async function runJob(database: Db, job: Job, deadline: number) {
     // 1. Names for people (shown instead of <@U…>).
     let cursor = job.usersCursor ?? "";
     while (!job.usersDone && timeLeft()) {
-      const r = await call<{ members?: { id: string; deleted?: boolean; real_name?: string; name?: string; profile?: { display_name?: string; real_name?: string } }[] }>(
-        "users.list",
-        { limit: "200", ...(cursor ? { cursor } : {}) },
-      );
-      const rows = (r.members ?? []).map((u) => ({ organizationId: org, slackUserId: u.id, name: u.profile?.display_name || u.profile?.real_name || u.real_name || u.name || u.id }));
-      if (rows.length) await database.insert(slackUsers).values(rows).onConflictDoUpdate({ target: [slackUsers.organizationId, slackUsers.slackUserId], set: { name: sql`excluded.name` } });
+      const r = await call<{ members?: { id: string; real_name?: string; name?: string; profile?: { display_name?: string; real_name?: string } }[] }>("users.list", {
+        limit: "200",
+        ...(cursor ? { cursor } : {}),
+      });
+      await store.upsertPeople(org, (r.members ?? []).map((u) => ({ slackUserId: u.id, name: u.profile?.display_name || u.profile?.real_name || u.real_name || u.name || u.id })));
       cursor = r.response_metadata?.next_cursor ?? "";
       job.usersDone = !cursor;
       await save({ usersCursor: cursor || null, usersDone: job.usersDone });
@@ -302,101 +279,64 @@ async function runJob(database: Db, job: Job, deadline: number) {
         limit: "200",
         ...(cursor ? { cursor } : {}),
       });
-      const chans = r.channels ?? [];
-      if (chans.length) {
-        await database
-          .insert(slackConversations)
-          .values(chans.map((c) => ({ organizationId: org, channelId: c.id, name: c.name ?? (c.user ? `dm:${c.user}` : null), kind: conversationKind(c) })))
-          .onConflictDoNothing();
-        await database
-          .insert(slackConversationAccess)
-          .values(chans.map((c) => ({ organizationId: org, channelId: c.id, userId: job.userId })))
-          .onConflictDoNothing();
-      }
+      await store.addConversations(
+        org,
+        job.userId,
+        (r.channels ?? []).map((c) => ({ channelId: c.id, name: c.name ?? (c.user ? `dm:${c.user}` : null), kind: conversationKind(c) })),
+      );
       cursor = r.response_metadata?.next_cursor ?? "";
       job.listDone = !cursor;
       await save({ listCursor: cursor || null, listDone: job.listDone });
     }
 
-    // 3. History, oldest-first per conversation not finished yet (org-wide: one reader fetches it).
+    // 3. History per conversation not finished yet (org-wide: whoever can read it first).
     while (job.listDone && timeLeft()) {
-      const [conv] = await database
-        .select()
-        .from(slackConversations)
-        .where(
-          and(
-            eq(slackConversations.organizationId, org),
-            eq(slackConversations.historyDone, false),
-            inArray(
-              slackConversations.channelId,
-              database.select({ c: slackConversationAccess.channelId }).from(slackConversationAccess).where(and(eq(slackConversationAccess.organizationId, org), eq(slackConversationAccess.userId, job.userId))),
-            ),
-          ),
-        )
-        .limit(1);
+      const conv = await store.nextConversation(org, job.userId);
       if (!conv) break;
       // A re-run without a cursor only needs what is newer than the latest stored message.
-      let oldest = "";
-      if (!conv.historyCursor) {
-        const [latest] = (await database.execute(
-          sql`select max(ts) ts from slack_messages where organization_id = ${org} and channel_id = ${conv.channelId} and (thread_ts is null or thread_ts = ts)`,
-        )) as unknown as { ts: string | null }[];
-        oldest = latest?.ts ?? "";
-      }
+      const oldest = conv.historyCursor ? null : await store.latestTopLevelTs(org, conv.channelId);
       try {
         const r = await call<{ messages?: RawMessage[]; has_more?: boolean }>("conversations.history", {
           channel: conv.channelId,
-          limit: "200",
+          limit: recent ? "15" : "200",
           ...(conv.historyCursor ? { cursor: conv.historyCursor } : {}),
           ...(oldest ? { oldest } : {}),
         });
-        imported += await insertMessages(database, (r.messages ?? []).map((m) => messageRow(org, conv.channelId, m)).filter((x) => x !== null));
-        const next = r.has_more ? (r.response_metadata?.next_cursor ?? "") : "";
-        await database
-          .update(slackConversations)
-          .set({ historyCursor: next || null, historyDone: !next, error: null, updatedAt: new Date() })
-          .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.channelId, conv.channelId)));
+        const rows = (r.messages ?? []).map((m) => messageRow(conv.channelId, m)).filter((x) => x !== null);
+        // Recent window: threads would cost more of the same 1/minute budget.
+        imported += await store.saveMessages(org, recent ? rows.map((m) => ({ ...m, repliesDone: true })) : rows);
+        const next = !recent && r.has_more ? (r.response_metadata?.next_cursor ?? "") : "";
+        await store.setHistory(org, conv.channelId, { historyCursor: next || null, historyDone: !next, error: null });
       } catch (err) {
         if (err instanceof RateLimited) throw err;
         const code = err instanceof Error ? err.message : String(err);
-        if (["invalid_auth", "token_revoked", "account_inactive", "not_authed"].includes(code)) throw err;
+        if (FATAL.includes(code)) throw err;
         // not_in_channel, channel_not_found, missing_scope…: note it and move on.
-        await database
-          .update(slackConversations)
-          .set({ historyDone: true, error: code, updatedAt: new Date() })
-          .where(and(eq(slackConversations.organizationId, org), eq(slackConversations.channelId, conv.channelId)));
+        await store.setHistory(org, conv.channelId, { historyCursor: null, historyDone: true, error: code });
       }
       await save({});
 
       // 4. Threads in what we have so far.
       while (timeLeft()) {
-        const [parent] = await database
-          .select({ channelId: slackMessages.channelId, ts: slackMessages.ts })
-          .from(slackMessages)
-          .innerJoin(slackConversationAccess, and(eq(slackConversationAccess.organizationId, slackMessages.organizationId), eq(slackConversationAccess.channelId, slackMessages.channelId)))
-          .where(and(eq(slackMessages.organizationId, org), eq(slackMessages.repliesDone, false), eq(slackConversationAccess.userId, job.userId)))
-          .limit(1);
+        const parent = await store.nextThread(org, job.userId);
         if (!parent) break;
         let rc = "";
         try {
           do {
             const r = await call<{ messages?: RawMessage[]; has_more?: boolean }>("conversations.replies", { channel: parent.channelId, ts: parent.ts, limit: "200", ...(rc ? { cursor: rc } : {}) });
-            const rows = (r.messages ?? []).filter((m) => m.ts !== parent.ts).map((m) => messageRow(org, parent.channelId, m)).filter((x) => x !== null);
-            imported += await insertMessages(database, rows);
+            imported += await store.saveMessages(
+              org,
+              (r.messages ?? []).filter((m) => m.ts !== parent.ts).map((m) => messageRow(parent.channelId, m)).filter((x) => x !== null),
+            );
             rc = r.has_more ? (r.response_metadata?.next_cursor ?? "") : "";
           } while (rc && timeLeft());
         } catch (err) {
           if (err instanceof RateLimited) throw err;
           const code = err instanceof Error ? err.message : String(err);
-          if (["invalid_auth", "token_revoked", "account_inactive", "not_authed"].includes(code)) throw err;
+          if (FATAL.includes(code)) throw err;
           rc = ""; // thread_not_found etc.: skip it
         }
-        if (!rc) {
-          await database
-            .update(slackMessages)
-            .set({ repliesDone: true })
-            .where(and(eq(slackMessages.organizationId, org), eq(slackMessages.channelId, parent.channelId), eq(slackMessages.ts, parent.ts)));
-        }
+        if (!rc) await store.markThreadDone(org, parent.channelId, parent.ts);
         await save({});
       }
     }
@@ -413,13 +353,10 @@ async function runJob(database: Db, job: Job, deadline: number) {
   }
 }
 
-/** Removes everything Slack an org has (app, tokens, memory). Used by "등록 해제". */
-export async function purgeSlack(organizationId: string) {
+/** Removes everything Slack an org has (app, tokens, jobs, memory). Used by "등록 해제". */
+export async function purgeSlack(organizationId: string, store: SlackMemoryStore = supabaseSlackStore) {
   const database = await ready();
-  await database.delete(slackMessages).where(eq(slackMessages.organizationId, organizationId));
-  await database.delete(slackConversationAccess).where(eq(slackConversationAccess.organizationId, organizationId));
-  await database.delete(slackConversations).where(eq(slackConversations.organizationId, organizationId));
-  await database.delete(slackUsers).where(eq(slackUsers.organizationId, organizationId));
+  await store.purge(organizationId);
   await database.delete(slackBackfills).where(eq(slackBackfills.organizationId, organizationId));
   await database.delete(slackConnections).where(eq(slackConnections.organizationId, organizationId));
   await database.delete(slackApps).where(eq(slackApps.organizationId, organizationId));

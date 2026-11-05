@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { isResponse, requireMember } from "@/lib/commitments/auth";
 import { isAdminOf, orgInfo } from "@/lib/commitments/org";
-import { getSlackApp, saveSlackApp, slackEventsUrl, slackManifest, slackRedirectUri } from "@/lib/commitments/slack";
+import { getGlobalApp, getSlackApp, saveSlackApp, slackEventsUrl, slackManifest, slackRedirectUri } from "@/lib/commitments/slack";
 import { progress, purgeSlack } from "@/lib/commitments/slack-sync";
 
 export const runtime = "nodejs";
@@ -27,6 +27,9 @@ export async function GET(request: NextRequest) {
     configured: Boolean(app),
     teamName: app?.teamName ?? null,
     eventsReady: Boolean(app?.signingSecret),
+    distributed: Boolean(app?.distributed),
+    // Our "Add to Slack" app exists: an org without its own app can install it.
+    distributedAvailable: !app && Boolean(await getGlobalApp()),
     isAdmin,
     // Org-wide counts only: no message content, no DM names.
     orgProgress: isAdmin && app ? await progress(member.organizationId, null) : null,

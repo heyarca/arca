@@ -395,6 +395,8 @@ export const slackApps = pgTable("slack_apps", {
   botUserId: text("bot_user_id"),
   /** Set once the bot has joined every public channel (channels:join). */
   botJoinedAt: timestamp("bot_joined_at", { withTimezone: true }),
+  /** Our distributed "Add to Slack" app (credentials from env) instead of the customer's in-house app. */
+  distributed: boolean("distributed").notNull().default(false),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -483,4 +485,26 @@ export const slackBackfills = pgTable("slack_backfills", {
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
+/** One-time links where someone outside ARCA (e.g. the customer's Slack owner) pastes
+ *  Slack app credentials. Only the token's hash is stored; single use, 24 hours. */
+export const slackRegistrationLinks = pgTable("slack_registration_links", {
+  tokenHash: text("token_hash").primaryKey(),
+  /** org = that org's in-house app; distributed = our "Add to Slack" app. */
+  kind: text("kind").notNull(),
+  organizationId: uuid("organization_id").references(() => organizations.id),
+  createdBy: uuid("created_by").references(() => users.id),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Our own distributed Slack app (one row, id "default"); secrets sealed. */
+export const slackGlobalApp = pgTable("slack_global_app", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id").notNull(),
+  clientSecret: text("client_secret").notNull(),
+  signingSecret: text("signing_secret").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

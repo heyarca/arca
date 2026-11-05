@@ -83,6 +83,7 @@ const STATEMENTS = [
   `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "bot_token" text;`,
   `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "bot_user_id" text;`,
   `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "bot_joined_at" timestamp with time zone;`,
+  `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "distributed" boolean DEFAULT false NOT NULL;`,
   `CREATE TABLE IF NOT EXISTS "slack_conversations" (
      "organization_id" uuid NOT NULL REFERENCES "public"."organizations"("id"), "channel_id" text NOT NULL,
      "name" text, "kind" text NOT NULL, "history_cursor" text, "history_done" boolean DEFAULT false NOT NULL, "error" text,
@@ -108,6 +109,14 @@ const STATEMENTS = [
      "last_error" text, "retry_after" timestamp with time zone, "lease_until" timestamp with time zone,
      "started_at" timestamp with time zone DEFAULT now() NOT NULL, "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
      "finished_at" timestamp with time zone);`,
+  `CREATE TABLE IF NOT EXISTS "slack_registration_links" (
+     "token_hash" text PRIMARY KEY NOT NULL, "kind" text NOT NULL,
+     "organization_id" uuid REFERENCES "public"."organizations"("id"), "created_by" uuid REFERENCES "public"."users"("id"),
+     "expires_at" timestamp with time zone NOT NULL, "used_at" timestamp with time zone,
+     "created_at" timestamp with time zone DEFAULT now() NOT NULL);`,
+  `CREATE TABLE IF NOT EXISTS "slack_global_app" (
+     "id" text PRIMARY KEY NOT NULL, "client_id" text NOT NULL, "client_secret" text NOT NULL, "signing_secret" text NOT NULL,
+     "updated_at" timestamp with time zone DEFAULT now() NOT NULL);`,
   // ARCA for Teams desktop recordings.
   `CREATE TABLE IF NOT EXISTS "meetings" (
      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

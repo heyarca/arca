@@ -5,7 +5,7 @@
 
 const DESKTOP = Boolean(window.arca);
 const ASSET = DESKTOP ? "assets/" : "/teams/";
-const WEB_VERSION = "0.2.1";
+const WEB_VERSION = "0.2.2";
 const root = document.getElementById("root");
 const S = {
   boot: null,
@@ -1191,7 +1191,9 @@ async function drawSlackSettings() {
             <li>만든 앱의 Basic Information › App Credentials에서 Client ID, Client Secret, Signing Secret을 아래에 입력</li>
             <li>새 메시지를 실시간으로 받으려면 Event Subscriptions의 Request URL이 <b class="code">${esc(app.eventsUrl)}</b> 인지 확인</li>
           </ol>
-          <div><button class="btn small" id="copy-manifest">매니페스트 복사</button></div>
+          ${app.distributedAvailable ? `<div style="display:grid;gap:6px"><div><button class="btn small primary" id="slack-add">Slack에 추가</button></div><span class="hint">ARCA가 만든 앱을 바로 설치해요. Slack 정책상 이 방식은 지난 기록을 대화마다 최근 일부만 가져오고, 새 메시지는 모두 받아요. 회사 전용 앱을 만들면 지난 기록 전체를 가져올 수 있어요(아래).</span></div>` : ""}
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="copy-manifest">매니페스트 복사</button><button class="btn small" id="slack-reglink">등록 링크 만들기</button></div>
+          <div id="reglink-box"></div>
           <div class="row2"><input class="input" id="slack-id" placeholder="Client ID" autocomplete="off" /><input class="input" id="slack-secret" type="password" placeholder="Client Secret" autocomplete="off" /></div>
           <input class="input" id="slack-signing" type="password" placeholder="Signing Secret (실시간 메시지용)" autocomplete="off" />
           <div><button class="btn small primary" id="slack-save">Slack 앱 등록</button></div>
@@ -1204,6 +1206,32 @@ async function drawSlackSettings() {
         toast("매니페스트를 복사했어요");
       } catch {
         prompt("매니페스트를 복사해 주세요", text);
+      }
+    });
+    $("#slack-add")?.addEventListener("click", async () => {
+      try {
+        const { url } = await call("POST", "/api/arca/slack/install");
+        window.open(url, "_blank", "noopener");
+        toast("브라우저에서 Slack 설치를 마치면 연결돼요");
+        for (let i = 0; i < 60 && S.view === "settings"; i++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          if ((await loadSlack()).appConfigured) return drawSlackSettings();
+        }
+      } catch (e) {
+        fail(e);
+      }
+    });
+    $("#slack-reglink")?.addEventListener("click", async () => {
+      try {
+        const { url } = await call("POST", "/api/arca/slack/registration-link", {});
+        $("#reglink-box").innerHTML = `<div class="field"><label>Slack 앱 주인에게 보낼 등록 링크 · 한 번만 쓸 수 있고 24시간 뒤 만료돼요</label>
+          <div class="invite-box"><input class="input" id="reglink" readonly value="${esc(url)}" /><button class="btn small" id="copy-reglink">복사</button></div></div>`;
+        $("#copy-reglink").addEventListener("click", async () => {
+          await navigator.clipboard.writeText($("#reglink").value).catch(() => ($("#reglink").select(), document.execCommand("copy")));
+          toast("등록 링크를 복사했어요");
+        });
+      } catch (e) {
+        fail(e);
       }
     });
     $("#slack-save")?.addEventListener("click", async () => {
