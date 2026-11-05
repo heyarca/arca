@@ -12,8 +12,13 @@ enum WidgetCopy {
     static func pick(_ ko: String, _ en: String) -> String { ko }
 }
 
-struct ArcaToggleRecordingIntent: AppIntent {
-    static let title: LocalizedStringResource = "Toggle"
+struct ArcaStopRecordingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Stop"
+    func perform() async throws -> some IntentResult { .result() }
+}
+
+struct ArcaStartRecordingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Record"
     func perform() async throws -> some IntentResult { .result() }
 }
 
@@ -86,6 +91,7 @@ struct Card<V: View>: View {
         ("recording", ActivityLook(isRecording: true, isPaused: false, startedAt: started)),
         ("recording-long", ActivityLook(isRecording: true, isPaused: false, startedAt: longest)),
         ("recording-paused", ActivityLook(isRecording: true, isPaused: true, startedAt: started)),
+        ("recording-stale", ActivityLook(isRecording: true, isPaused: false, startedAt: started, isStale: true)),
         ("companion-sleep", ActivityLook(isRecording: false, isPaused: false, startedAt: .now, pose: "sleep")),
         ("companion-code", ActivityLook(isRecording: false, isPaused: false, startedAt: .now, pose: "code")),
         ("companion-note", ActivityLook(isRecording: false, isPaused: false, startedAt: .now, detail: "스크린샷 읽는 중이에요")),
@@ -101,8 +107,8 @@ struct Card<V: View>: View {
             check(h <= 76, "lock \(name) @\(Int(width)): banner stays one row tall (\(h)pt)")
             check(!look.subtitle.isEmpty, "lock \(name): subtitle \"\(look.subtitle)\"")
             // Row budget: padding 32, glyph 40, gaps 12+6, timer + stop (or mic) on the right.
-            let right = look.isRecording ? ElapsedTimer.width(for: 20) + 12 + 32 : 36
-            let room = width - 32 - 40 - 12 - 6 - 12 - right - (look.isRecording && !look.isPaused ? 11 : 0)
+            let right = look.isRecording ? (look.showsTimer ? ElapsedTimer.width(for: 20) + 12 : 0) + 32 : 36
+            let room = width - 32 - 40 - 12 - 6 - 12 - right - (look.showsTimer && !look.isPaused ? 11 : 0)
             if let sub = render(Text(look.subtitle).font(.caption).fixedSize(), "subtitle-\(name)-\(Int(width))") {
                 let need = CGFloat(sub.pixelsWide) / 3
                 // The view may shrink the caption to 85% before it truncates.
@@ -110,6 +116,10 @@ struct Card<V: View>: View {
             } else { failures += 1 }
         }
     }
+    // A stale recording face (app killed / stop never reached it) must not count.
+    let stale = ActivityLook(isRecording: true, isPaused: false, startedAt: started, isStale: true)
+    check(!stale.showsTimer, "stale recording: timer hidden")
+    check(ActivityLook(isRecording: true, isPaused: false, startedAt: started).showsTimer, "live recording: timer shown")
     // Timer on one line in every slot it appears in.
     for (slot, size, width) in [("lock/expanded", CGFloat(20), CGFloat?.none), ("compact", 12, 50)] {
         for (label, date) in [("3:36:36", started), ("13:36:36", longest)] {
