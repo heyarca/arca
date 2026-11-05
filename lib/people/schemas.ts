@@ -7,12 +7,25 @@ import { z } from "zod";
 const str = (max: number) => z.string().trim().max(max);
 const optStr = (max: number) => str(max).nullish();
 
+/** Same grammar as lib/people/logic.ts normalizeHandle (and arca-connect's
+ *  Profile.validHandle), case-folded: a handle the matcher would discard is
+ *  rejected here instead of silently creating an unmatched duplicate. */
+const handleSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toLowerCase())
+  .pipe(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "invalid handle"));
+
+/** RFC 3339 with an offset, and a real calendar date: `new Date()` would
+ *  turn 2026-02-31 into March 3 without complaint. */
+export const isoDateTime = z.iso.datetime({ offset: true });
+
 export const socialsSchema = z.record(z.string().max(40), z.string().max(300)).refine((o) => Object.keys(o).length <= 30, "too many socials");
 
 export const personInputSchema = z.object({
   name: str(120).min(1),
   arcaOwner: optStr(64),
-  handle: optStr(40),
+  handle: handleSchema.nullish(),
   company: optStr(120),
   role: optStr(120),
   bio: optStr(500),
@@ -25,7 +38,7 @@ export const personInputSchema = z.object({
 });
 
 export const encounterInputSchema = z.object({
-  at: z.string().max(40).refine((v) => !Number.isNaN(new Date(v).getTime()), "invalid time"),
+  at: isoDateTime,
   place: optStr(200),
   placeLabel: optStr(200),
   lat: z.number().min(-90).max(90).nullish(),
@@ -66,7 +79,7 @@ export const bindPageBodySchema = z.object({
 });
 
 export const connectHandleBodySchema = z.object({
-  handle: str(40).min(1),
+  handle: handleSchema,
   relayOwnerId: str(64).min(1),
 });
 
@@ -74,7 +87,7 @@ export const connectHandleBodySchema = z.object({
 export const personRefSchema = z
   .object({
     id: z.string().uuid().optional(),
-    handle: str(40).optional(),
+    handle: handleSchema.optional(),
     arcaOwner: str(64).optional(),
     email: str(254).optional(),
     phone: str(40).optional(),

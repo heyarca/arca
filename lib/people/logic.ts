@@ -34,6 +34,10 @@ export function normalizeEmail(raw: string | null | undefined): string | null {
  */
 export function normalizePhone(raw: string | null | undefined): string | null {
   const trimmed = raw?.trim() ?? "";
+  // Only phone punctuation around the digits. "call 010-…" or "ext. 12" is
+  // not a phone number, and stripping the letters would let free text from
+  // the public form match a real person's number.
+  if (!/^\+?[0-9 ().\-]+$/.test(trimmed)) return null;
   const digits = trimmed.replace(/\D/g, "");
   if (digits.length < 7 || digits.length > 15) return null;
   if (!trimmed.startsWith("+") && digits.startsWith("0") && digits.length >= 9 && digits.length <= 11) {
@@ -327,11 +331,14 @@ export interface PageContent {
  *  appended under a marker so nothing is dropped. No cap is applied — the
  *  rebuild entry written alongside makes the next consolidation rewrite it. */
 export function mergePageContent(winner: PageContent, loser: PageContent): PageContent {
+  // The loser page is deleted, so every kept field that named it — in either
+  // page — must name the winner instead.
+  const fix = (t: string) => rewriteSlugRefs(t.trim(), loser.slug, winner.slug);
   const marker = `— merged from ${loser.slug} —`;
-  const parts = [winner.body.trim(), marker];
-  if (loser.summary.trim()) parts.push(loser.summary.trim());
-  if (loser.body.trim()) parts.push(rewriteSlugRefs(loser.body.trim(), loser.slug, winner.slug));
-  const summary = winner.summary.trim() || loser.summary.trim();
+  const parts = [fix(winner.body), marker];
+  if (loser.summary.trim()) parts.push(fix(loser.summary));
+  if (loser.body.trim()) parts.push(fix(loser.body));
+  const summary = fix(winner.summary) || fix(loser.summary);
   return {
     slug: winner.slug,
     title: winner.title || loser.title,

@@ -1,10 +1,12 @@
 import { z } from "zod";
 
+import { isoDateTime } from "./schemas";
+
 /** arca-connect's Conversation.Summary, plus the encounter facts the app
  *  already holds (when, where, what the person said about consent). */
 export const conversationBodySchema = z.object({
   conversationId: z.string().trim().min(1).max(64),
-  startedAt: z.string().max(40).refine((v) => !Number.isNaN(new Date(v).getTime()), "invalid time"),
+  startedAt: isoDateTime,
   place: z.string().trim().max(200).nullish(),
   title: z.string().trim().max(200).nullish(),
   topics: z.array(z.string().trim().max(200)).max(10).optional(),

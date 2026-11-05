@@ -50,6 +50,12 @@ describe("identity normalization", () => {
     assert.equal(normalizePhone("+1 (415) 555-0100"), "14155550100");
   });
 
+  it("rejects free text that merely contains a number", () => {
+    assert.equal(normalizePhone("call 010-1234-5678"), null);
+    assert.equal(normalizePhone("010-1234-5678 ext. 12"), null);
+    assert.equal(normalizePhone("(02) 123.4567"), "8221234567");
+  });
+
   it("rejects phones too short to identify anyone", () => {
     assert.equal(normalizePhone("12345"), null);
     assert.equal(normalizePhone(null), null);
@@ -192,6 +198,18 @@ describe("mergePageContent", () => {
     assert.match(merged.body, /Met at YC dinner\./);
     assert.match(merged.body, /likes people\/kim-cs jokes/);
     assert.deepEqual(merged.edges, ["objects/toss", "arcs/2026-11-01-yc"]);
+  });
+
+  it("repoints references to the loser in every kept field", () => {
+    const merged = mergePageContent(
+      { slug: "people/a", title: "A", summary: "Same as people/b.", body: "- see people/b", edges: [] },
+      { slug: "people/b", title: "B", summary: "Alias of people/b.", body: "- b", edges: [] },
+    );
+    // The provenance marker names the loser on purpose; nothing else may.
+    const withoutMarker = merged.body.replace("— merged from people/b —", "");
+    assert.doesNotMatch(withoutMarker, /people\/b(?![-a-z])/);
+    assert.doesNotMatch(merged.summary, /people\/b(?![-a-z])/);
+    assert.match(merged.body, /— merged from people\/b —/);
   });
 });
 
