@@ -861,15 +861,12 @@ function drawEntries() {
     box.innerHTML = emptyState("검색 결과가 없어요", `“${esc(S.q.memory)}”에 맞는 메모리가 없어요.`);
     return;
   }
-  box.innerHTML = `<div class="list">${list.slice(0, S.memoryShown).map(entryRow).join("")}</div>${list.length > S.memoryShown ? `<div class="more" id="more">더 불러오는 중…</div>` : ""}`;
+  box.innerHTML = `<div class="list">${list.slice(0, S.memoryShown).map(entryRow).join("")}</div>${list.length > S.memoryShown ? `<button class="more" id="more">${list.length - S.memoryShown}개 더 보기</button>` : ""}`;
   const more = $("#more");
   if (more) {
-    const io = new IntersectionObserver((seen) => {
-      if (!seen.some((x) => x.isIntersecting)) return;
-      io.disconnect();
-      S.memoryShown += 30;
-      drawEntries();
-    });
+    const next = () => ((S.memoryShown += 30), drawEntries());
+    more.addEventListener("click", next);
+    const io = new IntersectionObserver((seen) => seen.some((x) => x.isIntersecting) && (io.disconnect(), next()), { root: main() });
     io.observe(more);
   }
   box.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => ((S.editingEntry = b.dataset.edit), drawEntries(), $("#edit").focus())));

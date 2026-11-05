@@ -311,4 +311,5 @@ a.btn { text-decoration: none; color: inherit; }
 .block > p { margin: 0; font-size: 15px; line-height: 1.7; }
 details.block summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--mut); }
 .transcript { margin-top: 12px; white-space: pre-wrap; font-size: 13.5px; color: var(--mut); line-height: 1.75; border-left: 2px solid var(--line); padding-left: 14px; }
-.more { text-align: center; color: var(--faint); font-size: 12.5px; padding: 18px; }
+.more { display: block; margin: 12px auto 0; border: 0; background: none; color: var(--mut); font-size: 13px; padding: 12px 18px; border-radius: 10px; }
+.more:hover { background: #efe8df; color: var(--text); }
