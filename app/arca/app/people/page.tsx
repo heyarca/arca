@@ -1,28 +1,37 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../client";
-import { fmtDate, type HeardOf, type PersonSummary } from "./types";
+import { fmtDate, type HeardOf, type PeoplePage, type PersonSummary } from "./types";
 
 // docs/ARCA-PEOPLE.md §6 step 5 — everyone you have met, where you last met
 // them, and names ARCA heard in conversations but nobody has linked yet.
 export default function PeoplePage() {
   const [people, setPeople] = useState<PersonSummary[] | null>(null);
   const [heardOf, setHeardOf] = useState<HeardOf[]>([]);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Only the latest request may commit: a slow reply for "So" must not
+  // overwrite the results already shown for "Sora".
+  const latest = useRef(0);
 
-  const load = useCallback(async (query: string) => {
-    setError(null);
+  const load = useCallback(async (query: string, offset = 0) => {
+    const ticket = ++latest.current;
     try {
-      const data = await api<{ people: PersonSummary[]; heardOf: HeardOf[] }>(
-        `/api/brain/people${query ? `?q=${encodeURIComponent(query)}` : ""}`,
-      );
-      setPeople(data.people);
+      const params = new URLSearchParams();
+      if (query) params.set("q", query);
+      if (offset) params.set("offset", String(offset));
+      const data = await api<PeoplePage>(`/api/brain/people${params.size ? `?${params}` : ""}`);
+      if (ticket !== latest.current) return;
+      setError(null);
+      setPeople((prev) => (offset && prev ? [...prev, ...data.people] : data.people));
+      setNextOffset(data.nextOffset);
       setHeardOf(data.heardOf);
     } catch (e) {
+      if (ticket !== latest.current) return;
       setError(e instanceof Error ? e.message : "불러오지 못했습니다.");
       setPeople([]);
     }
@@ -87,6 +96,11 @@ export default function PeoplePage() {
                 </Link>
               ))}
             </div>
+          )}
+          {nextOffset !== null && (
+            <button className="a-btn-ghost" style={{ marginTop: 16 }} onClick={() => void load(q.trim(), nextOffset)}>
+              더 보기
+            </button>
           )}
         </div>
         <aside>

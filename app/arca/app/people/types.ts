@@ -19,6 +19,8 @@ export type PersonSummary = {
   verified: boolean;
 };
 
+export type PeoplePage = { people: PersonSummary[]; nextOffset: number | null; heardOf: HeardOf[] };
+
 export type HeardOf = { slug: string; title: string; summary: string; updatedAt: string };
 
 export type Encounter = {
@@ -77,11 +79,19 @@ export function consentLabel(c: boolean | null): string {
   return c === true ? "기억해도 돼요" : c === false ? "기억하지 말아요" : "아직 안 물어봄";
 }
 
-/** "+82 10-1234-5678" from the stored "821012345678". */
+/** Korean local form of a stored "82…" number: 010-1234-5678, and Seoul's
+ *  two-digit 02 area code as 02-123-4567 / 02-1234-5678. Anything else is
+ *  shown in international form. */
 export function fmtPhone(digits: string): string {
-  if (digits.startsWith("82") && digits.length >= 11) {
+  if (digits.startsWith("82") && digits.length >= 10) {
     const local = `0${digits.slice(2)}`;
-    return local.replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
+    if (local.startsWith("02")) {
+      const m = local.match(/^(02)(\d{3,4})(\d{4})$/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    } else {
+      const m = local.match(/^(0\d{2})(\d{3,4})(\d{4})$/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    }
   }
   return `+${digits}`;
 }
