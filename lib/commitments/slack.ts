@@ -7,31 +7,54 @@
  */
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import { slackApps, slackConnections } from "@/lib/db/schema";
+import { slackApps, slackConnections, slackUsers } from "@/lib/db/schema";
 import { ensureCommitmentSchema } from "./schema-bootstrap";
 
-export const SLACK_USER_SCOPES = ["search:read", "users:read"];
+/** Read-only, everything a person can see (Min 11/5: staff pre-consented; the
+ *  customer's own in-house app). Must stay a subset of the manifest's user scopes. */
+export const SLACK_USER_SCOPES = [
+  "search:read", "users:read", "users:read.email", "users.profile:read",
+  "channels:read", "channels:history", "groups:read", "groups:history",
+  "im:read", "im:history", "mpim:read", "mpim:history",
+  "files:read", "reactions:read", "team:read", "usergroups:read",
+  "bookmarks:read", "pins:read", "links:read", "remote_files:read", "emoji:read",
+];
+export const SLACK_BOT_SCOPES = [
+  "channels:read", "channels:history", "channels:join", "groups:read", "groups:history",
+  "im:read", "im:history", "mpim:read", "mpim:history", "users:read", "users:read.email",
+  "files:read", "reactions:read", "team:read", "usergroups:read",
+];
+export const SLACK_MESSAGE_EVENTS = ["message.channels", "message.groups", "message.im", "message.mpim"];
+
+export const slackEventsUrl = (origin: string) => `${origin}/api/arca/slack/events`;
 
 export function slackRedirectUri(origin: string) {
   return `${origin}/api/arca/slack/callback`;
 }
 
-/** What the customer's Slack admin pastes into "Create app → From a manifest". */
+/** What the customer's Slack admin pastes into "Create app → From a manifest".
+ *  No write scopes: ARCA never posts. Events stream new messages after the backfill. */
 export function slackManifest(origin: string) {
   return {
     display_information: {
       name: "ARCA for Teams",
-      description: "나를 멘션한 Slack 메시지를 ARCA 회사 할 일로 가져와요.",
+      description: "업무 기록을 읽어 회사 기억과 할 일로 정리해요. Slack에 글을 쓰지 않아요.",
       background_color: "#e8590c",
     },
+    features: { bot_user: { display_name: "ARCA", always_online: true } },
     oauth_config: {
       redirect_urls: [slackRedirectUri(origin)],
-      scopes: { user: SLACK_USER_SCOPES },
+      scopes: { user: SLACK_USER_SCOPES, bot: SLACK_BOT_SCOPES },
     },
-    settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
+    settings: {
+      event_subscriptions: { request_url: slackEventsUrl(origin), user_events: SLACK_MESSAGE_EVENTS, bot_events: SLACK_MESSAGE_EVENTS },
+      org_deploy_enabled: false,
+      socket_mode_enabled: false,
+      token_rotation_enabled: false,
+    },
   };
 }
 
@@ -90,18 +113,15 @@ export async function getSlackApp(organizationId: string) {
   return row ?? null;
 }
 
-export async function saveSlackApp(organizationId: string, userId: string, clientId: string, clientSecret: string) {
+export async function saveSlackApp(organizationId: string, userId: string, clientId: string, clientSecret: string, signingSecret: string | null) {
   const database = await ready();
-  const values = { organizationId, clientId, clientSecret: seal(clientSecret), createdBy: userId, teamId: null, teamName: null };
+  const values = {
+    organizationId, clientId, clientSecret: seal(clientSecret), signingSecret: signingSecret ? seal(signingSecret) : null,
+    createdBy: userId, teamId: null, teamName: null, teamDomain: null, botToken: null, botUserId: null, botJoinedAt: null,
+  };
   await database.insert(slackApps).values(values).onConflictDoUpdate({ target: slackApps.organizationId, set: values });
   // New app credentials: tokens from the old app are for a different app.
   await database.delete(slackConnections).where(eq(slackConnections.organizationId, organizationId));
-}
-
-export async function deleteSlackApp(organizationId: string) {
-  const database = await ready();
-  await database.delete(slackConnections).where(eq(slackConnections.organizationId, organizationId));
-  await database.delete(slackApps).where(eq(slackApps.organizationId, organizationId));
 }
 
 export async function getConnection(userId: string) {
@@ -131,6 +151,8 @@ export async function completeOAuth(state: { userId: string; organizationId: str
   const app = await getSlackApp(state.organizationId);
   if (!app) throw new Error("이 팀에는 아직 Slack 앱이 등록되지 않았어요.");
   const r = await slack<{
+    access_token?: string;
+    bot_user_id?: string;
     authed_user?: { id: string; access_token?: string; scope?: string };
     team?: { id: string; name?: string };
   }>("oauth.v2.access", null, {
@@ -144,8 +166,20 @@ export async function completeOAuth(state: { userId: string; organizationId: str
   // One workspace per org: the first connection names it, later ones must match.
   if (app.teamId && app.teamId !== r.team.id) throw new Error("이 팀에 등록된 Slack 워크스페이스가 아니에요.");
   const database = await ready();
-  if (!app.teamId) {
-    await database.update(slackApps).set({ teamId: r.team.id, teamName: r.team.name ?? null }).where(eq(slackApps.organizationId, state.organizationId));
+  // The admin's connect also installs the bot: keep its token for channels:join.
+  if (r.access_token && r.bot_user_id) {
+    await database
+      .update(slackApps)
+      .set({ botToken: seal(r.access_token), botUserId: r.bot_user_id, botJoinedAt: null })
+      .where(eq(slackApps.organizationId, state.organizationId));
+  }
+  if (!app.teamId || !app.teamDomain) {
+    // Domain for permalinks (https://<domain>.slack.com/archives/…).
+    const t = await slack<{ team?: { domain?: string } }>("team.info", token, {});
+    await database
+      .update(slackApps)
+      .set({ teamId: r.team.id, teamName: r.team.name ?? null, teamDomain: t.team?.domain ?? null })
+      .where(eq(slackApps.organizationId, state.organizationId));
   }
   const values = {
     userId: state.userId,
@@ -162,47 +196,47 @@ export async function completeOAuth(state: { userId: string; organizationId: str
 
 export type SlackItem = { id: string; text: string; from: string | null; channel: string | null; permalink: string; at: string };
 
-type SearchMatch = {
-  ts: string;
-  text: string;
-  user?: string;
-  username?: string;
-  permalink: string;
-  channel?: { id: string; name?: string; is_im?: boolean };
-};
-
-/** Recent messages that mention this person (newest first), not written by them. */
-export async function mentionsFor(conn: { accessToken: string; slackUserId: string }, days = 14): Promise<SlackItem[]> {
-  const token = unseal(conn.accessToken);
-  const after = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
-  const r = await slack<{ messages?: { matches?: SearchMatch[] } }>("search.messages", token, {
-    query: `<@${conn.slackUserId}> after:${after}`,
-    sort: "timestamp",
-    sort_dir: "desc",
-    count: "40",
-  });
-  if (!r.ok) throw new Error(`Slack 검색 실패: ${r.error}`);
-  const matches = (r.messages?.matches ?? []).filter((m) => m.user !== conn.slackUserId);
-  // Show names, not <@U…> ids.
-  const ids = [...new Set(matches.flatMap((m) => [m.user, ...[...m.text.matchAll(/<@([A-Z0-9]+)>/g)].map((x) => x[1])]).filter(Boolean))] as string[];
-  const names = new Map<string, string>();
-  await Promise.all(
-    ids.slice(0, 40).map(async (id) => {
-      const u = await slack<{ user?: { real_name?: string; name?: string; profile?: { display_name?: string } } }>("users.info", token, { user: id });
-      if (u.ok && u.user) names.set(id, u.user.profile?.display_name || u.user.real_name || u.user.name || id);
-    }),
+/** Messages from the last two weeks that are for this person: they mention them,
+ *  or someone wrote to them in a DM. Only conversations they can see. */
+export async function mentionsFor(member: { userId: string; organizationId: string }, conn: { slackUserId: string }, days = 14): Promise<SlackItem[]> {
+  const database = await ready();
+  const app = await getSlackApp(member.organizationId);
+  const since = new Date(Date.now() - days * 86400_000);
+  const rows = (await database.execute(sql`
+    select m.channel_id, m.ts, m.thread_ts, m.text, m.at, m.slack_user_id, u.name as from_name, c.name as channel_name, c.kind
+    from slack_messages m
+    join slack_conversations c on c.organization_id = m.organization_id and c.channel_id = m.channel_id
+    left join slack_users u on u.organization_id = m.organization_id and u.slack_user_id = m.slack_user_id
+    where m.organization_id = ${member.organizationId} and m.at >= ${since}
+      and m.slack_user_id is distinct from ${conn.slackUserId}
+      and (m.text like ${`%<@${conn.slackUserId}>%`} or c.kind = 'im')
+      and (c.kind = 'public' or exists (select 1 from slack_conversation_access a
+            where a.organization_id = m.organization_id and a.channel_id = m.channel_id and a.user_id = ${member.userId}))
+    order by m.at desc limit 60`)) as unknown as {
+    channel_id: string; ts: string; thread_ts: string | null; text: string; at: Date | string; from_name: string | null; channel_name: string | null; kind: string;
+  }[];
+  const names = new Map(
+    (await database.select().from(slackUsers).where(eq(slackUsers.organizationId, member.organizationId))).map((u) => [u.slackUserId, u.name]),
   );
-  return matches.map((m) => ({
-    id: `${m.channel?.id ?? ""}:${m.ts}`,
-    text: m.text
-      .replace(/<@([A-Z0-9]+)(\|[^>]*)?>/g, (_, id) => `@${names.get(id) ?? id}`)
-      .replace(/<(https?:[^|>]+)\|([^>]+)>/g, "$2")
-      .replace(/<(https?:[^>]+)>/g, "$1")
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
-      .trim(),
-    from: (m.user && names.get(m.user)) || m.username || null,
-    channel: m.channel?.is_im ? "DM" : m.channel?.name ? `#${m.channel.name}` : null,
-    permalink: m.permalink,
-    at: new Date(Number(m.ts) * 1000).toISOString(),
+  const domain = app?.teamDomain ?? "app";
+  return rows.map((m) => ({
+    id: `${m.channel_id}:${m.ts}`,
+    text: readable(m.text, names),
+    from: m.from_name,
+    channel: m.kind === "im" ? "DM" : m.kind === "mpim" ? "그룹 DM" : m.channel_name ? `#${m.channel_name}` : null,
+    permalink: `https://${domain}.slack.com/archives/${m.channel_id}/p${m.ts.replace(".", "")}${m.thread_ts && m.thread_ts !== m.ts ? `?thread_ts=${m.thread_ts}&cid=${m.channel_id}` : ""}`,
+    at: new Date(m.at).toISOString(),
   }));
+}
+
+/** Slack mrkdwn → plain text: <@U…> to names, links to their labels. */
+export function readable(text: string, names: Map<string, string>) {
+  return text
+    .replace(/<@([A-Z0-9]+)(\|[^>]*)?>/g, (_, id) => `@${names.get(id) ?? id}`)
+    .replace(/<#[A-Z0-9]+\|([^>]+)>/g, "#$1")
+    .replace(/<!(here|channel|everyone)>/g, "@$1")
+    .replace(/<(https?:[^|>]+)\|([^>]+)>/g, "$2")
+    .replace(/<(https?:[^>]+)>/g, "$1")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .trim();
 }

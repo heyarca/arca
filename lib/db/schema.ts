@@ -384,8 +384,17 @@ export const slackApps = pgTable("slack_apps", {
   organizationId: uuid("organization_id").primaryKey().references(() => organizations.id),
   clientId: text("client_id").notNull(),
   clientSecret: text("client_secret").notNull(),
+  /** Sealed; verifies Events API requests. Optional until events are turned on. */
+  signingSecret: text("signing_secret"),
   teamId: text("team_id"),
   teamName: text("team_name"),
+  /** <domain>.slack.com, for permalinks. */
+  teamDomain: text("team_domain"),
+  /** Sealed bot token, from the admin's own connect (which also installs the bot). */
+  botToken: text("bot_token"),
+  botUserId: text("bot_user_id"),
+  /** Set once the bot has joined every public channel (channels:join). */
+  botJoinedAt: timestamp("bot_joined_at", { withTimezone: true }),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -400,4 +409,78 @@ export const slackConnections = pgTable("slack_connections", {
   accessToken: text("access_token").notNull(),
   scope: text("scope"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Company Slack memory. Every conversation an ARCA member's token can see. */
+export const slackConversations = pgTable(
+  "slack_conversations",
+  {
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    channelId: text("channel_id").notNull(),
+    name: text("name"),
+    /** public | private | mpim | im — private/mpim/im are shown only to members (slack_conversation_access). */
+    kind: text("kind").notNull(),
+    historyCursor: text("history_cursor"),
+    historyDone: boolean("history_done").notNull().default(false),
+    error: text("error"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.channelId] })],
+);
+
+/** Which ARCA users can see a conversation (their own token listed it, or an event was delivered to them). */
+export const slackConversationAccess = pgTable(
+  "slack_conversation_access",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.channelId, t.userId] })],
+);
+
+export const slackMessages = pgTable(
+  "slack_messages",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    ts: text("ts").notNull(),
+    threadTs: text("thread_ts"),
+    slackUserId: text("slack_user_id"),
+    text: text("text").notNull(),
+    replyCount: integer("reply_count").notNull().default(0),
+    repliesDone: boolean("replies_done").notNull().default(true),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.channelId, t.ts] }), index("slack_messages_org_at_idx").on(t.organizationId, t.at)],
+);
+
+export const slackUsers = pgTable(
+  "slack_users",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    slackUserId: text("slack_user_id").notNull(),
+    name: text("name").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.slackUserId] })],
+);
+
+/** One backfill per connected person: resumable, leased so two runners never overlap. */
+export const slackBackfills = pgTable("slack_backfills", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  organizationId: uuid("organization_id").notNull(),
+  status: text("status").notNull().default("queued"),
+  usersCursor: text("users_cursor"),
+  usersDone: boolean("users_done").notNull().default(false),
+  listCursor: text("list_cursor"),
+  listDone: boolean("list_done").notNull().default(false),
+  messagesImported: integer("messages_imported").notNull().default(0),
+  apiCalls: integer("api_calls").notNull().default(0),
+  rateLimitHits: integer("rate_limit_hits").notNull().default(0),
+  lastError: text("last_error"),
+  retryAfter: timestamp("retry_after", { withTimezone: true }),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
 });

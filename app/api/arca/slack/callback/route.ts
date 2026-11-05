@@ -1,9 +1,11 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 
 import { completeOAuth, verifyState } from "@/lib/commitments/slack";
+import { queueBackfill, runBackfills } from "@/lib/commitments/slack-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const page = (title: string, body: string, status = 200) =>
@@ -24,7 +26,10 @@ export async function GET(request: NextRequest) {
   if (!state || !code) return page("연결 링크가 만료됐어요", "ARCA for Teams에서 Slack 연결을 다시 눌러 주세요.", 400);
   try {
     const { teamName } = await completeOAuth(state, code, request.nextUrl.origin);
-    return page("Slack이 연결됐어요", `${teamName ?? "Slack"} 워크스페이스와 연결했어요. 이 창을 닫고 ARCA for Teams로 돌아가세요.`);
+    // Start reading history right away; the per-minute cron picks up the rest.
+    await queueBackfill(state.userId, state.organizationId);
+    after(() => runBackfills(Date.now() + 270_000, state.userId));
+    return page("Slack이 연결됐어요", `${teamName ?? "Slack"} 워크스페이스와 연결했어요. 지난 기록을 가져오기 시작했어요. 이 창을 닫고 ARCA for Teams로 돌아가세요.`);
   } catch (err) {
     return page("Slack 연결에 실패했어요", err instanceof Error ? err.message : "잠시 후 다시 시도해 주세요.", 400);
   }

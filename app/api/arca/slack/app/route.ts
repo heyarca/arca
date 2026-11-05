@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import { isResponse, requireMember } from "@/lib/commitments/auth";
 import { isAdminOf, orgInfo } from "@/lib/commitments/org";
-import { deleteSlackApp, getSlackApp, saveSlackApp, slackManifest, slackRedirectUri } from "@/lib/commitments/slack";
+import { getSlackApp, saveSlackApp, slackEventsUrl, slackManifest, slackRedirectUri } from "@/lib/commitments/slack";
+import { progress, purgeSlack } from "@/lib/commitments/slack-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,29 +22,39 @@ export async function GET(request: NextRequest) {
   const member = await requireMember(request);
   if (isResponse(member)) return member;
   const [app, org] = await Promise.all([getSlackApp(member.organizationId), orgInfo(member.organizationId)]);
+  const isAdmin = org ? isAdminOf(org, member.userId) : false;
   return NextResponse.json({
     configured: Boolean(app),
     teamName: app?.teamName ?? null,
-    isAdmin: org ? isAdminOf(org, member.userId) : false,
+    eventsReady: Boolean(app?.signingSecret),
+    isAdmin,
+    // Org-wide counts only: no message content, no DM names.
+    orgProgress: isAdmin && app ? await progress(member.organizationId, null) : null,
+    eventsUrl: slackEventsUrl(request.nextUrl.origin),
     redirectUrl: slackRedirectUri(request.nextUrl.origin),
     manifest: slackManifest(request.nextUrl.origin),
   });
 }
 
-const Body = z.object({ clientId: z.string().trim().regex(/^\d+\.\d+$/, "Client ID 형식"), clientSecret: z.string().trim().regex(/^[0-9a-f]{20,64}$/i, "Client Secret 형식") });
+const Body = z.object({
+  clientId: z.string().trim().regex(/^\d+\.\d+$/, "Client ID 형식"),
+  clientSecret: z.string().trim().regex(/^[0-9a-f]{20,64}$/i, "Client Secret 형식"),
+  signingSecret: z.string().trim().regex(/^[0-9a-f]{20,64}$/i, "Signing Secret 형식").nullable().optional(),
+});
 
 export async function PUT(request: NextRequest) {
   const member = await admin(request);
   if (isResponse(member)) return member;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Slack 앱의 Client ID와 Client Secret을 확인해 주세요." }, { status: 400 });
-  await saveSlackApp(member.organizationId, member.userId, parsed.data.clientId, parsed.data.clientSecret);
+  await saveSlackApp(member.organizationId, member.userId, parsed.data.clientId, parsed.data.clientSecret, parsed.data.signingSecret ?? null);
   return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(request: NextRequest) {
   const member = await admin(request);
   if (isResponse(member)) return member;
-  await deleteSlackApp(member.organizationId);
+  // Unregister = forget: app, tokens and every stored Slack message of this org.
+  await purgeSlack(member.organizationId);
   return NextResponse.json({ ok: true });
 }

@@ -5,7 +5,7 @@
 
 const DESKTOP = Boolean(window.arca);
 const ASSET = DESKTOP ? "assets/" : "/teams/";
-const WEB_VERSION = "0.2.0";
+const WEB_VERSION = "0.2.1";
 const root = document.getElementById("root");
 const S = {
   boot: null,
@@ -1142,7 +1142,7 @@ async function drawSlackPanel() {
   }
   const have = new Set(S.team.tasks.map((t) => t.sourceRef));
   panel.innerHTML = `<div class="slack-panel">
-    <div class="slack-head"><strong>최근 2주 동안 나를 멘션한 Slack 메시지</strong><button class="btn small ghost" id="slack-close">닫기</button></div>
+    <div class="slack-head"><strong>최근 2주 동안 나를 멘션했거나 나에게 온 Slack 메시지</strong><button class="btn small ghost" id="slack-close">닫기</button></div>
     ${items.length
       ? `<div class="list">${items
           .map(
@@ -1151,7 +1151,7 @@ async function drawSlackPanel() {
               ${have.has(m.permalink) ? `<span class="made">할 일에 있음</span>` : `<button class="btn small" data-slack-item="${i}">할 일로</button>`}</div>`,
           )
           .join("")}</div>`
-      : `<p class="note" style="margin:0">최근 2주 동안 나를 멘션한 메시지가 없어요.</p>`}
+      : `<p class="note" style="margin:0">최근 2주 동안 나를 멘션한 메시지가 없어요. Slack 기록을 가져오는 중이면 조금 뒤에 다시 열어 보세요.</p>`}
   </div>`;
   $("#slack-close").addEventListener("click", drawSlackPanel);
   $$("[data-slack-item]").forEach((b) =>
@@ -1184,13 +1184,16 @@ async function drawSlackSettings() {
   if (!app.configured) {
     box.innerHTML = app.isAdmin
       ? `<div style="display:grid;gap:12px;max-width:560px">
-          <p class="hint" style="margin:0">팀의 Slack 워크스페이스에 ARCA 전용 앱을 하나 만들면, 팀원마다 자기 Slack을 연결해 나를 멘션한 메시지를 할 일로 가져올 수 있어요.</p>
+          <p class="hint" style="margin:0">팀의 Slack 워크스페이스에 ARCA 전용 앱을 하나 만들면, 팀원마다 자기 Slack을 연결해 지난 기록까지 회사 기억으로 가져오고, 나를 멘션한 메시지를 할 일로 만들 수 있어요. ARCA는 Slack에 글을 쓰지 않아요.</p>
           <ol class="steps">
             <li>Slack 관리자가 <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a> › Create New App › From a manifest › 워크스페이스 선택 › 아래 매니페스트를 붙여 넣고 Create</li>
-            <li>만든 앱의 Basic Information › App Credentials에서 Client ID와 Client Secret을 아래에 입력</li>
+            <li>Install to Workspace로 설치(모든 읽기 권한 허용)</li>
+            <li>만든 앱의 Basic Information › App Credentials에서 Client ID, Client Secret, Signing Secret을 아래에 입력</li>
+            <li>새 메시지를 실시간으로 받으려면 Event Subscriptions의 Request URL이 <b class="code">${esc(app.eventsUrl)}</b> 인지 확인</li>
           </ol>
           <div><button class="btn small" id="copy-manifest">매니페스트 복사</button></div>
           <div class="row2"><input class="input" id="slack-id" placeholder="Client ID" autocomplete="off" /><input class="input" id="slack-secret" type="password" placeholder="Client Secret" autocomplete="off" /></div>
+          <input class="input" id="slack-signing" type="password" placeholder="Signing Secret (실시간 메시지용)" autocomplete="off" />
           <div><button class="btn small primary" id="slack-save">Slack 앱 등록</button></div>
         </div>`
       : `<p class="hint" style="margin:0">팀 관리자가 Slack 앱을 등록하면 여기서 내 Slack을 연결할 수 있어요.</p>`;
@@ -1205,7 +1208,7 @@ async function drawSlackSettings() {
     });
     $("#slack-save")?.addEventListener("click", async () => {
       try {
-        await call("PUT", "/api/arca/slack/app", { clientId: $("#slack-id").value, clientSecret: $("#slack-secret").value });
+        await call("PUT", "/api/arca/slack/app", { clientId: $("#slack-id").value, clientSecret: $("#slack-secret").value, signingSecret: $("#slack-signing").value.trim() || null });
         toast("Slack 앱을 등록했어요");
         drawSlackSettings();
       } catch (e) {
@@ -1214,14 +1217,38 @@ async function drawSlackSettings() {
     });
     return;
   }
+  const line = (p) =>
+    !p
+      ? ""
+      : `${{ queued: "곧 시작", running: "가져오는 중", rate_limited: "Slack 속도 제한으로 잠시 쉬는 중", done: "다 가져왔어요", error: "멈췄어요" }[p.status] || p.status} · 대화 ${p.conversationsDone.toLocaleString()}/${p.conversationsTotal.toLocaleString()} · 메시지 ${p.storedMessages.toLocaleString()}개${p.lastError ? ` · 마지막 오류: ${esc(p.lastError)}` : ""}`;
   box.innerHTML = `<div style="display:grid;gap:10px;max-width:560px">
     ${mine.connected
-      ? `<p style="margin:0"><span class="badge admin">연결됨</span> ${esc(mine.teamName || "Slack")} 워크스페이스. 할 일 화면의 “Slack에서 가져오기”로 나를 멘션한 메시지를 할 일로 만들 수 있어요.</p>
-         <div><button class="btn small" id="slack-off">연결 해제</button></div>`
-      : `<p class="hint" style="margin:0">내 Slack 계정을 연결하면 나를 멘션한 메시지를 할 일로 가져올 수 있어요. ARCA는 메시지를 검색만 하고 보내지 않아요.</p>
+      ? `<p style="margin:0"><span class="badge admin">연결됨</span> ${esc(mine.teamName || "Slack")} 워크스페이스. 내가 볼 수 있는 대화의 지난 기록을 회사 기억으로 가져와요. 내 DM과 비공개 채널은 그 대화에 있는 사람에게만 보여요.</p>
+         <p class="hint" style="margin:0" id="slack-progress">${line(mine.backfill)}</p>
+         <div style="display:flex;gap:8px"><button class="btn small" id="slack-again">다시 가져오기</button><button class="btn small ghost" id="slack-off">연결 해제</button></div>`
+      : `<p class="hint" style="margin:0">내 Slack 계정을 연결하면 내가 볼 수 있는 대화의 지난 기록을 가져오고, 나를 멘션한 메시지를 할 일로 만들 수 있어요. ARCA는 읽기만 하고 Slack에 글을 쓰지 않아요.</p>
          <div><button class="btn small primary" id="slack-on">Slack 연결</button></div>`}
-    ${app.isAdmin ? `<span class="hint">팀 Slack 앱${app.teamName ? ` · ${esc(app.teamName)}` : ""} · <button class="link" id="slack-unregister">등록 해제</button></span>` : ""}
+    ${app.isAdmin
+      ? `<div class="hint" style="display:grid;gap:6px">
+          <span>팀 Slack 앱${app.teamName ? ` · ${esc(app.teamName)}` : ""}${app.eventsReady ? " · 실시간 메시지 켜짐" : " · 실시간 메시지는 Signing Secret 등록 후"} · <button class="link" id="slack-unregister">등록 해제</button></span>
+          ${app.orgProgress ? `<span>팀 전체: ${line(app.orgProgress)} · <button class="link" id="slack-all">전체 가져오기</button></span>` : ""}
+        </div>`
+      : ""}
   </div>`;
+  const busy = (p) => p && ["queued", "running", "rate_limited"].includes(p.status);
+  if (busy(mine.backfill) || busy(app.orgProgress)) {
+    clearTimeout(S.slackPoll);
+    S.slackPoll = setTimeout(() => S.view === "settings" && drawSlackSettings(), 5000);
+  }
+  $("#slack-again")?.addEventListener("click", async () => {
+    await call("POST", "/api/arca/slack/backfill", {}).catch(fail);
+    drawSlackSettings();
+  });
+  $("#slack-all")?.addEventListener("click", async () => {
+    if (!confirm("연결된 팀원 모두의 Slack 기록을 다시 가져올까요? 이미 가져온 것은 그대로 두고 새 것만 더해요.")) return;
+    await call("POST", "/api/arca/slack/backfill", { all: true }).catch(fail);
+    drawSlackSettings();
+  });
   $("#slack-on")?.addEventListener("click", async () => {
     try {
       const { url } = await call("POST", "/api/arca/slack/connect");
@@ -1241,7 +1268,7 @@ async function drawSlackSettings() {
     drawSlackSettings();
   });
   $("#slack-unregister")?.addEventListener("click", async () => {
-    if (!confirm("팀의 Slack 앱 등록을 해제할까요? 팀원 모두의 Slack 연결도 끊겨요.")) return;
+    if (!confirm("팀의 Slack 앱 등록을 해제할까요? 팀원 모두의 Slack 연결이 끊기고, 가져온 Slack 기록도 모두 지워져요.")) return;
     await call("DELETE", "/api/arca/slack/app").catch(fail);
     drawSlackSettings();
   });

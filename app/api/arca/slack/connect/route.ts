@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { isResponse, requireMember } from "@/lib/commitments/auth";
-import { getSlackApp, signState, SLACK_USER_SCOPES, slackRedirectUri } from "@/lib/commitments/slack";
+import { isAdminOf, orgInfo } from "@/lib/commitments/org";
+import { getSlackApp, signState, SLACK_BOT_SCOPES, SLACK_USER_SCOPES, slackRedirectUri } from "@/lib/commitments/slack";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,9 @@ export async function POST(request: NextRequest) {
   const url = new URL("https://slack.com/oauth/v2/authorize");
   url.searchParams.set("client_id", app.clientId);
   url.searchParams.set("user_scope", SLACK_USER_SCOPES.join(","));
+  // The team admin's connect installs the bot too (it joins public channels and receives events).
+  const org = await orgInfo(member.organizationId);
+  if (org && isAdminOf(org, member.userId)) url.searchParams.set("scope", SLACK_BOT_SCOPES.join(","));
   url.searchParams.set("redirect_uri", slackRedirectUri(request.nextUrl.origin));
   url.searchParams.set("state", signState(member.userId, member.organizationId));
   if (app.teamId) url.searchParams.set("team", app.teamId);

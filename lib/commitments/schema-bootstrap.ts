@@ -78,6 +78,36 @@ const STATEMENTS = [
      "access_token" text NOT NULL, "scope" text,
      "created_at" timestamp with time zone DEFAULT now() NOT NULL
    );`,
+  `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "signing_secret" text;`,
+  `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "team_domain" text;`,
+  `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "bot_token" text;`,
+  `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "bot_user_id" text;`,
+  `ALTER TABLE "slack_apps" ADD COLUMN IF NOT EXISTS "bot_joined_at" timestamp with time zone;`,
+  `CREATE TABLE IF NOT EXISTS "slack_conversations" (
+     "organization_id" uuid NOT NULL REFERENCES "public"."organizations"("id"), "channel_id" text NOT NULL,
+     "name" text, "kind" text NOT NULL, "history_cursor" text, "history_done" boolean DEFAULT false NOT NULL, "error" text,
+     "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+     PRIMARY KEY ("organization_id","channel_id"));`,
+  `CREATE TABLE IF NOT EXISTS "slack_conversation_access" (
+     "organization_id" uuid NOT NULL, "channel_id" text NOT NULL, "user_id" uuid NOT NULL REFERENCES "public"."users"("id"),
+     PRIMARY KEY ("organization_id","channel_id","user_id"));`,
+  `CREATE TABLE IF NOT EXISTS "slack_messages" (
+     "organization_id" uuid NOT NULL, "channel_id" text NOT NULL, "ts" text NOT NULL, "thread_ts" text,
+     "slack_user_id" text, "text" text NOT NULL, "reply_count" integer DEFAULT 0 NOT NULL,
+     "replies_done" boolean DEFAULT true NOT NULL, "at" timestamp with time zone NOT NULL,
+     PRIMARY KEY ("organization_id","channel_id","ts"));`,
+  `CREATE INDEX IF NOT EXISTS "slack_messages_org_at_idx" ON "slack_messages" ("organization_id","at");`,
+  `CREATE TABLE IF NOT EXISTS "slack_users" (
+     "organization_id" uuid NOT NULL, "slack_user_id" text NOT NULL, "name" text NOT NULL,
+     PRIMARY KEY ("organization_id","slack_user_id"));`,
+  `CREATE TABLE IF NOT EXISTS "slack_backfills" (
+     "user_id" uuid PRIMARY KEY NOT NULL REFERENCES "public"."users"("id"), "organization_id" uuid NOT NULL,
+     "status" text DEFAULT 'queued' NOT NULL, "users_cursor" text, "users_done" boolean DEFAULT false NOT NULL,
+     "list_cursor" text, "list_done" boolean DEFAULT false NOT NULL,
+     "messages_imported" integer DEFAULT 0 NOT NULL, "api_calls" integer DEFAULT 0 NOT NULL, "rate_limit_hits" integer DEFAULT 0 NOT NULL,
+     "last_error" text, "retry_after" timestamp with time zone, "lease_until" timestamp with time zone,
+     "started_at" timestamp with time zone DEFAULT now() NOT NULL, "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+     "finished_at" timestamp with time zone);`,
   // ARCA for Teams desktop recordings.
   `CREATE TABLE IF NOT EXISTS "meetings" (
      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
