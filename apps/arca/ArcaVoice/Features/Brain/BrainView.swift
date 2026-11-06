@@ -612,11 +612,14 @@ struct BrainView: View {
             Text(L("아직 기억이 없어요", "No memories yet"))
                 .font(.system(.title3, design: .rounded, weight: .bold))
                 .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Text(L("녹음하거나 대화하면 여기에 기억이 생겨요.",
                    "Record or chat, and your memories show up here."))
                 .font(.system(.subheadline, design: .rounded))
                 .foregroundStyle(.white.opacity(0.72))
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 40)
             Button {
                 engine.load(context: context)

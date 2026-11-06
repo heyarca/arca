@@ -144,11 +144,17 @@ struct DayLogView: View {
     private var stackedBar: some View {
         let total = max(topSummaries.reduce(0) { $0 + $1.seconds }, 1)
         return GeometryReader { proxy in
+            let count = max(topSummaries.count, 1)
+            let available = max(proxy.size.width - CGFloat(count - 1) * 2, 0)
+            // Floors keep tiny slices visible, then everything is rescaled to
+            // exactly the row width so the bar never overhangs the card.
+            let floors = topSummaries.map { max(3, available * CGFloat($0.seconds) / CGFloat(total)) }
+            let scale = floors.reduce(0, +) > 0 ? available / floors.reduce(0, +) : 0
             HStack(spacing: 2) {
-                ForEach(topSummaries) { item in
+                ForEach(Array(topSummaries.enumerated()), id: \.element.id) { index, item in
                     RoundedRectangle(cornerRadius: 4)
                         .fill(color(for: item))
-                        .frame(width: max(3, proxy.size.width * item.seconds / total))
+                        .frame(width: max(1, floors[index] * scale))
                 }
             }
         }
