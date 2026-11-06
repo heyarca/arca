@@ -77,6 +77,26 @@ struct CompanionHomeView: View {
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
+    /// The window opens at this width, and now also stops here. Below it the
+    /// fixed columns (240 sidebar + a 300 list) leave the note page so little
+    /// room that its text wrapped one character per line. Height is left to
+    /// the content, as before.
+    static let minWindowWidth: CGFloat = 900
+
+    /// The right rail takes 300 pt. Docked, it needs a window wide enough for
+    /// sidebar + list + a readable note beside it; below this it floats over
+    /// the page instead of crushing it (at 900 pt it left the note ~56 pt).
+    static let railDockWidth: CGFloat = 1240
+
+    /// Starts high so a wide window never flashes the floating rail on launch.
+    @State private var shellWidth: CGFloat = 10_000
+    private var railDocked: Bool { shellWidth >= Self.railDockWidth }
+
+    private var todoRail: some View {
+        CompanionTodoRail()
+            .frame(width: 300)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             sidebar
@@ -85,10 +105,27 @@ struct CompanionHomeView: View {
             Divider().overlay(.white.opacity(0.08))
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if showRightRail {
+            if showRightRail && railDocked {
                 Divider().overlay(.white.opacity(0.08))
-                CompanionTodoRail()
-                    .frame(width: 300)
+                todoRail
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .frame(minWidth: Self.minWindowWidth)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
+        .overlay(alignment: .trailing) {
+            // Narrow window: a drawer over the page, with its own background
+            // and a shadow, instead of a third column.
+            if showRightRail && !railDocked {
+                todoRail
+                    .frame(maxHeight: .infinity)
+                    .background(background.ignoresSafeArea())
+                    .overlay(alignment: .leading) {
+                        // A Divider outside a stack draws horizontally, across
+                        // the middle of the drawer; this is the vertical edge.
+                        Rectangle().fill(.white.opacity(0.14)).frame(width: 1)
+                    }
+                    .shadow(color: .black.opacity(0.5), radius: 18, x: -6)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -496,7 +533,10 @@ struct CompanionHomeView: View {
                 .padding(.top, 18)
                 chatList
             }
-            .frame(width: 280)
+            // 280 when there is room; down to 200 as the window narrows, so
+            // the thread keeps at least ~330 pt (at a flat 280 it got ~80).
+            .frame(minWidth: 200, idealWidth: 280, maxWidth: 280)
+            .layoutPriority(0)
             .background(Color.black.opacity(0.12))
             Divider().overlay(.white.opacity(0.08))
             if activeConversationId != nil {
@@ -516,7 +556,8 @@ struct CompanionHomeView: View {
                     .padding(.horizontal, 34)
                     .padding(.bottom, 22)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
             }
         }
     }

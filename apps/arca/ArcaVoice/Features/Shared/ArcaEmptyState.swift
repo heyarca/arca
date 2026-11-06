@@ -19,6 +19,8 @@ struct ArcaEmptyState: View {
                 .arcaText(.title2)
                 .foregroundStyle(ArcaTheme.ink)
                 .multilineTextAlignment(.center)
+                // Wrap onto a second line rather than ellipsize ("Ask me anythi…").
+                .fixedSize(horizontal: false, vertical: true)
             if !message.isEmpty {
             Text(message)
                 .arcaText(.sub)
