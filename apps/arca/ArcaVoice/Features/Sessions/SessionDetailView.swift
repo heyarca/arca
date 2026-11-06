@@ -325,7 +325,7 @@ struct SessionDetailView: View {
                 }
                 .font(.callout.weight(.semibold))
                 .lineLimit(1)
-                .foregroundStyle(.white)
+                .foregroundStyle(quickSendInk)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(quickSendTint, in: Capsule())
                 .fixedSize()
@@ -367,6 +367,16 @@ struct SessionDetailView: View {
         case .sending: return L("보내는 중", "Sending")
         case .sent: return L("보냈어요", "Sent")
         case .failed: return L("다시 보내기", "Try again")
+        }
+    }
+
+    /// Text on the send pill. White only sits on the dark accent (4.3:1);
+    /// on the light green, orange and muted fills it measured about 2.1–2.2:1,
+    /// where paper ink reaches 8.2–8.6:1.
+    private var quickSendInk: Color {
+        switch quickSend {
+        case .sent, .failed: return ArcaTheme.pInk
+        default: return meetingNotes == nil ? ArcaTheme.pInk : .white
         }
     }
 
