@@ -76,19 +76,28 @@ struct DayLogView: View {
             }
             Spacer()
             #if os(macOS)
-            Button {
-                Task {
-                    if let session = await engine.generateTodayDigest(context: modelContext) {
-                        onOpenSession(session)
+            VStack(alignment: .trailing, spacing: 6) {
+                Button {
+                    Task {
+                        if let session = await engine.generateTodayDigest(context: modelContext) {
+                            onOpenSession(session)
+                        }
                     }
+                } label: {
+                    Label(engine.isGenerating ? L("정리하는 중이에요", "Wrapping up") : L("오늘 정리하기", "Wrap up today"),
+                          systemImage: engine.isGenerating ? "hourglass" : "sparkles")
                 }
-            } label: {
-                Label(engine.isGenerating ? L("정리하는 중이에요", "Wrapping up") : L("오늘 정리하기", "Wrap up today"),
-                      systemImage: engine.isGenerating ? "hourglass" : "sparkles")
+                .buttonStyle(.borderedProminent)
+                .tint(ArcaTheme.pixel)
+                // Wrapping up an untracked day would summarize nothing, so the
+                // button shares the tracker's isEnabled gate with the auto digest.
+                .disabled(engine.isGenerating || !engine.isEnabled)
+                if !engine.isEnabled && !engine.isGenerating {
+                    Text(L("데이 트래커를 켜면 하루를 정리할 수 있어요", "Turn on the Day Tracker to wrap up today"))
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.45))
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(ArcaTheme.pixel)
-            .disabled(engine.isGenerating)
             #endif
         }
     }
