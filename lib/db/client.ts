@@ -12,7 +12,7 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
-import * as schema from "@/lib/db/schema";
+import * as schema from "./schema.ts";
 
 let cached: ReturnType<typeof drizzle<typeof schema>> | null = null;
 
