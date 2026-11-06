@@ -7,7 +7,7 @@ import { statusContext, ledgerLinesFor } from "./status.ts";
 import type { MaxEventInput, MaxEventRow } from "./types.ts";
 
 type Deps = { post: (e: MaxEventInput) => Promise<unknown>; llm: Llm; engine: WorkerEngine; projects: () => Project[]; repoOf: (id: string) => string | null; history: () => MaxEventRow[]; ledgerText: () => string; maxWorkers?: number };
-const ARTIFACT = /(?:^|\s)(\/[^\s]+\.(?:pdf|png|jpg|html))/g;
+const ARTIFACT = /(?:^|[\s`'"(])(\/[^\s`'")]+\.(?:pdf|png|jpg|html))/g;
 
 export class Coordinator {
   private running = 0;
@@ -37,6 +37,7 @@ export class Coordinator {
     if (r.mode === "work" && repo) return this.work(e, text, r.projectId!, repo);
     const answer = await this.d.llm(text, "sonnet");
     await this.d.post({ kind: "agent_msg", actor: "coordinator", projectId: r.projectId, payload: { forId: e.id, text: answer } });
+    for (const m of answer.matchAll(ARTIFACT)) await this.d.post({ kind: "artifact", actor: "coordinator", projectId: r.projectId, payload: { path: m[1] } });
   }
 
   private async work(e: MaxEventRow, text: string, projectId: string, repo: string) {

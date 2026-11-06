@@ -42,3 +42,16 @@ test("exceptions become an error event", async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(posted, ["ack", "error"]);
 });
+
+test("a path in a plain answer (even in backticks) becomes an artifact event", async () => {
+  const posted: any[] = [];
+  const c = new Coordinator({
+    post: async (e) => { posted.push(e); },
+    llm: async (p) => (p.includes("JSON 한 줄") ? '{"projectId":null,"confidence":0.9,"mode":"answer"}' : "경로는 `/tmp/x/index.html`입니다"),
+    engine: { start: async () => ({ ok: true, worktree: "", branch: "", text: "" }) },
+    projects: () => [], repoOf: () => null, history: () => [], ledgerText: () => "",
+  });
+  c.handle(msg(9, "경로 알려줘"));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(posted.find((p) => p.kind === "artifact")?.payload.path, "/tmp/x/index.html");
+});
