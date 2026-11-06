@@ -3,10 +3,10 @@ import XCTest
 
 final class WikiTitleTests: XCTestCase {
     func testNamedOwnersKeepTheirNameInBothLanguages() {
-        XCTAssertEqual(WikiTitle.display("민지님", korean: true), "민지님 위키")
+        XCTAssertEqual(WikiTitle.display("민지님", korean: true), "민지님의 위키")
         XCTAssertEqual(WikiTitle.display("민지님", korean: false), "민지님's Wiki")
         XCTAssertEqual(WikiTitle.display("Brian", korean: false), "Brian's Wiki")
-        XCTAssertEqual(WikiTitle.display("Brian님", korean: true), "Brian님 위키")
+        XCTAssertEqual(WikiTitle.display("Brian님", korean: true), "Brian님의 위키")
     }
 
     func testBlankOwnerFallsBackToFirstPersonInBothLanguages() {
@@ -17,7 +17,7 @@ final class WikiTitleTests: XCTestCase {
     }
 
     func testDisplayNameTrimsWhitespaceBeforeBuildingTheTitle() {
-        XCTAssertEqual(WikiTitle.display("  민지님  ", korean: true), "민지님 위키")
+        XCTAssertEqual(WikiTitle.display("  민지님  ", korean: true), "민지님의 위키")
         XCTAssertEqual(WikiTitle.display(" Brian ", korean: false), "Brian's Wiki")
     }
 
@@ -31,6 +31,6 @@ final class WikiTitleTests: XCTestCase {
 
     func testDefaultLanguageParameterFollowsTheResolver() {
         let title = WikiTitle.display("민지님")
-        XCTAssertTrue(title == "민지님 위키" || title == "민지님's Wiki", title)
+        XCTAssertTrue(title == "민지님의 위키" || title == "민지님's Wiki", title)
     }
 }

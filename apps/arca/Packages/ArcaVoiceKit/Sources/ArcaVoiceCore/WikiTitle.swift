@@ -10,11 +10,11 @@ import Foundation
 /// first person, "내 위키" / "My Wiki", because the wiki is always the reader's
 /// own story — never a placeholder name, never an empty title.
 public enum WikiTitle {
-    /// The wiki's title: "민지님 위키" / "민지님's Wiki"; "내 위키" / "My Wiki"
+    /// The wiki's title: "민지님의 위키" / "민지님's Wiki"; "내 위키" / "My Wiki"
     /// when the owner has no display name.
     public static func display(_ ownerName: String, korean: Bool = ArcaLanguageResolver.isKorean) -> String {
         guard let label = trimmedOwner(ownerName) else { return korean ? "내 위키" : "My Wiki" }
-        return korean ? "\(label) 위키" : "\(label)'s Wiki"
+        return korean ? "\(label)의 위키" : "\(label)'s Wiki"
     }
 
     /// The owner as a mid-sentence noun — "민지님에 대해", "The book on 민지님" —
