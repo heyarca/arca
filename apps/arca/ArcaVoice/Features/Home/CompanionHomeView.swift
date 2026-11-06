@@ -195,6 +195,14 @@ struct CompanionHomeView: View {
         }
         .onAppear {
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
+            #if DEBUG
+            // `-openLatestSession`: land on the newest note, for scripted
+            // screenshots of the note page (before/after on UI fixes).
+            if ProcessInfo.processInfo.arguments.contains("-openLatestSession"), let latest = sessions.first {
+                selectedSession = latest
+                mode = .library
+            }
+            #endif
         }
         .onChange(of: facts.count) {
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
