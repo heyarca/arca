@@ -111,7 +111,7 @@ struct SessionListView: View {
 
     private func row(_ session: RecordingSession) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(session.title)
+            Text(SessionTitle.display(session.title, createdAt: session.createdAt))
                 .arcaText(.headline)
                 .foregroundStyle(ArcaTheme.ink)
                 .lineLimit(1)

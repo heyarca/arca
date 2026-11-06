@@ -174,6 +174,10 @@ struct ArcaBackground: View {
             layers(t: reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate)
         }
         .ignoresSafeArea()
+        // Paint inside the pane it backs. The glow is a RadialGradient scaled
+        // 1.6x horizontally; without this clip it bled over the neighbouring
+        // list column (the note pane is drawn after it, so it landed on top).
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -243,11 +247,21 @@ extension View {
     }
 
     /// The paper sheet a document sits on. Rounded top only; runs to the bottom edge.
+    /// One paper sheet over the night: light scheme AND paper ink.
+    ///
+    /// The light scheme alone is not enough. The Mac shell sets
+    /// `.foregroundStyle(.white)` on its whole tree, and an inherited concrete
+    /// color beats the scheme, so every `Text` without its own style — the
+    /// header date, "Participants", the transcript — rendered white on
+    /// paper (invisible). The sheet now re-declares the paper ink and tint,
+    /// so it reads the same wherever it is placed.
     func arcaPaperSheet() -> some View {
-        background(ArcaTheme.paper,
-                   in: UnevenRoundedRectangle(topLeadingRadius: ArcaRadius.xl - 2,
-                                              topTrailingRadius: ArcaRadius.xl - 2,
-                                              style: .continuous))
+        foregroundStyle(ArcaTheme.pInk, ArcaTheme.pMute, ArcaTheme.pMute.opacity(0.7))
+            .tint(ArcaTheme.pAccent)
+            .background(ArcaTheme.paper,
+                        in: UnevenRoundedRectangle(topLeadingRadius: ArcaRadius.xl - 2,
+                                                   topTrailingRadius: ArcaRadius.xl - 2,
+                                                   style: .continuous))
             .environment(\.colorScheme, .light)
     }
 }

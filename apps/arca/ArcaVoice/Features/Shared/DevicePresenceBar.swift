@@ -17,19 +17,30 @@ struct DevicePresenceBar: View {
     @State private var presence = DevicePresence.shared
     @State private var relay = RelaySync.shared
 
+    /// This device always belongs on the bar, relay or not. Its chip used to
+    /// appear only after a relay sync round stamped it, so an install with no
+    /// relay token showed the hint alone and the layout jumped once it synced.
+    private var shownDevices: [DeviceHeartbeat] {
+        presence.devices.contains(where: \.isSelf) ? presence.devices : [DevicePresence.selfHeartbeat()] + presence.devices
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            // Chips on their own row, the hint underneath. Side by side in a
+            // 220-pt sidebar, the hint squeezed "This Mac" onto two lines and
+            // both columns centered vertically against each other.
             HStack(spacing: 6) {
-                ForEach(presence.devices) { device in
+                ForEach(shownDevices) { device in
                     chip(for: device)
                 }
-                if presence.peers.isEmpty {
-                    Text(Self.soloHint)
-                        .font(.system(size: 12, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.38))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 Spacer(minLength: 0)
+            }
+            if presence.peers.isEmpty {
+                Text(Self.soloHint)
+                    .font(.system(size: 12, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.38))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // What the other device is doing right now — the half of "one app"
@@ -73,7 +84,9 @@ struct DevicePresenceBar: View {
                 .font(.system(size: compact ? 9 : 10, weight: .semibold))
             Text(label(for: device))
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .lineLimit(1)
         }
+        .fixedSize()
         .foregroundStyle(.white.opacity(awake ? 0.78 : 0.38))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)

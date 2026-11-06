@@ -195,6 +195,22 @@ struct CompanionHomeView: View {
         }
         .onAppear {
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
+            #if DEBUG
+            // `-openLatestSession`: land on the newest note, for scripted
+            // screenshots of the note page (before/after on UI fixes).
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-seedAuditMeeting") { Self.seedAuditMeeting(into: modelContext) }
+            if args.contains("-openRightRail") { showRightRail = true }
+            if args.contains("-openLatestSession"), let latest = sessions.first {
+                selectedSession = latest
+                mode = .library
+            }
+            // `-openSection tasks` etc.: any tab, for layout audits.
+            if let i = args.firstIndex(of: "-openSection"), i + 1 < args.count,
+               let section = ArcaSection(rawValue: args[i + 1]) {
+                mode = section
+            }
+            #endif
         }
         .onChange(of: facts.count) {
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
@@ -904,6 +920,66 @@ private struct CompanionLibraryView: View {
         .onChange(of: selectedSession) { _, newValue in
             if newValue != nil { showRecorder = false }
         }
+    }
+}
+#endif
+
+
+#if DEBUG && os(macOS)
+extension CompanionHomeView {
+    /// A finished meeting with every section the note page can show, so
+    /// layout audits exercise summary, decisions, to-dos, participants and a
+    /// multi-speaker transcript instead of an empty page. Idempotent.
+    @MainActor static func seedAuditMeeting(into context: ModelContext) {
+        let marker = "audit-meeting-seed"
+        let existing = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
+        guard !existing.contains(where: { $0.directoryName == marker }) else { return }
+        let session = RecordingSession(title: "Seed round pricing review — Voyager × ARCA",
+                                       source: .macMeeting, directoryName: marker,
+                                       createdAt: Date().addingTimeInterval(60 * 60))
+        session.meetingApp = "Zoom"
+        session.duration = 47 * 60 + 12
+        session.state = .ready
+        session.participants = [
+            MeetingParticipant(name: "Sora Lee", email: "sora.lee@voyager.vc", origin: .calendar),
+            MeetingParticipant(name: "김철수", email: "chulsoo.kim@toss.im", origin: .calendar),
+            MeetingParticipant(name: "Alexandria Montgomery-Richardson", email: "a.montgomery-richardson@example-long-domain.com", origin: .typed),
+        ]
+        let lines: [(String, String)] = [
+            ("Me", "Thanks for making time. I want to walk through the pricing model and what we need from this round."),
+            ("Sora Lee", "Happy to. Before the numbers, can you remind me how usage-based pricing interacts with the enterprise tier you mentioned last time?"),
+            ("김철수", "저희 쪽에서는 연간 계약이 먼저고, 사용량 과금은 그 다음 단계로 생각하고 있어요. 그래서 첫 분기 매출 예측이 달라집니다."),
+            ("Me", "Right — so the plan is annual contracts first, then metered usage on top once the integration is live."),
+            ("Alexandria Montgomery-Richardson", "One concern on our side is the onboarding cost per seat, which is not obviously covered by the numbers in the deck you shared on Monday."),
+        ]
+        for (i, line) in lines.enumerated() {
+            session.segments.append(StoredSegment(text: line.1, start: Double(i) * 18, end: Double(i) * 18 + 15,
+                                                  channel: line.0 == "Me" ? .microphone : .systemAudio,
+                                                  speakerKey: line.0, isFinal: true))
+        }
+        let note = SessionNote(roughMarkdown: "- ask about enterprise tier\n- onboarding cost per seat?")
+        note.summaryMarkdown = """
+        The team agreed to price annual contracts first and add metered usage after the integration ships, which moves the first-quarter revenue forecast. Onboarding cost per seat is the open risk on the investor side.
+
+        ## Pricing
+        - Annual contracts lead; usage-based pricing is layered on after launch.
+        - Enterprise tier discount applies only to multi-year commitments.
+
+        ## Risks
+        - Per-seat onboarding cost is not covered by the shared deck.
+        """
+        note.decisionsJSON = try? JSONEncoder().encode([
+            "Lead with annual contracts; add metered usage after the integration is live.",
+            "Share a revised deck with per-seat onboarding cost before Friday's follow-up call with the whole partnership.",
+        ])
+        note.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "Send the revised deck including per-seat onboarding cost", assigneeName: "Me", dueText: "Fri"),
+            MeetingNotes.ActionItem(text: "연간 계약 초안 검토 후 법무팀에 전달", assigneeName: "김철수", dueText: "다음 주 화요일"),
+            MeetingNotes.ActionItem(text: "Intro to two enterprise design partners in the Voyager portfolio", assigneeName: "Sora Lee"),
+        ])
+        session.note = note
+        context.insert(session)
+        try? context.save()
     }
 }
 #endif
