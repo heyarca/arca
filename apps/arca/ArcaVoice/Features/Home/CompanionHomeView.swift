@@ -92,9 +92,27 @@ struct CompanionHomeView: View {
     @State private var shellWidth: CGFloat = 10_000
     private var railDocked: Bool { shellWidth >= Self.railDockWidth }
 
+    /// The rail is inserted exactly once, in the trailing overlay, so its
+    /// @State (the in-progress draft) survives crossing the dock breakpoint
+    /// in either direction. Docked, it sits over the 300 pt column the
+    /// HStack reserves below it; narrow, drawer styling (opaque background,
+    /// leading edge, shadow) switches on. The styling changes through
+    /// modifier arguments — never by moving the rail between branches —
+    /// because a branch switch unmounts the view and wipes its state.
     private var todoRail: some View {
         CompanionTodoRail()
             .frame(width: 300)
+            .frame(maxHeight: .infinity)
+            .background(background.opacity(railDocked ? 0 : 1).ignoresSafeArea())
+            .overlay(alignment: .leading) {
+                // A Divider outside a stack draws horizontally, across
+                // the middle of the drawer; this is the vertical edge.
+                Rectangle()
+                    .fill(railDocked ? Color.clear : Color.white.opacity(0.14))
+                    .frame(width: 1)
+            }
+            .shadow(color: railDocked ? .clear : .black.opacity(0.5), radius: 18, x: -6)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 
     var body: some View {
@@ -106,27 +124,26 @@ struct CompanionHomeView: View {
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showRightRail && railDocked {
-                Divider().overlay(.white.opacity(0.08))
-                todoRail
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                // The rail itself lives in the trailing overlay — one
+                // instance, so its draft survives crossing the breakpoint.
+                // Docked, only its column is reserved here.
+                Group {
+                    Divider().overlay(.white.opacity(0.08))
+                    Color.clear
+                        .frame(width: 300)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .frame(minWidth: Self.minWindowWidth)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
-            // Narrow window: a drawer over the page, with its own background
-            // and a shadow, instead of a third column.
-            if showRightRail && !railDocked {
+            // One rail instance for both layouts — docked it sits in the
+            // reserved trailing column; narrow it floats as a drawer over
+            // the page. Drawer styling lives in todoRail above and only
+            // switches on when the window is undocked.
+            if showRightRail {
                 todoRail
-                    .frame(maxHeight: .infinity)
-                    .background(background.ignoresSafeArea())
-                    .overlay(alignment: .leading) {
-                        // A Divider outside a stack draws horizontally, across
-                        // the middle of the drawer; this is the vertical edge.
-                        Rectangle().fill(.white.opacity(0.14)).frame(width: 1)
-                    }
-                    .shadow(color: .black.opacity(0.5), radius: 18, x: -6)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .background(background.ignoresSafeArea())
