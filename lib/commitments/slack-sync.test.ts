@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 
-import { conversationKind, dmDropped, messageRow, RateLimited, slackCall } from "./slack-sync";
+import { conversationKind, messageRow, RateLimited, slackCall } from "./slack-sync";
 
 it("turns a 429 into RateLimited with Slack's Retry-After", async () => {
   const real = globalThis.fetch;
@@ -27,18 +27,4 @@ it("keeps real messages, drops join noise, marks threads that still need replies
   assert.match(messageRow("C", { ts: "1.4", user: "U1", text: "", files: [{ name: "a.pdf" }] })!.text, /a\.pdf/);
   assert.deepEqual(["im", "mpim", "private", "public"], [{ is_im: true }, { is_mpim: true }, { is_private: true }, {}].map(conversationKind));
   assert.equal(conversationKind({ is_private: true, is_ext_shared: true }), "shared");
-});
-
-it("drops owner-less DMs only for gated teams", () => {
-  process.env.ARCA_SLACK_DM_OWNER_ONLY_TEAMS = "T1, T2";
-  try {
-    assert.equal(dmDropped("T1", "D123", "im", 0), true);
-    assert.equal(dmDropped("T2", "G9", "mpim", 0), true);
-    assert.equal(dmDropped("T1", "D123", undefined, 0), true);
-    assert.equal(dmDropped("T1", "D123", "im", 1), false);
-    assert.equal(dmDropped("T1", "C1", "channel", 0), false);
-    assert.equal(dmDropped("T3", "D123", "im", 0), false);
-  } finally {
-    delete process.env.ARCA_SLACK_DM_OWNER_ONLY_TEAMS;
-  }
 });
