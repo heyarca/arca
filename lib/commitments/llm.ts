@@ -211,17 +211,6 @@ export async function meetingNotes(transcript: string): Promise<MeetingNotes> {
   const errors: string[] = [];
   for (const provider of providerChain()) {
     try {
-      if (provider === "claude") {
-        const res = await new Anthropic().messages.parse({
-          model: claudeModel(),
-          max_tokens: 3000,
-          output_config: { format: zodOutputFormat(meetingNotesSchema) },
-          system: NOTES_SYSTEM,
-          messages: [{ role: "user", content: `Transcript:\n${text}` }],
-        });
-        if (!res.parsed_output) throw new Error("Claude returned no parseable output.");
-        return { ...res.parsed_output, provider: "claude" };
-      }
       const completion = await new OpenAI().chat.completions.parse({
         model: openAiNotesModel(),
         messages: [
