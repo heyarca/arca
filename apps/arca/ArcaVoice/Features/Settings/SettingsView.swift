@@ -35,7 +35,7 @@ struct SettingsView: View {
     @State private var composioKey = ""
     @State private var composioUserId = ""
     @AppStorage("dayTrackerEnabled") private var dayTrackerEnabled = false
-    @AppStorage("dayTrackerSnapshots") private var dayTrackerSnapshots = true
+    @AppStorage("dayTrackerSnapshots") private var dayTrackerSnapshots = false
     @AppStorage("dayTrackerIntervalMin") private var dayTrackerIntervalMin = 5
     @AppStorage("dayTrackerDigestHour") private var dayTrackerDigestHour = 21
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "system"
