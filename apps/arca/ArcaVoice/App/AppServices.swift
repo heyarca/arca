@@ -76,6 +76,8 @@ final class AppServices {
             _ = await ArcaCloud.enrollIfNeeded()
             Analytics.identify()
             BrainClient.track("app_open")
+            ArcaCloudAccount.publishStoredTokenForConnect()
+            await PeopleClient.flushPendingSpeakerLinks()
             #if DEBUG
             MeetingDelegation.seedIfRequested(context: container.mainContext)
             ActionPlanRunner.seedIfRequested(context: container.mainContext)

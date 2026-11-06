@@ -60,6 +60,19 @@ export async function claimDevice(
       target: devices.id,
       set: { userId, organizationId, claimedAt: new Date() },
     });
+
+  // docs/ARCA-PEOPLE.md §5.6: everything this device wrote to the brain
+  // before it had an account follows the user. Best-effort by design — the
+  // claim itself already succeeded, and a failed promotion is idempotent and
+  // retried on the next claim, so it must never turn a sign-in into an error.
+  try {
+    const { ensurePeopleSchema } = await import("@/lib/people/schema-bootstrap");
+    const { promoteOwner } = await import("@/lib/people/promote");
+    await ensurePeopleSchema();
+    await promoteOwner(database, `device:${deviceId}`, `user:${userId}`, userId);
+  } catch (err) {
+    console.error("arca.people.promote_failed", err instanceof Error ? err.message : err);
+  }
 }
 
 export interface DeviceAccount {
