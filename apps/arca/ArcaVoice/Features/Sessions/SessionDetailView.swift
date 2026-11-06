@@ -124,7 +124,9 @@ struct SessionDetailView: View {
 
                 // Core loop status first: where this recording is right now.
                 if session.state == .processing || session.state == .recording {
-                    ShimmerText(text: processingLine)
+                    // Paper colors: the defaults (mute → ink) are for the night
+                    // and sweep a near-white band across near-white paper.
+                    ShimmerText(text: processingLine, base: ArcaTheme.pMute, highlight: ArcaTheme.pInk)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 }
@@ -290,15 +292,18 @@ struct SessionDetailView: View {
     @ViewBuilder private var actionRow: some View {
         #if os(iOS)
         ScrollView(.horizontal, showsIndicators: false) {
-            actionChips.fixedSize()
+            HStack(spacing: 8) { actionChips }.fixedSize()
         }
         #else
-        actionChips
+        // Six pills don't fit the note column next to the sidebar and the
+        // list. An HStack squeezed them until each label vanished and the
+        // send pill grew into a tall blob; they wrap onto a second line.
+        ChipFlow(spacing: 8) { actionChips }
+            .animation(.spring(duration: 0.3), value: quickSend)
         #endif
     }
 
-    private var actionChips: some View {
-        HStack(spacing: 8) {
+    @ViewBuilder private var actionChips: some View {
             CopyButton(text: { SessionClipboardText.markdown(for: session) },
                        title: L("회의록 복사", "Copy notes"))
                 .actionChip()
@@ -319,9 +324,11 @@ struct SessionDetailView: View {
                     Text(quickSendLabel)
                 }
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.black)
+                .lineLimit(1)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(quickSendTint, in: Capsule())
+                .fixedSize()
             }
             .buttonStyle(.arcaPress)
             .disabled(meetingNotes == nil || quickSend == .sending)
@@ -342,18 +349,16 @@ struct SessionDetailView: View {
             .disabled(meetingNotes == nil)
             #endif
 
-            Spacer(minLength: 0)
-
             Button { showingMeetingChat = true } label: {
                 Label(L("이 회의로 대화하기", "Chat about this"), systemImage: "bubble.left.and.text.bubble.right")
                     .font(.callout.weight(.semibold))
+                    .lineLimit(1)
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(ArcaFace.ember.opacity(0.14), in: Capsule())
-                    .foregroundStyle(ArcaFace.ember)
+                    .background(ArcaTheme.pAccentBg, in: Capsule())
+                    .foregroundStyle(ArcaTheme.pAccent)
+                    .fixedSize()
             }
             .buttonStyle(.arcaPress)
-        }
-        .animation(.spring(duration: 0.3), value: quickSend)
     }
 
     private var quickSendLabel: String {
@@ -369,7 +374,9 @@ struct SessionDetailView: View {
         switch quickSend {
         case .sent: return .green
         case .failed: return .orange
-        default: return ArcaFace.ember
+        // Disabled until notes exist; a full-strength ember pill read as the
+        // primary action of an empty page.
+        default: return meetingNotes == nil ? ArcaTheme.pMute.opacity(0.55) : ArcaTheme.pAccent
         }
     }
 
@@ -914,15 +921,21 @@ private struct EmailRecipientOption: Identifiable {
 }
 
 
-/// The compact pill every note action wears.
+/// The compact pill every note action wears. It sits on the paper sheet,
+/// so it uses paper colors — the old white-on-white chips were invisible.
+/// `fixedSize` keeps each pill at its natural size: squeezed, a pill lost
+/// its label and stretched vertically.
 private struct ActionChipModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.callout.weight(.semibold))
+            .lineLimit(1)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(.white.opacity(0.08), in: Capsule())
-            .foregroundStyle(.white.opacity(0.9))
+            .background(ArcaTheme.pTint, in: Capsule())
+            .overlay(Capsule().strokeBorder(ArcaTheme.pLine, lineWidth: 1))
+            .foregroundStyle(ArcaTheme.pInk)
             .buttonStyle(.arcaPress)
+            .fixedSize()
     }
 }
 
@@ -953,6 +966,48 @@ private struct ShareChip: View {
         let location = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let rect = NSRect(x: location.x, y: location.y, width: 1, height: 1)
         picker.show(relativeTo: rect, of: view, preferredEdge: .minY)
+    }
+}
+#endif
+
+
+#if os(macOS)
+/// Wraps chips onto as many lines as they need, left-aligned. Same idea as
+/// ParticipantPrep's FlowRow; kept local so the note page owns its layout.
+private struct ChipFlow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                widest = max(widest, x - spacing)
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        widest = max(widest, x - spacing)
+        return CGSize(width: maxWidth == .infinity ? widest : maxWidth, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }
 #endif
