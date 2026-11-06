@@ -100,6 +100,15 @@ export function conversationKind(c: { is_im?: boolean; is_mpim?: boolean; is_pri
   return c.is_im ? "im" : c.is_mpim ? "mpim" : c.is_private ? "private" : "public";
 }
 
+/** DM / group-DM events from teams listed in ARCA_SLACK_DM_OWNER_ONLY_TEAMS are dropped unless
+ *  someone in the conversation has linked their own Arca account (a personal-brain owner).
+ *  Remove the team id to undo. Stored rows are never touched by this gate. */
+export function dmDropped(teamId: string, channel: string, channelType: string | undefined, owners: number): boolean {
+  const dm = channelType === "im" || channelType === "mpim" || channel.startsWith("D");
+  if (!dm || owners > 0) return false;
+  return (process.env.ARCA_SLACK_DM_OWNER_ONLY_TEAMS ?? "").split(",").map((s) => s.trim()).includes(teamId);
+}
+
 const FATAL = ["invalid_auth", "token_revoked", "account_inactive", "not_authed"];
 
 /* ---------- jobs ---------- */

@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { unseal } from "@/lib/commitments/slack";
 import { storeAllowed, supabaseSlackStore } from "@/lib/commitments/slack-store";
-import { messageRow, type RawMessage } from "@/lib/commitments/slack-sync";
+import { dmDropped, messageRow, type RawMessage } from "@/lib/commitments/slack-sync";
 import { db } from "@/lib/db/client";
 import { slackApps, slackConnections } from "@/lib/db/schema";
 
@@ -62,6 +62,17 @@ export async function POST(req: Request): Promise<Response> {
 
   if (await store.isExcluded(org, ev.channel)) return new Response("ok");
 
+  // Whoever Slack delivered this to (user events) can see the conversation.
+  const slackIds = (body.authorizations ?? []).filter((a) => !a.is_bot && a.user_id).map((a) => a.user_id!);
+  const people = slackIds.length
+    ? await database
+        .select({ userId: slackConnections.userId })
+        .from(slackConnections)
+        .where(and(eq(slackConnections.organizationId, org), inArray(slackConnections.slackUserId, slackIds)))
+    : [];
+  // No personal-brain owner: a DM is not stored, edited or deleted here (Min decides first).
+  if (dmDropped(app.teamId ?? "", ev.channel, ev.channel_type, people.length)) return new Response("ok");
+
   if (ev.subtype === "message_deleted" && ev.deleted_ts) {
     await store.deleteMessage(org, ev.channel, ev.deleted_ts);
     return new Response("ok");
@@ -72,15 +83,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   await store.ensureConversation(org, ev.channel, KIND[ev.channel_type ?? "channel"] ?? "private");
-  // Whoever Slack delivered this to (user events) can see the conversation.
-  const slackIds = (body.authorizations ?? []).filter((a) => !a.is_bot && a.user_id).map((a) => a.user_id!);
-  if (slackIds.length) {
-    const people = await database
-      .select({ userId: slackConnections.userId })
-      .from(slackConnections)
-      .where(and(eq(slackConnections.organizationId, org), inArray(slackConnections.slackUserId, slackIds)));
-    await store.grantAccess(org, ev.channel, people.map((p) => p.userId));
-  }
+  if (people.length) await store.grantAccess(org, ev.channel, people.map((p) => p.userId));
   const row = messageRow(ev.channel, ev);
   // A new message in a thread: the parent already has its replies.
   if (row) await store.saveMessages(org, [{ ...row, replyCount: 0, repliesDone: true }]);
