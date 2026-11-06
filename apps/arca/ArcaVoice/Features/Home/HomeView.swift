@@ -293,9 +293,6 @@ struct HomeView: View {
                     Text(L("소리가 잠깐 끊겼어요. 다시 이어서 녹음하고 있어요", "Audio paused for a moment — resuming"))
                         .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
                         .multilineTextAlignment(.center)
-                } else {
-                    Text(L("듣고 있어요", "Listening"))
-                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
                 }
                 // A plain, unmissable stop — tapping the pet also works.
                 Button { services.stopRecording() } label: {
@@ -303,7 +300,7 @@ struct HomeView: View {
                         .font(.system(.headline, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 12)
-                        .background(ArcaTheme.rec, in: Capsule())
+                        .background(.white.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }

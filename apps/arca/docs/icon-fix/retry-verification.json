@@ -1,0 +1,23 @@
+{
+  "snapshot": {
+    "source_commit": "2e5c976b4345087c85855902b86463d375dd6af2",
+    "sha256": "f68958c1a48d3ed56576cafdf970ea9d14e3acf1f8abd2e54323240d17d96d12",
+    "prepared_at": "2026-11-03T20:01:01.784208+09:00",
+    "branch": "fix/ios-icons-20261103",
+    "branch_ancestry_verified": true
+  },
+  "git_tar_commit_id": "2e5c976b4345087c85855902b86463d375dd6af2",
+  "patch_source_unchanged": true,
+  "legacy_script_only_hook_changed": true,
+  "existing_cron": [
+    "*/10 * * * * /bin/bash /Users/octo/.hermes/profiles/arca/scripts/macbook_pending_fixes.sh"
+  ],
+  "observed_state": {
+    "status": "waiting_macbook_offline",
+    "updated_at": "2026-11-03T20:10:01+09:00",
+    "next_retry_at": "2026-11-03T20:20:00+09:00",
+    "source_commit": "2e5c976b4345087c85855902b86463d375dd6af2",
+    "host": "minsungpark@100.75.0.125",
+    "remote_root": "/tmp/arca-ios-icons-2e5c976-build"
+  }
+}

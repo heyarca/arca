@@ -2,10 +2,18 @@
 import Foundation
 @preconcurrency import ActivityKit
 import ArcaVoiceKit
+import UIKit
 
-/// Owns ARCA's single Live Activity. Ambient "companion" presence starts when
-/// the app comes to the foreground and simply switches into "recording" mode
-/// during a session — so ARCA (almost) never leaves the Dynamic Island.
+/// Owns ARCA's Live Activity. Ambient "companion" presence starts when the
+/// app comes to the foreground and switches into "recording" mode during a
+/// session.
+///
+/// The rule that keeps the Lock Screen honest: a "recording" face may only
+/// exist while the coordinator is really recording. Stopping *ends* every
+/// recording activity with `.immediate` instead of updating it back to the
+/// companion — an update to an activity iOS already ended (the 8-hour cap) is
+/// silently dropped, and that left a stop button and a counting timer on the
+/// Lock Screen hours after the recording ended.
 @MainActor
 final class RecordingActivityController {
     static let shared = RecordingActivityController()
@@ -13,23 +21,51 @@ final class RecordingActivityController {
     private var activity: Activity<RecordingActivityAttributes>?
     private var noteTask: Task<Void, Never>?
     /// Updates run one after another. Fired as independent tasks, a late
-    /// "recording · 12 segments" could land after "recording stopped" and the
-    /// island kept saying 듣고 있어요 with nothing recording.
+    /// "recording · 12 segments" could land after "recording stopped".
     private var chain: Task<Void, Never>?
+    /// Last time the recording face's stale date was pushed forward.
+    private var lastHeartbeat: Date = .distantPast
+    /// Keeps the recording face fresh through silence (no segments, no
+    /// updates). If the app dies, the face goes stale instead of counting on.
+    private var heartbeatTask: Task<Void, Never>?
+    private var lastRequestAttempt: Date = .distantPast
 
-    private func send(_ state: RecordingActivityAttributes.ContentState) {
-        let previous = chain
-        chain = Task { @MainActor [weak self] in
-            await previous?.value
-            await self?.activity?.update(ActivityContent(state: state, staleDate: Self.staleDate))
+    private func startHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(LiveActivityPlanner.recordingHeartbeat))
+                guard !Task.isCancelled, let self else { return }
+                let coordinator = AppServices.shared.coordinator
+                guard coordinator.phase == .recording, let startedAt = coordinator.startedAt else {
+                    // Stopped without telling us: clear the face.
+                    await self.end()
+                    return
+                }
+                self.update(startedAt: startedAt, segmentCount: coordinator.finalizedSegments.count,
+                            isPaused: coordinator.captureHealth != .capturing, force: true)
+            }
         }
     }
 
-    /// Rotates the resting pose while the app is alive, so the island shows
-    /// ARCA eating, coding, napping… instead of one frozen face.
+    private func send(_ state: RecordingActivityAttributes.ContentState) {
+        let previous = chain
+        let target = activity
+        chain = Task { @MainActor in
+            await previous?.value
+            guard !Task.isCancelled, let target, Self.isAlive(target) else { return }
+            await target.update(ActivityContent(
+                state: state, staleDate: LiveActivityPlanner.staleDate(recording: state.isRecording)))
+        }
+    }
+
+    private static func isAlive(_ activity: Activity<RecordingActivityAttributes>) -> Bool {
+        activity.activityState == .active || activity.activityState == .stale
+    }
+
+    /// Rotates the resting pose while the app is alive.
     private var poseTask: Task<Void, Never>?
 
-    /// A resting state with a pose that fits the hour.
     private func resting(detail: String? = nil) -> RecordingActivityAttributes.ContentState {
         RecordingActivityAttributes.ContentState(mode: "companion", startedAt: .now,
                                                  detail: detail, pose: Self.pose())
@@ -46,9 +82,10 @@ final class RecordingActivityController {
         }
     }
 
-    /// Called from the background refresh too: each wake, a new pose.
+    /// Called from the background refresh too: each wake, a new pose — and a
+    /// chance to clear a recording face nothing is recording behind.
     func refreshPose() {
-        adoptExistingActivities()
+        reconcile()
         guard let activity, !activity.content.state.isRecording,
               activity.content.state.detail == nil else { return }
         send(resting())
@@ -67,70 +104,129 @@ final class RecordingActivityController {
     /// The source of truth for "recording": the coordinator, not the island.
     private var isActuallyRecording: Bool { AppServices.shared.coordinator.phase == .recording }
 
-    /// Ambient presence — call whenever the app becomes active. Re-ups the
-    /// stale date; if a recording is live it leaves that state alone.
-    /// Adopts any activity that survived an app restart and ends extras, so
-    /// relaunching never stacks multiple ARCAs in the island.
+    /// Matches what iOS shows to what is really happening: keeps at most one
+    /// live activity, ends every other one at once (orphans from an earlier
+    /// run, activities iOS already ended but still shows on the Lock Screen,
+    /// a recording face with nothing recording).
+    @discardableResult
+    func reconcile() -> LiveActivityPlanner.Plan {
+        let all = Activity<RecordingActivityAttributes>.activities
+        var snapshots = all.map {
+            LiveActivityPlanner.Snapshot(id: $0.id, isAlive: Self.isAlive($0),
+                                         isRecording: $0.content.state.isRecording)
+        }
+        // Our own handle may not be in the system list yet (just requested).
+        if let current = activity, !snapshots.contains(where: { $0.id == current.id }) {
+            snapshots.insert(.init(id: current.id, isAlive: Self.isAlive(current),
+                                   isRecording: current.content.state.isRecording), at: 0)
+        }
+        let plan = LiveActivityPlanner.reconcile(snapshots, actuallyRecording: isActuallyRecording)
+        var byID: [String: Activity<RecordingActivityAttributes>] = [:]
+        for item in all { byID[item.id] = item }
+        if let current = activity { byID[current.id] = current }
+        for id in plan.end {
+            guard let doomed = byID[id] else { continue }
+            Task { await doomed.end(ActivityContent(state: Self.endedState, staleDate: nil),
+                                    dismissalPolicy: .immediate) }
+        }
+        if !plan.end.isEmpty { DebugTrace.log("record: live activity — ended \(plan.end.count) stale/orphan") }
+        activity = plan.keep.flatMap { byID[$0] }
+        return plan
+    }
+
+    /// What an activity shows in the instant before it disappears.
+    private static var endedState: RecordingActivityAttributes.ContentState {
+        RecordingActivityAttributes.ContentState(mode: "companion", startedAt: .now)
+    }
+
+    /// Ambient presence — call whenever the app becomes active.
     func startCompanion() {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        adoptExistingActivities()
+        reconcile()
         startPoseLoop()
-        let state = resting()
-        if let activity {
-            // A recording state left behind (app killed mid-recording, an
-            // update that landed late) is corrected here on every foreground.
-            if activity.content.state.isRecording && isActuallyRecording { return }
+        let coordinator = AppServices.shared.coordinator
+        let state = isActuallyRecording
+            ? RecordingActivityAttributes.ContentState(
+                mode: "recording", startedAt: coordinator.startedAt ?? .now,
+                isPaused: coordinator.captureHealth != .capturing)
+            : resting()
+        if activity != nil {
             send(state)
             return
         }
-        activity = try? Activity.request(
-            attributes: RecordingActivityAttributes(title: "ARCA"),
-            content: .init(state: state, staleDate: Self.staleDate)
-        )
+        request(state, title: "ARCA")
     }
 
-    /// After an app restart `self.activity` is nil but the system may still
-    /// show activities from the previous run — reclaim one, retire the rest.
-    private func adoptExistingActivities() {
-        guard activity == nil else { return }
-        let existing = Activity<RecordingActivityAttributes>.activities
-        guard !existing.isEmpty else { return }
-        // Prefer a live recording; otherwise keep the newest companion.
-        let keeper = existing.first { $0.content.state.isRecording } ?? existing[0]
-        activity = keeper
-        for extra in existing where extra.id != keeper.id {
-            Task { await extra.end(nil, dismissalPolicy: .immediate) }
+    private func request(_ state: RecordingActivityAttributes.ContentState, title: String) {
+        do {
+            activity = try Activity.request(
+                attributes: RecordingActivityAttributes(title: title),
+                content: .init(state: state, staleDate: LiveActivityPlanner.staleDate(recording: state.isRecording)))
+            if state.isRecording { lastHeartbeat = .now }
+        } catch {
+            // Background launches can't request; the next foreground will.
+            DebugTrace.log("record: live activity request failed — \(error)")
         }
     }
 
     func start(title: String, startedAt: Date) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = RecordingActivityAttributes.ContentState(
-            mode: "recording", startedAt: startedAt)
+        reconcile()
+        let state = RecordingActivityAttributes.ContentState(mode: "recording", startedAt: startedAt)
+        lastHeartbeat = .now
+        startHeartbeat()
+        // iOS ends an activity 8 hours after it was *requested*, and the
+        // companion may have been up since the morning — a recording that
+        // reused it lost its island mid-meeting and left a frozen face on
+        // the Lock Screen. In the foreground, give the recording a fresh one.
+        if UIApplication.shared.applicationState == .active {
+            let previous = Activity<RecordingActivityAttributes>.activities
+            activity = nil
+            request(state, title: title)
+            if let fresh = activity {
+                for old in previous where old.id != fresh.id {
+                    Task { await old.end(nil, dismissalPolicy: .immediate) }
+                }
+                return
+            }
+            reconcile()
+        }
         if activity != nil {
             send(state)
         } else {
-            activity = try? Activity.request(
-                attributes: RecordingActivityAttributes(title: title),
-                content: .init(state: state, staleDate: Self.staleDate)
-            )
+            request(state, title: title)
         }
     }
 
-    func update(startedAt: Date, segmentCount: Int, isPaused: Bool = false) {
-        let state = RecordingActivityAttributes.ContentState(
-            mode: "recording", startedAt: startedAt, isPaused: isPaused,
-            segmentCount: segmentCount)
+    func update(startedAt: Date, segmentCount: Int, isPaused: Bool = false, force: Bool = false) {
         guard isActuallyRecording else { return }
-        send(state)
+        if activity == nil || !(activity.map(Self.isAlive) ?? false) { reconcile() }
+        if activity == nil {
+            // iOS ended ours (8-hour cap) mid-recording. Requests only work
+            // in the foreground, so try at most once a minute.
+            guard Date.now.timeIntervalSince(lastRequestAttempt) > 60 else { return }
+            lastRequestAttempt = .now
+            request(RecordingActivityAttributes.ContentState(
+                mode: "recording", startedAt: startedAt, isPaused: isPaused,
+                segmentCount: segmentCount), title: "ARCA")
+            return
+        }
+        // Each update pushes the stale date out, so only send them when
+        // something visible changed or the heartbeat is due.
+        let due = Date.now.timeIntervalSince(lastHeartbeat) >= LiveActivityPlanner.recordingHeartbeat
+        let pausedChanged = activity?.content.state.isPaused != isPaused
+        guard force || due || pausedChanged || segmentCount % 5 == 0 else { return }
+        lastHeartbeat = .now
+        send(RecordingActivityAttributes.ContentState(
+            mode: "recording", startedAt: startedAt, isPaused: isPaused,
+            segmentCount: segmentCount))
     }
 
-    /// A transient life sign in the island while ARCA works ("Reading your
-    /// screenshot…", "3 actions ready") — reverts to the resting companion
-    /// line after `seconds`. No-op during a recording.
+    /// A transient life sign in the island while ARCA works — reverts to the
+    /// resting line after `seconds`. No-op during a recording.
     func note(_ text: String, for seconds: TimeInterval = 10) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        adoptExistingActivities()
+        reconcile()
         if activity == nil { startCompanion() }
         guard let activity, !activity.content.state.isRecording else { return }
         noteTask?.cancel()
@@ -144,21 +240,38 @@ final class RecordingActivityController {
         }
     }
 
-    /// Recording finished — ARCA stays, back in companion mode.
-    func end() {
-        adoptExistingActivities()
-        send(resting())
-    }
-
-    /// Fully dismiss (rarely needed — e.g. user turned the companion off).
-    func endAll() {
-        Task { @MainActor in
-            await self.activity?.end(nil, dismissalPolicy: .immediate)
-            self.activity = nil
+    /// Recording finished: every recording face leaves the Lock Screen and
+    /// the island now, whatever state iOS thinks it is in. The companion
+    /// comes back on the next foreground (`startCompanion`). Awaitable so a
+    /// stop from the island can keep the process alive until it's done.
+    func end() async {
+        noteTask?.cancel()
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        let pending = chain
+        chain = nil
+        pending?.cancel()
+        var targets = Activity<RecordingActivityAttributes>.activities
+        if let current = activity, !targets.contains(where: { $0.id == current.id }) {
+            targets.append(current)
         }
+        activity = nil
+        for target in targets where target.content.state.isRecording || target.activityState == .ended {
+            await target.end(ActivityContent(state: Self.endedState, staleDate: nil),
+                             dismissalPolicy: .immediate)
+        }
+        // A resting companion left alive stays; in the foreground a fresh one
+        // comes back right away, otherwise on the next foreground.
+        reconcile()
+        DebugTrace.log("record: live activity ended (\(targets.count) checked)")
+        if UIApplication.shared.applicationState == .active { startCompanion() }
     }
 
-    /// Live Activities cap out around 8h; re-upped on every foreground.
-    private static var staleDate: Date { .now.addingTimeInterval(8 * 3600) }
+    /// Fully dismiss every ARCA activity.
+    func endAll() async {
+        let targets = Activity<RecordingActivityAttributes>.activities
+        activity = nil
+        for target in targets { await target.end(nil, dismissalPolicy: .immediate) }
+    }
 }
 #endif

@@ -30,7 +30,7 @@ struct MacOnboardingGate<Content: View>: View {
             case .some(false):
                 content()
             case .none:
-                Color(red: 0.03, green: 0.05, blue: 0.09)
+                ArcaTheme.bg
                     .ignoresSafeArea()
                     .onAppear(perform: decide)
             }

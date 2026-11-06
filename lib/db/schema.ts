@@ -37,6 +37,11 @@ export const organizations = pgTable("organizations", {
   /** Set by the weekly recap cron (Phase F) after a send — dedupes so a
    *  re-run within the same week (retry, manual trigger) doesn't double-send. */
   digestSentAt: timestamp("digest_sent_at", { withTimezone: true }),
+  /** ARCA for Teams: who manages members and invites. Null on a solo org,
+   *  whose one member is its admin. Plain uuid (no FK) to avoid an org↔user cycle. */
+  adminUserId: uuid("admin_user_id"),
+  /** ARCA for Teams invite code; signing in with it joins this org. */
+  joinCode: text("join_code").unique(),
 });
 
 export const users = pgTable("users", {
@@ -267,6 +272,8 @@ export const profiles = pgTable("profiles", {
   userId: uuid("user_id").primaryKey().references(() => users.id),
   displayName: text("display_name"),
   headline: text("headline"),
+  /** Role / team line from ARCA for Teams onboarding (free text). */
+  role: text("role"),
   company: text("company"),
   companyUrl: text("company_url"),
   avatarUrl: text("avatar_url"),
@@ -305,6 +312,11 @@ export const commitments = pgTable(
     /** Drag-bounded delegation scope: inclusive node positions. Null = not scoped. */
     scopeStart: integer("scope_start"),
     scopeEnd: integer("scope_end"),
+    /** ARCA for Teams board: set = shared with this organization (null = personal). */
+    organizationId: uuid("organization_id").references(() => organizations.id),
+    assigneeId: uuid("assignee_id").references(() => users.id),
+    /** Where it came from, e.g. the recording a meeting fact belongs to. */
+    sourceRef: text("source_ref"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     /** The person this promise is to, when known (docs/ARCA-PEOPLE.md §5.5).
@@ -313,6 +325,7 @@ export const commitments = pgTable(
   },
   (table) => [
     index("commitments_user_created_idx").on(table.userId, table.createdAt),
+    index("commitments_org_created_idx").on(table.organizationId, table.createdAt),
     index("commitments_user_person_idx").on(table.userId, table.personId),
   ],
 );
@@ -359,6 +372,180 @@ export const feedbackEvents = pgTable(
   (table) => [index("feedback_events_user_at_idx").on(table.userId, table.at)],
 );
 
+/** ARCA for Teams: a meeting recorded in the desktop app. Transcribed through
+ *  /api/arca/transcribe, summarized by the commitment extractor (Korean summary
+ *  + action items). Action items become board tasks only when someone says so. */
+export type MeetingActionItem = { title: string; due: string | null; counterpart: string | null; quote: string | null };
+
+export const meetings = pgTable(
+  "meetings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    organizationId: uuid("organization_id").references(() => organizations.id),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    actionItems: jsonb("action_items").$type<MeetingActionItem[]>().notNull().default([]),
+    transcript: text("transcript").notNull(),
+    durationSec: integer("duration_sec"),
+    provider: text("provider"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("meetings_user_started_idx").on(table.userId, table.startedAt)],
+);
+
+/** ARCA for Teams ↔ the customer's own in-house Slack app (one per org).
+ *  The client secret is encrypted with lib/commitments/slack.ts's sealing key. */
+export const slackApps = pgTable("slack_apps", {
+  organizationId: uuid("organization_id").primaryKey().references(() => organizations.id),
+  clientId: text("client_id").notNull(),
+  clientSecret: text("client_secret").notNull(),
+  /** Sealed; verifies Events API requests. Optional until events are turned on. */
+  signingSecret: text("signing_secret"),
+  teamId: text("team_id"),
+  teamName: text("team_name"),
+  /** <domain>.slack.com, for permalinks. */
+  teamDomain: text("team_domain"),
+  /** Sealed bot token, from the admin's own connect (which also installs the bot). */
+  botToken: text("bot_token"),
+  botUserId: text("bot_user_id"),
+  /** Set once the bot has joined every public channel (channels:join). */
+  botJoinedAt: timestamp("bot_joined_at", { withTimezone: true }),
+  /** Our distributed "Add to Slack" app (credentials from env) instead of the customer's in-house app. */
+  distributed: boolean("distributed").notNull().default(false),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A person's Slack user token (search:read), encrypted. One per user. */
+export const slackConnections = pgTable("slack_connections", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  teamId: text("team_id").notNull(),
+  teamName: text("team_name"),
+  slackUserId: text("slack_user_id").notNull(),
+  accessToken: text("access_token").notNull(),
+  scope: text("scope"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Company Slack memory. Every conversation an ARCA member's token can see. */
+export const slackConversations = pgTable(
+  "slack_conversations",
+  {
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+    channelId: text("channel_id").notNull(),
+    name: text("name"),
+    /** public | private | mpim | im — private/mpim/im are shown only to members (slack_conversation_access). */
+    kind: text("kind").notNull(),
+    historyCursor: text("history_cursor"),
+    historyDone: boolean("history_done").notNull().default(false),
+    /** The org's bot can read it (public channels it joined, private ones it was /invite'd to). */
+    botReadable: boolean("bot_readable").notNull().default(false),
+    error: text("error"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.channelId] })],
+);
+
+/** Which ARCA users can see a conversation (their own token listed it, or an event was delivered to them). */
+export const slackConversationAccess = pgTable(
+  "slack_conversation_access",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.channelId, t.userId] })],
+);
+
+export const slackMessages = pgTable(
+  "slack_messages",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    ts: text("ts").notNull(),
+    threadTs: text("thread_ts"),
+    slackUserId: text("slack_user_id"),
+    text: text("text").notNull(),
+    replyCount: integer("reply_count").notNull().default(0),
+    repliesDone: boolean("replies_done").notNull().default(true),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.channelId, t.ts] }), index("slack_messages_org_at_idx").on(t.organizationId, t.at)],
+);
+
+export const slackUsers = pgTable(
+  "slack_users",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    slackUserId: text("slack_user_id").notNull(),
+    name: text("name").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.slackUserId] })],
+);
+
+/** One backfill per connected person: resumable, leased so two runners never overlap. */
+export const slackBackfills = pgTable("slack_backfills", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  organizationId: uuid("organization_id").notNull(),
+  status: text("status").notNull().default("queued"),
+  usersCursor: text("users_cursor"),
+  usersDone: boolean("users_done").notNull().default(false),
+  listCursor: text("list_cursor"),
+  listDone: boolean("list_done").notNull().default(false),
+  messagesImported: integer("messages_imported").notNull().default(0),
+  apiCalls: integer("api_calls").notNull().default(0),
+  rateLimitHits: integer("rate_limit_hits").notNull().default(0),
+  lastError: text("last_error"),
+  retryAfter: timestamp("retry_after", { withTimezone: true }),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
+/** One-time links where someone outside ARCA (e.g. the customer's Slack owner) pastes
+ *  Slack app credentials. Only the token's hash is stored; single use, 24 hours. */
+export const slackRegistrationLinks = pgTable("slack_registration_links", {
+  tokenHash: text("token_hash").primaryKey(),
+  /** org = that org's in-house app; distributed = our "Add to Slack" app. */
+  kind: text("kind").notNull(),
+  organizationId: uuid("organization_id").references(() => organizations.id),
+  createdBy: uuid("created_by").references(() => users.id),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Our own distributed Slack app (one row, id "default"); secrets sealed. */
+export const slackGlobalApp = pgTable("slack_global_app", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id").notNull(),
+  clientSecret: text("client_secret").notNull(),
+  signingSecret: text("signing_secret").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** The bot-side backfill, one per org: public channels and channels the bot was invited to. */
+export const slackBotBackfills = pgTable("slack_bot_backfills", {
+  organizationId: uuid("organization_id").primaryKey().references(() => organizations.id),
+  status: text("status").notNull().default("queued"),
+  usersCursor: text("users_cursor"),
+  usersDone: boolean("users_done").notNull().default(false),
+  listCursor: text("list_cursor"),
+  listDone: boolean("list_done").notNull().default(false),
+  messagesImported: integer("messages_imported").notNull().default(0),
+  apiCalls: integer("api_calls").notNull().default(0),
+  rateLimitHits: integer("rate_limit_hits").notNull().default(0),
+  lastError: text("last_error"),
+  retryAfter: timestamp("retry_after", { withTimezone: true }),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
 /* ------------------------------------------------------------------ *
  * People (docs/ARCA-PEOPLE.md §4) — note-taker + CRM in one brain.
  * Owner-scoped exactly like memory_*: `owner` is lib/brain/owner.ts's

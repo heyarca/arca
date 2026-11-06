@@ -27,10 +27,10 @@ struct RecordView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // v5: the ember brightens while ARCA is listening.
+        // Keep the same quiet backdrop across recording states.
         .background {
             ArcaBackground(glow: .init(x: 0.5, y: 0.2),
-                           intensity: coordinator.phase == .idle ? 0.5 : 0.85, grain: 0.34)
+                           intensity: 0.5, grain: 0.34)
         }
         .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: .constant(coordinator.errorMessage != nil)) {
             Button(L("확인", "OK")) { coordinator.errorMessage = nil }
@@ -132,20 +132,9 @@ struct RecordView: View {
     private var header: some View {
         HStack(spacing: 16) {
             Circle()
-                .fill(isAudioFlowing ? ArcaTheme.recording : Color.orange)
-                .frame(width: 10, height: 10)
-                .opacity(isAudioFlowing ? pulseOpacity : 1.0)
-                .onAppear {
-                    withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                        pulseOpacity = 0.3
-                    }
-                }
-                // Re-animated with a finite curve, not assigned: a plain
-                // assignment inherits the repeatForever and the loop survives
-                // the view that started it.
-                .onDisappear {
-                    withAnimation(.easeOut(duration: 0.2)) { pulseOpacity = 1.0 }
-                }
+                .fill(isAudioFlowing ? Color.white.opacity(0.5) : Color.orange)
+                .frame(width: 6, height: 6)
+                .accessibilityLabel(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
 
             if let startedAt = coordinator.startedAt {
                 // Frozen while audio is down: the elapsed number would otherwise
@@ -191,7 +180,6 @@ struct RecordView: View {
         .padding()
     }
 
-    @State private var pulseOpacity: Double = 1.0
 
     private var liveTranscript: some View {
         ScrollViewReader { proxy in

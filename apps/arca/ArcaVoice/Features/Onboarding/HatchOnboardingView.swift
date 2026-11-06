@@ -33,7 +33,7 @@ struct HatchOnboardingView: View {
     @State private var confettiStart: Date?
     @State private var restored = false
 
-    private let night = Color(red: 0.03, green: 0.05, blue: 0.09)
+    private let night = ArcaTheme.bg
 
     private var profile: CompanionGenesis.Profile {
         CompanionGenesis.Profile(pace: pace ?? .steady, tone: tone ?? .warm, focus: focus ?? .meetings)

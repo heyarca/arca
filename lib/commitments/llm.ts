@@ -175,3 +175,62 @@ function demoDraft(input: { commitmentTitle: string; counterpart: string | null;
     "감사합니다.",
   ].join("\n");
 }
+
+/* ------------------------------------------------------------------ *
+ * Meeting notes for ARCA for Teams recordings: unlike the commitment
+ * extractor (the user's own promises), a team meeting needs everyone's
+ * action items, with the owner named.
+ * ------------------------------------------------------------------ */
+
+export const meetingNotesSchema = z.object({
+  title: z.string().describe("Korean title for the meeting, ≤ 30 chars, naming the main topic (not '회의')."),
+  summary: z.string().describe("2–4 sentence Korean summary: what was discussed and decided."),
+  actionItems: z
+    .array(
+      z.object({
+        title: z.string().describe("The task in one short Korean sentence, starting with the action."),
+        owner: z.string().nullable().describe("Who will do it, as named in the transcript (e.g. '비비안', '대표님', '나'), or null."),
+        due: z.string().nullable().describe("Due as stated (e.g. '금요일까지'), or null."),
+        quote: z.string().nullable().describe("Verbatim transcript sentence the task comes from."),
+      }),
+    )
+    .max(12),
+});
+
+export type MeetingNotes = z.infer<typeof meetingNotesSchema> & { provider: "claude" | "openai" | "demo" };
+
+const NOTES_SYSTEM = [
+  "You are ARCA writing meeting notes for a small company team from a meeting transcript (speech-to-text, may contain recognition errors).",
+  "Write a short title, a 2–4 sentence summary, and every concrete action item anyone agreed to, with the owner and due date when they were said.",
+  "Never invent people, dates, numbers or tasks that are not in the transcript. If there is no real discussion (silence, greetings only), say so in the summary and return no action items.",
+  "Write everything in Korean.",
+].join(" ");
+
+export async function meetingNotes(transcript: string): Promise<MeetingNotes> {
+  const text = transcript.slice(0, 60000);
+  const errors: string[] = [];
+  for (const provider of providerChain()) {
+    try {
+      const completion = await new OpenAI().chat.completions.parse({
+        model: openAiNotesModel(),
+        messages: [
+          { role: "system", content: NOTES_SYSTEM },
+          { role: "user", content: `Transcript:\n${text}` },
+        ],
+        response_format: zodResponseFormat(meetingNotesSchema, "arca_meeting_notes"),
+      });
+      const parsed = completion.choices[0]?.message.parsed;
+      if (!parsed) throw new Error("OpenAI returned no parseable output.");
+      return { ...parsed, provider: "openai" };
+    } catch (err) {
+      errors.push(`${provider}: ${err instanceof Error ? err.message.slice(0, 140) : "unknown"}`);
+    }
+  }
+  // No model reachable: keep the transcript, say so plainly.
+  return {
+    provider: "demo",
+    title: "회의",
+    summary: `요약 모델을 쓸 수 없어 녹취록만 저장했어요.${errors.length ? ` (${errors.join(" | ")})` : ""}`,
+    actionItems: [],
+  };
+}

@@ -4,7 +4,7 @@ import "./download.css";
 export const metadata: Metadata = {
   title: "Download ARCA — Mac, iPhone, Apple Watch",
   description:
-    "Get the real ARCA build: the native macOS companion (direct download), the iOS + watchOS build on TestFlight, and the web dashboard.",
+    "Get the real ARCA build: the native macOS companion (direct download) and the iOS + watchOS build on TestFlight.",
 };
 
 // Every button goes through the tracked hand-off (lib/arca/downloads.ts):
@@ -17,7 +17,7 @@ export default function DownloadPage() {
   return (
     <main className="dl-root">
       <div className="dl-wrap">
-        <p className="dl-kicker">ARCA · early build</p>
+        <p className="dl-kicker">ARCA · Mac, iPhone, Apple Watch</p>
         <h1 className="dl-h1">Run the real thing.</h1>
         <p className="dl-lede">
           ARCA is a native companion, not a web demo. The Mac app below is the build I
@@ -37,7 +37,7 @@ export default function DownloadPage() {
         <section className="dl-card">
           <div className="dl-card-top">
             <h2>macOS companion</h2>
-            <span className="dl-meta">Beta · Apple silicon · macOS 15+ · notarized DMG</span>
+            <span className="dl-meta">ARCA · Apple silicon · macOS 15+ · notarized DMG</span>
           </div>
           <p>
             The full companion: notch face, meeting detection, mic + system-audio
@@ -79,25 +79,6 @@ export default function DownloadPage() {
             TestFlight first if you don&apos;t have it. If it ever says the beta is full,
             email <a href="mailto:me@thezonebio.com">me@thezonebio.com</a> and I will add
             you to the tester group within minutes.
-          </p>
-        </section>
-
-        <section className="dl-card">
-          <div className="dl-card-top">
-            <h2>Web dashboard</h2>
-            <span className="dl-meta">nothing to install</span>
-          </div>
-          <p>
-            Want to see the delegation loop without installing anything? Open the
-            dashboard, press ⌘K and type <em>arca it — wrap up my latest meeting</em>.
-            You will watch it recall, reason, draft, file and report in real time.
-          </p>
-          <a className="dl-btn-ghost" href="/">
-            Open the web dashboard
-          </a>
-          <p className="dl-note">
-            The web dashboard ships with seeded example memories so it is never empty on
-            a first visit. The Mac app above is where the real capture happens.
           </p>
         </section>
 

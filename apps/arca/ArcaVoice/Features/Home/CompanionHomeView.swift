@@ -73,7 +73,6 @@ struct CompanionHomeView: View {
     @State private var tourFocus: ArcaSection?
     @State private var sidebarFrames: [ArcaSection: CGRect] = [:]
 
-    private let background = Color(red: 0.03, green: 0.05, blue: 0.09)
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
@@ -103,12 +102,12 @@ struct CompanionHomeView: View {
         CompanionTodoRail()
             .frame(width: 300)
             .frame(maxHeight: .infinity)
-            .background(background.opacity(railDocked ? 0 : 1).ignoresSafeArea())
+            .background(ArcaTheme.bg.opacity(railDocked ? 0 : 1).ignoresSafeArea())
             .overlay(alignment: .leading) {
                 // A Divider outside a stack draws horizontally, across
                 // the middle of the drawer; this is the vertical edge.
                 Rectangle()
-                    .fill(railDocked ? Color.clear : Color.white.opacity(0.14))
+                    .fill(railDocked ? Color.clear : ArcaTheme.line)
                     .frame(width: 1)
             }
             .shadow(color: railDocked ? .clear : .black.opacity(0.5), radius: 18, x: -6)
@@ -119,8 +118,8 @@ struct CompanionHomeView: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 240)
-                .background(Color.black.opacity(0.20))
-            Divider().overlay(.white.opacity(0.08))
+                .background(ArcaTheme.bg)
+            Divider().overlay(ArcaTheme.line)
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showRightRail && railDocked {
@@ -128,7 +127,7 @@ struct CompanionHomeView: View {
                 // instance, so its draft survives crossing the breakpoint.
                 // Docked, only its column is reserved here.
                 Group {
-                    Divider().overlay(.white.opacity(0.08))
+                    Divider().overlay(ArcaTheme.line)
                     Color.clear
                         .frame(width: 300)
                 }
@@ -146,8 +145,8 @@ struct CompanionHomeView: View {
                 todoRail
             }
         }
-        .background(background.ignoresSafeArea())
-        .foregroundStyle(.white)
+        .background(ArcaBackground(glow: .init(x: 0.6, y: 0.34), intensity: 0.55))
+        .foregroundStyle(ArcaTheme.ink)
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.
         .overlay(alignment: .top) {
@@ -195,6 +194,25 @@ struct CompanionHomeView: View {
                 .padding(.top, 12)
                 .padding(.trailing, 20)
         }
+        #if DEBUG
+        // `-arcaSnapshotDir <dir>`: walk the main sections and write every
+        // window to PNG from inside the app — works with the screen locked,
+        // where `screencapture -l` can't read windows.
+        .task {
+            guard let dir = UserDefaults.standard.string(forKey: "arcaSnapshotDir") else { return }
+            for section in [ArcaSection.home, .chat, .tasks, .library, .memory] {
+                mode = section
+                try? await Task.sleep(for: .seconds(3))
+                for (i, window) in NSApp.windows.enumerated() where window.isVisible {
+                    guard let view = window.contentView,
+                          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(section.rawValue)-w\(i).png"))
+                }
+            }
+        }
+        #endif
         .onPreferenceChange(SidebarFramesKey.self) { frames in
             sidebarFrames.merge(frames) { _, new in new }
             TourDirector.shared.refreshPlacement()
@@ -321,7 +339,7 @@ struct CompanionHomeView: View {
             HStack(spacing: 10) {
                 ArcaAvatarView(size: 28)
                 Text("ARCA")
-                    .font(.system(.headline, design: .rounded, weight: .black))
+                    .font(.system(.headline, weight: .black))
                 Spacer()
             }
             .padding(.top, 18)
@@ -336,8 +354,8 @@ struct CompanionHomeView: View {
                         .overlay {
                             if tourFocus == item {
                                 RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(ArcaSkins.current.mid, lineWidth: 2)
-                                    .shadow(color: ArcaSkins.current.mid.opacity(0.7), radius: 8)
+                                    .strokeBorder(ArcaTheme.ember, lineWidth: 2)
+                                    .shadow(color: ArcaTheme.ember.opacity(0.7), radius: 8)
                                     .transition(.opacity)
                             }
                         }
@@ -358,11 +376,11 @@ struct CompanionHomeView: View {
                 showSettings = true
             } label: {
                 Label(L("설정", "Settings"), systemImage: "gearshape")
-                    .font(.system(.callout, design: .rounded, weight: .semibold))
+                    .font(.system(.callout, weight: .semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.arcaPress)
             .padding(16)
@@ -384,11 +402,11 @@ struct CompanionHomeView: View {
                 Text(item.title)
                 Spacer()
             }
-            .font(.system(.body, design: .rounded, weight: .semibold))
+            .font(.system(.body, weight: .semibold))
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(self.mode == item ? .white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(self.mode == item ? .white : .white.opacity(0.75))
+            .background(self.mode == item ? ArcaTheme.surface3 : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .foregroundStyle(self.mode == item ? ArcaTheme.ink : ArcaTheme.dim)
         }
         .buttonStyle(.arcaPress)
     }
@@ -418,7 +436,7 @@ struct CompanionHomeView: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(conversation.title)
-                    .font(.system(.callout, design: .rounded, weight: .semibold))
+                    .font(.system(.callout, weight: .semibold))
                     .lineLimit(1)
                 Text(L("\(conversation.count)턴 · \(conversation.lastAt.formatted(date: .omitted, time: .shortened))",
                        "\(conversation.count) turns · \(conversation.lastAt.formatted(date: .omitted, time: .shortened))"))
@@ -428,7 +446,7 @@ struct CompanionHomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(activeConversationId == conversation.id ? .white.opacity(0.11) : .white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
+            .background(activeConversationId == conversation.id ? ArcaTheme.surface3 : ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 11))
         }
         .buttonStyle(.arcaPress)
         .contextMenu {
@@ -506,20 +524,19 @@ struct CompanionHomeView: View {
 
             VStack(spacing: 8) {
                 Text(CompanionHomeViewModel.greeting(ownerName: services.ownerName))
-                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .arcaText(.title1)
+                    .foregroundStyle(ArcaTheme.ink)
                 Text(remark.text.isEmpty
                      ? L("오늘 기억도 잘 간직하고 있어요.", "I'm keeping today's memories safe.")
                      : remark.text)
-                    .font(.system(.headline, design: .rounded, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .arcaText(.body)
+                    .foregroundStyle(ArcaTheme.mute)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // Straight on the night, like the iPhone home — no box.
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 20)
             .frame(maxWidth: 560)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
 
             recordCTA
             Spacer(minLength: 24)
@@ -534,17 +551,17 @@ struct CompanionHomeView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(L("채팅", "Chats"))
-                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .font(.system(.title3, weight: .bold))
                     Spacer()
                     Button {
                         startEmptyChat()
                     } label: {
                         Label(L("새 채팅", "New chat"), systemImage: "plus")
                             .labelStyle(.titleAndIcon)
-                            .font(.system(.callout, design: .rounded, weight: .semibold))
+                            .font(.system(.callout, weight: .semibold))
                     }
                     .buttonStyle(.arcaPress)
-                    .foregroundStyle(ArcaSkins.current.hi)
+                    .foregroundStyle(ArcaTheme.ember)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 18)
@@ -554,8 +571,8 @@ struct CompanionHomeView: View {
             // the thread keeps at least ~330 pt (at a flat 280 it got ~80).
             .frame(minWidth: 200, idealWidth: 280, maxWidth: 280)
             .layoutPriority(0)
-            .background(Color.black.opacity(0.12))
-            Divider().overlay(.white.opacity(0.08))
+            .background(ArcaTheme.bg)
+            Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil {
                 CompanionChatThread(chat: chat, onBack: endActiveConversation)
             } else {
@@ -593,11 +610,14 @@ struct CompanionHomeView: View {
                     ? L("녹음하기", "Record")
                     : L("녹음 중 · 화면 열기", "Recording · Open"),
                   systemImage: coordinator.phase == .idle ? "mic.fill" : "waveform")
-                .font(.system(.headline, design: .rounded, weight: .bold))
-                .padding(.horizontal, 26)
-                .padding(.vertical, 13)
+                .font(.system(size: 16.5, weight: .semibold)).tracking(-0.3)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 14)
                 .background(
-                    coordinator.phase == .idle ? ArcaTheme.recording : ArcaSkins.current.hi,
+                    LinearGradient(colors: coordinator.phase == .idle
+                                   ? [Color(hex: 0xFF8238), ArcaTheme.emberDeep]
+                                   : [ArcaTheme.rec, ArcaTheme.rec],
+                                   startPoint: .top, endPoint: .bottom),
                     in: Capsule()
                 )
                 .foregroundStyle(.white)
@@ -636,10 +656,10 @@ struct CompanionHomeView: View {
 
     private func statChip(_ text: String, systemImage: String) -> some View {
         Label(text, systemImage: systemImage)
-            .font(.system(.caption, design: .rounded, weight: .bold))
+            .font(.system(.caption, weight: .bold))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.white.opacity(0.08), in: Capsule())
+            .background(ArcaTheme.surface, in: Capsule())
             .foregroundStyle(.white.opacity(0.84))
     }
 
@@ -653,7 +673,7 @@ struct CompanionHomeView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(session.title)
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .lineLimit(1)
                         Text(session.createdAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption)
@@ -661,7 +681,7 @@ struct CompanionHomeView: View {
                     }
                     .frame(width: 170, alignment: .leading)
                     .padding(12)
-                    .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 12))
+                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.arcaPress)
             }
@@ -672,10 +692,10 @@ struct CompanionHomeView: View {
         VStack(spacing: 12) {
             TextField(L("기억 검색", "Search memories"), text: $memorySearch)
                 .textFieldStyle(.plain)
-                .font(.system(.callout, design: .rounded))
+                .font(.system(.callout))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal, 20)
                 .padding(.top, 18)
             BrainView(searchQuery: memorySearch)
@@ -805,7 +825,7 @@ private struct CompanionChatThread: View {
             HStack {
                 Button(action: onBack) {
                     Label(L("홈으로", "Back home"), systemImage: "chevron.left")
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                 }
                 .buttonStyle(.arcaPress)
                 Spacer()
@@ -860,16 +880,16 @@ private struct CompanionChatInput: View {
         HStack(spacing: 10) {
             TextField(L("메시지를 입력하세요", "Type a message"), text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(.body, design: .rounded))
+                .font(.system(.body))
                 .lineLimit(1...4)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
                 .onSubmit(send)
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaSkins.current.hi)
+                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaTheme.ember)
             }
             .buttonStyle(.arcaPress)
             .keyboardShortcut(.return, modifiers: .command)
@@ -892,17 +912,17 @@ private struct CompanionDraftComposer: View {
         HStack(spacing: 10) {
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(.body, design: .rounded))
+                .font(.system(.body))
                 .lineLimit(1...4)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 13)
-                .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                 .onSubmit(send)
             Button(action: send) {
                 Label(L("보내기", "Send"), systemImage: "arrow.up.circle.fill")
                     .labelStyle(.iconOnly)
                     .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.24) : ArcaSkins.current.hi)
+                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.24) : ArcaTheme.ember)
             }
             .buttonStyle(.arcaPress)
             .keyboardShortcut(.return, modifiers: .command)

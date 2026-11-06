@@ -185,7 +185,12 @@ public struct ProcessingPipeline: Sendable {
                     for: merged, context: SpeakerContext(ownerName: ownerName,
                                                          participants: hints.vocabulary))
                 if names.count == merged.turns.count {
-                    for index in merged.turns.indices { merged.turns[index].speakerKey = names[index] }
+                    // Names now say who spoke; dropping the voice ids lets
+                    // one person's lines group even where diarization split them.
+                    for index in merged.turns.indices {
+                        merged.turns[index].speakerKey = names[index]
+                        merged.turns[index].voice = nil
+                    }
                     merged.speakerNames = [:]
                     attributed = true
                 } else {
@@ -238,13 +243,17 @@ public struct ProcessingPipeline: Sendable {
         let turns = transcript.segments.flatMap { segment -> [SpeakerTurn] in
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return [] }
-            let key = "\(channel.rawValue):\(segment.speakerLabel ?? "S1")"
+            // The engine's speaker id rides in `voice`, not the key: ids are
+            // per chunk, and as keys an unattributed hour-long call would
+            // name one remote person "Speaker 1" through "Speaker 12".
+            let key = "\(channel.rawValue):S1"
             // Whisper sometimes returns half a minute of back-and-forth as one
             // segment, and attribution can only name whole lines — so for it,
             // lines are sentences.
             let pieces = grouped ? [(text, segment.start, segment.end)]
                 : sentences(text, start: segment.start, end: segment.end)
-            return pieces.map { SpeakerTurn(speakerKey: key, text: $0.0, start: $0.1, end: $0.2, channel: channel) }
+            return pieces.map { SpeakerTurn(speakerKey: key, text: $0.0, start: $0.1, end: $0.2, channel: channel,
+                                            voice: segment.speakerLabel) }
         }
         return grouped ? Self.grouped(turns) : turns
     }
@@ -278,12 +287,13 @@ public struct ProcessingPipeline: Sendable {
     }
 
     /// Joins consecutive turns by the same speaker on the same channel that are
-    /// less than two seconds apart.
+    /// less than two seconds apart. Different voices stay apart even under one
+    /// key — the merge files every mic line under the owner.
     static func grouped(_ turns: [SpeakerTurn]) -> [SpeakerTurn] {
         var result: [SpeakerTurn] = []
         for turn in turns {
             if var last = result.last, last.speakerKey == turn.speakerKey,
-               last.channel == turn.channel, turn.start - last.end < 2.0 {
+               last.channel == turn.channel, last.voice == turn.voice, turn.start - last.end < 2.0 {
                 last.text += " " + turn.text
                 last.end = max(last.end, turn.end)
                 result[result.count - 1] = last

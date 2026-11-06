@@ -17,6 +17,14 @@ final class ChannelWriter: @unchecked Sendable {
     /// Speech needs no more: the transcribers resample to 16 kHz anyway, and it
     /// keeps the uncompressed file at ~115 MB an hour until it's compacted.
     static let fileSampleRate: Double = 16_000
+    static var fileSettings: [String: Any] { [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVSampleRateKey: fileSampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false,
+    ] }
 
     let channel: CaptureChannel
     let fileURL: URL
@@ -34,16 +42,8 @@ final class ChannelWriter: @unchecked Sendable {
     init(channel: CaptureChannel, directory: URL, sourceFormat: AVAudioFormat) throws {
         self.channel = channel
         self.fileURL = directory.appendingPathComponent("\(channel.rawValue).caf")
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: Self.fileSampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-        ]
         do {
-            let file = try AVAudioFile(forWriting: fileURL, settings: settings,
+            let file = try AVAudioFile(forWriting: fileURL, settings: Self.fileSettings,
                                        commonFormat: .pcmFormatFloat32, interleaved: false)
             self.file = file
             self.processingFormat = file.processingFormat

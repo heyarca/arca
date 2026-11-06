@@ -49,7 +49,7 @@ struct DashboardView: View {
         HStack(spacing: 10) {
             miniEyes
             Text("ARCA")
-                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                .font(.system(.subheadline, weight: .bold))
             Spacer()
             focusPill
             recordButton
@@ -86,7 +86,7 @@ struct DashboardView: View {
     }
 
     private var miniEyes: some View {
-        ArcaFace(mood: .idle, size: 22, halo: false)
+        ArcaPetAvatar(size: 24)
             .frame(width: 24, height: 24)
     }
 
@@ -100,7 +100,7 @@ struct DashboardView: View {
                       lineWidth: 3, trackOpacity: 0.16)
                 .frame(width: 16, height: 16)
             Text(vitals.ringScore.map(String.init) ?? "—")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(vitals.ringScore == nil ? .white.opacity(0.45) : .white)
         }
         .padding(.horizontal, 9)
@@ -191,7 +191,7 @@ private struct UsagePill: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(item.connectionLabel)
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.54))
                     .lineLimit(1)
             }
@@ -200,7 +200,7 @@ private struct UsagePill: View {
                 .foregroundStyle(.white.opacity(0.9))
                 .lineLimit(1)
             Text(item.remainingLabel)
-                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.white.opacity(0.46))
                 .lineLimit(1)
         }

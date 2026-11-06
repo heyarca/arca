@@ -1,0 +1,26 @@
+Command line invocation:
+    /Applications/Xcode-26.6.0.app/Contents/Developer/usr/bin/xcodebuild -project apps/arca/ARCA.xcodeproj -scheme ARCA -destination generic/platform=iOS -derivedDataPath /tmp/arca-ios-icons-build/DerivedData -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO -jobs 2 COMPILER_INDEX_STORE_ENABLE=NO build
+
+Build settings from command line:
+    CODE_SIGNING_ALLOWED = NO
+    COMPILER_INDEX_STORE_ENABLE = NO
+
+Resolve Package Graph
+
+
+Resolved source packages:
+  ArcaVoiceKit: /Users/octo/MINT/repair/arca-ios-icons/apps/arca/Packages/ArcaVoiceKit
+  PostHog: https://github.com/PostHog/posthog-ios.git @ 3.85.2
+
+2026-11-03 19:49:18.450 xcodebuild[60566:166258925] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-11-03 19:49:18.494 xcodebuild[60566:166258925] Writing error result bundle to /var/folders/7t/4kqzcwzj3_5dnmrhxfzbnthh0000gn/T/ResultBundle_2026-03-11_19-49-0018.xcresult
+xcodebuild: error: Unable to find a destination matching the provided destination specifier:
+		{ generic:1, platform:iOS }
+
+	Available destinations for the "ARCA" scheme:
+		{ platform:macOS, arch:arm64, id:00008103-001531E236A2001E, name:My Mac }
+		{ platform:macOS, arch:x86_64, id:00008103-001531E236A2001E, name:My Mac }
+		{ platform:macOS, name:Any Mac }
+
+	Ineligible destinations for the "ARCA" scheme:
+		{ platform:iOS, id:dvtdevice-DVTiPhonePlaceholder-iphoneos:placeholder, name:Any iOS Device, error:iOS 26.5 is not installed. Please download and install the platform from Xcode > Settings > Components. }

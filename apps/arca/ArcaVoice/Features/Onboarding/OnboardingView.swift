@@ -50,7 +50,7 @@ struct OnboardingView: View {
                     if let name, typedName.isEmpty { typedName = name }
                     advance()
                 }.tag(1)
-                NamePage(name: $typedName, focused: $nameFocused, action: commitName).tag(2)
+                NamePage(name: $typedName, focused: $nameFocused, action: commitName, skip: advance).tag(2)
                 HatchPage(name: $typedCompanion, focused: $companionFocused,
                           action: commitCompanion).tag(3)
                 MicPage(asked: micAsked, action: requestMic).tag(4)
@@ -96,6 +96,15 @@ struct OnboardingView: View {
         // The name labels this user's turns in every transcript, so an empty
         // one has to fall back to something the notes can actually print.
         ownerName = trimmed.isEmpty ? "나" : trimmed
+        if !trimmed.isEmpty {
+            // Fire and forget: the profile is a convenience, never a gate. Keeps
+            // headline/company/photo the server already holds.
+            Task {
+                var profile = await ArcaProfileClient.fetch() ?? .init()
+                profile.displayName = trimmed
+                _ = await ArcaProfileClient.save(profile)
+            }
+        }
         nameFocused = false
         advance()
     }
@@ -195,11 +204,13 @@ private struct NamePage: View {
     @Binding var name: String
     var focused: FocusState<Bool>.Binding
     let action: () -> Void
+    let skip: () -> Void
 
     var body: some View {
         OneJobPage(title: L("뭐라고 부를까요?", "What should I call you?"),
                    sub: L("녹음 기록에 이 이름이 나와요.", "This name shows up in your transcripts."),
-                   cta: L("다음", "Next"), action: action) {
+                   cta: L("다음", "Next"), action: action,
+                   secondary: (L("나중에 할게요", "Not now"), skip)) {
             OnboardingField(text: $name, prompt: L("이름", "Name"), focused: focused, onSubmit: action)
         }
     }

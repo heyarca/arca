@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { buildGoogleAuthUrl, hasGoogleOAuth } from "@/lib/arca/google";
 import { verifyDeviceToken } from "@/lib/arca/device";
+import { isCode, JOIN_COOKIE, normalizeCode } from "@/lib/commitments/org";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,12 +41,18 @@ export async function GET(request: NextRequest) {
   // `native`: the iPhone/Mac app's in-app sign-in sheet, which waits for an
   // `arca://linked` redirect to close itself.
   const flowParam = request.nextUrl.searchParams.get("flow");
-  const flow = flowParam === "device" || flowParam === "native" ? flowParam : "app";
+  // `desktop`: ARCA for Teams (Electron), same as `native` but its own
+  // `arca-teams://` scheme so it never opens the ARCA Mac app instead.
+  // `teams`: the ARCA for Teams web app at /teams (a normal web session).
+  const flow = ["device", "native", "desktop", "teams"].includes(flowParam ?? "") ? flowParam! : "app";
   const state = randomBytes(24).toString("base64url");
   const redirectUri = `${request.nextUrl.origin}/api/arca/auth/google/callback`;
 
   const response = NextResponse.redirect(buildGoogleAuthUrl(redirectUri, state));
-  response.cookies.set(STATE_COOKIE, `${state}.${deviceId ?? ""}.${flow}`, {
+  // ARCA for Teams invite: `?join=CODE`, or the cookie the invite page set in
+  // this browser (the desktop app signs in through the same default browser).
+  const join = normalizeCode(request.nextUrl.searchParams.get("join") ?? request.cookies.get(JOIN_COOKIE)?.value ?? "");
+  response.cookies.set(STATE_COOKIE, `${state}.${deviceId ?? ""}.${flow}.${isCode(join) ? join : ""}`, {
     httpOnly: true,
     secure: process.env.VERCEL_ENV === "production",
     sameSite: "lax",

@@ -4,7 +4,8 @@ import { exchangeGoogleCode, linkOrCreateGoogleUser } from "@/lib/arca/google";
 import { claimDevice } from "@/lib/arca/identity";
 import { issueSession, setSessionCookie } from "@/lib/arca/session";
 import { GOOGLE_HINT_COOKIE } from "@/lib/commitments/identity";
-import { hasConfirmedProfile } from "@/lib/commitments/profile";
+import { JOIN_COOKIE, joinByCode } from "@/lib/commitments/org";
+import { hasConfirmedProfile, seedProfileFromGoogle } from "@/lib/commitments/profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,6 +14,8 @@ const STATE_COOKIE = "arca_google_oauth";
 const ONBOARDING = "/arca/onboarding";
 const APP_HOME = "/arca/app";
 const APP_ONBOARDING = "/arca/app/onboarding";
+/** ARCA for Teams web app; it runs its own profile onboarding. */
+const TEAMS = "/teams";
 
 /**
  * Step 2 of Google sign-in: Google redirects back here with `code` + `state`.
@@ -23,12 +26,13 @@ const APP_ONBOARDING = "/arca/app/onboarding";
  * browser never dead-ends on raw JSON.
  */
 export async function GET(request: NextRequest) {
-  const nativeFlow = request.cookies.get(STATE_COOKIE)?.value.split(".")[2] === "native";
+  const cookieFlow = request.cookies.get(STATE_COOKIE)?.value.split(".")[2];
+  const nativeScheme = cookieFlow === "native" ? "arca" : cookieFlow === "desktop" ? "arca-teams" : null;
   const errorRedirect = (code: string) => {
     const res = NextResponse.redirect(
-      nativeFlow
-        ? `arca://linked?error=${code}`
-        : new URL(`${ONBOARDING}?step=signin&error=${code}`, request.nextUrl.origin),
+      nativeScheme
+        ? `${nativeScheme}://linked?error=${code}`
+        : new URL(cookieFlow === "teams" ? `${TEAMS}?error=${code}` : `${ONBOARDING}?step=signin&error=${code}`, request.nextUrl.origin),
     );
     res.cookies.delete(STATE_COOKIE);
     return res;
@@ -46,7 +50,7 @@ export async function GET(request: NextRequest) {
     return errorRedirect("google_state_expired");
   }
 
-  const [expectedState, deviceId, flow] = cookie.split(".");
+  const [expectedState, deviceId, flow, joinCode] = cookie.split(".");
   if (state !== expectedState) {
     return errorRedirect("google_state_mismatch");
   }
@@ -65,6 +69,22 @@ export async function GET(request: NextRequest) {
   try {
     const linked = await linkOrCreateGoogleUser(identity);
 
+    // Invited: move into that org before the device and session are tied to one.
+    let joined = false;
+    if (joinCode) {
+      try {
+        linked.organizationId = (await joinByCode(linked.userId, joinCode)).id;
+        joined = true;
+      } catch (err) {
+        console.error("arca.auth.google_join_failed", err instanceof Error ? err.message : err);
+      }
+    }
+
+    // Profile seeding must never block sign-in.
+    await seedProfileFromGoogle(linked.userId, identity).catch((err) =>
+      console.error("arca.auth.google_profile_seed_failed", err instanceof Error ? err.message : err),
+    );
+
     if (deviceId) {
       await claimDevice(deviceId, linked.userId, linked.organizationId);
     }
@@ -77,8 +97,8 @@ export async function GET(request: NextRequest) {
 
     // Device-link flow (Mac/iPhone app) keeps its old destination; the web
     // app goes to identity onboarding until a profile is confirmed.
-    let dest = flow === "device" ? `${ONBOARDING}?step=device` : APP_ONBOARDING;
-    if (flow !== "device") {
+    let dest = flow === "device" ? `${ONBOARDING}?step=device` : flow === "teams" ? TEAMS : APP_ONBOARDING;
+    if (flow !== "device" && flow !== "teams") {
       try {
         if (await hasConfirmedProfile(linked.userId)) dest = APP_HOME;
       } catch {
@@ -87,13 +107,14 @@ export async function GET(request: NextRequest) {
     }
     // The in-app sheet closes on `arca://`; the device is already claimed
     // above, so the app only needs to hear who signed in.
-    const res = flow === "native"
-      ? NextResponse.redirect(`arca://linked?${new URLSearchParams({
+    const res = nativeScheme
+      ? NextResponse.redirect(`${nativeScheme}://linked?${new URLSearchParams({
           email: linked.email ?? "",
           name: identity.name ?? "",
         })}`)
       : NextResponse.redirect(new URL(dest, request.nextUrl.origin));
     res.cookies.delete(STATE_COOKIE);
+    if (joined) res.cookies.delete(JOIN_COOKIE);
     setSessionCookie(res, sessionToken);
     if (identity.name || identity.picture) {
       const hint = Buffer.from(JSON.stringify({ n: identity.name ?? null, p: identity.picture ?? null })).toString("base64url");

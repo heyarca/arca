@@ -29,7 +29,7 @@ struct NotificationBell: View {
                     .symbolRenderingMode(count > 0 ? .multicolor : .monochrome)
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .font(.system(size: 12, weight: .heavy))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(ArcaFace.ember, in: Capsule())
@@ -42,7 +42,7 @@ struct NotificationBell: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text(L("확인할 일", "Waiting on you"))
-                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .font(.system(.headline, weight: .bold))
                     Spacer()
                     if engine.isWorking { ProgressView().controlSize(.small) }
                     Button {
@@ -86,7 +86,7 @@ struct NotificationBell: View {
                 DisclosureGroup(isExpanded: $showPaste) {
                     VStack(alignment: .leading, spacing: 8) {
                         TextEditor(text: $pasted)
-                            .font(.system(.callout, design: .rounded))
+                            .font(.system(.callout))
                             .frame(height: 110)
                             .scrollContentBackground(.hidden)
                             .padding(6)
@@ -141,11 +141,11 @@ struct ProposalCard: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(sourceLine)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.55))
                         .lineLimit(1)
                     Text(proposal.summary.isEmpty ? proposal.subject : proposal.summary)
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -158,7 +158,7 @@ struct ProposalCard: View {
                 }
             } else {
                 Text(proposal.question)
-                    .font(.system(compact ? .callout : .body, design: .rounded))
+                    .font(.system(compact ? .callout : .body))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -188,7 +188,7 @@ struct ProposalCard: View {
                     Label(proposal.planJSON != nil ? L("확인", "Got it")
                           : proposal.stateRaw == "failed" ? L("다시 시도하기", "Try again") : L("네", "Yes"),
                           systemImage: "checkmark")
-                        .font(.system(.callout, design: .rounded, weight: .bold))
+                        .font(.system(.callout, weight: .bold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
                         .background(tint, in: Capsule())
                         .foregroundStyle(.black)
@@ -200,7 +200,7 @@ struct ProposalCard: View {
                     engine.decline(proposal, context: context)
                 } label: {
                     Text(L("아니요", "No"))
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
                         .background(.white.opacity(0.08), in: Capsule())
                 }
@@ -210,7 +210,7 @@ struct ProposalCard: View {
                     withAnimation(.spring(duration: 0.25)) { revising.toggle() }
                 } label: {
                     Text(L("바꾸기", "Change"))
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
                         .background(.white.opacity(revising ? 0.14 : 0.08), in: Capsule())
                 }
@@ -221,7 +221,7 @@ struct ProposalCard: View {
             }
         }
         .padding(14)
-        .background(Color(red: 0.08, green: 0.09, blue: 0.15).opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
+        .background(ArcaTheme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(tint.opacity(0.4)))
     }
 
@@ -256,7 +256,7 @@ struct ProposalCard: View {
 
     private func chip(_ symbol: String, _ text: String) -> some View {
         Label(text, systemImage: symbol)
-            .font(.system(.caption, design: .rounded, weight: .medium))
+            .font(.system(.caption, weight: .medium))
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(.white.opacity(0.07), in: Capsule())
             .lineLimit(1)

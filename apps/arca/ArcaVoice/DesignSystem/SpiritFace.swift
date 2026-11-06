@@ -701,7 +701,7 @@ struct HornShape: Shape {
         }
     }
     .padding(50)
-    .background(Color(red: 0.03, green: 0.05, blue: 0.09))
+    .background(ArcaTheme.bg)
 }
 
 /// Attaches a tap gesture only when enabled, so a non-interactive face lets

@@ -15,7 +15,7 @@ import { db } from "@/lib/db/client";
 import { downloads } from "@/lib/db/schema";
 import { deviceIdFromRequest } from "@/lib/arca/device";
 import { sessionFromRequest } from "@/lib/arca/session";
-import { betaZipUrl, TESTFLIGHT_URL } from "@/lib/beta";
+import { TESTFLIGHT_URL } from "@/lib/beta";
 
 export type DownloadTarget = "mac-dmg" | "mac-zip" | "ios-testflight" | "beta-signed";
 
@@ -25,25 +25,25 @@ export function isDownloadTarget(value: string | null | undefined): value is Exc
   return Boolean(value && TARGETS.has(value));
 }
 
-/** The DMG is the primary Mac artifact; ARCA_BETA_DMG_URL overrides the GitHub "latest" asset. */
-export function betaDmgUrl(): string {
+/** Public downloads use the main app; signed tester downloads keep their beta channel. */
+export function macDmgUrl(): string {
   return (
-    process.env.ARCA_BETA_DMG_URL?.trim() ||
-    "https://github.com/METHEZONE/arca/releases/latest/download/ARCA-Beta-mac.dmg"
+    process.env.ARCA_MAC_DMG_URL?.trim() ||
+    "https://github.com/METHEZONE/arca-releases/releases/latest/download/ARCA-mac.dmg"
   );
 }
 
 export function artifactUrl(target: Exclude<DownloadTarget, "beta-signed">): string {
   switch (target) {
     case "mac-dmg":
-      return betaDmgUrl();
+      return macDmgUrl();
     case "mac-zip": {
-      // Production's ARCA_BETA_ZIP_URL currently points at the DMG; keep the
-      // zip button honest by falling back to the zip asset in that case.
-      const configured = betaZipUrl();
+      // A legacy beta override can point at a different app or even a DMG.
+      // The main app has a separate override and always serves a real zip.
+      const configured = process.env.ARCA_MAC_ZIP_URL?.trim() || "";
       return /\.zip($|\?)/i.test(configured)
         ? configured
-        : "https://github.com/METHEZONE/arca/releases/latest/download/ARCA-Beta-mac-arm64.zip";
+        : "https://github.com/METHEZONE/arca-releases/releases/latest/download/ARCA-mac-arm64.zip";
     }
     case "ios-testflight":
       return TESTFLIGHT_URL;

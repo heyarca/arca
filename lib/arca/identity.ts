@@ -18,6 +18,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { devices, organizations, users } from "@/lib/db/schema";
 import { deviceIdFromRequest } from "@/lib/arca/device";
+import { FREE_TIER_DOMAIN } from "@/lib/cloud";
 import type { Plan } from "@/lib/arca/plans";
 import { sessionFromRequest } from "@/lib/arca/session";
 
@@ -138,4 +139,33 @@ export async function isDeviceClaimedBy(
     .where(and(eq(devices.id, deviceId), eq(devices.organizationId, organizationId)))
     .limit(1);
   return Boolean(row);
+}
+
+/**
+ * The account a device-token-only install writes its profile under. A claimed
+ * device keeps its real account; an unclaimed one gets the same
+ * `dev-<id>@arca.device` user the free tier is named after, created on first
+ * use and claimed so a later Google sign-in re-points it like any other device.
+ */
+export async function ensureDeviceUser(deviceId: string): Promise<{ userId: string } | null> {
+  const database = db();
+  if (!database) return null;
+  const claimed = await deviceAccount(deviceId);
+  if (claimed) return { userId: claimed.userId };
+
+  const email = `dev-${deviceId}${FREE_TIER_DOMAIN}`.toLowerCase();
+  let [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+  if (!user) {
+    const [org] = await database.insert(organizations).values({ name: email }).returning();
+    [user] = await database
+      .insert(users)
+      .values({ email, organizationId: org.id })
+      .onConflictDoNothing()
+      .returning();
+    // Lost a race with a concurrent first call: the winner's row is there now.
+    if (!user) [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+    if (!user) return null;
+  }
+  await claimDevice(deviceId, user.id, user.organizationId);
+  return { userId: user.id };
 }

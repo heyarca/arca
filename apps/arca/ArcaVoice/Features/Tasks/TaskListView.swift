@@ -53,18 +53,8 @@ struct TaskListView: View {
                 scopePicker
                 list
             }
-            .background {
-                ZStack {
-                    Color(red: 0.03, green: 0.05, blue: 0.09)
-                    Circle().fill(Color(red: 1.0, green: 0.48, blue: 0.1).opacity(0.22))
-                        .frame(width: 320, height: 320).blur(radius: 80)
-                        .offset(x: -130, y: -230)
-                    Circle().fill(Color(red: 0.29, green: 0.62, blue: 1.0).opacity(0.16))
-                        .frame(width: 300, height: 300).blur(radius: 90)
-                        .offset(x: 150, y: 260)
-                }
-                .ignoresSafeArea()
-            }
+            // Same night as every other tab — no blue.
+            .background { ArcaBackground(glow: .init(x: 0.25, y: 0.1), intensity: 0.4) }
             .navigationTitle(L("할 일", "Tasks"))
             .navigationBarTitleDisplayMode(.inline)
         }

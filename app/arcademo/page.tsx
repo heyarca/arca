@@ -312,7 +312,7 @@ export default function ArcaDemo() {
 
       {/* Header */}
       <header className="demo-header">
-        <a href="/" className="demo-logo">ARCA</a>
+        <a href="/arca" className="demo-logo">ARCA</a>
         <span className="demo-tag">Live Demo</span>
       </header>
 

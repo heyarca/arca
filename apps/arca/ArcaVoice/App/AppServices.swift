@@ -83,13 +83,6 @@ final class AppServices {
             ActionPlanRunner.seedIfRequested(context: container.mainContext)
             #endif
         }
-        // Capture can die in a way it cannot recover from (the mic never comes
-        // back after an interruption). Close the recording out with what was
-        // captured instead of leaving the surface counting time over dead audio.
-        coordinator.onCaptureLost = { [weak self] in
-            Task { @MainActor in self?.stopRecording() }
-        }
-
         // Body + focus tracking. Starts read-only and battery-free: on iOS it
         // queries what the Watch already wrote to Apple Health, on macOS it only
         // profiles the app-switch timeline. It never prompts for Health access
@@ -108,17 +101,23 @@ final class AppServices {
             languageHints: { TranscriptionPrefs.languageHints })
 
         #if os(iOS)
-        // Dynamic Island buttons post this; LiveActivityIntents run in-process.
+        // Island buttons: LiveActivityIntents run in this process, and the
+        // intent awaits the whole stop so iOS keeps us alive until the mic is
+        // released and the Live Activity is gone. A stop button only stops.
+        RecordingIntentBridge.handler = { [weak self] stop in
+            guard let self else { return }
+            if stop {
+                await self.stopRecordingNow()
+            } else {
+                self.startRecording()
+            }
+        }
         NotificationCenter.default.addObserver(
-            forName: .arcaToggleRecording, object: nil, queue: .main
-        ) { [weak self] _ in
+            forName: .arcaRecordingCommand, object: nil, queue: .main
+        ) { [weak self] note in
+            let stop = (note.userInfo?["command"] as? String) == "stop"
             Task { @MainActor in
-                guard let self else { return }
-                if self.coordinator.phase == .idle {
-                    self.startRecording()
-                } else {
-                    self.stopRecording()
-                }
+                if stop { self?.stopRecording() } else { self?.startRecording() }
             }
         }
 
@@ -129,6 +128,10 @@ final class AppServices {
         // returning to it is the natural moment to finish what was interrupted.
         Task { @MainActor in
             self.recoverOrphanedRecordings()
+            // After the resume above: a recording face left by a previous run
+            // (killed, crashed, or ended by iOS but still on the Lock Screen)
+            // goes now, unless that recording really resumed.
+            RecordingActivityController.shared.reconcile()
             self.retryFailedFinalPasses()
         }
         NotificationCenter.default.addObserver(
@@ -390,6 +393,7 @@ final class AppServices {
     /// mid-session there is nothing new to find.
     func recoverOrphanedRecordings() {
         guard let mainContext else { return }
+        resumeKilledRecording(context: mainContext)
         let report = OrphanRecovery.run(context: mainContext,
                                         activeDirectoryName: coordinator.activeDirectoryName)
         guard !report.isEmpty else { return }
@@ -398,6 +402,29 @@ final class AppServices {
         let total = report.adopted + report.revived
         notch.showNotice("멈춘 녹음 \(total)개를 찾아서 다시 정리하는 중이에요", seconds: 8)
         #endif
+    }
+
+    /// A recording the user started and never stopped, cut off by a kill
+    /// (crash, jetsam, force-quit): pick it straight back up, same session.
+    /// Runs before the orphan scan so that scan sees it as active instead of
+    /// closing it out.
+    // ponytail: 24h ceiling so a phone that sat dead for days doesn't start
+    // listening on its own when opened; tune if real recordings run longer.
+    private func resumeKilledRecording(context: ModelContext) {
+        guard coordinator.phase == .idle,
+              let dir = RecordingCoordinator.inProgressDirectory else { return }
+        let record = (try? context.fetch(FetchDescriptor<RecordingSession>(
+            predicate: #Predicate { $0.directoryName == dir })))?.first
+        guard let record, record.state == .recording,
+              Date.now.timeIntervalSince(record.updatedAt) < 24 * 3600 else {
+            DebugTrace.log("record: not resuming \(dir) — row missing, finished, or older than 24h")
+            RecordingCoordinator.inProgressDirectory = nil
+            return
+        }
+        // Flips the coordinator to `.recording` before returning, so the
+        // orphan scan right after this skips the row.
+        coordinator.resume(record, locale: TranscriptionPrefs.liveLocale)
+        reportRecordingState()
     }
 
     /// Re-runs the quality pass for sessions whose last attempt failed or never
@@ -441,6 +468,13 @@ final class AppServices {
 
     func startRecording(meetingApp: String? = nil,
                         participants: [MeetingParticipant] = []) {
+        // One rule for every entry point (island, home face, notch, intents):
+        // no second capture while one is opening, none right after a stop.
+        guard RecordingControl.decide(.start, phase: coordinator.controlPhase,
+                                      lastStopAt: coordinator.lastStopAt) == .start else {
+            DebugTrace.log("record: start ignored (\(coordinator.controlPhase))")
+            return
+        }
         Task { @MainActor in
             guard let mainContext else {
                 // Without a store the recording could not be persisted at all,
@@ -489,23 +523,54 @@ final class AppServices {
     #endif
 
     func stopRecording() {
-        Task { @MainActor in
-            guard let mainContext else {
-                // No store to save into — still never leave the UI recording.
-                coordinator.forceReset()
-                return
+        Task { @MainActor in await stopRecordingNow() }
+    }
+
+    /// The user's stop, from any button. Returns once the microphone is
+    /// released and the Live Activity has ended (bounded by the watchdog).
+    func stopRecordingNow() async {
+        switch RecordingControl.decide(.stop, phase: coordinator.controlPhase,
+                                       lastStopAt: coordinator.lastStopAt) {
+        case .stop:
+            break
+        case .stopAfterStart:
+            coordinator.cancelPendingStart()
+            #if os(iOS)
+            await RecordingActivityController.shared.end()
+            #endif
+            return
+        case .cleanUpOnly:
+            // Nothing is recording — a stop here means the island is lying.
+            // After a kill, the island's stop can launch us before the launch
+            // scan resumes the killed recording: the user said stop, so it
+            // must not come back. The orphan scan finalizes what was saved.
+            if RecordingCoordinator.inProgressDirectory != nil {
+                RecordingCoordinator.inProgressDirectory = nil
+                DebugTrace.log("record: stop pressed for a killed recording — not resuming it")
+                recoverOrphanedRecordings()
             }
-            // Belt-and-braces: if stop somehow wedges past its own timeouts,
-            // yank the coordinator back to idle so the timer can't run forever.
-            let watchdog = Task { @MainActor [coordinator] in
-                try? await Task.sleep(for: .seconds(40))
-                if coordinator.phase != .idle { coordinator.forceReset() }
-            }
-            if let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName) {
-                sessionToOpen = saved
-            }
-            watchdog.cancel()
-            reportRecordingState()
+            #if os(iOS)
+            await RecordingActivityController.shared.end()
+            #endif
+            return
+        case .ignore, .start:
+            return
         }
+        guard let mainContext else {
+            // No store to save into — still never leave the UI recording.
+            coordinator.forceReset()
+            return
+        }
+        // Belt-and-braces: if stop somehow wedges past its own timeouts,
+        // yank the coordinator back to idle so the timer can't run forever.
+        let watchdog = Task { @MainActor [coordinator] in
+            try? await Task.sleep(for: .seconds(90))
+            if coordinator.phase != .idle { coordinator.forceReset() }
+        }
+        if let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName) {
+            sessionToOpen = saved
+        }
+        watchdog.cancel()
+        reportRecordingState()
     }
 }
