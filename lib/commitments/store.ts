@@ -132,6 +132,32 @@ export async function acceptCommitment(userId: string, id: string): Promise<Comm
 }
 
 /** Drag-bounded scope: inclusive node positions. Authorizes the commitment. */
+/**
+ * Links a commitment to the person it is owed to (docs/ARCA-PEOPLE.md §5.5),
+ * or unlinks it with null. The person must be a live row of this user's
+ * brain owner — a merged id resolves to the survivor — so one account can
+ * never point its promises at another owner's people.
+ */
+export async function setCommitmentPerson(userId: string, id: string, personId: string | null): Promise<CommitmentDetail | null> {
+  const database = await ready();
+  let target: string | null = null;
+  if (personId) {
+    const { ensurePeopleSchema } = await import("@/lib/people/schema-bootstrap");
+    const { resolveLive } = await import("@/lib/people/store");
+    await ensurePeopleSchema();
+    const live = await resolveLive(database, `user:${userId}`, personId);
+    if (!live) return null;
+    target = live.id;
+  }
+  const [row] = await database
+    .update(commitments)
+    .set({ personId: target, updatedAt: new Date() })
+    .where(and(eq(commitments.id, id), eq(commitments.userId, userId)))
+    .returning({ id: commitments.id });
+  if (!row) return null;
+  return getCommitment(userId, id);
+}
+
 export async function setScope(userId: string, id: string, start: number, end: number): Promise<CommitmentDetail | null> {
   const c = await getCommitment(userId, id);
   if (!c) return null;

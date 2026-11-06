@@ -76,19 +76,28 @@ struct DayLogView: View {
             }
             Spacer()
             #if os(macOS)
-            Button {
-                Task {
-                    if let session = await engine.generateTodayDigest(context: modelContext) {
-                        onOpenSession(session)
+            VStack(alignment: .trailing, spacing: 6) {
+                Button {
+                    Task {
+                        if let session = await engine.generateTodayDigest(context: modelContext) {
+                            onOpenSession(session)
+                        }
                     }
+                } label: {
+                    Label(engine.isGenerating ? L("정리하는 중이에요", "Wrapping up") : L("오늘 정리하기", "Wrap up today"),
+                          systemImage: engine.isGenerating ? "hourglass" : "sparkles")
                 }
-            } label: {
-                Label(engine.isGenerating ? L("정리하는 중이에요", "Wrapping up") : L("오늘 정리하기", "Wrap up today"),
-                      systemImage: engine.isGenerating ? "hourglass" : "sparkles")
+                .buttonStyle(.borderedProminent)
+                .tint(ArcaTheme.pixel)
+                // Wrapping up an untracked day would summarize nothing, so the
+                // button shares the tracker's isEnabled gate with the auto digest.
+                .disabled(engine.isGenerating || !engine.isEnabled)
+                if !engine.isEnabled && !engine.isGenerating {
+                    Text(L("데이 트래커를 켜면 하루를 정리할 수 있어요", "Turn on the Day Tracker to wrap up today"))
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.45))
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(ArcaTheme.pixel)
-            .disabled(engine.isGenerating)
             #endif
         }
     }
@@ -135,11 +144,17 @@ struct DayLogView: View {
     private var stackedBar: some View {
         let total = max(topSummaries.reduce(0) { $0 + $1.seconds }, 1)
         return GeometryReader { proxy in
+            let count = max(topSummaries.count, 1)
+            let available = max(proxy.size.width - CGFloat(count - 1) * 2, 0)
+            // Floors keep tiny slices visible, then everything is rescaled to
+            // exactly the row width so the bar never overhangs the card.
+            let floors = topSummaries.map { max(3, available * CGFloat($0.seconds) / CGFloat(total)) }
+            let scale = floors.reduce(0, +) > 0 ? available / floors.reduce(0, +) : 0
             HStack(spacing: 2) {
-                ForEach(topSummaries) { item in
+                ForEach(Array(topSummaries.enumerated()), id: \.element.id) { index, item in
                     RoundedRectangle(cornerRadius: 4)
                         .fill(color(for: item))
-                        .frame(width: max(3, proxy.size.width * item.seconds / total))
+                        .frame(width: max(1, floors[index] * scale))
                 }
             }
         }

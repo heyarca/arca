@@ -4,7 +4,7 @@ import { z } from "zod";
 import { deviceIdFromRequest } from "@/lib/arca/device";
 import { ensureDeviceUser } from "@/lib/arca/identity";
 import { sessionFromRequest } from "@/lib/arca/session";
-import { confirmProfile, deleteProfile, getProfile } from "@/lib/commitments/profile";
+import { AVATAR_DATA_MAX, confirmProfile, deleteProfile, getProfile } from "@/lib/commitments/profile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,9 +18,14 @@ const SourceSchema = z.object({
 const Body = z.object({
   displayName: z.string().max(120).nullable(),
   headline: z.string().max(200).nullable(),
+  role: z.string().max(120).nullable().optional(),
   company: z.string().max(120).nullable(),
   companyUrl: z.string().max(300).nullable(),
-  avatarUrl: z.string().max(500).nullable(),
+  avatarUrl: z
+    .string()
+    .max(AVATAR_DATA_MAX)
+    .refine((v) => v.length <= 500 || /^data:image\/(png|jpeg|webp);base64,/.test(v), "avatar too long")
+    .nullable(),
   sources: z.array(SourceSchema).max(10),
 });
 

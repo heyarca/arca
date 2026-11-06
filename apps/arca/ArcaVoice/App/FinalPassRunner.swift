@@ -495,10 +495,8 @@ enum FinalPassRunner {
     /// An empty or inaudible recording comes back titled "<UNKNOWN>" — keep
     /// the dated default instead.
     private static func applyTitle(_ raw: String, to record: RecordingSession) {
-        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let placeholder = (title.hasPrefix("<") && title.hasSuffix(">"))
-            || ["unknown", "untitled", "제목 없음"].contains(title.lowercased())
-        if !title.isEmpty, !placeholder { record.title = title }
+        guard !SessionTitle.isPlaceholder(raw) else { return }
+        record.title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func summarizeLiveTranscriptOnly(record: RecordingSession, ownerName: String) async {
@@ -904,9 +902,17 @@ enum FinalPassRunner {
             context.insert(MemoryFact(text: memory.text, kind: memory.kind, source: "meeting"))
         }
         try? context.save()
+        // docs/ARCA-PEOPLE.md §6 step 4: a fact that names a speaker the user
+        // identified (name + email) is filed under that person. The server
+        // drops it if that person said no to being remembered.
+        let speakerNames = Set(record.segments.compactMap(\.speakerKey))
+        let named = ((try? context.fetch(FetchDescriptor<SpeakerRecord>())) ?? [])
+            .filter { speakerNames.contains($0.name) }
+            .compactMap { r in r.email.map { NamedSpeaker(name: r.name, email: $0) } }
         await BrainClient.remember(extracted.map {
             BrainEntry(text: $0.text, kind: $0.kind, source: "meeting",
-                       sourceRef: record.directoryName, createdAt: record.createdAt)
+                       sourceRef: record.directoryName, createdAt: record.createdAt,
+                       people: PeopleClient.refs(forFact: $0.text, speakers: named))
         })
         BrainClient.track("meeting_captured")
         DebugTrace.log("meeting memories: \(extracted.count) from \(record.directoryName)")

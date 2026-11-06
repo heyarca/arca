@@ -87,6 +87,9 @@ struct WikiIndexView: View {
 
     private var chapters: [WikiChapter] { WikiChapter.split(markdown) }
 
+    /// "" until the user names themselves — wiki copy falls back via `WikiTitle`.
+    private var owner: String { AppServices.shared.ownerDisplayName }
+
     var body: some View {
         Group { content }
             .onAppear(perform: load)
@@ -109,7 +112,8 @@ struct WikiIndexView: View {
                     TodayDigestCard(sessions: sessions)
                         .padding(.horizontal, -8)
                         .padding(.bottom, 28)
-                    ArcaHeadline(plain: L("\(AppServices.shared.ownerDisplayName)에 대해 ", "The book on \(AppServices.shared.ownerDisplayName), "),
+                    ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
+                                           "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
                                  ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
                     Text(meta).arcaText(.caption).monospacedDigit()
                         .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
@@ -196,8 +200,8 @@ struct WikiChapterPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(L("\(AppServices.shared.ownerDisplayName)의 위키 · \(String(format: "%02d", chapter.number))",
-                       "\(AppServices.shared.ownerDisplayName)'s wiki · \(String(format: "%02d", chapter.number))"))
+                Text(L("\(WikiTitle.display(AppServices.shared.ownerDisplayName, korean: true)) · \(String(format: "%02d", chapter.number))",
+                       "\(WikiTitle.display(AppServices.shared.ownerDisplayName, korean: false)) · \(String(format: "%02d", chapter.number))"))
                     .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(ArcaTheme.pMute)
                 Text(chapter.title)
                     .font(.system(size: 27, weight: .bold)).tracking(-1.2)

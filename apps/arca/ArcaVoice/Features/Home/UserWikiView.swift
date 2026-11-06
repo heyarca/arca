@@ -53,7 +53,7 @@ struct UserWikiView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(L("\(ownerName) 위키", "\(ownerName)'s Wiki"))
+                Text(WikiTitle.display(ownerName))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 Text(L("ARCA가 기록한 내 이야기", "Your story, as ARCA recorded it"))
                     .font(.system(.callout, design: .rounded))

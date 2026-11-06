@@ -1,5 +1,21 @@
 import Foundation
 
+/// Who a remembered sentence is about (docs/ARCA-PEOPLE.md §6 step 3). The
+/// server resolves it to one person; an unknown ref is reported, never guessed.
+public struct BrainPersonRef: Codable, Sendable, Equatable, Hashable {
+    public var id: String?
+    public var handle: String?
+    public var email: String?
+    public var phone: String?
+
+    public init(id: String? = nil, handle: String? = nil, email: String? = nil, phone: String? = nil) {
+        self.id = id
+        self.handle = handle
+        self.email = email
+        self.phone = phone
+    }
+}
+
 /// One remembered sentence on its way to ARCA Brain (`/api/brain/remember`).
 public struct BrainEntry: Codable, Sendable, Equatable {
     public var text: String
@@ -7,14 +23,18 @@ public struct BrainEntry: Codable, Sendable, Equatable {
     public var source: String
     public var sourceRef: String?
     public var createdAt: Date
+    /// Omitted from the JSON when empty, so existing callers send exactly
+    /// what they sent before people existed.
+    public var people: [BrainPersonRef]?
 
     public init(text: String, kind: String = "fact", source: String = "chat",
-                sourceRef: String? = nil, createdAt: Date = .now) {
+                sourceRef: String? = nil, createdAt: Date = .now, people: [BrainPersonRef]? = nil) {
         self.text = text
         self.kind = kind
         self.source = source
         self.sourceRef = sourceRef
         self.createdAt = createdAt
+        self.people = (people?.isEmpty ?? true) ? nil : people
     }
 }
 
@@ -148,7 +168,7 @@ public enum BrainClient {
         return e
     }
 
-    private static func request(_ path: String, method: String = "GET") -> URLRequest? {
+    static func request(_ path: String, method: String = "GET") -> URLRequest? {
         // Both when both exist: an invited tester on a device that has also
         // minted an identity is one user, and the server picks whichever
         // credential the route understands. `storedToken` deliberately reads

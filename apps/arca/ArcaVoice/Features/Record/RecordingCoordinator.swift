@@ -718,9 +718,6 @@ final class RecordingCoordinator {
     }
 
     private static func defaultTitle(startedAt: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")
-        formatter.dateFormat = ArcaLanguageResolver.isKorean ? "'녹음' M월 d일 HH:mm" : "'Recording' MMM d, HH:mm"
-        return formatter.string(from: startedAt)
+        SessionTitle.defaultTitle(startedAt: startedAt)
     }
 }

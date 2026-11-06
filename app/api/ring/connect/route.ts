@@ -4,7 +4,8 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { recordConnection, newRingId } from "@/lib/ring/store";
-import { RING_DEFAULT_CATEGORY } from "@/lib/ring/profile";
+import { RING_DEFAULT_CATEGORY, RING_OWNER } from "@/lib/ring/profile";
+import { ringWebIntake } from "@/lib/people/writers";
 
 const BodySchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -70,20 +71,44 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
 
+  const id = newRingId();
+  const occurredAt = new Date().toISOString();
   const delivered = await recordConnection({
-    id: newRingId(),
+    id,
     name: d.name,
     phone: d.phone || undefined,
     email: d.email || undefined,
     affiliation: d.affiliation || undefined,
     note: d.note || undefined,
     category: d.category || RING_DEFAULT_CATEGORY,
-    occurredAt: new Date().toISOString(),
+    occurredAt,
     location: d.location,
     meetCount: d.meetCount ?? 1,
     history: d.history ?? [],
     userAgent: req.headers.get("user-agent") ?? undefined,
   });
 
-  return NextResponse.json({ ok: true, delivered }, { headers: CORS });
+  // docs/ARCA-PEOPLE.md §5.3: mirror into the ring owner's people, append-
+  // only. The JSONL + email above stay the durable record; a people failure
+  // must never fail a public form a stranger just filled in.
+  let people = false;
+  try {
+    people = await ringWebIntake(
+      {
+        id,
+        name: d.name,
+        phone: d.phone || undefined,
+        email: d.email || undefined,
+        affiliation: d.affiliation || undefined,
+        note: d.note || undefined,
+        occurredAt,
+        location: d.location,
+      },
+      RING_OWNER.email,
+    );
+  } catch (err) {
+    console.error("arca.ring.people_failed", err instanceof Error ? err.message : err);
+  }
+
+  return NextResponse.json({ ok: true, delivered: { ...delivered, people } }, { headers: CORS });
 }

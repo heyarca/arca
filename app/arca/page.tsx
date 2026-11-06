@@ -427,11 +427,6 @@ export default function ArcaLanding() {
   const [wlEmail, setWlEmail] = useState("");
   const [wlPhase, setWlPhase] = useState<"idle" | "sending" | "done" | "error">("idle");
   const [heroMood, setHeroMood] = useState<"idle" | "party">("idle");
-  // Resolved after mount so SSR and client agree (base() reads window).
-  const [productHref, setProductHref] = useState("/arca/onboarding");
-  useEffect(() => {
-    setProductHref(`${base()}/arca/onboarding`);
-  }, []);
 
   const [betaName, setBetaName] = useState("");
   const [betaEmail, setBetaEmail] = useState("");
@@ -488,7 +483,6 @@ export default function ArcaLanding() {
           <a href="#agents">Agents</a>
           <a href="#pricing">Pricing</a>
           <a href="#beta">Beta</a>
-          <a href={productHref}>Web app</a>
         </div>
         <a className="a-nav-cta" href="#beta">
           Download beta
@@ -575,17 +569,6 @@ export default function ArcaLanding() {
           transition={{ duration: 0.55, ease: EASE }}
         >
           <DemoWindow />
-        </motion.div>
-        <motion.div
-          className="a-demo-cta"
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, margin: "-40px" }}
-          transition={{ duration: 0.45, ease: EASE }}
-        >
-          <a className="a-btn" href={productHref}>
-            Not a mockup — open the web app →
-          </a>
         </motion.div>
       </section>
 

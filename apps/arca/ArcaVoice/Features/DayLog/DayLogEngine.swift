@@ -118,7 +118,7 @@ final class DayLogEngine {
 
     private func refreshSettings() {
         isEnabled = defaults.object(forKey: "dayTrackerEnabled") as? Bool ?? false
-        snapshotsEnabled = defaults.object(forKey: "dayTrackerSnapshots") as? Bool ?? true
+        snapshotsEnabled = defaults.object(forKey: "dayTrackerSnapshots") as? Bool ?? false
         intervalMin = defaults.object(forKey: "dayTrackerIntervalMin") as? Int ?? 5
         digestHour = defaults.object(forKey: "dayTrackerDigestHour") as? Int ?? 21
     }

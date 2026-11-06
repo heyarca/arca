@@ -76,6 +76,44 @@ struct CompanionHomeView: View {
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
+    /// The window opens at this width, and now also stops here. Below it the
+    /// fixed columns (240 sidebar + a 300 list) leave the note page so little
+    /// room that its text wrapped one character per line. Height is left to
+    /// the content, as before.
+    static let minWindowWidth: CGFloat = 900
+
+    /// The right rail takes 300 pt. Docked, it needs a window wide enough for
+    /// sidebar + list + a readable note beside it; below this it floats over
+    /// the page instead of crushing it (at 900 pt it left the note ~56 pt).
+    static let railDockWidth: CGFloat = 1240
+
+    /// Starts high so a wide window never flashes the floating rail on launch.
+    @State private var shellWidth: CGFloat = 10_000
+    private var railDocked: Bool { shellWidth >= Self.railDockWidth }
+
+    /// The rail is inserted exactly once, in the trailing overlay, so its
+    /// @State (the in-progress draft) survives crossing the dock breakpoint
+    /// in either direction. Docked, it sits over the 300 pt column the
+    /// HStack reserves below it; narrow, drawer styling (opaque background,
+    /// leading edge, shadow) switches on. The styling changes through
+    /// modifier arguments — never by moving the rail between branches —
+    /// because a branch switch unmounts the view and wipes its state.
+    private var todoRail: some View {
+        CompanionTodoRail()
+            .frame(width: 300)
+            .frame(maxHeight: .infinity)
+            .background(ArcaTheme.bg.opacity(railDocked ? 0 : 1).ignoresSafeArea())
+            .overlay(alignment: .leading) {
+                // A Divider outside a stack draws horizontally, across
+                // the middle of the drawer; this is the vertical edge.
+                Rectangle()
+                    .fill(railDocked ? Color.clear : ArcaTheme.line)
+                    .frame(width: 1)
+            }
+            .shadow(color: railDocked ? .clear : .black.opacity(0.5), radius: 18, x: -6)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             sidebar
@@ -84,11 +122,27 @@ struct CompanionHomeView: View {
             Divider().overlay(ArcaTheme.line)
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showRightRail && railDocked {
+                // The rail itself lives in the trailing overlay — one
+                // instance, so its draft survives crossing the breakpoint.
+                // Docked, only its column is reserved here.
+                Group {
+                    Divider().overlay(ArcaTheme.line)
+                    Color.clear
+                        .frame(width: 300)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .frame(minWidth: Self.minWindowWidth)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
+        .overlay(alignment: .trailing) {
+            // One rail instance for both layouts — docked it sits in the
+            // reserved trailing column; narrow it floats as a drawer over
+            // the page. Drawer styling lives in todoRail above and only
+            // switches on when the window is undocked.
             if showRightRail {
-                Divider().overlay(ArcaTheme.line)
-                CompanionTodoRail()
-                    .frame(width: 300)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                todoRail
             }
         }
         .background(ArcaBackground(glow: .init(x: 0.6, y: 0.34), intensity: 0.55))
@@ -213,6 +267,22 @@ struct CompanionHomeView: View {
         }
         .onAppear {
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
+            #if DEBUG
+            // `-openLatestSession`: land on the newest note, for scripted
+            // screenshots of the note page (before/after on UI fixes).
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-seedAuditMeeting") { Self.seedAuditMeeting(into: modelContext) }
+            if args.contains("-openRightRail") { showRightRail = true }
+            if args.contains("-openLatestSession"), let latest = sessions.first {
+                selectedSession = latest
+                mode = .library
+            }
+            // `-openSection tasks` etc.: any tab, for layout audits.
+            if let i = args.firstIndex(of: "-openSection"), i + 1 < args.count,
+               let section = ArcaSection(rawValue: args[i + 1]) {
+                mode = section
+            }
+            #endif
         }
         .onChange(of: facts.count) {
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
@@ -497,7 +567,10 @@ struct CompanionHomeView: View {
                 .padding(.top, 18)
                 chatList
             }
-            .frame(width: 280)
+            // 280 when there is room; down to 200 as the window narrows, so
+            // the thread keeps at least ~330 pt (at a flat 280 it got ~80).
+            .frame(minWidth: 200, idealWidth: 280, maxWidth: 280)
+            .layoutPriority(0)
             .background(ArcaTheme.bg)
             Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil {
@@ -517,7 +590,8 @@ struct CompanionHomeView: View {
                     .padding(.horizontal, 34)
                     .padding(.bottom, 22)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
             }
         }
     }
@@ -924,6 +998,66 @@ private struct CompanionLibraryView: View {
         .onChange(of: selectedSession) { _, newValue in
             if newValue != nil { showRecorder = false }
         }
+    }
+}
+#endif
+
+
+#if DEBUG && os(macOS)
+extension CompanionHomeView {
+    /// A finished meeting with every section the note page can show, so
+    /// layout audits exercise summary, decisions, to-dos, participants and a
+    /// multi-speaker transcript instead of an empty page. Idempotent.
+    @MainActor static func seedAuditMeeting(into context: ModelContext) {
+        let marker = "audit-meeting-seed"
+        let existing = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
+        guard !existing.contains(where: { $0.directoryName == marker }) else { return }
+        let session = RecordingSession(title: "Seed round pricing review — Voyager × ARCA",
+                                       source: .macMeeting, directoryName: marker,
+                                       createdAt: Date().addingTimeInterval(60 * 60))
+        session.meetingApp = "Zoom"
+        session.duration = 47 * 60 + 12
+        session.state = .ready
+        session.participants = [
+            MeetingParticipant(name: "Sora Lee", email: "sora.lee@voyager.vc", origin: .calendar),
+            MeetingParticipant(name: "김철수", email: "chulsoo.kim@toss.im", origin: .calendar),
+            MeetingParticipant(name: "Alexandria Montgomery-Richardson", email: "a.montgomery-richardson@example-long-domain.com", origin: .typed),
+        ]
+        let lines: [(String, String)] = [
+            ("Me", "Thanks for making time. I want to walk through the pricing model and what we need from this round."),
+            ("Sora Lee", "Happy to. Before the numbers, can you remind me how usage-based pricing interacts with the enterprise tier you mentioned last time?"),
+            ("김철수", "저희 쪽에서는 연간 계약이 먼저고, 사용량 과금은 그 다음 단계로 생각하고 있어요. 그래서 첫 분기 매출 예측이 달라집니다."),
+            ("Me", "Right — so the plan is annual contracts first, then metered usage on top once the integration is live."),
+            ("Alexandria Montgomery-Richardson", "One concern on our side is the onboarding cost per seat, which is not obviously covered by the numbers in the deck you shared on Monday."),
+        ]
+        for (i, line) in lines.enumerated() {
+            session.segments.append(StoredSegment(text: line.1, start: Double(i) * 18, end: Double(i) * 18 + 15,
+                                                  channel: line.0 == "Me" ? .microphone : .systemAudio,
+                                                  speakerKey: line.0, isFinal: true))
+        }
+        let note = SessionNote(roughMarkdown: "- ask about enterprise tier\n- onboarding cost per seat?")
+        note.summaryMarkdown = """
+        The team agreed to price annual contracts first and add metered usage after the integration ships, which moves the first-quarter revenue forecast. Onboarding cost per seat is the open risk on the investor side.
+
+        ## Pricing
+        - Annual contracts lead; usage-based pricing is layered on after launch.
+        - Enterprise tier discount applies only to multi-year commitments.
+
+        ## Risks
+        - Per-seat onboarding cost is not covered by the shared deck.
+        """
+        note.decisionsJSON = try? JSONEncoder().encode([
+            "Lead with annual contracts; add metered usage after the integration is live.",
+            "Share a revised deck with per-seat onboarding cost before Friday's follow-up call with the whole partnership.",
+        ])
+        note.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "Send the revised deck including per-seat onboarding cost", assigneeName: "Me", dueText: "Fri"),
+            MeetingNotes.ActionItem(text: "연간 계약 초안 검토 후 법무팀에 전달", assigneeName: "김철수", dueText: "다음 주 화요일"),
+            MeetingNotes.ActionItem(text: "Intro to two enterprise design partners in the Voyager portfolio", assigneeName: "Sora Lee"),
+        ])
+        session.note = note
+        context.insert(session)
+        try? context.save()
     }
 }
 #endif

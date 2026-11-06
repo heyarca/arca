@@ -6,7 +6,7 @@ import Foundation
 /// One activity, two modes: an ambient "companion" presence that's almost
 /// always there, and a "recording" mode while a session is live.
 public struct RecordingActivityAttributes: ActivityAttributes {
-    public struct ContentState: Codable, Hashable {
+    public struct ContentState: Codable, Hashable, Sendable {
         /// "companion" (ambient) or "recording" (live session).
         public var mode: String
         public var startedAt: Date

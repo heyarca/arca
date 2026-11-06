@@ -57,6 +57,13 @@
       "when": 1790677901126,
       "tag": "0007_kpi_events",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793888354328,
+      "tag": "0008_people",
+      "breakpoints": true
     }
   ]
 }
