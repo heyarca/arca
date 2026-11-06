@@ -183,27 +183,58 @@ private struct SkillCard: View {
     }
 }
 
-/// Level + XP bar + coins, shared by Skills and Shop headers.
+/// Level + XP bar + coins, shared by Skills and Shop headers. On one row the
+/// bar caps at 160pt; when the pane is too narrow for that row, the strip
+/// wraps into two rows instead of overlapping or clipping.
 struct LevelStrip: View {
     let progress: CompanionProgress
     var body: some View {
-        HStack(spacing: 10) {
-            Text("Lv.\(progress.level)")
-                .font(.system(.caption, design: .rounded, weight: .heavy))
-                .foregroundStyle(ArcaFace.ember)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.10))
-                    Capsule().fill(ArcaFace.ember)
-                        .frame(width: geo.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                level
+                xpBar.frame(width: 160)
+                xp
+                coins
             }
-            .frame(width: 160, height: 8)
-            Text("\(progress.xpIntoLevel)/\(progress.xpPerLevel) XP")
-                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
-            Label("\(progress.coins)", systemImage: "circle.hexagongrid.circle.fill")
-                .font(.system(.caption, design: .rounded, weight: .bold))
-                .foregroundStyle(Color(hex: 0xFFC531))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    level
+                    xpBar
+                    xp
+                }
+                coins
+            }
         }
+    }
+
+    private var level: some View {
+        Text("Lv.\(progress.level)")
+            .font(.system(.caption, design: .rounded, weight: .heavy))
+            .foregroundStyle(ArcaFace.ember)
+    }
+
+    private var xp: some View {
+        Text("\(progress.xpIntoLevel)/\(progress.xpPerLevel) XP")
+            .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+    }
+
+    private var coins: some View {
+        Label("\(progress.coins)", systemImage: "circle.hexagongrid.circle.fill")
+            .font(.system(.caption, design: .rounded, weight: .bold))
+            .foregroundStyle(Color(hex: 0xFFC531))
+    }
+
+    /// Greedy capsule: fills whatever width is offered (capped at 160pt on the
+    /// single-row layout), so it shrinks with the pane instead of pushing the
+    /// texts out.
+    private var xpBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.10))
+                Capsule().fill(ArcaFace.ember)
+                    .frame(width: geo.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
+            }
+        }
+        .frame(height: 8)
     }
 }
