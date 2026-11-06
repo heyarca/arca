@@ -56,7 +56,7 @@ struct SessionAudioBar: View {
                     Spacer()
                     Text(Duration.seconds(playback.duration).formatted(.time(pattern: .minuteSecond)))
                 }
-                .font(.caption2.monospacedDigit())
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
         }
@@ -66,7 +66,7 @@ struct SessionAudioBar: View {
         Button {
             Task { await relay.upload(session: session) }
         } label: {
-            Label(L("다른 기기로 오디오 보내기", "Send audio to my other devices"),
+            Label(L("다른 기기로 오디오 보내기", "Send audio to your other devices"),
                   systemImage: "arrow.up.to.line.compact")
                 .font(.caption)
         }
@@ -79,11 +79,11 @@ struct SessionAudioBar: View {
         HStack(spacing: 10) {
             Image(systemName: "internaldrive").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("오디오는 보관 기간이 지나 정리됐어요", "Audio was cleared after its retention period"))
+                Text(L("보관 기간이 지나서 오디오를 지웠어요", "Audio was deleted after the retention period"))
                     .font(.subheadline.weight(.medium))
-                Text(L("전사와 회의록은 그대로 남아 있어요. 보관 기간은 설정 › 저장 공간에서 바꿀 수 있어요.",
-                       "The transcript and notes are kept. Change the retention period in Settings › Storage."))
-                    .font(.caption2).foregroundStyle(.secondary)
+                Text(L("받아쓰기와 회의록은 남아 있어요. 보관 기간은 설정 › 저장 공간에서 바꿀 수 있어요.",
+                       "The transcript and notes are still here. You can change the retention period in Settings › Storage."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
         }
@@ -94,11 +94,11 @@ struct SessionAudioBar: View {
             Image(systemName: "waveform.slash")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("녹음이 다른 기기에 있어요", "Recording lives on another device"))
+                Text(L("녹음이 다른 기기에 있어요", "This recording is on another device"))
                     .font(.subheadline.weight(.medium))
-                Text(L("브레인을 통해 가져오면 여기서 다시 들을 수 있어요.",
-                       "Pull it through your brain to re-listen here."))
-                    .font(.caption2)
+                Text(L("가져오면 여기서 다시 들을 수 있어요.",
+                       "Download it to listen here."))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -123,13 +123,13 @@ struct SessionAudioBar: View {
             EmptyView()
         case .working(let message):
             Label(message, systemImage: "arrow.triangle.2.circlepath")
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary)
         case .done(let message):
             Label(message, systemImage: "checkmark.circle.fill")
-                .font(.caption2).foregroundStyle(.green)
+                .font(.caption).foregroundStyle(.green)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption2).foregroundStyle(.orange)
+                .font(.caption).foregroundStyle(.orange)
         }
     }
 

@@ -30,7 +30,7 @@ public enum ArcaLanguageChoice: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .system: return L("기기 설정 따라가기", "Follow device setting")
+        case .system: return L("기기 설정 따르기", "Match device setting")
         case .korean: return "한국어"
         case .english: return "English"
         }

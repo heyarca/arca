@@ -17,13 +17,13 @@ public struct NotionSyncOutcome: Sendable, Equatable {
     /// A one-line Korean summary for the notch notice.
     public var noticeText: String {
         var parts: [String] = []
-        parts.append(createdRow ? "\(rowTitle) 행을 새로 만들었어요" : "\(rowTitle) 업데이트")
+        parts.append(createdRow ? "\(rowTitle) 행을 새로 만들었어요" : "\(rowTitle) 행을 업데이트했어요")
         if !filledColumns.isEmpty {
             parts.append("채운 칸: \(filledColumns.joined(separator: ", "))")
         }
-        if addedFacts > 0 { parts.append("사실 \(addedFacts)개 추가") }
+        if addedFacts > 0 { parts.append("사실 \(addedFacts)개를 추가했어요") }
         if !preservedColumns.isEmpty {
-            parts.append("이미 값이 있어 건드리지 않음: \(preservedColumns.joined(separator: ", "))")
+            parts.append("값이 있던 칸은 그대로 뒀어요: \(preservedColumns.joined(separator: ", "))")
         }
         return parts.joined(separator: " · ")
     }

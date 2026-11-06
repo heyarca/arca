@@ -39,6 +39,10 @@ public final class ReplyProposal {
     public var stateRaw: String = "proposed"
     public var createdAt: Date = Date.now
     public var sentAt: Date?
+    /// The inbound's action plan (`[PlanStep]` as JSON): the reply plus the
+    /// calendar / to-do / follow-up steps ARCA runs on its own. Optional so
+    /// the store migrates without a schema version bump.
+    public var planJSON: String?
 
     public init(source: String, channel: String, threadTs: String = "",
                 author: String, original: String, draft: String) {
@@ -77,6 +81,8 @@ public final class ActionProposal {
     public var createdAt: Date = Date.now
     public var resolvedAt: Date?
     public var note: String?
+    /// Steps ARCA already ran for this message (`[PlanStep]` as JSON).
+    public var planJSON: String?
 
     public init(kind: String, source: String, sender: String, subject: String,
                 summary: String, question: String, payloadJSON: String) {

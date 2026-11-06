@@ -158,11 +158,11 @@ struct HatchOnboardingView: View {
                 .font(.caption.weight(.heavy))
                 .tracking(3)
                 .foregroundStyle(ArcaFace.ember)
-            Text(L("당신에게 컴패니언 하나가 배정됐어요", "A companion has been assigned to you"))
+            Text(L("컴패니언이 도착했어요", "Your companion has arrived"))
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .multilineTextAlignment(.center)
-            Text(L("아직 잠들어 있어요. 깨우기 전에, 어떤 아이가 될지 세 가지만 알려주세요.",
-                   "It's still asleep. Before we wake it, tell me three things about who it should become."))
+            Text(L("아직 자고 있어요. 깨우기 전에 세 가지만 골라주세요.",
+                   "It's still asleep. Pick three things before you wake it."))
                 .font(.title3)
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
@@ -190,7 +190,7 @@ struct HatchOnboardingView: View {
                         Button(account.displayName) { AccountSwitcher.logIn(to: account) }
                     }
                 } label: {
-                    Text(L("이미 계정이 있어요 — 로그인", "Already have an account — log in"))
+                    Text(L("다른 계정으로 로그인하기", "Log in to another account"))
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.55))
                 }
@@ -228,7 +228,7 @@ struct HatchOnboardingView: View {
                         }
                     }
                 default:
-                    questionBlock(L("가장 먼저 맡기고 싶은 건?", "What should it take off your plate first?")) {
+                    questionBlock(L("가장 먼저 무엇을 맡길까요?", "What should it handle first?")) {
                         ForEach(CompanionGenesis.Focus.allCases, id: \.self) { option in
                             ChoiceChip(title: option.label, symbol: option.symbol, selected: focus == option) {
                                 focus = option; saveProgress(); advance()
@@ -290,8 +290,8 @@ struct HatchOnboardingView: View {
             CoreEggView(phase: hatchPhase, tint: skin.mid)
                 .frame(width: 190, height: 235)
             Text(hatchPhase == .compress
-                 ? L("무언가 움직여요…", "Something's moving…")
-                 : L("깨어나고 있어요!", "It's waking up!"))
+                 ? L("상자가 움직여요", "The box is moving")
+                 : L("깨어나고 있어요", "It's waking up"))
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.75))
                 .contentTransition(.opacity)
@@ -346,7 +346,7 @@ struct HatchOnboardingView: View {
                     companionName = spec?.nameCandidates.first ?? ""
                     scene = .naming
                 } label: {
-                    Text(L("이 아이로 할래요", "This one"))
+                    Text(L("이 아이로 할게요", "Pick this one"))
                         .font(.headline)
                         .padding(.horizontal, 26).padding(.vertical, 11)
                         .background(skin.mid, in: Capsule())
@@ -383,7 +383,7 @@ struct HatchOnboardingView: View {
                     .buttonStyle(.arcaPress)
                 }
             }
-            TextField(L("또는 직접 지어주기", "…or type your own"), text: $companionName)
+            TextField(L("직접 지어도 돼요", "Or type your own"), text: $companionName)
                 .textFieldStyle(.plain)
                 .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .multilineTextAlignment(.center)
@@ -392,10 +392,10 @@ struct HatchOnboardingView: View {
                 .frame(maxWidth: 360)
 
             VStack(spacing: 6) {
-                Text(L("그리고 당신은요?", "And you are?"))
+                Text(L("내 이름", "Your name"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.5))
-                TextField(L("당신의 이름", "Your name"), text: $ownerName)
+                TextField(L("이름을 입력해주세요", "Enter your name"), text: $ownerName)
                     .textFieldStyle(.plain)
                     .font(.body)
                     .multilineTextAlignment(.center)
@@ -417,7 +417,7 @@ struct HatchOnboardingView: View {
             Button {
                 scene = .powers
             } label: {
-                Text(L("이름 붙이기", "Name it"))
+                Text(L("이름 정하기", "Save name"))
                     .font(.headline)
                     .padding(.horizontal, 28).padding(.vertical, 12)
                     .background(skin.mid, in: Capsule())
@@ -438,7 +438,7 @@ struct HatchOnboardingView: View {
             HStack(spacing: 14) {
                 ArcaFace(mood: xp >= 4 ? .happy : .thinking, size: 64, halo: false, skinOverride: skin)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L("\(companionName)의 능력을 깨워요", "Wake \(companionName)'s abilities"))
+                    Text(L("\(companionName)의 능력을 켜주세요", "Turn on \(companionName)'s abilities"))
                         .font(.system(size: 24, weight: .bold, design: .rounded))
                     LevelBar(xp: xp, max: 4, tint: skin.mid)
                 }
@@ -529,10 +529,10 @@ struct HatchOnboardingView: View {
 
     private var firstQuest: String {
         switch profile.focus {
-        case .meetings: return L("첫 회의를 녹음해보세요 — 끝나면 요약이 도착해요", "Record your first meeting — a summary lands when it ends")
-        case .flow: return L("노치에서 ZONE을 켜고 30분 몰입해보세요", "Turn on ZONE from the notch and focus for 30 minutes")
+        case .meetings: return L("첫 회의를 녹음하면 끝날 때 요약이 와요", "Record your first meeting. A summary arrives when it ends.")
+        case .flow: return L("노치에서 ZONE을 켜고 30분 집중해요", "Turn on ZONE from the notch and focus for 30 minutes")
         case .memory: return L("\(companionName)에게 당신에 대해 세 가지 말해주세요", "Tell \(companionName) three things about yourself")
-        case .day: return L("하루 기록을 켜두고 저녁 9시 리포트를 받아보세요", "Leave the day log on and get tonight's 9 PM report")
+        case .day: return L("하루 기록을 켜두면 저녁 9시에 리포트가 와요", "Keep the day log on to get a report at 9 PM")
         }
     }
 
@@ -567,22 +567,22 @@ enum CompanionPower: CaseIterable {
 
     var title: String {
         switch self {
-        case .brain: return L("Brain — 기억을 엮어요", "Brain — weaves your memory")
-        case .ears: return L("귀 — 회의를 듣고 정리해요", "Ears — listens to meetings and writes them up")
-        case .eyes: return L("눈 — 하루의 흐름을 기억해요", "Eyes — remembers the shape of your day")
-        case .wiki: return L("위키 — 당신에 대한 책을 써요", "Wiki — writes the book on you")
+        case .brain: return L("Brain: 기억을 엮어요", "Brain: connects your memory")
+        case .ears: return L("귀: 회의를 듣고 정리해요", "Ears: listens to meetings and writes them up")
+        case .eyes: return L("눈: 하루의 흐름을 기억해요", "Eyes: remembers how your day went")
+        case .wiki: return L("위키: 나에 대한 책을 써요", "Wiki: writes a book about you")
         }
     }
     var blurb: String {
         switch self {
-        case .brain: return L("회의·대화·연결된 앱에서 배운 것을 하나의 기억 그래프로 엮어요. 0순위 능력.",
-                              "Everything learned from meetings, chats, and connected apps becomes one memory graph. Ability zero.")
-        case .ears: return L("여러 사람이 말해도 누가 말했는지 가려내고, TL;DR·결정·액션 아이템으로 정리해요.",
-                             "Tells speakers apart in a room, then writes the TL;DR, decisions, and action items.")
-        case .eyes: return L("5분마다 화면을 살짝 보고 어떤 흐름으로 하루를 썼는지 기억해요. 저녁에 하루 리포트가 와요.",
-                             "Glances at the screen every five minutes and remembers how the day flowed. A report arrives in the evening.")
+        case .brain: return L("회의, 대화, 연결된 앱에서 배운 것을 하나의 기억으로 엮어요. 가장 먼저 켜는 능력이에요.",
+                              "Connects what it learns from meetings, chats, and apps into one memory. Turn this on first.")
+        case .ears: return L("누가 말했는지 가려내요. 요약, 결정, 할 일로 정리해요.",
+                             "Tells speakers apart. Writes up the summary, decisions, and to-dos.")
+        case .eyes: return L("5분마다 화면을 보고 하루의 흐름을 기억해요. 저녁에 하루 리포트가 와요.",
+                             "Checks the screen every 5 minutes to remember your day. A report arrives in the evening.")
         case .wiki: return L("Brain이 자라면 위키도 자라요. 따로 할 일은 없어요.",
-                             "Grows on its own as Brain grows. Nothing to do here.")
+                             "Grows as Brain grows. Nothing to set up.")
         }
     }
     var symbol: String {
@@ -647,21 +647,21 @@ private struct PowerCard: View {
         case .brain where status != .awake && ArcaCloud.anthropicKey == nil:
             VStack(alignment: .leading, spacing: 4) {
                 Text(status == .waking
-                     ? L("ARCA 무료 크레딧으로 연결하는 중…", "Connecting on ARCA's free credits…")
-                     : L("키 없이 바로 써요 — ARCA가 무료 크레딧으로 연결해요. 본인 키(sk-ant-…)나 초대 코드가 있으면 아래에 넣어도 돼요.",
-                         "Works without a key — ARCA connects on free credits. Your own key (sk-ant-…) or an invite code goes below if you have one."))
+                     ? L("무료 크레딧으로 연결하는 중이에요", "Connecting with free credits")
+                     : L("키 없이 바로 쓸 수 있어요. 무료 크레딧으로 연결해요. 내 키나 초대 코드가 있으면 아래에 넣어주세요.",
+                         "Works without a key on free credits. Have your own key or an invite code? Enter it below."))
                     .font(.caption).foregroundStyle(.white.opacity(0.6))
-                SecureField(L("선택: 내 Anthropic 키 또는 초대 코드", "Optional: your Anthropic key or invite code"), text: $anthropicKey)
+                SecureField(L("Anthropic 키나 초대 코드 (선택)", "Anthropic key or invite code (optional)"), text: $anthropicKey)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 360)
                 if status == .needsSettings {
-                    Text(L("코드 모양이 맞지 않아요 — 메일의 코드를 그대로 붙여 넣어 주세요.", "That doesn't look like a code — paste it exactly as in the mail."))
+                    Text(L("코드 형식이 맞지 않아요. 메일에 있는 코드를 그대로 붙여 넣어주세요.", "That code doesn't look right. Paste it exactly as it appears in the email."))
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
         case .ears where KeychainStore.get(.openAI) == nil:
             VStack(alignment: .leading, spacing: 4) {
-                Text(L("선택: OpenAI 키가 있으면 다중 화자 분리가 켜져요", "Optional: an OpenAI key turns on multi-speaker separation"))
+                Text(L("OpenAI 키를 넣으면 여러 사람 목소리를 나눠요 (선택)", "Add an OpenAI key to separate multiple speakers (optional)"))
                     .font(.caption).foregroundStyle(.white.opacity(0.45))
                 SecureField("sk-…", text: $openAIKey)
                     .textFieldStyle(.roundedBorder)
@@ -669,8 +669,8 @@ private struct PowerCard: View {
                     .onSubmit { saveOpenAI() }
             }
         case .eyes where status == .needsSettings:
-            Text(L("시스템 설정 › 화면 기록에서 ARCA를 켜면 자동으로 깨어나요.",
-                   "Turn on ARCA under System Settings › Screen Recording and it wakes on its own."))
+            Text(L("시스템 설정 › 화면 기록에서 ARCA를 켜면 바로 깨어나요.",
+                   "Turn on ARCA in System Settings › Screen Recording to wake it."))
                 .font(.caption).foregroundStyle(.orange)
         default:
             EmptyView()
@@ -690,7 +690,7 @@ private struct PowerCard: View {
             ProgressView().controlSize(.small)
         case .locked, .needsSettings:
             Button(action: tap) {
-                Text(status == .needsSettings && power != .brain ? L("설정 열기", "Open Settings") : L("깨우기", "Wake"))
+                Text(status == .needsSettings && power != .brain ? L("설정 열기", "Open Settings") : L("깨우기", "Wake up"))
                     .font(.subheadline.weight(.bold))
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.white.opacity(0.12), in: Capsule())
@@ -797,15 +797,15 @@ private struct ConnectorQuickConnect: View {
             VStack(spacing: 6) {
                 Text(L("\(companionName)이 볼 수 있는 세계", "The world \(companionName) can see"))
                     .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text(L("체크하고 한 번만 누르면 순서대로 연결 창이 열려요. 일일이 안 해도 돼요.",
-                       "Check what you want and press once — the sign-in windows open in turn. No one-by-one."))
+                Text(L("고르고 한 번 누르면 연결 창이 차례로 열려요.",
+                       "Pick apps and tap once. Sign-in windows open one after another."))
                     .font(.callout).foregroundStyle(.white.opacity(0.6))
             }
             .padding(.top, 28)
 
             if !hub.isConfigured {
-                Text(L("먼저 Brain 단계에서 초대 코드를 넣어주세요 — 그러면 여기서 바로 연결할 수 있어요.",
-                       "Enter your invite code in the Brain step first — then these connect right here."))
+                Text(L("Brain 단계에서 초대 코드를 넣으면 여기서 바로 연결할 수 있어요.",
+                       "Enter your invite code in the Brain step to connect apps here."))
                     .font(.callout).foregroundStyle(.orange)
                     .frame(maxWidth: 560)
                     .multilineTextAlignment(.center)
@@ -834,7 +834,7 @@ private struct ConnectorQuickConnect: View {
                 Button(action: connectSelected) {
                     HStack(spacing: 8) {
                         if isConnecting { ProgressView().controlSize(.small) } else { Image(systemName: "link.badge.plus") }
-                        Text(L("선택한 \(toConnect.count)개 한 번에 연결", "Connect \(toConnect.count) at once"))
+                        Text(L("\(toConnect.count)개 연결하기", "Connect \(toConnect.count)"))
                     }
                     .font(.headline)
                     .padding(.horizontal, 24).padding(.vertical, 12)
@@ -879,7 +879,7 @@ private struct ConnectorQuickConnect: View {
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
-            panel.prompt = L("이 볼트 사용", "Use this vault")
+            panel.prompt = L("이 볼트 쓰기", "Use this vault")
             if panel.runModal() == .OK, let url = panel.url {
                 obsidianPath = url.path
                 AccountDefaults.set(url.path, for: "obsidianVaultPath")
@@ -891,7 +891,7 @@ private struct ConnectorQuickConnect: View {
                     .foregroundStyle(obsidianPath.isEmpty ? .white.opacity(0.7) : tint)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Obsidian").font(.subheadline.weight(.semibold))
-                    Text(obsidianPath.isEmpty ? L("볼트 폴더 고르기 (로컬)", "Pick a vault folder (local)") : (obsidianPath as NSString).lastPathComponent)
+                    Text(obsidianPath.isEmpty ? L("볼트 폴더 고르기", "Choose a vault folder") : (obsidianPath as NSString).lastPathComponent)
                         .font(.caption).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
                 }
                 Spacer()
@@ -930,7 +930,7 @@ private struct ConnectorQuickConnect: View {
                 try? await Task.sleep(for: .seconds(3))
             }
             if !pending.isEmpty {
-                self.error = L("아직 연결이 안 된 앱이 있어요 — 브라우저 창을 확인해 주세요.", "Some apps aren't connected yet — check the browser windows.")
+                self.error = L("아직 연결 안 된 앱이 있어요. 브라우저 창을 확인해주세요.", "Some apps aren't connected yet. Check your browser windows.")
             }
         }
     }
@@ -959,7 +959,7 @@ private struct ConnectorTile: View {
                 Image(systemName: connector.symbol).foregroundStyle(.white.opacity(0.8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(connector.displayName).font(.subheadline.weight(.semibold))
-                    Text(state == .connected ? L("연결됨", "Connected") : state == .pending ? L("연결 중…", "Connecting…") : " ")
+                    Text(state == .connected ? L("연결됨", "Connected") : state == .pending ? L("연결하는 중", "Connecting") : " ")
                         .font(.caption).foregroundStyle(.white.opacity(0.5))
                 }
                 Spacer()

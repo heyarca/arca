@@ -21,11 +21,11 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .localFree:
-            return L("애플 온디바이스 엔진. 비용 0원, 와이파이 없어도 되고 오디오가 기기 밖으로 나가지 않아요. 마이크와 상대 소리를 따로 녹음하니 '나 / 상대'는 그대로 구분돼요. 상대가 여러 명일 때 그들끼리 나누지는 못해요.",
-                     "Apple's on-device engine. Costs nothing, needs no network, and the audio never leaves the Mac. Mic and system audio are recorded separately, so you still get \"me / them\" — it just can't split several remote speakers from each other.")
+            return L("기기 안에서 무료로 받아 적어요. 인터넷이 없어도 되고 오디오가 밖으로 나가지 않아요. 나와 상대는 구분하지만, 상대가 여러 명이면 서로 나누지는 못해요.",
+                     "Transcribes on this device for free. Works offline, and audio never leaves the device. It tells you apart from others, but can't separate several other speakers.")
         case .cloudDiarized:
-            return L("녹음이 끝나면 오디오를 ARCA 클라우드(OpenAI 음성 인식)로 보내 한국어와 영어를 더 정확하게 받아적어요. 누가 말했는지는 대화 맥락으로 나눠요. 인터넷이 없으면 기기에서 만든 전사를 먼저 쓰고, 연결되면 다시 시도해요.",
-                     "When a recording ends, ARCA sends the audio to ARCA Cloud (OpenAI speech recognition) for a more accurate Korean and English transcript, and works out who said what from the conversation. Offline, the on-device transcript is used first and the cloud pass retries once you're connected.")
+            return L("녹음이 끝나면 오디오를 ARCA 클라우드로 보내서 한국어와 영어를 더 정확하게 받아 적어요. 누가 말했는지는 대화 흐름으로 나눠요. 인터넷이 없으면 기기 받아쓰기를 먼저 쓰고, 연결되면 다시 받아 적어요.",
+                     "When a recording ends, the audio goes to ARCA Cloud for a more accurate Korean and English transcript. Speakers are told apart from the conversation. Offline, the on-device transcript is used first and redone once you're online.")
         }
     }
 }

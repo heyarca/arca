@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import Anthropic from "@anthropic-ai/sdk";
+import { compatClient } from "@/lib/anthropic-compat";
 
 import { resolveIdentity } from "@/lib/arca/identity";
 import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
 import { record } from "@/lib/arca/usage";
-import { anthropicKey } from "@/lib/config";
+import { openAiKey } from "@/lib/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(quotaDenialResponseBody(denial), { status: 429 });
   }
 
-  const key = anthropicKey();
+  const key = openAiKey();
   if (!key) {
     return NextResponse.json(
       { error: "ARCA Cloud has no analysis key configured." },
@@ -72,10 +72,10 @@ export async function POST(request: NextRequest) {
     );
   }
   const system = typeof body.system === "string" ? body.system : undefined;
-  const model = process.env.ARCA_CHAT_MODEL?.trim() || "claude-sonnet-5";
+  const model = process.env.ARCA_CHAT_MODEL?.trim() || "";
 
   try {
-    const client = new Anthropic({ apiKey: key });
+    const client = compatClient();
     const response = await client.messages.create({
       model,
       max_tokens: MAX_TOKENS,
@@ -84,8 +84,8 @@ export async function POST(request: NextRequest) {
     });
 
     const text = response.content
-      .filter((block): block is Anthropic.TextBlock => block.type === "text")
-      .map((block) => block.text)
+      .filter((block: { type: string }) => block.type === "text")
+      .map((block: { text?: string }) => block.text)
       .join("");
 
     await record({
@@ -130,9 +130,9 @@ export async function POST(request: NextRequest) {
  * and tool blocks are rejected rather than forwarded, so the proxy's cost
  * surface stays predictable.
  */
-function normalizeMessages(input: unknown): Anthropic.MessageParam[] | null {
+function normalizeMessages(input: unknown): { role: "user" | "assistant"; content: string }[] | null {
   if (!Array.isArray(input) || input.length === 0 || input.length > MAX_MESSAGES) return null;
-  const out: Anthropic.MessageParam[] = [];
+  const out: { role: "user" | "assistant"; content: string }[] = [];
   for (const raw of input) {
     if (typeof raw !== "object" || raw === null) return null;
     const { role, content } = raw as { role?: unknown; content?: unknown };

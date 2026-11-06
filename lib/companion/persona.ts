@@ -3,11 +3,11 @@
 // chosen tone; without it (or on any failure) the deterministic demo persona
 // from generate.ts answers instead — the hatch never blocks on a key.
 
-import Anthropic from "@anthropic-ai/sdk";
+import { compatClient } from "@/lib/anthropic-compat";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 
-import { anthropicKey, claudeModel } from "@/lib/config";
+import { openAiKey } from "@/lib/config";
 import {
   type CompanionSpec,
   type CompanyProfile,
@@ -80,14 +80,14 @@ export async function hatchPersona(
   profile: CompanyProfile,
   spec: CompanionSpec,
 ): Promise<CompanionPersona> {
-  if (!anthropicKey()) {
-    return demoPersona(spec, "ANTHROPIC_API_KEY가 없어 기본 페르소나로 부화했습니다.");
+  if (!openAiKey()) {
+    return demoPersona(spec, "OPENAI_API_KEY가 없어 기본 페르소나로 부화했습니다.");
   }
 
   try {
-    const client = new Anthropic();
+    const client = compatClient();
     const response = await client.messages.parse({
-      model: claudeModel(),
+      model: "",
       max_tokens: 1000,
       output_config: {
         format: zodOutputFormat(personaSchema),

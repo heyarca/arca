@@ -9,7 +9,7 @@ public struct ChatMessage: Identifiable, Sendable {
         /// step it took (searched memory, read a meeting, ran the browser).
         /// Both are shown while a turn runs and kept in the thread, but only
         /// `text` is what ARCA "said" and what gets persisted.
-        public enum Kind: Sendable { case text, image, thought, tool }
+        public enum Kind: Sendable { case text, image, thought, tool, task }
         public enum ToolStatus: Sendable, Equatable { case running, done, failed }
         public var kind: Kind
         public var text: String?
@@ -17,6 +17,8 @@ public struct ChatMessage: Identifiable, Sendable {
         public var mediaType: String?
         public var toolName: String?
         public var toolStatus: ToolStatus?
+        /// For `task`: the TodoTask this inline card follows live.
+        public var taskID: UUID?
 
         public static func text(_ value: String) -> Part {
             Part(kind: .text, text: value, imageData: nil, mediaType: nil)
@@ -29,6 +31,9 @@ public struct ChatMessage: Identifiable, Sendable {
         }
         public static func tool(_ name: String, summary: String, status: ToolStatus) -> Part {
             Part(kind: .tool, text: summary, imageData: nil, mediaType: nil, toolName: name, toolStatus: status)
+        }
+        public static func task(_ id: UUID) -> Part {
+            Part(kind: .task, text: nil, imageData: nil, mediaType: nil, taskID: id)
         }
     }
 
@@ -51,7 +56,7 @@ public struct ChatMessage: Identifiable, Sendable {
             switch part.kind {
             case .text: return part.text
             case .image: return "🖼️"
-            case .thought, .tool: return nil
+            case .thought, .tool, .task: return nil
             }
         }.joined(separator: " ")
     }

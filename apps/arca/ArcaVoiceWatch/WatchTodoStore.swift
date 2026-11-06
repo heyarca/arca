@@ -62,8 +62,8 @@ struct TodoListView: View {
                         .foregroundStyle(.green)
                     Text(L("할 일이 없어요", "Nothing to do"))
                         .font(.footnote.weight(.semibold))
-                    Text(L("아이폰 ARCA의 할 일이 여기에 보여요.", "To-dos from ARCA on your iPhone show up here."))
-                        .font(.caption2)
+                    Text(L("아이폰 ARCA에 할 일이 생기면 여기에 보여요.", "To-dos from ARCA on your iPhone show up here."))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
@@ -88,7 +88,7 @@ struct TodoListView: View {
                                         .lineLimit(3)
                                     if let due = item.due {
                                         Text(due, style: .relative)
-                                            .font(.caption2)
+                                            .font(.caption)
                                             .foregroundStyle(due < .now ? .orange : .secondary)
                                     }
                                 }

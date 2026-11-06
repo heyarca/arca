@@ -30,7 +30,7 @@ enum SummaryNotifier {
 
         Task { @MainActor in
             #if os(macOS)
-            AppServices.shared.notch.celebrate(L("회의록 준비됨 — \(title)", "Notes ready — \(title)"))
+            AppServices.shared.notch.celebrate(L("회의록이 준비됐어요: \(title)", "Notes are ready: \(title)"))
             #endif
             guard await ensurePermission() else { return }
             let content = UNMutableNotificationContent()
@@ -40,7 +40,7 @@ enum SummaryNotifier {
                 .map { String($0.prefix(90)) } ?? title
             content.title = title
             content.body = actionCount > 0
-                ? gist + L("\n할 일 \(actionCount)개 — 대신 처리할 수 있는 건 물어볼게요.", "\n\(actionCount) to-dos — I'll ask about the ones I can handle.")
+                ? gist + L("\n할 일이 \(actionCount)개 있어요. 대신 할 수 있는 일은 물어볼게요.", "\n\(actionCount) to-dos. I'll ask about the ones I can do for you.")
                 : gist
             content.sound = .default
             content.userInfo = ["sessionUID": uid]
@@ -62,7 +62,7 @@ enum SummaryNotifier {
             guard await ensurePermission() else { return }
             let calendar = Calendar.current
             let dueDay = calendar.startOfDay(for: due)
-            for (offset, label) in [(-1, L("내일 마감", "Due tomorrow")), (0, L("오늘 마감", "Due today"))] {
+            for (offset, label) in [(-1, L("내일이 마감이에요", "Due tomorrow")), (0, L("오늘이 마감이에요", "Due today"))] {
                 guard let day = calendar.date(byAdding: .day, value: offset, to: dueDay),
                       let fire = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day),
                       fire > .now else { continue }
@@ -84,7 +84,7 @@ enum SummaryNotifier {
         Task { @MainActor in
             guard await ensurePermission() else { return }
             let content = UNMutableNotificationContent()
-            content.title = needsReview ? L("초안을 준비했어요", "Your draft is ready") : L("처리했어요", "Done")
+            content.title = needsReview ? L("초안을 써뒀어요. 확인해주세요.", "Your draft is ready to review") : L("처리했어요", "Done for you")
             content.body = title
             content.sound = .default
             let request = UNNotificationRequest(identifier: "task-\(UUID().uuidString)", content: content, trigger: nil)
@@ -98,8 +98,8 @@ enum SummaryNotifier {
         Task { @MainActor in
             guard await ensurePermission() else { return }
             let content = UNMutableNotificationContent()
-            content.title = L("⚠️ 녹음은 저장됐지만 처리에 실패했어요", "⚠️ Recording saved, processing failed")
-            content.body = "\(title) — \(message)"
+            content.title = L("녹음은 저장했지만 정리하지 못했어요", "Recording saved, but I couldn't write it up")
+            content.body = "\(title): \(message)"
             content.sound = .default
             content.userInfo = ["sessionUID": uid]
             try? await UNUserNotificationCenter.current().add(

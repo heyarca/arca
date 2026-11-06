@@ -141,7 +141,7 @@ public struct DailyInsightGenerator: Sendable {
 
     /// The insight section as it appears in the daily note.
     public static func markdown(_ insight: DailyInsight) -> String {
-        var lines: [String] = ["## \(L("ARCA가 본 오늘", "What ARCA noticed"))", ""]
+        var lines: [String] = ["## \(L("오늘 눈에 띈 것", "What stood out today"))", ""]
         let headline = insight.headline.trimmingCharacters(in: .whitespacesAndNewlines)
         if !headline.isEmpty {
             lines.append("**\(headline)**")
@@ -152,12 +152,12 @@ public struct DailyInsightGenerator: Sendable {
             lines.append("")
         }
         if !insight.openLoops.isEmpty {
-            lines.append("### \(L("아직 안 닫힌 것", "Still open"))")
+            lines.append("### \(L("아직 남은 일", "Still open"))")
             lines.append(contentsOf: insight.openLoops.map { "- \($0)" })
             lines.append("")
         }
         if !insight.tomorrow.isEmpty {
-            lines.append("### \(L("내일로", "Into tomorrow"))")
+            lines.append("### \(L("내일 할 일", "For tomorrow"))")
             lines.append(contentsOf: insight.tomorrow.map { "- [ ] \($0)" })
             lines.append("")
         }

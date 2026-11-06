@@ -14,7 +14,7 @@ struct SummaryListView: View {
                     Image(systemName: "text.bubble")
                         .font(.title3)
                         .foregroundStyle(.secondary)
-                    Text(L("아이폰에서 ARCA가 정리를 끝내면 여기로 와요.", "Summaries land here after ARCA finishes on your iPhone."))
+                    Text(L("아이폰에서 정리가 끝나면 여기에 요약이 생겨요.", "Summaries show up here once your iPhone finishes."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -29,8 +29,8 @@ struct SummaryListView: View {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text(transfers.sending > 0
-                                 ? L("아이폰으로 보내는 중…", "Sending to iPhone…")
-                                 : L("아이폰에서 정리하는 중…", "Processing on your iPhone…"))
+                                 ? L("아이폰으로 보내는 중이에요", "Sending to iPhone")
+                                 : L("아이폰에서 정리하는 중이에요", "Summarizing on your iPhone"))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -42,7 +42,7 @@ struct SummaryListView: View {
                                     .font(.system(.footnote, design: .rounded, weight: .semibold))
                                     .lineLimit(2)
                                 Text(item.receivedAt, style: .relative)
-                                    .font(.caption2)
+                                    .font(.caption)
                                     .foregroundStyle(.tertiary)
                             }
                         }
@@ -74,8 +74,8 @@ struct SummaryDetailView: View {
 
                 if !item.actions.isEmpty {
                     Divider()
-                    Text(L("액션", "ACTIONS"))
-                        .font(.caption2)
+                    Text(L("할 일", "To-dos"))
+                        .font(.caption)
                         .foregroundStyle(.tertiary)
                     ForEach(Array(item.actions.enumerated()), id: \.offset) { _, action in
                         HStack(alignment: .top, spacing: 6) {

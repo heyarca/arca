@@ -62,7 +62,7 @@ struct ContextView: View {
                 thumbnail = UIImage(contentsOfFile: url.path)
             }
             RecordingActivityController.shared.note(
-                L("공유하신 내용 읽고 있어요…", "Reading what you shared…"), for: 45)
+                L("공유한 내용을 읽는 중이에요", "Reading what you shared"), for: 45)
             await engine.analyze(item: item)
         }
         .onChange(of: engine.isAnalyzing) { wasAnalyzing, nowAnalyzing in
@@ -92,16 +92,16 @@ struct ContextView: View {
         log(role: "user", text: "📎 \(kindCaption)" + (item.text.map { ": \($0.prefix(200))" } ?? ""),
             imageData: jpeg)
         if let error = engine.error {
-            log(role: "assistant", text: L("이건 읽지 못했어요: \(error)", "Couldn't read this: \(error)"))
+            log(role: "assistant", text: L("이 내용을 읽지 못했어요. \(error)", "Couldn't read this. \(error)"))
             RecordingActivityController.shared.note(
-                L("공유하신 걸 읽지 못했어요", "Couldn't read that share"), for: 8)
+                L("공유한 내용을 읽지 못했어요. 다시 공유해 주세요", "Couldn't read that. Try sharing it again"), for: 8)
         } else {
             log(role: "assistant", text: engine.summary)
             let count = engine.suggestions.count
             RecordingActivityController.shared.note(
                 count > 0
-                    ? L("액션 \(count)개 준비됐어요", "\(count) action\(count == 1 ? "" : "s") ready")
-                    : L("다 읽었어요 — ARCA를 열어보세요", "Read it — open ARCA"),
+                    ? L("할 일 \(count)개를 찾았어요", "Found \(count) task\(count == 1 ? "" : "s")")
+                    : L("다 읽었어요. ARCA에서 확인해 보세요", "Done reading. Check it in ARCA"),
                 for: 20)
         }
     }
@@ -110,9 +110,9 @@ struct ContextView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            ArcaFace(mood: engine.isAnalyzing ? .thinking : .happy, size: 64, halo: false)
+            ArcaAvatarView(size: 56)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("제가 본 건 이거예요", "Here's what I see"))
+                Text(L("이렇게 읽었어요", "Here's what I read"))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                 Text(kindCaption)
@@ -140,7 +140,7 @@ struct ContextView: View {
         } else if engine.isAnalyzing && engine.summary.isEmpty {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).tint(.white)
-                Text(L("화면을 읽고 있어요…", "Reading the screen…"))
+                Text(L("화면을 읽는 중이에요", "Reading the screen"))
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.7))
             }
@@ -170,7 +170,7 @@ struct ContextView: View {
     private var instructionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                TextField(L("더 알아야 할 것, 해드릴 일이 있나요?", "Anything else I should know or do?"),
+                TextField(L("더 알려 줄 내용이나 맡길 일을 적어 주세요", "Add details or ask me to do something"),
                           text: $instructionText, axis: .vertical)
                     .lineLimit(1...3)
                     .foregroundStyle(.white)
@@ -187,7 +187,7 @@ struct ContextView: View {
             if isAnsweringDirect {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small).tint(.white)
-                    Text(L("생각하고 있어요…", "Thinking…")).font(.caption).foregroundStyle(.white.opacity(0.6))
+                    Text(L("생각하는 중이에요", "Thinking")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
             } else if let directReply {
                 Text(directReply)
@@ -207,7 +207,7 @@ struct ContextView: View {
             Button {
                 onOpenChat(item)
             } label: {
-                Label(L("전체 대화 열기", "Open full chat"), systemImage: "bubble.left.and.text.bubble.right")
+                Label(L("대화로 이어가기", "Continue in chat"), systemImage: "bubble.left.and.text.bubble.right")
                     .font(.subheadline.weight(.medium))
             }
             .buttonStyle(.bordered)
@@ -247,7 +247,7 @@ struct ContextView: View {
                 results[suggestion.id] = result
                 runningIDs.remove(suggestion.id)
             }
-            log(role: "assistant", text: "▸ \(suggestion.label) — \(result)")
+            log(role: "assistant", text: "▸ \(suggestion.label): \(result)")
             RecordingActivityController.shared.note(result, for: 15)
         }
     }

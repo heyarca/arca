@@ -16,6 +16,8 @@ struct ChatTabView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                ChatPetHeader(thinking: chat.isThinking, listening: voice.isListening)
+                    .padding(.horizontal, 16).padding(.vertical, 6)
                 conversationRail
                 messages
                     // Swipe the thread down (or tap it) to put the keyboard
@@ -24,10 +26,17 @@ struct ChatTabView: View {
                     .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
                 if voice.isListening {
                     listeningBar
+                } else if let notice = voice.notice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .transition(.opacity)
                 }
                 inputBar
             }
-            .background(ArcaTheme.spiritNight.ignoresSafeArea())
+            .background(ArcaChatBackdrop())
             // Swipe in from the left edge = back, like every other iOS screen:
             // the keyboard goes away and you land on the home.
             .overlay(alignment: .leading) {
@@ -95,21 +104,33 @@ struct ChatTabView: View {
             }
             inputFocused = true
         }
-        // Voice failures used to be swallowed — the mic button just did
-        // nothing. Permission denials land here with a way to fix them.
-        .alert(L("음성 기능에 도움이 조금 필요해요", "Voice needs a little help"), isPresented: Binding(
-            get: { voice.error != nil },
-            set: { if !$0 { voice.error = nil } }
+        // Only a permission problem gets an alert, because only the user can
+        // fix it, in Settings. Cancels and silence end quietly; everything
+        // else is one line above the composer.
+        .alert(L("음성 대화가 꺼져 있어요", "Voice chat is off"), isPresented: Binding(
+            get: { voice.permissionProblem != nil },
+            set: { if !$0 { voice.permissionProblem = nil } }
         )) {
             Button(L("설정 열기", "Open Settings")) {
-                voice.error = nil
+                voice.permissionProblem = nil
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
             }
-            Button(L("확인", "OK"), role: .cancel) { voice.error = nil }
+            Button(L("닫기", "Close"), role: .cancel) { voice.permissionProblem = nil }
         } message: {
-            Text(voice.error ?? "")
+            Text(voice.permissionProblem ?? "")
+        }
+        .task(id: voice.notice) {
+            guard voice.notice != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            voice.notice = nil
+        }
+        .onAppear {
+            voice.onAutoFinish = { text in
+                chat.draftText = text
+                chat.send()
+            }
         }
     }
 
@@ -147,11 +168,11 @@ struct ChatTabView: View {
                                     .font(.caption.weight(.semibold))
                                     .lineLimit(1)
                                 HStack(spacing: 3) {
-                                    Text(L("\(conversation.count)턴 ·",
+                                    Text(L("대화 \(conversation.count)번 ·",
                                            conversation.count == 1 ? "1 turn ·" : "\(conversation.count) turns ·"))
                                     Text(conversation.lastAt, style: .relative)
                                 }
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 10)
@@ -191,8 +212,8 @@ struct ChatTabView: View {
 
     private var listeningBar: some View {
         HStack(spacing: 10) {
-            ArcaFace(mood: .listening, size: 34, halo: false)
-            Text(voice.liveTranscript.isEmpty ? L("듣고 있어요…", "Listening…") : voice.liveTranscript)
+            ArcaAvatarView(size: 34)
+            Text(voice.liveTranscript.isEmpty ? L("듣고 있어요", "Listening") : voice.liveTranscript)
                 .font(.subheadline)
                 .foregroundStyle(voice.liveTranscript.isEmpty ? .secondary : .primary)
                 .lineLimit(2)
@@ -225,9 +246,8 @@ struct ChatTabView: View {
                     }
                     if chat.isThinking {
                         HStack(spacing: 8) {
-                            ArcaFace(mood: .thinking, size: 20, halo: false)
-                                .frame(width: 22, height: 22)
-                            ProgressView().controlSize(.small)
+                            ArcaAvatarView(size: 22)
+                            DotLoader(size: 16)
                         }
                         .padding(.leading, 4)
                     }
@@ -244,7 +264,7 @@ struct ChatTabView: View {
                 if chat.messages.isEmpty && activeLog.isEmpty {
                     VStack(spacing: 18) {
                         ArcaEmptyState(
-                            title: L("무엇이든 물어보세요", "Ask me anything"))
+                            title: L("무엇이든 물어보세요", "Ask anything"))
                             .frame(maxHeight: 320)
                         VStack(spacing: 8) {
                             ForEach([L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
@@ -270,43 +290,22 @@ struct ChatTabView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            // Voice turn: tap to talk, tap the ember arrow (or here) to send.
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                if voice.isListening {
-                    endVoiceTurn()
-                } else {
-                    Task { await beginVoiceTurn() }
-                }
-            } label: {
-                Image(systemName: voice.isListening ? "waveform.circle.fill" : "mic.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(voice.isListening ? ArcaFace.ember : Color.secondary)
-                    .symbolEffect(.pulse, isActive: voice.isListening)
+        // Voice turn: tap to talk, tap the ember arrow (or here) to send.
+        // Never disabled while tasks run — that's the point.
+        ChatComposer(text: $chat.draftText, listening: voice.isListening, focus: $inputFocused) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if voice.isListening {
+                endVoiceTurn()
+            } else {
+                Task { await beginVoiceTurn() }
             }
-            TextField(L("ARCA에게 물어보세요…", "Ask ARCA…"), text: $chat.draftText, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...4)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
-                .focused($inputFocused)
-                .onSubmit { chat.send() }
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                voice.voiceRepliesOn = false
-                chat.send()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(chat.draftText.isEmpty ? Color.secondary : ArcaFace.ember)
-            }
-            .disabled(chat.draftText.isEmpty || chat.isThinking)
+        } onSend: {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            voice.voiceRepliesOn = false
+            chat.send()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
     }
 
     private func startNewChat() {
@@ -350,6 +349,7 @@ private struct HistoryBubble: View {
                             isUser ? AnyShapeStyle(ArcaFace.ember.opacity(0.25)) : AnyShapeStyle(.quaternary.opacity(0.5)),
                             in: RoundedRectangle(cornerRadius: 14))
                 }
+                ForEach(entry.taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
             }
             if !isUser { Spacer(minLength: 40) }
         }

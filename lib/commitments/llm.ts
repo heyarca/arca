@@ -5,24 +5,17 @@
  * pretend to work: demo results are flagged `provider: "demo"`.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import OpenAI from "openai";
 import { zodResponseFormat } from "openai/helpers/zod";
 import { z } from "zod";
 
-import { analysisProvider, anthropicKey, claudeModel, openAiKey, openAiNotesModel } from "@/lib/config";
+import { openAiKey, openAiNotesModel } from "@/lib/config";
 
 /** Ordered provider chain: the configured preference first, then whichever
  *  other key exists. A low-credit Anthropic account must not degrade the
  *  product to demo output while an OpenAI key is sitting right there. */
-function providerChain(): Array<"claude" | "openai"> {
-  const pref = analysisProvider();
-  const chain: Array<"claude" | "openai"> = [];
-  if (pref === "claude" || (pref === "demo" && anthropicKey())) chain.push("claude");
-  if (pref === "openai" || openAiKey()) chain.push("openai");
-  if (anthropicKey() && !chain.includes("claude")) chain.push("claude");
-  return chain.filter((p, i) => chain.indexOf(p) === i && (p === "claude" ? Boolean(anthropicKey()) : Boolean(openAiKey())));
+function providerChain(): Array<"openai"> {
+  return openAiKey() ? ["openai"] : [];
 }
 
 export const NODE_KINDS = ["start", "draft", "approve", "send", "wait", "decision", "outcome"] as const;
@@ -75,19 +68,6 @@ export async function extractCommitments(transcript: string): Promise<Extraction
   const errors: string[] = [];
   for (const provider of providerChain()) {
     try {
-      if (provider === "claude") {
-        const client = new Anthropic();
-        const res = await client.messages.parse({
-          model: claudeModel(),
-          max_tokens: 4000,
-          output_config: { format: zodOutputFormat(extractionSchema) },
-          system: EXTRACT_SYSTEM,
-          messages: [{ role: "user", content: `Transcript:\n${text}` }],
-        });
-        const parsed = res.parsed_output;
-        if (!parsed) throw new Error("Claude returned no parseable output.");
-        return { ...parsed, provider: "claude" };
-      }
       const client = new OpenAI();
       const completion = await client.chat.completions.parse({
         model: openAiNotesModel(),
@@ -166,18 +146,6 @@ export async function draftArtifact(input: {
   ].join("\n");
   for (const provider of providerChain()) {
     try {
-      if (provider === "claude") {
-        const client = new Anthropic();
-        const res = await client.messages.create({
-          model: claudeModel(),
-          max_tokens: 1200,
-          system: DRAFT_SYSTEM,
-          messages: [{ role: "user", content: user }],
-        });
-        const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("").trim();
-        if (!text) throw new Error("empty");
-        return { provider: "claude", text };
-      }
       const client = new OpenAI();
       const completion = await client.chat.completions.create({
         model: openAiNotesModel(),

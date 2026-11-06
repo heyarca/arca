@@ -303,7 +303,7 @@ public struct ComposioEmailSender: Sendable {
         <h3>\(L("요약", "Summary"))</h3>\(paragraphs(notes.summaryMarkdown))
         """
         if let enhanced = notes.enhancedNotesMarkdown, !enhanced.isEmpty {
-            html += "<h3>\(L("내 메모 (정리됨)", "My Notes (finalized)"))</h3>\(paragraphs(enhanced))"
+            html += "<h3>\(L("정리한 내 메모", "My notes"))</h3>\(paragraphs(enhanced))"
         }
         if !notes.decisions.isEmpty {
             html += "<h3>\(L("결정", "Decisions"))</h3><ul>"
@@ -311,10 +311,10 @@ public struct ComposioEmailSender: Sendable {
                 + "</ul>"
         }
         if !notes.actionItems.isEmpty {
-            html += "<h3>\(L("액션 플랜", "Action Plan"))</h3><ul>"
+            html += "<h3>\(L("할 일", "Action items"))</h3><ul>"
             for item in notes.actionItems {
                 var line = escape(item.text)
-                if let assignee = item.assigneeName { line += " — <b>\(escape(assignee))</b>" }
+                if let assignee = item.assigneeName { line += " · <b>\(escape(assignee))</b>" }
                 html += "<li>\(line)</li>"
             }
             html += "</ul>"
@@ -329,8 +329,8 @@ public struct ComposioEmailSender: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .http(let status, let body): return "Email send failed (HTTP \(status)): \(body)"
-            case .tool(let message): return "Email send failed: \(message)"
+            case .http(let status, let body): return "Couldn't send the email (HTTP \(status)). \(body)"
+            case .tool(let message): return "Couldn't send the email. \(message)"
             }
         }
     }

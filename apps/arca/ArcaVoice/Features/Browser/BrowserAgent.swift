@@ -108,7 +108,7 @@ final class BrowserAgent {
     func run(task: String) -> AsyncStream<String> {
         AsyncStream { continuation in
             if isRunning {
-                continuation.yield(L("이미 다른 브라우저 작업 중이에요", "A browser task is already running"))
+                continuation.yield(L("이미 브라우저 작업을 하고 있어요. 끝나면 다시 시켜주세요.", "A browser task is already running. Try again when it's done."))
                 continuation.finish()
                 return
             }
@@ -117,7 +117,7 @@ final class BrowserAgent {
             currentTask = task
             isRunning = true
             lastResult = ""
-            status = L("시작하는 중…", "Starting…")
+            status = L("시작하는 중이에요", "Starting")
             runTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
@@ -129,7 +129,7 @@ final class BrowserAgent {
                     self.lastResult = L("사용자가 중단했어요", "Stopped by the user")
                     continuation.yield(self.lastResult)
                 } catch {
-                    self.lastResult = L("브라우저 작업 실패: ", "Browser task failed: ") + error.localizedDescription
+                    self.lastResult = L("브라우저 작업을 끝내지 못했어요: ", "Couldn't finish the browser task: ") + error.localizedDescription
                     self.status = L("실패", "Failed")
                     self.append(.error, self.lastResult)
                     continuation.yield(self.lastResult)
@@ -154,7 +154,7 @@ final class BrowserAgent {
 
         for round in 1...Self.maxSteps {
             try Task.checkCancellation()
-            status = L("생각하는 중… (\(round))", "Thinking… (\(round))")
+            status = L("생각하는 중이에요 (\(round))", "Thinking (\(round))")
             let response = try await callClaude(messages: messages)
             let content = response["content"] as? [[String: Any]] ?? []
             let stopReason = response["stop_reason"] as? String ?? ""
@@ -170,7 +170,7 @@ final class BrowserAgent {
             let toolUses = content.filter { $0["type"] as? String == "tool_use" }
             if stopReason != "tool_use" || toolUses.isEmpty {
                 let text = content.compactMap { $0["text"] as? String }.joined(separator: "\n")
-                return text.isEmpty ? L("끝났어요.", "Finished.") : text
+                return text.isEmpty ? L("다 했어요.", "All done.") : text
             }
 
             var results: [[String: Any]] = []
@@ -190,7 +190,7 @@ final class BrowserAgent {
                     let url = input["url"] as? String ?? ""
                     load(url)
                     await settle(after: 1.2)
-                    let text = L("이동: ", "Went to ") + url
+                    let text = L("이동했어요: ", "Went to ") + url
                     append(.action, text, thumbnail: nil)
                     emit(text)
                     var parts: [[String: Any]] = [["type": "text", "text": "Navigated to \(url). Now at \(currentURL)"]]
@@ -199,23 +199,23 @@ final class BrowserAgent {
                 case "read_page":
                     let max = input["max_chars"] as? Int ?? 12_000
                     let text = (try? await js("__arca.text(\(max))")) as? String ?? ""
-                    append(.action, L("페이지 읽기", "Reading the page"), detail: String(text.prefix(120)))
-                    emit(L("페이지 읽기", "Reading the page"))
+                    append(.action, L("페이지를 읽는 중이에요", "Reading the page"), detail: String(text.prefix(120)))
+                    emit(L("페이지를 읽는 중이에요", "Reading the page"))
                     results.append(["type": "tool_result", "tool_use_id": id, "content": text.isEmpty ? "(empty page)" : text])
                 case "select_option":
                     let coord = input["coordinate"] as? [Any] ?? []
                     let x = (coord.first as? NSNumber)?.intValue ?? 0, y = (coord.dropFirst().first as? NSNumber)?.intValue ?? 0
                     let label = input["option"] as? String ?? ""
                     let text = (try? await js("__arca.selectOption(\(x),\(y),\(Self.jsString(label)))")) as? String ?? "failed"
-                    append(.action, L("옵션 선택: ", "Select option: ") + label, detail: text)
+                    append(.action, L("옵션을 골랐어요: ", "Selected: ") + label, detail: text)
                     var parts: [[String: Any]] = [["type": "text", "text": text]]
                     if let shot = try? await screenshotBlock() { parts.append(shot) }
                     results.append(["type": "tool_result", "tool_use_id": id, "content": parts])
                 case "ask_user":
                     let question = input["question"] as? String ?? ""
-                    append(.approval, L("사용자에게 질문", "Asking the user"), detail: question)
-                    emit(L("사용자 확인 대기: ", "Waiting for the user: ") + question)
-                    status = L("당신의 차례예요", "Your turn")
+                    append(.approval, L("확인이 필요해요", "Needs your answer"), detail: question)
+                    emit(L("답을 기다리고 있어요: ", "Waiting for you: ") + question)
+                    status = L("답해주세요", "Your turn")
                     let ok = await waitForUser(kind: .userTurn, text: question)
                     var parts: [[String: Any]] = [["type": "text", "text": ok ? "The user says they are done / to continue. Take a fresh look at the page." : "The user cancelled. Wrap up with done(success=false)."]]
                     if let shot = try? await screenshotBlock() { parts.append(shot) }
@@ -224,7 +224,7 @@ final class BrowserAgent {
                     let summary = input["summary"] as? String ?? ""
                     let success = input["success"] as? Bool ?? true
                     append(success ? .result : .error, success ? L("완료", "Done") : L("완료하지 못했어요", "Could not finish"), detail: summary, thumbnail: lastThumbnail)
-                    return summary.isEmpty ? L("끝났어요.", "Finished.") : summary
+                    return summary.isEmpty ? L("다 했어요.", "All done.") : summary
                 default:
                     results.append(["type": "tool_result", "tool_use_id": id, "content": "Unknown tool \(name)", "is_error": true])
                 }
@@ -232,8 +232,8 @@ final class BrowserAgent {
             messages.append(["role": "user", "content": results])
             Self.pruneImages(in: &messages, keepLast: 3)
         }
-        return L("단계 한도(\(Self.maxSteps))에 도달했어요. 지금까지 한 일은 브라우저 창에 있어요.",
-                 "Reached the step limit (\(Self.maxSteps)). What was done so far is in the browser window.")
+        return L("\(Self.maxSteps)단계까지 진행하고 멈췄어요. 지금까지 한 일은 브라우저 창에서 볼 수 있어요.",
+                 "Stopped after \(Self.maxSteps) steps. You can see the progress in the browser window.")
     }
 
     // MARK: - Computer tool actions
@@ -258,9 +258,9 @@ final class BrowserAgent {
                 let count = action == "double_click" ? 2 : (action == "triple_click" ? 3 : 1)
                 let target = (try? await js("__arca.describe(\(x),\(y))")) as? String ?? ""
                 if Self.looksRisky(target) {
-                    let question = L("「\(target)」를 클릭하려고 해요. 진행할까요?", "About to click “\(target)”. Go ahead?")
-                    append(.approval, L("승인 필요", "Approval needed"), detail: question, thumbnail: lastThumbnail)
-                    status = L("승인 대기", "Waiting for approval")
+                    let question = L("「\(target)」를 누를까요?", "Click “\(target)”?")
+                    append(.approval, L("확인이 필요해요", "Needs your OK"), detail: question, thumbnail: lastThumbnail)
+                    status = L("확인을 기다리고 있어요", "Waiting for your OK")
                     let ok = await waitForUser(kind: .approval, text: question)
                     if !ok {
                         text = "The user declined this click on \(target). Do not retry it; ask or finish."
@@ -325,7 +325,7 @@ final class BrowserAgent {
                 guard values.count == 4 else { text = "region must be 4 numbers"; break }
                 let rect = CGRect(x: values[0], y: values[1], width: values[2] - values[0], height: values[3] - values[1])
                 if let image = try? await snapshot(), let png = Self.png(image, cropping: rect) {
-                    append(.action, L("확대해서 보기", "Zooming in"))
+                    append(.action, L("확대해서 보는 중이에요", "Zooming in"))
                     return ("zoomed into \(Int(rect.minX)),\(Int(rect.minY))–\(Int(rect.maxX)),\(Int(rect.maxY))", Self.imageBlock(png))
                 }
                 text = "zoom failed"
@@ -555,9 +555,9 @@ final class BrowserAgent {
         case noKey, snapshot, badResponse, api(Int, String)
         var errorDescription: String? {
             switch self {
-            case .noKey: return L("모델 키가 없어요. 설정에서 Anthropic 키나 초대 코드를 넣어주세요.", "No model key. Add an Anthropic key or an invite code in Settings.")
-            case .snapshot: return L("화면을 캡처하지 못했어요", "Could not capture the page")
-            case .badResponse: return L("모델 응답을 읽지 못했어요", "Unreadable model response")
+            case .noKey: return L("설정에서 Anthropic 키나 초대 코드를 넣어주세요.", "Add an Anthropic key or invite code in Settings.")
+            case .snapshot: return L("화면을 캡처하지 못했어요. 다시 시도해주세요.", "Couldn't capture the page. Try again.")
+            case .badResponse: return L("응답을 읽지 못했어요. 다시 시도해주세요.", "Couldn't read the response. Try again.")
             case .api(let status, let message): return "HTTP \(status): \(message)"
             }
         }

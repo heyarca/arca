@@ -43,12 +43,12 @@ final class CompanionProgress {
         }
         var label: String {
             switch self {
-            case .meetingSummarized: return L("회의 요약 완료", "Meeting summarized")
-            case .chatTurn: return L("대화", "Chat turn")
+            case .meetingSummarized: return L("회의 요약", "Meeting summarized")
+            case .chatTurn: return L("대화", "Chat")
             case .memoryLearned: return L("새 기억", "New memory")
             case .dayReport: return L("하루 리포트", "Day report")
-            case .todoDone: return L("할 일 완료", "To-do done")
-            case .insightWoven: return L("인사이트 엮기", "Insight woven")
+            case .todoDone: return L("할 일 끝내기", "To-do done")
+            case .insightWoven: return L("인사이트 정리", "Insight")
             case .noteSaved: return L("노트 저장", "Note saved")
             case .browserTask: return L("브라우저 작업", "Browser task")
             }

@@ -15,8 +15,8 @@ public enum UserFacingError {
         }
         if nsError.domain == NSPOSIXErrorDomain || nsError.domain == NSCocoaErrorDomain {
             if nsError.code == NSFileReadNoPermissionError || nsError.code == NSFileWriteNoPermissionError {
-                return L("ARCA가 이 파일을 읽거나 쓸 권한이 없어요. 파일을 다시 선택하거나 설정에서 접근을 허용해 주세요.",
-                         "ARCA needs permission to read or write this file. Choose the file again or allow access in Settings.")
+                return L("이 파일에 접근하지 못했어요. 파일을 다시 고르거나 설정에서 접근을 허용해주세요.",
+                         "Couldn't access this file. Choose it again or allow access in Settings.")
             }
         }
         return message(forDescription: error.localizedDescription)
@@ -29,55 +29,55 @@ public enum UserFacingError {
 
         // Anthropic
         if text.contains("credit balance is too low") {
-            return L("Anthropic 크레딧이 다 떨어졌어요. console.anthropic.com › Plans & Billing에서 충전하거나, 설정 › AI 키에 다른 Anthropic 키를 넣어주세요.",
-                     "Your Anthropic credit is used up. Top up at console.anthropic.com › Plans & Billing, or enter another Anthropic key in Settings › AI keys.")
+            return L("Anthropic 크레딧을 다 썼어요. console.anthropic.com › Plans & Billing에서 충전하거나 설정 › AI 키에 다른 키를 넣어주세요.",
+                     "Your Anthropic credit is used up. Top up at console.anthropic.com › Plans & Billing or add another key in Settings › AI keys.")
         }
         if text.contains("invalid x-api-key") || text.contains("authentication_error") {
-            return L("Anthropic 키가 잘못됐거나 폐기됐어요. 설정 › AI 키에서 키를 다시 붙여 넣어 주세요.",
-                     "The Anthropic key is invalid or revoked. Paste it again in Settings › AI keys.")
+            return L("Anthropic 키를 쓸 수 없어요. 설정 › AI 키에 키를 다시 붙여 넣어주세요.",
+                     "The Anthropic key doesn't work. Paste it again in Settings › AI keys.")
         }
         if text.contains("permission_error") {
-            return L("이 Anthropic 키는 이 모델을 쓸 권한이 없어요. 설정에서 모델을 바꾸거나 다른 키를 써 주세요.",
-                     "This Anthropic key can't use that model. Pick another model in Settings or use a different key.")
+            return L("이 키로는 이 모델을 쓸 수 없어요. 설정에서 모델이나 키를 바꿔주세요.",
+                     "This key can't use that model. Change the model or key in Settings.")
         }
         if text.contains("rate_limit") || text.contains("http 429") || text.contains("(http 429)") {
-            return L("요청이 너무 잦아요. 잠시 뒤에 다시 시도하면 돼요.",
-                     "Too many requests right now. Try again in a moment.")
+            return L("요청이 너무 많았어요. 잠시 뒤에 다시 해주세요.",
+                     "Too many requests. Try again in a moment.")
         }
         if text.contains("overloaded") || text.contains("http 529") || text.contains("http 503") {
-            return L("AI 서버가 잠시 과부하예요. 몇 분 뒤 다시 시도해 주세요.",
-                     "The AI provider is overloaded. Try again in a few minutes.")
+            return L("서버가 지금 바빠요. 몇 분 뒤에 다시 해주세요.",
+                     "The server is busy right now. Try again in a few minutes.")
         }
         if text.contains("not_found_error") && text.contains("model") {
-            return L("설정한 모델 이름을 Anthropic이 모르는 모델이에요. 설정 › 모델에서 다른 모델을 골라 주세요.",
-                     "Anthropic doesn't recognize the selected model. Pick another in Settings › Model.")
+            return L("고른 모델을 찾지 못했어요. 설정 › 모델에서 다른 모델을 골라주세요.",
+                     "Couldn't find the selected model. Pick another in Settings › Model.")
         }
 
         // OpenAI
         if text.contains("insufficient_quota") || text.contains("exceeded your current quota") {
-            return L("OpenAI 크레딧이 다 떨어졋어요. platform.openai.com › Billing에서 충전하거나, 설정 › AI 키에 다른 OpenAI 키를 넣어주세요.",
-                     "Your OpenAI credit is used up. Top up at platform.openai.com › Billing, or enter another OpenAI key in Settings › AI keys.")
+            return L("OpenAI 크레딧을 다 썼어요. platform.openai.com › Billing에서 충전하거나 설정 › AI 키에 다른 키를 넣어주세요.",
+                     "Your OpenAI credit is used up. Top up at platform.openai.com › Billing or add another key in Settings › AI keys.")
                 .replacingOccurrences(of: "떨어졋", with: "떨어졌")
         }
         if text.contains("incorrect api key") || text.contains("invalid_api_key") {
-            return L("OpenAI 키가 잘못됐어요. 설정 › AI 키에서 키를 다시 붙여 넣어 주세요.",
-                     "The OpenAI key is invalid. Paste it again in Settings › AI keys.")
+            return L("OpenAI 키를 쓸 수 없어요. 설정 › AI 키에 키를 다시 붙여 넣어주세요.",
+                     "The OpenAI key doesn't work. Paste it again in Settings › AI keys.")
         }
 
         // Composio / connectors
         if text.contains("composio") && (text.contains("401") || text.contains("unauthorized") || text.contains("invalid api key")) {
-            return L("Composio 키가 맞지 않아요. 설정 › 커넥터에서 키를 확인해 주세요.",
-                     "The Composio key isn't accepted. Check it in Settings › Connectors.")
+            return L("Composio 키가 맞지 않아요. 설정 › 커넥터에서 키를 확인해주세요.",
+                     "The Composio key didn't work. Check it in Settings › Connectors.")
         }
         if text.contains("no active connection") || text.contains("connected account") && text.contains("not found") {
-            return L("이 앱이 아직 연결되지 않았어요. 설정 › 커넥터에서 연결해 주세요.",
+            return L("아직 연결하지 않은 앱이에요. 설정 › 커넥터에서 연결해주세요.",
                      "That app isn't connected yet. Connect it in Settings › Connectors.")
         }
 
         // Missing keys, as ARCA phrases them itself
         if text.contains("key is required") || text.contains("add an anthropic key") || text.contains("add one in settings") {
-            return L("AI 키가 없어요. 설정 › AI 키에 Anthropic 또는 OpenAI 키를 넣어 주세요.",
-                     "No AI key yet. Add an Anthropic or OpenAI key in Settings › AI keys.")
+            return L("설정 › AI 키에 Anthropic이나 OpenAI 키를 넣으면 쓸 수 있어요.",
+                     "Add an Anthropic or OpenAI key in Settings › AI keys to use this.")
         }
 
         // Unknown: keep it short and strip the JSON noise.
@@ -99,14 +99,14 @@ public enum UserFacingError {
     private static func message(for error: URLError) -> String {
         switch error.code {
         case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
-            return L("인터넷에 연결되지 않았거나 네트워크가 막혀 있어요. 연결을 확인하고 다시 시도해 주세요.",
-                     "ARCA is offline or the network is blocked. Check your connection and try again.")
+            return L("인터넷에 연결하지 못했어요. 연결을 확인하고 다시 해주세요.",
+                     "Couldn't connect to the internet. Check your connection and try again.")
         case .timedOut:
-            return L("AI 요청이 시간 초과됐어요. 연결을 확인하고 다시 시도해 주세요.",
-                     "The AI request timed out. Check your connection and try again.")
+            return L("응답이 너무 늦어서 멈췄어요. 연결을 확인하고 다시 해주세요.",
+                     "The request took too long. Check your connection and try again.")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid:
-            return L("보안 연결을 만들 수 없었어요. 네트워크 설정(VPN·프록시)을 확인해 주세요.",
-                     "ARCA could not make a secure connection. Check your network settings (VPN/proxy).")
+            return L("안전하게 연결하지 못했어요. VPN이나 프록시 설정을 확인해주세요.",
+                     "Couldn't connect securely. Check your VPN or proxy settings.")
         default:
             return error.localizedDescription
         }

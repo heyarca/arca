@@ -12,6 +12,7 @@ struct ArcaFace: View {
         case working     // determined squint + fast orbit + effort wiggle
         case happy       // arcs + bounce
         case zone        // closed crescent eyes + violet aura — do not disturb
+        case needsYou    // wide eyes up at you + a little hop now and then
     }
 
     var mood: Mood = .idle
@@ -191,7 +192,11 @@ struct ArcaFace: View {
             }
         }
         .onAppear { syncMotion() }
-        .onChange(of: mood) { _, _ in syncMotion() }
+        .onChange(of: mood) { _, newMood in
+            syncMotion()
+            // Something just got done — a small celebration, once.
+            if newMood == .happy { happyBurst() }
+        }
         .task { await blinkLoop() }
         .task { await lifeLoop() }
         .onReceive(NotificationCenter.default.publisher(for: .arcaSkinChanged)) { _ in
@@ -252,7 +257,7 @@ struct ArcaFace: View {
         }
 
         switch mood {
-        case .idle, .zone, .listening, .happy:
+        case .idle, .zone, .listening, .happy, .needsYou:
             withAnimation(.easeInOut(duration: 0.6)) { bob = false }
         case .thinking, .working:
             withAnimation(.easeInOut(duration: mood == .working ? 0.5 : 2.6)
@@ -279,6 +284,7 @@ struct ArcaFace: View {
     /// and a pointer hovering the face itself wins over everything.
     private var effectiveLook: CGPoint {
         if let hoverLook { return hoverLook }
+        if mood == .needsYou { return CGPoint(x: look.x, y: -0.8) }
         if case .glance(let direction) = act {
             return CGPoint(x: direction, y: look.y * 0.3)
         }
@@ -333,7 +339,7 @@ struct ArcaFace: View {
         case .listening, .happy: return .arcs
         case .zone: return .zoneCrescent
         case .thinking, .working: return .squint
-        case .idle: return .dome
+        case .idle, .needsYou: return .dome
         }
     }
 
@@ -394,7 +400,7 @@ struct ArcaFace: View {
         // Hops, floats, and glances are all movement — skip the whole loop
         // under reduced motion rather than thin it out piecemeal.
         guard alive, !reduceMotion else { return }
-        let hero = interactive || followsPointer || size >= 100
+        let hero = interactive || followsPointer || size >= 100 || mood == .needsYou
         while !Task.isCancelled {
             let pause = hero ? Double.random(in: 2.8...6.5) : Double.random(in: 5...13)
             try? await Task.sleep(for: .seconds(pause))
@@ -413,6 +419,15 @@ struct ArcaFace: View {
                 withAnimation(.easeInOut(duration: 1.1)) { bob = true; pulse = true }
                 try? await Task.sleep(for: .milliseconds(1100))
                 withAnimation(.easeInOut(duration: 1.1)) { bob = false; pulse = false }
+                continue
+            }
+            // NEEDS YOU: look up at the user and hop — "this one's yours".
+            if mood == .needsYou {
+                act = .glance(0)
+                withAnimation(.spring(duration: 0.3, bounce: 0.6)) { hop = -max(3, 6 * size / 100); tilt = 6 }
+                try? await Task.sleep(for: .milliseconds(260))
+                withAnimation(.spring(duration: 0.4, bounce: 0.5)) { hop = 0; tilt = 0 }
+                act = .none
                 continue
             }
             guard mood == .idle, act == .none else { continue }
@@ -560,7 +575,7 @@ struct ArcaFace: View {
                     .fill(propBeat ? Color(red: 0.38, green: 0.62, blue: 1) : Color(red: 1, green: 0.55, blue: 0.35))
                     .frame(width: 28 * s, height: 19 * s)
                     .overlay(RoundedRectangle(cornerRadius: 3 * s).strokeBorder(.black.opacity(0.7), lineWidth: 2 * s))
-                    .shadow(color: (propBeat ? Color.blue : Color.orange).opacity(0.6), radius: 6 * s)
+                    .shadow(color: (propBeat ? ArcaTheme.o1 : Color.orange).opacity(0.6), radius: 6 * s)
                 Rectangle().fill(.black.opacity(0.7)).frame(width: 8 * s, height: 3 * s)
             }
             .offset(x: 0, y: 44 * s)

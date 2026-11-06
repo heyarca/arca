@@ -140,7 +140,7 @@ public struct ComposioCalendarReader: Sendable {
         return events.filter { CalendarOverlapScorer.overlapSeconds(event: $0, start: start, end: end) > 0 }
     }
 
-    static func events(from json: [String: Any]) -> [CalendarEventInfo] {
+    public static func events(from json: [String: Any]) -> [CalendarEventInfo] {
         let items = ((json["data"] as? [String: Any])?["items"] as? [[String: Any]])
             ?? ((json["data"] as? [String: Any])?["response_data"] as? [String: Any])?["items"] as? [[String: Any]]
             ?? (json["items"] as? [[String: Any]])

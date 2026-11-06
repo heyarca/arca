@@ -10,13 +10,13 @@ public enum NotionAPIError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "Notion 토큰이 없어요 — ~/.arca/connections.json 의 notionToken 을 채워주세요."
+            return "Notion 토큰이 없어요. ~/.arca/connections.json의 notionToken에 넣어 주세요."
         case .badDatabaseReference(let value):
-            return "Notion 데이터베이스 주소를 읽지 못했어요: \(value)"
+            return "Notion 데이터베이스 주소를 읽지 못했어요. 주소를 확인해 주세요. (\(value))"
         case .http(let status, let message):
             return "Notion API \(status): \(message)"
         case .malformedResponse(let detail):
-            return "Notion 응답을 해석하지 못했어요: \(detail)"
+            return "Notion에서 받은 내용을 읽지 못했어요. 잠시 후 다시 시도해 주세요. (\(detail))"
         }
     }
 }

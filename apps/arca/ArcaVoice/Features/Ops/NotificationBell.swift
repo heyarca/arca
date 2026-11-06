@@ -29,7 +29,7 @@ struct NotificationBell: View {
                     .symbolRenderingMode(count > 0 ? .multicolor : .monochrome)
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(ArcaFace.ember, in: Capsule())
@@ -37,11 +37,11 @@ struct NotificationBell: View {
                 }
             }
         }
-        .help(L("확인할 제안", "Things waiting on you"))
+        .help(L("확인할 일", "Waiting on you"))
         .popover(isPresented: $open, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(L("확인할 것", "Waiting on you"))
+                    Text(L("확인할 일", "Waiting on you"))
                         .font(.system(.headline, design: .rounded, weight: .bold))
                     Spacer()
                     if engine.isWorking { ProgressView().controlSize(.small) }
@@ -56,8 +56,8 @@ struct NotificationBell: View {
                 }
 
                 if proposals.isEmpty && replies.isEmpty {
-                    Text(L("지금은 물어볼 게 없어요. 메일이 오면 일정·마감을 읽어서 여기서 물어볼게요.",
-                           "Nothing to ask right now. When mail arrives, dates and deadlines show up here."))
+                    Text(L("메일이 오면 일정과 마감을 읽어서 여기서 물어볼게요.",
+                           "When mail arrives, I'll ask about dates and deadlines here."))
                         .font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -72,7 +72,7 @@ struct NotificationBell: View {
                         if !replies.isEmpty {
                             HStack(spacing: 8) {
                                 Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(ArcaFace.ember)
-                                Text(L("답장 대기 \(replies.count)건 — 오른쪽 할 일 레일에서 승인", "\(replies.count) replies waiting — approve in the right rail"))
+                                Text(L("보낼 답장이 \(replies.count)건 있어요. 오른쪽 할 일에서 확인하세요.", "\(replies.count) replies waiting. Approve them in the right rail."))
                                     .font(.callout)
                                 Spacer()
                             }
@@ -106,7 +106,7 @@ struct NotificationBell: View {
                     }
                     .padding(.top, 6)
                 } label: {
-                    Label(L("메일이나 메시지 붙여넣어 시험", "Paste a mail or message to try"), systemImage: "doc.on.clipboard")
+                    Label(L("메일이나 메시지 붙여넣기", "Paste a mail or message"), systemImage: "doc.on.clipboard")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -151,9 +151,16 @@ struct ProposalCard: View {
                 Spacer(minLength: 0)
             }
 
-            Text(proposal.question)
-                .font(.system(compact ? .callout : .body, design: .rounded))
-                .fixedSize(horizontal: false, vertical: true)
+            if proposal.planJSON != nil {
+                // Already done (or failed, with a retry) — no question to ask.
+                PlanStepList(steps: ActionPlan.decode(proposal.planJSON)) {
+                    await ProposalEngine.shared.accept(proposal, context: context)
+                }
+            } else {
+                Text(proposal.question)
+                    .font(.system(compact ? .callout : .body, design: .rounded))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             detailChips
 
@@ -165,10 +172,10 @@ struct ProposalCard: View {
 
             if revising {
                 HStack(spacing: 8) {
-                    TextField(L("어떻게 바꿀까요? 예: 30분 전으로, 제목은 'IR 리허설'", "How should it change? e.g. 30 min earlier"), text: $instruction)
+                    TextField(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"), text: $instruction)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(sendRevision)
-                    Button(L("적용", "Apply"), action: sendRevision)
+                    Button(L("적용하기", "Apply"), action: sendRevision)
                         .disabled(instruction.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
             }
@@ -178,7 +185,9 @@ struct ProposalCard: View {
                     busy = true
                     Task { await engine.accept(proposal, context: context); busy = false }
                 } label: {
-                    Label(proposal.stateRaw == "failed" ? L("다시 시도", "Retry") : L("네", "Yes"), systemImage: "checkmark")
+                    Label(proposal.planJSON != nil ? L("확인", "Got it")
+                          : proposal.stateRaw == "failed" ? L("다시 시도하기", "Try again") : L("네", "Yes"),
+                          systemImage: "checkmark")
                         .font(.system(.callout, design: .rounded, weight: .bold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
                         .background(tint, in: Capsule())
@@ -200,7 +209,7 @@ struct ProposalCard: View {
                 Button {
                     withAnimation(.spring(duration: 0.25)) { revising.toggle() }
                 } label: {
-                    Text(L("기타…", "Other…"))
+                    Text(L("바꾸기", "Change"))
                         .font(.system(.callout, design: .rounded, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
                         .background(.white.opacity(revising ? 0.14 : 0.08), in: Capsule())
@@ -219,9 +228,9 @@ struct ProposalCard: View {
     private var sourceLine: String {
         let who = proposal.sender.isEmpty ? "" : proposal.sender
         switch proposal.sourceRaw {
-        case "gmail": return "📧 " + (who.isEmpty ? L("메일", "Mail") : who)
-        case "slack": return "💬 Slack · " + who
-        case "paste": return L("📋 붙여넣은 메시지", "📋 Pasted message")
+        case "gmail": return (who.isEmpty ? L("메일", "Mail") : who)
+        case "slack": return "Slack · " + who
+        case "paste": return L("붙여넣은 메시지", "Pasted message")
         default: return who
         }
     }

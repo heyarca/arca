@@ -53,7 +53,7 @@ public enum ArcaCloud {
 
     /// True when model/connector traffic is routed through ARCA Cloud.
     public static var isActive: Bool {
-        KeychainStore.get(.anthropic) == nil && inviteToken != nil
+        inviteToken != nil
     }
 
     // MARK: - Anthropic
@@ -61,13 +61,16 @@ public enum ArcaCloud {
     public static let anthropicDirectURL = URL(string: "https://api.anthropic.com/v1/messages")!
 
     /// The `x-api-key` value to send: the user's own key, else the invite code.
+    /// Since 2026-10-23 ARCA Cloud (OpenAI behind a Messages-shaped API) wins
+    /// over a local Anthropic key, so no paid Claude call leaves the app while
+    /// a grant exists; the local key is only the fallback with no grant.
     public static var anthropicKey: String? {
+        if let invite = inviteToken { return invite }
         if let key = KeychainStore.get(.anthropic), !key.isEmpty { return key }
-        return inviteToken
+        return nil
     }
 
     public static var anthropicMessagesURL: URL {
-        if let key = KeychainStore.get(.anthropic), !key.isEmpty { return anthropicDirectURL }
         if inviteToken != nil { return baseURL.appendingPathComponent("messages") }
         return anthropicDirectURL
     }
@@ -116,8 +119,8 @@ public enum ArcaCloud {
     /// anything is configured, and a failure just leaves things as they were.
     @discardableResult
     public static func enrollIfNeeded() async -> Bool {
-        if KeychainStore.get(.anthropic)?.isEmpty == false { return true }
         if inviteToken != nil { return true }
+        if KeychainStore.get(.anthropic)?.isEmpty == false { return true }
         var request = URLRequest(url: baseURL.appendingPathComponent("enroll"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")

@@ -12,9 +12,9 @@ enum CompanionGenesis {
 
         var label: String {
             switch self {
-            case .swift: return L("바로 실행한다 — 속도가 생명", "Act first — speed is life")
-            case .steady: return L("정리부터 한다 — 기록이 먼저", "Organize first — the record comes first")
-            case .careful: return L("신중히 검토한다 — 실수는 비싸다", "Review carefully — mistakes are expensive")
+            case .swift: return L("바로 실행해요. 속도가 중요해요", "Act first. Speed matters")
+            case .steady: return L("먼저 정리해요. 기록이 우선이에요", "Organize first. Records come first")
+            case .careful: return L("꼼꼼히 검토해요. 실수를 줄여요", "Review carefully. Fewer mistakes")
             }
         }
         var symbol: String {
@@ -39,7 +39,7 @@ enum CompanionGenesis {
         var sample: String {
             switch self {
             case .formal: return L("「확인 후 정리해 회신드리겠습니다.」", "“I'll review, organize, and get back to you.”")
-            case .warm: return L("「확인해서 정리해둘게요!」", "“I'll check and tidy it up for you!”")
+            case .warm: return L("「확인해서 정리해둘게요!」", "“I'll check and tidy it up!”")
             case .plain: return L("「확인 후 회신드립니다.」", "“Reviewing. Will reply.”")
             }
         }
@@ -52,10 +52,10 @@ enum CompanionGenesis {
 
         var label: String {
             switch self {
-            case .meetings: return L("회의를 대신 기억해줘", "Remember my meetings for me")
-            case .flow: return L("내 몰입을 지켜줘", "Guard my focus")
-            case .memory: return L("나에 대해 알아가줘", "Get to know me")
-            case .day: return L("내 하루를 정리해줘", "Make sense of my day")
+            case .meetings: return L("회의를 대신 기억해 주세요", "Remember my meetings for me")
+            case .flow: return L("내 몰입을 지켜 주세요", "Guard my focus")
+            case .memory: return L("나에 대해 알아 가 주세요", "Get to know me")
+            case .day: return L("내 하루를 정리해 주세요", "Make sense of my day")
             }
         }
         var symbol: String {
@@ -184,11 +184,11 @@ enum CompanionGenesis {
             return L("처음 뵙겠습니다, \(you). 저는 \(companionName)입니다. 이제 \(you)의 ZONE은 제가 지킵니다.",
                      "A pleasure to meet you, \(you). I'm \(companionName). Your ZONE is mine to guard now.")
         case .warm:
-            return L("안녕하세요, \(you)! 저는 \(companionName)이에요. 앞으로 몰입은 제가 지켜드릴게요.",
+            return L("안녕하세요, \(you)! 저는 \(companionName)이에요. 앞으로 몰입은 제가 지킬게요.",
                      "Hi \(you)! I'm \(companionName). From here on, I'll guard your focus.")
         case .plain:
             return L("\(companionName)입니다. \(you)의 ZONE, 지금부터 제가 지킵니다.",
-                     "\(companionName). Your ZONE — I've got it from here.")
+                     "\(companionName). I've got your ZONE from here.")
         }
     }
 

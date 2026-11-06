@@ -14,8 +14,11 @@ export const CAPS = {
 
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
 
-/** Vellum's due rule, verbatim: 10+ pending, or 1+ pending stale 8h+. */
-export function isDue(pendingCount: number, oldestPendingAt: Date | null, now: Date): boolean {
+/** Vellum's due rule, verbatim: 10+ pending, or 1+ pending stale 8h+.
+ *  `urgent` marks a batch that must not wait for either — a device's memory
+ *  just joined an account and its views need rebuilding (ARCA-PEOPLE §5.6). */
+export function isDue(pendingCount: number, oldestPendingAt: Date | null, now: Date, urgent = false): boolean {
+  if (urgent && pendingCount >= 1) return true;
   if (pendingCount >= 10) return true;
   if (pendingCount >= 1 && oldestPendingAt) {
     return now.getTime() - oldestPendingAt.getTime() >= EIGHT_HOURS_MS;
@@ -123,6 +126,8 @@ export interface BufferEntry {
   text: string;
   source: string;
   createdAt: Date | string;
+  /** Bound `people/` slugs this entry is linked to (ARCA-PEOPLE §5.7). */
+  people?: readonly string[];
 }
 
 /** `- [YYYY-MM-DD HH:mm · source] text`, in Asia/Seoul — the format the
@@ -134,5 +139,6 @@ export function renderBufferLine(entry: BufferEntry): string {
   // Some ICU builds render midnight as "24:00" even with hour12:false.
   const hour = get("hour") === "24" ? "00" : get("hour");
   const stamp = `${get("year")}-${get("month")}-${get("day")} ${hour}:${get("minute")}`;
-  return `- [${stamp} · ${entry.source}] ${entry.text}`;
+  const tag = entry.people && entry.people.length > 0 ? ` {사람: ${entry.people.join(", ")}}` : "";
+  return `- [${stamp} · ${entry.source}] ${entry.text}${tag}`;
 }

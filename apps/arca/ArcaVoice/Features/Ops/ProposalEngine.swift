@@ -43,29 +43,48 @@ final class ProposalEngine {
         do {
             let results = try await extract(items)
             var created = 0
+            var planned: [ActionProposal] = []
             for (index, extracted) in results {
                 guard index < items.count else { continue }
                 let item = items[index]
+                let origin = ActionPlan.origin(source: item.source, thread: "", body: item.body)
+                // Dates are kept without asking: the proposal is created with
+                // its step already planned, and the runner below does it.
                 if let calendar = extracted.calendar, let title = calendar["title"] as? String, !title.isEmpty,
                    let json = Self.json(calendar) {
-                    context.insert(ActionProposal(kind: "calendar", source: item.source, sender: item.sender,
+                    let proposal = ActionProposal(kind: "calendar", source: item.source, sender: item.sender,
                                                   subject: item.subject, summary: extracted.summary,
-                                                  question: extracted.calendarQuestion, payloadJSON: json))
+                                                  question: extracted.calendarQuestion, payloadJSON: json)
+                    let step = PlanStep(kind: .calendar, title: title,
+                                        start: (calendar["start"] as? String).map { PlanDate.canonical($0) },
+                                        durationMinutes: calendar["durationMinutes"] as? Int,
+                                        location: calendar["location"] as? String,
+                                        notes: calendar["description"] as? String)
+                    proposal.planJSON = ActionPlan.encode(ActionPlan.stamped([step], origin: origin))
+                    context.insert(proposal)
+                    planned.append(proposal)
                     created += 1
                 }
                 if let deadline = extracted.deadline, let title = deadline["title"] as? String, !title.isEmpty,
                    let json = Self.json(deadline) {
-                    context.insert(ActionProposal(kind: "task", source: item.source, sender: item.sender,
+                    let proposal = ActionProposal(kind: "task", source: item.source, sender: item.sender,
                                                   subject: item.subject, summary: extracted.summary,
-                                                  question: extracted.deadlineQuestion, payloadJSON: json))
+                                                  question: extracted.deadlineQuestion, payloadJSON: json)
+                    let step = PlanStep(kind: .todo, title: title, notes: deadline["detail"] as? String,
+                                        due: (deadline["due"] as? String).map { PlanDate.canonical($0) })
+                    proposal.planJSON = ActionPlan.encode(ActionPlan.stamped([step], origin: origin))
+                    context.insert(proposal)
+                    planned.append(proposal)
                     created += 1
                 }
             }
+            try? context.save()
+            for proposal in planned { await ActionPlanRunner.run(proposal, context: context) }
             if created > 0 {
                 try? context.save()
                 #if os(macOS)
                 AppServices.shared.notch.showNotice(
-                    L("📬 확인할 제안 \(created)개 — 오른쪽 위 알림에서 답해주세요", "📬 \(created) proposals to review — answer from the bell, top right"),
+                    L("확인할 제안이 \(created)개 있어요. 오른쪽 위 알림에서 답해주세요.", "\(created) proposals to review. Answer them from the bell at top right."),
                     seconds: 8)
                 #endif
             }
@@ -190,6 +209,18 @@ final class ProposalEngine {
     // MARK: - Answers
 
     func accept(_ proposal: ActionProposal, context: ModelContext) async {
+        // Planned proposals already ran (or retry here); "확인" just files it.
+        if proposal.planJSON != nil {
+            await ActionPlanRunner.run(proposal, context: context)
+            let steps = ActionPlan.decode(proposal.planJSON)
+            if steps.allSatisfy({ $0.status == .done || $0.status == .skipped }) {
+                proposal.stateRaw = "accepted"
+                proposal.resolvedAt = .now
+                proposal.note = steps.first.map { $0.label(korean: ArcaLanguage.isKorean) }
+            }
+            try? context.save()
+            return
+        }
         let payload = proposal.payload
         do {
             switch proposal.kindRaw {
@@ -201,8 +232,8 @@ final class ProposalEngine {
                     durationMinutes: payload["durationMinutes"] as? Int ?? 60,
                     location: payload["location"] as? String,
                     description: payload["description"] as? String ?? "")
-                proposal.note = L("캘린더에 추가했어요 — \(start.formatted(.dateTime.month().day().weekday().hour().minute()))",
-                                  "Added to calendar — \(start.formatted(.dateTime.month().day().weekday().hour().minute()))")
+                proposal.note = L("캘린더에 넣었어요. \(start.formatted(.dateTime.month().day().weekday().hour().minute()))",
+                                  "Added to calendar: \(start.formatted(.dateTime.month().day().weekday().hour().minute()))")
             case "task":
                 guard let title = payload["title"] as? String else { throw ProposalError.badPayload }
                 let task = TodoTask(title: title, detail: payload["detail"] as? String ?? "", source: proposal.sourceRaw)
@@ -305,7 +336,7 @@ final class ProposalEngine {
         var errorDescription: String? {
             switch self {
             case .noKey: return "Anthropic key is required"
-            case .badResponse: return L("ARCA의 응답을 해석하지 못했어요", "Couldn't parse ARCA's response")
+            case .badResponse: return L("응답을 읽지 못했어요. 다시 해주세요.", "Couldn't read the response. Try again.")
             case .badPayload: return L("제안 내용이 비어 있어요", "The proposal is missing details")
             case .api(let message): return message
             }

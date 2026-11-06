@@ -73,12 +73,12 @@ public final class CallSession {
         guard !state.isLive else { return }
         let normalized = roomCode.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
-            state = .ended(reason: "방 코드가 없습니다")
+            state = .ended(reason: "방 코드를 넣어주세요")
             return
         }
 
         guard await CallAudioEngine.requestMicrophonePermission() else {
-            state = .ended(reason: "마이크 권한이 필요합니다")
+            state = .ended(reason: "설정에서 마이크를 켜주세요")
             return
         }
 
@@ -116,9 +116,9 @@ public final class CallSession {
         case .peerReady(let publicKey):
             beginMedia(peerPublicKey: publicKey)
         case .peerLeft:
-            hangUp(reason: "상대방이 종료했습니다")
+            hangUp(reason: "상대방이 통화를 끝냈어요")
         case .roomFull:
-            state = .ended(reason: "이미 통화 중인 방입니다")
+            state = .ended(reason: "이미 통화 중인 방이에요")
         case .failed(let message):
             state = .ended(reason: message)
         }
@@ -129,7 +129,7 @@ public final class CallSession {
         guard !hasStartedMedia, let exchange = keyExchange else { return }
         guard let key = exchange.deriveKeyBase64(peerPublicKeyBase64: peerPublicKey,
                                                  roomCode: roomCode) else {
-            state = .ended(reason: "키 교환 실패")
+            state = .ended(reason: "연결하지 못했어요. 다시 걸어주세요")
             return
         }
         hasStartedMedia = true
@@ -161,7 +161,7 @@ public final class CallSession {
             })
         } catch {
             CallTrace.log("session: media start failed — \(error)")
-            state = .ended(reason: "통화 시작 실패: \(error)")
+            state = .ended(reason: "통화를 시작하지 못했어요. \(error)")
         }
     }
 

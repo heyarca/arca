@@ -47,7 +47,7 @@ struct ParticipantsCard: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Label(L("캘린더에서 참석자 가져오기", "Pull attendees from your calendar"),
+                        Label(L("캘린더에서 참석자 불러오기", "Pull attendees from your calendar"),
                               systemImage: "calendar.badge.person.crop")
                     }
                 }
@@ -55,7 +55,7 @@ struct ParticipantsCard: View {
             }
 
             if participants.isEmpty {
-                Text(L("아직 화자가 없어요", "No speakers yet"))
+                Text(L("캘린더에서 불러오면 여기에 참가자가 보여요", "Pull from your calendar to see participants here"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -150,7 +150,7 @@ struct ParticipantsCard: View {
                 Text(attendee.displayName ?? attendee.email)
                     .font(.caption.weight(.semibold))
                 Text(attendee.email)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
@@ -167,20 +167,20 @@ struct ParticipantsCard: View {
         Task { @MainActor in
             defer { isFetching = false }
             guard let reader = ComposioCalendarReader.fromArcaConfig() else {
-                calendarError = L("Google Calendar 연결이 설정되어 있지 않습니다.",
-                                  "Google Calendar isn't connected yet.")
+                calendarError = L("커넥터에서 Google Calendar를 연결하면 불러올 수 있어요.",
+                                  "Connect Google Calendar in Connectors to pull attendees.")
                 return
             }
             do {
                 let events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
                 guard let best = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd) else {
-                    calendarError = L("겹치는 캘린더 일정을 찾지 못했습니다.",
+                    calendarError = L("이 녹음과 겹치는 일정을 찾지 못했어요.",
                                       "Couldn't find a calendar event overlapping this recording.")
                     return
                 }
                 suggestedEvent = best
                 if best.attendees.isEmpty {
-                    calendarError = L("선택된 일정에 참석자 이메일이 없습니다.",
+                    calendarError = L("이 일정에는 참석자 이메일이 없어요.",
                                       "That event has no attendee emails.")
                 }
             } catch {
@@ -216,7 +216,7 @@ struct SpeakerAssignmentPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("화자 지정", "Assign speaker"))
+            Text(L("화자 정하기", "Assign speaker"))
                 .font(.headline)
 
             if case .suggestion = request.mode {
@@ -224,7 +224,7 @@ struct SpeakerAssignmentPopover: View {
                     get: { request.selectedSpeakerName ?? "" },
                     set: { request.selectedSpeakerName = $0.isEmpty ? nil : $0 }
                 )) {
-                    Text(L("참가자만 추가", "Add as participant only")).tag("")
+                    Text(L("참가자로만 추가하기", "Add as participant only")).tag("")
                     ForEach(speakerNames, id: \.self) { name in
                         Text(name).tag(name)
                     }
@@ -238,7 +238,7 @@ struct SpeakerAssignmentPopover: View {
             HStack {
                 Spacer()
                 Button(L("취소", "Cancel"), action: onCancel)
-                Button(L("저장", "Save")) { onSave(request) }
+                Button(L("저장하기", "Save")) { onSave(request) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

@@ -20,6 +20,13 @@ test("isDue: due once the oldest pending entry is stale 8h+", () => {
   assert.equal(isDue(3, oldest, new Date("2026-09-08T09:00:00Z")), true);
 });
 
+test("isDue: an urgent batch is due at once, but never when empty", () => {
+  const now = new Date("2026-09-08T00:00:00Z");
+  assert.equal(isDue(1, now, now, true), true);
+  assert.equal(isDue(0, null, now, true), false);
+  assert.equal(isDue(1, now, now, false), false);
+});
+
 test("sanitizeWriteMemory: drops a page with an invalid slug", () => {
   const result = sanitizeWriteMemory(
     {

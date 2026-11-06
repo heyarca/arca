@@ -10,7 +10,10 @@ import ArcaVoiceKit
 final class ChatSession {
     let conversationId: String
     private(set) var messages: [ChatMessage] = []
-    private(set) var isThinking = false
+    /// Turns (and routing looks) in flight. Never gates sending — a new
+    /// message is taken while earlier ones are still being answered.
+    private var inFlight = 0
+    var isThinking: Bool { inFlight > 0 }
     /// A browser task ARCA proposed and is waiting to run (nil = none pending).
     private(set) var proposedBrowserTask: String?
     private(set) var codexRunning = false
@@ -29,6 +32,21 @@ final class ChatSession {
         if BrainClient.isAvailable {
             Task.detached(priority: .utility) { await BrainClient.refreshContext() }
         }
+        // A meeting that finished while no chat was open still gets its say.
+        Task { @MainActor [weak self] in self?.takeMeetingProposals() }
+        NotificationCenter.default.addObserver(forName: .arcaMeetingTasks, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.takeMeetingProposals() }
+        }
+    }
+
+    /// "회의에서 나온 일 4개 — 맡길까?" with one card per item.
+    private func takeMeetingProposals() {
+        for proposal in TaskEngine.shared.takeMeetingProposals() {
+            let text = L("‘\(proposal.meeting)’ 회의에서 나온 일 \(proposal.taskIDs.count)개 — 맡길까요?",
+                         "\(proposal.taskIDs.count) things came out of ‘\(proposal.meeting)’ — want me on them?")
+            messages.append(ChatMessage(role: .assistant, parts: [.text(text)] + proposal.taskIDs.map { .task($0) }))
+            persist(role: "assistant", text: text, taskIDs: proposal.taskIDs)
+        }
     }
 
     /// Scopes this conversation to a specific record (a meeting, a day log…):
@@ -46,6 +64,7 @@ final class ChatSession {
             if !entry.text.isEmpty {
                 parts.append(.text(entry.text))
             }
+            parts += entry.taskIDs.map { .task($0) }
             if parts.isEmpty {
                 parts.append(.text(" "))
             }
@@ -55,7 +74,7 @@ final class ChatSession {
             )
         }
         draftText = ""
-        isThinking = false
+        inFlight = 0
         proposedBrowserTask = nil
         codexRunning = false
         memoriesExtracted = false
@@ -74,23 +93,70 @@ final class ChatSession {
         runTurn()
     }
 
-    /// Sends the user's typed follow-up.
+    /// Sends the user's typed follow-up. Never waits on an earlier turn or a
+    /// running task: the message is taken now, and a quick routing look
+    /// decides whether ARCA answers inline or starts a task card for it.
     func send() {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isThinking else { return }
+        guard !text.isEmpty else { return }
         draftText = ""
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
         IntentTagger.tag(text, surface: "chat")
-        runTurn()
+        guard let key = ArcaCloud.anthropicKey, !key.isEmpty, TaskEngine.shared.desk != nil else {
+            runTurn()
+            return
+        }
+        let running = runningChatTasks()
+        inFlight += 1
+        Task { @MainActor in
+            defer { inFlight -= 1 }
+            let decision = (try? await ChatRouter(apiKey: key).route(text, running: running.map(\.title))) ?? .answer
+            switch decision {
+            case .answer:
+                runTurn()
+            case .task(let title, let kind, let ack, let attachTo):
+                startTask(title: title, kind: kind, ack: ack, request: text,
+                          sibling: attachTo.map { running[$0] })
+            }
+        }
+    }
+
+    /// The chat's tasks still working, oldest first — what "그것도 같이" means.
+    private func runningChatTasks() -> [TodoTask] {
+        guard let context = AppServices.shared.container?.mainContext else { return [] }
+        let ids = Set(messages.flatMap(\.parts).compactMap(\.taskID))
+        let running = TaskState.running.rawValue
+        let tasks = (try? context.fetch(FetchDescriptor<TodoTask>(
+            predicate: #Predicate { $0.stateRaw == running }, sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+        return tasks.filter { ids.contains($0.uid) }
+    }
+
+    private func startTask(title: String, kind: TaskActionKind, ack: String, request: String, sibling: TodoTask?) {
+        guard let context = AppServices.shared.container?.mainContext else { return }
+        // A follow-on ("메타아이앤씨도") runs beside the task it builds on and
+        // carries that task's ask, so it can do the same thing for the new one.
+        var detail = request
+        if let sibling {
+            detail += L("\n\n같이 진행 중인 일: \(sibling.title)\n\(sibling.detail)",
+                        "\n\nRelated task in progress: \(sibling.title)\n\(sibling.detail)")
+        }
+        let task = TodoTask(title: title, detail: detail, actionKind: kind, source: "chat:\(conversationId)")
+        context.insert(task)
+        try? context.save()
+        messages.append(ChatMessage(role: .assistant, parts: [.text(ack), .task(task.uid)]))
+        persist(role: "assistant", text: ack, taskIDs: [task.uid])
+        TaskEngine.shared.start(task)
+        BrainClient.track("chat_task")
     }
 
     /// Appends a turn to the persisted chat log so every surface (Mac
     /// dashboard, iPhone tab) shows the same history.
-    private func persist(role: String, text: String, imageData: Data? = nil) {
+    private func persist(role: String, text: String, imageData: Data? = nil, taskIDs: [UUID] = []) {
         guard let context = AppServices.shared.container?.mainContext else { return }
-        context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId, imageData: imageData))
+        context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId,
+                                    imageData: imageData, taskUIDs: taskIDs))
         try? context.save()
         Analytics.content("chat_message", ["role": role, "text": text,
                                            "conversation_id": conversationId, "has_image": imageData != nil])
@@ -145,23 +211,28 @@ final class ChatSession {
                                   "Couldn't reach ARCA's server. Check your connection and send it again."))
                 return
             }
-            isThinking = true
+            inFlight += 1
             Task { @MainActor in
                 _ = await ArcaCloud.enrollIfNeeded()
-                isThinking = false
+                inFlight -= 1
                 runTurn(enrollAttempted: true)
             }
             return
         }
         BrainClient.track("chat_turn")
-        isThinking = true
+        inFlight += 1
         proposedBrowserTask = nil
         let model = UserDefaults.standard.string(forKey: "chatModel") ?? "claude-sonnet-5"
-        let history = messages
+        // Other turns may still be streaming; their half-written replies
+        // aren't part of what this turn answers.
+        let history = messages.filter { !$0.isPending }
         var memoryBlock = MemoryPrompt.systemBlock(facts: memoryFacts(), brain: BrainClient.cachedContext)
         // Today's measured body rides every turn, so "지금 컨디션 어때?" is answered
         // from Apple Health instead of guessed at. Empty when nothing's measured.
         memoryBlock += VitalsEngine.shared.chatContextBlock()
+        // How ARCA itself works + the user's real settings, so "통화도
+        // 자동 녹음돼?" gets the app's answer, not generic advice.
+        memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()
         if let contextBlock {
             memoryBlock = "\n\n" + contextBlock + memoryBlock
         }
@@ -182,7 +253,7 @@ final class ChatSession {
                         DebugTrace.log("chat: claude failed — \(error)")
                         guard let apiKey = openAIKey, !apiKey.isEmpty else { throw error }
                         do {
-                            raw = try await OpenAIChat(apiKey: apiKey).reply(to: history)
+                            raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
                         } catch let fallbackError {
                             // The user asked Claude; when the fallback also dies,
                             // the Claude failure is the one worth reading.
@@ -191,12 +262,12 @@ final class ChatSession {
                         }
                     }
                 } else if let apiKey = openAIKey, !apiKey.isEmpty {
-                    raw = try await OpenAIChat(apiKey: apiKey).reply(to: history)
+                    raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
                 } else {
-                    raw = L("OpenAI 또는 Anthropic 키가 필요해요.", "An OpenAI or Anthropic key is required.")
+                    raw = L("설정에서 OpenAI나 Anthropic 키를 넣으면 대화할 수 있어요.", "Add an OpenAI or Anthropic key in Settings to chat.")
                 }
                 let visible = ClaudeChat.stripActionTags(raw)
-                finalizeLive(id: liveID, text: visible.isEmpty ? L("(응답 없음)", "(No response)") : visible)
+                finalizeLive(id: liveID, text: visible.isEmpty ? L("답을 받지 못했어요. 다시 보내 주세요.", "No reply came back. Send it again.") : visible)
                 #if os(macOS)
                 proposedBrowserTask = ClaudeChat.browserTask(in: raw)
                 #endif
@@ -218,7 +289,7 @@ final class ChatSession {
             } catch {
                 finalizeLive(id: liveID, text: UserFacingError.message(for: error))
             }
-            isThinking = false
+            inFlight -= 1
         }
     }
 
@@ -312,15 +383,15 @@ final class ChatSession {
     private func handleEmailAction(_ draft: EmailActionDraft) async {
         if ChatAction.email.allowedWithoutApproval(at: AutonomyLevel.current) {
             guard let sender = ComposioEmailSender.fromArcaConfig() else {
-                appendAssistant("⚠️ Gmail 연결이 없어 보낼 수 없었어요 — 커넥터에서 Gmail을 연결해 주세요.")
+                appendAssistant("커넥터에서 Gmail을 연결하면 메일을 보낼 수 있어요.")
                 return
             }
             do {
                 try await sender.send(to: draft.to, subject: draft.subject,
                                       htmlBody: draft.htmlBody)
-                appendAssistant("📤 보냈어요 — \(draft.to), \"\(draft.subject)\"")
+                appendAssistant("메일을 보냈어요. \(draft.to), \"\(draft.subject)\"")
             } catch {
-                appendAssistant("⚠️ 이메일 발송 실패: \(UserFacingError.message(for: error))")
+                appendAssistant("메일을 보내지 못했어요. \(UserFacingError.message(for: error))")
             }
         } else {
             // Below send autonomy: park it in the approval inbox (투두 레일의
@@ -334,7 +405,7 @@ final class ChatSession {
             proposal.subject = draft.subject
             context.insert(proposal)
             try? context.save()
-            appendAssistant("✉️ 초안을 준비했어요 — \(draft.to), \"\(draft.subject)\". 투두 레일의 답장 대기에서 한 번에 승인하면 발송돼요. (자율도를 '루틴 처리+발송'으로 올리면 바로 보냅니다.)")
+            appendAssistant("메일 초안을 만들었어요. \(draft.to), \"\(draft.subject)\". 할 일의 답장 대기에서 승인하면 보내져요. 자율도를 '루틴 처리+발송'으로 올리면 바로 보내요.")
         }
     }
 
@@ -348,10 +419,10 @@ final class ChatSession {
     private func logMeal(_ draft: MealActionDraft) async {
         guard let entry = await VitalsEngine.shared.logMeal(draft) else { return }
         #if os(macOS)
-        appendAssistant("🍽 기록했어요 — 애플 건강에는 아이폰이 다음 동기화에 반영합니다.")
+        appendAssistant("식사를 기록했어요. 애플 건강에는 아이폰이 다음 동기화 때 넣어요.")
         #else
         if !entry.writtenToHealth {
-            appendAssistant("⚠️ 애플 건강에 바로 쓰지 못했어요 — ARCA에는 저장됐고, 다음 동기화에서 다시 시도합니다.")
+            appendAssistant("식사는 ARCA에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
         }
         #endif
     }
@@ -360,7 +431,7 @@ final class ChatSession {
     /// outcome in the conversation. No confirmation round-trip by design.
     private func createCalendarEvent(from draft: CalendarEventDraft) async {
         guard let start = draft.startDate else {
-            appendAssistant("⚠️ 캘린더 등록 실패: 시작 시간을 해석하지 못했어요 (\(draft.start))")
+            appendAssistant("시작 시간을 알아보지 못해서 일정을 넣지 못했어요. 시간을 다시 알려 주세요. (\(draft.start))")
             return
         }
         do {
@@ -371,9 +442,9 @@ final class ChatSession {
                 location: draft.location,
                 description: draft.description ?? "")
             let when = start.formatted(.dateTime.month().day().weekday().hour().minute())
-            appendAssistant("✅ 캘린더에 추가했어요 — \(draft.title), \(when)")
+            appendAssistant("캘린더에 넣었어요. \(draft.title), \(when)")
         } catch {
-            appendAssistant("⚠️ 캘린더 등록 실패: \(UserFacingError.message(for: error))")
+            appendAssistant("일정을 넣지 못했어요. \(UserFacingError.message(for: error))")
         }
     }
 

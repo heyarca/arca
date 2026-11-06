@@ -41,7 +41,7 @@ struct AccountChip: View {
                 Label(current.displayName, systemImage: "person.crop.circle.fill")
             }
             if accounts.count > 1 {
-                Section(L("다른 계정으로 로그인", "Log in as")) {
+                Section(L("다른 계정으로 로그인", "Switch account")) {
                     ForEach(accounts.filter { $0.id != current.id }) { account in
                         Button {
                             AccountSwitcher.logIn(to: account)
@@ -55,7 +55,7 @@ struct AccountChip: View {
             Button(role: .destructive) {
                 confirmLogout = true
             } label: {
-                Label(L("로그아웃 (새 시작)", "Log out (fresh start)"), systemImage: "rectangle.portrait.and.arrow.right")
+                Label(L("로그아웃하고 새로 시작하기", "Log out and start fresh"), systemImage: "rectangle.portrait.and.arrow.right")
             }
         } label: {
             // Same shape as the 설정 button below it, so the sidebar footer reads as one group.
@@ -63,7 +63,7 @@ struct AccountChip: View {
                 ZStack {
                     Circle().fill(ArcaSkins.current.mid.opacity(0.25)).frame(width: 22, height: 22)
                     Text(String(current.displayName.prefix(1)))
-                        .font(.system(.caption2, design: .rounded, weight: .bold))
+                        .font(.system(.caption, design: .rounded, weight: .bold))
                 }
                 Text(current.displayName)
                     .font(.system(.callout, design: .rounded, weight: .semibold))
@@ -83,12 +83,12 @@ struct AccountChip: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .confirmationDialog(L("로그아웃할까요?", "Log out?"), isPresented: $confirmLogout) {
-            Button(L("로그아웃하고 새로 시작", "Log out and start fresh"), role: .destructive) {
+            Button(L("로그아웃하기", "Log out"), role: .destructive) {
                 AccountSwitcher.logOutToFreshAccount()
             }
         } message: {
-            Text(L("이 계정의 녹음·기억·컴패니언은 그대로 남고, 새 빈 계정으로 첫 만남부터 다시 시작해요. 여기 메뉴에서 언제든 다시 로그인할 수 있어요.",
-                   "This account's recordings, memory and companion stay put. You start a new empty account from the first meeting, and can log back in from this menu anytime."))
+            Text(L("녹음과 기억은 이 계정에 남아요. 이 메뉴에서 언제든 다시 로그인할 수 있어요.",
+                   "Your recordings and memory stay in this account. Log back in from this menu anytime."))
         }
         .onAppear { accounts = AccountSwitcher.all; current = AccountSwitcher.current }
     }

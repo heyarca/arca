@@ -27,7 +27,7 @@ struct VitalsWidget: Widget {
     /// The widget gallery is rendered by the system outside the app, so the app's
     /// language helper isn't loaded — resolve from the locale directly.
     private var widgetDescription: String {
-        WidgetCopy.pick("몰입 준비도와 다음 골든타임을 한눈에.",
+        WidgetCopy.pick("몰입 준비도와 다음 골든타임을 보여줘요.",
                         "Your readiness for deep work, and the next good hour for it.")
     }
 }
@@ -73,14 +73,14 @@ enum WidgetCopy {
 
     static func pick(_ ko: String, _ en: String) -> String { isKorean ? ko : en }
 
-    static var readyLabel: String { pick("몰입 가능한 상태", "Ready to focus") }
-    static var noData: String { pick("아직 측정 전", "Not measured yet") }
+    static var readyLabel: String { pick("몰입하기 좋아요", "Ready to focus") }
+    static var noData: String { pick("아직 측정하지 않았어요", "Not measured yet") }
     static var connectHint: String {
-        pick("ARCA를 열어 건강을 연결하세요", "Open ARCA to connect Health")
+        pick("ARCA에서 건강을 연결해 주세요", "Open ARCA to connect Health")
     }
     static var nextWindow: String { pick("다음 골든타임", "Next good hour") }
     static var thisWeek: String { pick("이번 주 몰입", "Focus this week") }
-    static var absorbed: String { pick("ARCA가 막은 방해", "Interruptions absorbed") }
+    static var absorbed: String { pick("ARCA가 막은 방해", "Interruptions blocked") }
     static var focusDepth: String { pick("몰입 깊이", "Focus depth") }
     static var readiness: String { pick("몰입 준비도", "Readiness") }
 
@@ -123,7 +123,7 @@ struct VitalsWidgetView: View {
                 WidgetRing(score: snapshot?.ringScore, isLive: snapshot?.isLive ?? false)
                     .frame(width: 42, height: 42)
                     .overlay {
-                        Text(snapshot?.ringScore.map(String.init) ?? "—")
+                        Text(snapshot?.ringScore.map(String.init) ?? "-")
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
                     }
@@ -132,7 +132,7 @@ struct VitalsWidgetView: View {
 
             Text(snapshot.map { $0.isLive ? WidgetCopy.focusDepth : WidgetCopy.readiness }
                  ?? WidgetCopy.noData)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.45))
 
             Text(snapshot?.label ?? WidgetCopy.connectHint)
@@ -145,7 +145,7 @@ struct VitalsWidgetView: View {
 
             if let next = snapshot?.nextWindowLabel {
                 Label(next, systemImage: "clock.badge.checkmark")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(WidgetPalette.tint(for: snapshot?.ringScore))
                     .lineLimit(1)
             }
@@ -159,7 +159,7 @@ struct VitalsWidgetView: View {
                 WidgetRing(score: snapshot?.ringScore, isLive: snapshot?.isLive ?? false)
                     .frame(width: 72, height: 72)
                 VStack(spacing: -2) {
-                    Text(snapshot?.ringScore.map(String.init) ?? "—")
+                    Text(snapshot?.ringScore.map(String.init) ?? "-")
                         .font(.system(size: 24, weight: .black, design: .rounded))
                         .foregroundStyle(.white)
                     Text(snapshot.map { $0.isLive ? WidgetCopy.focusDepth : WidgetCopy.readiness }
@@ -198,10 +198,10 @@ struct VitalsWidgetView: View {
     private func metric(_ title: String, _ value: String, tint: Color) -> some View {
         HStack(spacing: 5) {
             Text(title)
-                .font(.system(size: 10, design: .rounded))
+                .font(.system(size: 12, design: .rounded))
                 .foregroundStyle(.white.opacity(0.42))
             Text(value)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(tint)
             Spacer(minLength: 0)
         }
@@ -215,7 +215,7 @@ struct VitalsWidgetView: View {
         Gauge(value: Double(snapshot?.ringScore ?? 0), in: 0...100) {
             Image(systemName: "bolt.heart")
         } currentValueLabel: {
-            Text(snapshot?.ringScore.map(String.init) ?? "—")
+            Text(snapshot?.ringScore.map(String.init) ?? "-")
                 .font(.system(size: 14, weight: .bold, design: .rounded))
         }
         .gaugeStyle(.accessoryCircular)
@@ -228,7 +228,7 @@ struct VitalsWidgetView: View {
                     .font(.system(size: 10))
                 Text(snapshot.map { $0.isLive ? WidgetCopy.focusDepth : WidgetCopy.readiness }
                      ?? "ARCA")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
             }
             Text(snapshot?.ringScore.map { "\($0) · \(snapshot?.label ?? "")" }
                  ?? WidgetCopy.noData)
@@ -236,7 +236,7 @@ struct VitalsWidgetView: View {
                 .lineLimit(1)
             if let next = snapshot?.nextWindowLabel {
                 Text("\(WidgetCopy.nextWindow) \(next)")
-                    .font(.system(size: 11, design: .rounded))
+                    .font(.system(size: 12, design: .rounded))
                     .lineLimit(1)
             }
         }

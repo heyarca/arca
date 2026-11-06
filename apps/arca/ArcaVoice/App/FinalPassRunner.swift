@@ -219,16 +219,16 @@ enum FinalPassRunner {
             case (.finalPass, false):
                 record.qualityPassPending = true
                 record.processingError = L(
-                    "회의 한쪽 채널의 고품질 전사가 실패했어요 (\(output.channelErrors.joined(separator: " · "))). 일부가 빠져 있을 수 있어요.",
-                    "The high-quality pass failed on one channel (\(output.channelErrors.joined(separator: " · "))). Part of this meeting may be missing.")
+                    "한쪽 채널을 정확하게 받아 적지 못했어요 (\(output.channelErrors.joined(separator: " · "))). 일부 내용이 빠졌을 수 있어요.",
+                    "One channel couldn't be transcribed accurately (\(output.channelErrors.joined(separator: " · "))). Some of this meeting may be missing.")
                 DebugTrace.log("final pass: partial channel failure — \(output.channelErrors.joined(separator: " | "))")
             case (.liveSegments, _):
                 // Notes were still written, off the live transcript. The
                 // pass stays pending so a working network heals it later.
                 record.qualityPassPending = true
                 record.processingError = L(
-                    "고품질 전사를 아직 못 했어요 (\(output.channelErrors.joined(separator: " · "))). 실시간 전사로 요약했고, 오디오는 그대로 있어 다음 실행에서 다시 시도해요.",
-                    "The high-quality pass hasn't landed yet (\(output.channelErrors.joined(separator: " · "))). ARCA summarized the live transcript instead; the audio is intact and it retries on the next launch.")
+                    "정확한 전사를 아직 못 했어요 (\(output.channelErrors.joined(separator: " · "))). 실시간 전사로 먼저 요약했어요. 앱을 다시 열면 다시 시도해요.",
+                    "The accurate transcript isn't ready yet (\(output.channelErrors.joined(separator: " · "))). I summarized the live transcript for now. I'll retry next time you open the app.")
                 DebugTrace.log("final pass: fell back to stored live transcript for \(record.directoryName)")
             }
             if let summaryError = output.summaryError {
@@ -277,8 +277,8 @@ enum FinalPassRunner {
             record.state = .ready
             record.qualityPassPending = true
             record.processingError = L(
-                "고품질 전사를 아직 못 했어요 (\(error.localizedDescription)). 기기에서 만든 전사는 그대로 있고, 연결되면 자동으로 다시 시도해요.",
-                "The high-quality pass hasn't landed yet (\(error.localizedDescription)). Your on-device transcript is intact, and ARCA retries automatically once it can reach the network.")
+                "정확한 전사를 아직 못 했어요 (\(error.localizedDescription)). 기기에서 만든 전사는 그대로 있어요. 인터넷이 연결되면 다시 시도해요.",
+                "The accurate transcript isn't ready yet (\(error.localizedDescription)). Your on-device transcript is safe. I'll retry once you're online.")
             try? record.modelContext?.save()
             // Once, for the recording the user just finished. Retries run on
             // every launch and foreground; announcing each one is what filled
@@ -293,8 +293,8 @@ enum FinalPassRunner {
         record.state = .ready
         record.qualityPassPending = false
         record.processingError = record.segments.isEmpty
-            ? L("이 녹음 파일은 손상돼서 받아적을 수 없어요.", "This recording's audio is damaged and can't be transcribed.")
-            : L("오디오 파일이 손상돼서 녹음 중에 받아적은 내용만 남아 있어요.", "The audio is damaged; only the live transcript remains.")
+            ? L("녹음 파일이 손상돼서 받아 적을 수 없어요.", "The audio is damaged, so it can't be transcribed.")
+            : L("오디오 파일이 손상됐어요. 녹음 중에 받아 적은 내용은 남아 있어요.", "The audio is damaged. The live transcript is still here.")
         try? record.modelContext?.save()
         DebugTrace.log("final pass: \(record.directoryName) audio unreadable — stopped retrying")
     }
@@ -390,8 +390,8 @@ enum FinalPassRunner {
     private static let summaryPendingLeads = ["받아쓰기는 끝났고 요약만 아직이에요", "The transcript is done; only the summary"]
 
     private static func summaryPendingMessage(_ reason: String) -> String {
-        L("받아쓰기는 끝났고 요약만 아직이에요 (\(reason)). 자동으로 다시 시도해요.",
-          "The transcript is done; only the summary is still pending (\(reason)). ARCA retries automatically.")
+        L("받아쓰기는 끝났고 요약만 아직이에요 (\(reason)). 곧 다시 시도해요.",
+          "The transcript is done; only the summary is still pending (\(reason)). I'll retry soon.")
     }
 
     /// Writes the notes for a transcript that's already stored.
@@ -461,12 +461,12 @@ enum FinalPassRunner {
                                        keptOnDeviceTranscript: Bool) -> String? {
         switch reason {
         case .noAudioCaptured:
-            return L("이 녹음에는 소리가 담기지 않았어요 — 오디오 파일이 비어 있어요.",
-                     "This recording captured no audio — the file came back empty.")
+            return L("녹음된 소리가 없어요. 오디오 파일이 비어 있어요.",
+                     "No sound was recorded. The audio file is empty.")
         case .noSpeechFound, .none:
             if keptOnDeviceTranscript {
-                return L("고품질 전사가 말소리를 찾지 못해서, 녹음 중에 기기에서 만든 전사를 그대로 뒀어요. 내용은 아래에 그대로 있어요.",
-                         "The high-quality pass found no speech, so the transcript your device made while recording was kept. Nothing was lost — it's below.")
+                return L("정확한 받아쓰기에서 말소리를 찾지 못했어요. 녹음 중에 만든 받아쓰기를 아래에 남겨뒀어요.",
+                         "The accurate pass found no speech. The transcript made while recording is kept below.")
             }
             return L("녹음에서 말소리를 찾지 못했어요.",
                      "No speech was found in this recording.")
@@ -494,10 +494,8 @@ enum FinalPassRunner {
     /// An empty or inaudible recording comes back titled "<UNKNOWN>" — keep
     /// the dated default instead.
     private static func applyTitle(_ raw: String, to record: RecordingSession) {
-        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let placeholder = (title.hasPrefix("<") && title.hasSuffix(">"))
-            || ["unknown", "untitled", "제목 없음"].contains(title.lowercased())
-        if !title.isEmpty, !placeholder { record.title = title }
+        guard !SessionTitle.isPlaceholder(raw) else { return }
+        record.title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func summarizeLiveTranscriptOnly(record: RecordingSession, ownerName: String) async {
@@ -549,14 +547,14 @@ enum FinalPassRunner {
               SessionResummarizer.canResummarize(record),
               !alreadySummarized else {
             record.processingError = L(
-                "클라우드 전사에 연결하지 못했어요. 인터넷이 연결되면 자동으로 다시 시도해요. 급하면 설정에서 전사 엔진을 '기기에서 (무료)'로 바꿀 수 있어요.",
-                "Couldn't reach cloud transcription. ARCA retries automatically once you're online, or switch the transcription engine to \"On this device (free)\" in Settings.")
+                "클라우드 전사에 연결하지 못했어요. 인터넷이 연결되면 다시 시도해요. 설정에서 전사 엔진을 '기기에서 (무료)'로 바꿔도 돼요.",
+                "Couldn't reach cloud transcription. I'll retry once you're online. You can also switch to \"On this device (free)\" in Settings.")
             try? record.modelContext?.save()
             return
         }
         record.processingError = L(
-            "클라우드 전사 대신 실시간 전사로 먼저 요약했어요. 연결되면 더 정확한 전사로 다시 시도해요.",
-            "Summarized the live transcript for now. ARCA retries with the more accurate cloud transcript once it can.")
+            "실시간 전사로 먼저 요약했어요. 인터넷이 연결되면 더 정확하게 다시 요약해요.",
+            "I summarized the live transcript for now. I'll redo it more accurately once you're online.")
         try? record.modelContext?.save()
         await attributeStoredSpeakers(record, ownerName: ownerName)
         do {
@@ -679,8 +677,8 @@ enum FinalPassRunner {
     }
 
     static let silentRecordingMessage = L(
-        "녹음에 소리가 전혀 들어오지 않았어요. 맥의 입력 장치가 가상 장치(BlackHole·Zoom/Teams 오디오 등)로 잡혀 있었을 가능성이 커요 — 시스템 설정 › 사운드 › 입력을 확인해주세요. 이 녹음은 복구할 수 없어요.",
-        "No sound reached this recording. The Mac's input device was most likely a virtual one (BlackHole, a Zoom/Teams audio device) — check System Settings › Sound › Input. This recording can't be recovered.")
+        "녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 시스템 설정 › 사운드 › 입력에서 BlackHole이나 Zoom/Teams 같은 가상 장치가 골라져 있는지 확인해주세요.",
+        "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.")
 
     /// Recordings that are exact digital zeros on every channel.
     ///
@@ -903,9 +901,17 @@ enum FinalPassRunner {
             context.insert(MemoryFact(text: memory.text, kind: memory.kind, source: "meeting"))
         }
         try? context.save()
+        // docs/ARCA-PEOPLE.md §6 step 4: a fact that names a speaker the user
+        // identified (name + email) is filed under that person. The server
+        // drops it if that person said no to being remembered.
+        let speakerNames = Set(record.segments.compactMap(\.speakerKey))
+        let named = ((try? context.fetch(FetchDescriptor<SpeakerRecord>())) ?? [])
+            .filter { speakerNames.contains($0.name) }
+            .compactMap { r in r.email.map { NamedSpeaker(name: r.name, email: $0) } }
         await BrainClient.remember(extracted.map {
             BrainEntry(text: $0.text, kind: $0.kind, source: "meeting",
-                       sourceRef: record.directoryName, createdAt: record.createdAt)
+                       sourceRef: record.directoryName, createdAt: record.createdAt,
+                       people: PeopleClient.refs(forFact: $0.text, speakers: named))
         })
         BrainClient.track("meeting_captured")
         DebugTrace.log("meeting memories: \(extracted.count) from \(record.directoryName)")

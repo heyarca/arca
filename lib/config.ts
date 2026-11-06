@@ -65,12 +65,9 @@ export type AnalysisProvider = "claude" | "openai" | "demo";
 /** Which LLM analyzes transcripts. Env can force a provider; otherwise prefer
  *  Claude, then OpenAI, then demo. */
 export function analysisProvider(): AnalysisProvider {
-  const forced = env("ANALYSIS_PROVIDER")?.toLowerCase();
-  if (forced === "claude") return anthropicKey() ? "claude" : "demo";
-  if (forced === "openai") return openAiKey() ? "openai" : "demo";
-  if (anthropicKey()) return "claude";
-  if (openAiKey()) return "openai";
-  return "demo";
+  // Paid analysis runs on OpenAI only (2026-10-23); ANALYSIS_PROVIDER=claude
+  // is ignored. "claude" stays in the type for stored records.
+  return openAiKey() ? "openai" : "demo";
 }
 
 /* --------------------------------- Auth ----------------------------------- */
@@ -236,7 +233,7 @@ export function capabilities(): Capabilities {
       detail:
         provider !== "demo"
           ? "Summaries, decisions, and grounded action items."
-          : "Set ANTHROPIC_API_KEY or OPENAI_API_KEY to generate real notes.",
+          : "Set OPENAI_API_KEY to generate real notes.",
     },
     {
       key: "obsidian",

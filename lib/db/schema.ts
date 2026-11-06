@@ -7,9 +7,11 @@
  * membership table later if multi-org-per-user ever matters.
  */
 
+import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -19,7 +21,9 @@ import {
   real,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 /** Mirrors the published pricing tiers: Companion $0, Second Self $19, ZONE for Teams $99. */
@@ -183,8 +187,17 @@ export const memoryPages = pgTable(
     edges: text("edges").array().notNull().default([]),
     originDate: timestamp("origin_date", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Set on the one `people/<slug>` page bound to a `people` row
+     *  (docs/ARCA-PEOPLE.md §5.7). Null for every other page, including
+     *  `people/` pages consolidation wrote from a name nobody has met. */
+    personId: uuid("person_id").references((): AnyPgColumn => people.id),
   },
-  (table) => [primaryKey({ columns: [table.owner, table.slug] })],
+  (table) => [
+    primaryKey({ columns: [table.owner, table.slug] }),
+    uniqueIndex("memory_pages_owner_person_uniq")
+      .on(table.owner, table.personId)
+      .where(sql`${table.personId} is not null`),
+  ],
 );
 
 /** Always-injected aggregate views: essentials / threads / recent. */
@@ -306,10 +319,14 @@ export const commitments = pgTable(
     sourceRef: text("source_ref"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The person this promise is to, when known (docs/ARCA-PEOPLE.md §5.5).
+     *  `counterpart` stays as the display string. */
+    personId: uuid("person_id").references((): AnyPgColumn => people.id),
   },
   (table) => [
     index("commitments_user_created_idx").on(table.userId, table.createdAt),
     index("commitments_org_created_idx").on(table.organizationId, table.createdAt),
+    index("commitments_user_person_idx").on(table.userId, table.personId),
   ],
 );
 
@@ -529,3 +546,131 @@ export const slackBotBackfills = pgTable("slack_bot_backfills", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 });
+/* ------------------------------------------------------------------ *
+ * People (docs/ARCA-PEOPLE.md §4) — note-taker + CRM in one brain.
+ * Owner-scoped exactly like memory_*: `owner` is lib/brain/owner.ts's
+ * string, never a request field.
+ * ------------------------------------------------------------------ */
+
+export type SocialsMap = Record<string, string>;
+
+/** One real person the owner has met. Contacts and places are columns, so
+ *  a consolidation rewrite of the person's page can never drop them. */
+export const people = pgTable(
+  "people",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    owner: text("owner").notNull(),
+    /** Bound page is `people/<slug>`. Frozen once that page exists. */
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    company: text("company"),
+    role: text("role"),
+    bio: text("bio"),
+    emails: text("emails").array().notNull().default(sql`'{}'::text[]`),
+    phones: text("phones").array().notNull().default(sql`'{}'::text[]`),
+    links: text("links").array().notNull().default(sql`'{}'::text[]`),
+    socials: jsonb("socials").$type<SocialsMap>(),
+    photoUrl: text("photo_url"),
+    avatar: integer("avatar"),
+    /** Derived: the latest non-null `encounters.recording_consent`. */
+    recordingConsent: boolean("recording_consent"),
+    firstMetAt: timestamp("first_met_at", { withTimezone: true }),
+    lastMetAt: timestamp("last_met_at", { withTimezone: true }),
+    encounterCount: integer("encounter_count").notNull().default(0),
+    /** Set on the losing row of a merge. The row is kept so old links resolve. */
+    mergedInto: uuid("merged_into").references((): AnyPgColumn => people.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("people_owner_slug_live_uniq")
+      .on(table.owner, table.slug)
+      .where(sql`${table.mergedInto} is null`),
+    index("people_owner_last_met_idx").on(table.owner, table.lastMetAt),
+  ],
+);
+
+/** `Connection.personKey` from arca-connect, as rows — so a merge is a row
+ *  move and a lookup is an index hit. kind: arca_owner | handle | email | phone. */
+export const personIdentities = pgTable(
+  "person_identities",
+  {
+    owner: text("owner").notNull(),
+    kind: text("kind").notNull(),
+    value: text("value").notNull(),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.owner, table.kind, table.value] }),
+    index("person_identities_person_idx").on(table.personId),
+  ],
+);
+
+/** One meeting with one person: when, where, how, and what they said about
+ *  being remembered at that meeting. */
+export const encounters = pgTable(
+  "encounters",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    owner: text("owner").notNull(),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    place: text("place"),
+    placeLabel: text("place_label"),
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    /** ring | card | qr | link | meeting | chat | manual */
+    via: text("via").notNull(),
+    /** connect | ring-web | meeting | chat | manual */
+    source: text("source").notNull(),
+    sourceRef: text("source_ref"),
+    /** null = not asked at this encounter. */
+    recordingConsent: boolean("recording_consent"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("encounters_owner_person_at_idx").on(table.owner, table.personId, table.at),
+    // A client retrying the same exchange or meeting must not add a second
+    // encounter. Person is part of the key: one meeting can include two people.
+    uniqueIndex("encounters_dedupe_uniq")
+      .on(table.owner, table.personId, table.source, table.sourceRef)
+      .where(sql`${table.sourceRef} is not null`),
+  ],
+);
+
+/** Which people a memory entry is about. Many-to-many: one meeting fact can
+ *  be about two people. No owner column — the entry carries it. */
+export const memoryEntryPeople = pgTable(
+  "memory_entry_people",
+  {
+    entryId: uuid("entry_id")
+      .notNull()
+      .references(() => memoryEntries.id),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.entryId, table.personId] }),
+    index("memory_entry_people_person_idx").on(table.personId),
+  ],
+);
+
+/** Which ARCA Connect relay owner this brain owner is (docs/ARCA-PEOPLE.md
+ *  §3). Lets the people API recognise "that card is me". */
+export const connectHandles = pgTable(
+  "connect_handles",
+  {
+    owner: text("owner").notNull(),
+    handle: text("handle").notNull(),
+    relayOwnerId: text("relay_owner_id").notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.owner, table.relayOwnerId] })],
+);

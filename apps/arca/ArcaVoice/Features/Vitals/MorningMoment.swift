@@ -95,14 +95,14 @@ struct MorningMomentCard: View {
     /// actually change the user's next hour.
     private var headline: String {
         if let next = vitals.nextFocusWindow() {
-            return L("가장 어려운 일은 \(next.label)에 넣으세요.",
-                     "Put the hardest thing in \(next.label).")
+            return L("가장 어려운 일은 \(next.label)에 하면 좋아요.",
+                     "Do the hardest thing in \(next.label).")
         }
         if let readiness = vitals.today?.scores.readiness {
             return VitalsScoring.readinessLabel(readiness)
         }
-        return L("워치를 차고 하루만 지내면 오늘의 리듬을 알려드릴 수 있어요.",
-                 "Wear your Watch for a day and I can tell you your rhythm.")
+        return L("워치를 차고 하루를 보내면 리듬을 알려 줄게요.",
+                 "Wear your Watch for a day to see your rhythm.")
     }
 
     private struct Line {
@@ -136,7 +136,7 @@ struct MorningMomentCard: View {
             result.append(Line(
                 symbol: "hourglass",
                 text: L("이번 주 ZONE \(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) · ARCA가 방해 \(recovered.absorbed)건을 막았어요",
-                        "\(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) in the ZONE this week · ARCA absorbed \(recovered.absorbed)"),
+                        "\(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) in the ZONE this week · \(recovered.absorbed) interruptions blocked"),
                 tint: ArcaTheme.pixel))
         }
 
@@ -170,7 +170,7 @@ struct RecoveredTimeCard: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: ArcaSpacing.md) {
-            Label(L("ARCA가 해낸 것", "What ARCA did"), systemImage: "shield.lefthalf.filled")
+            Label(L("이번 주 ARCA가 한 일", "What ARCA did this week"), systemImage: "shield.lefthalf.filled")
                 .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(.white.opacity(0.65))
 
@@ -189,11 +189,11 @@ struct RecoveredTimeCard: View {
                 }
 
                 HStack(spacing: ArcaSpacing.lg) {
-                    stat(L("ARCA가 막음", "Absorbed"), "\(ledger.absorbed)", ArcaTheme.pixel)
-                    stat(L("당신이 판단", "Needed you"), "\(ledger.escalated)",
+                    stat(L("대신 처리", "Handled"), "\(ledger.absorbed)", ArcaTheme.pixel)
+                    stat(L("직접 확인", "Needed you"), "\(ledger.escalated)",
                          ledger.escalated > 0 ? .orange : .white.opacity(0.6))
                     if ledger.loopsClosed > 0 {
-                        stat(L("닫은 루프", "Loops closed"), "\(ledger.loopsClosed)",
+                        stat(L("마무리", "Wrapped up"), "\(ledger.loopsClosed)",
                              .white.opacity(0.75))
                     }
                 }
@@ -228,7 +228,7 @@ struct RecoveredTimeCard: View {
                 .font(.system(size: 9, weight: .bold))
             Text(percent.map { "\(abs($0))%" }
                  ?? VitalsFormat.hoursMinutes(abs(trend.minutesDelta)))
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
         }
         .foregroundStyle(up ? ArcaTheme.pixel : .orange)
         .padding(.horizontal, 7)
@@ -243,7 +243,7 @@ struct RecoveredTimeCard: View {
                 .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(tint)
             Text(title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.6))
         }
     }
@@ -305,8 +305,8 @@ enum MorningNotifier {
     private static func body() -> String {
         let vitals = VitalsEngine.shared
         if let next = vitals.nextFocusWindow(), let readiness = vitals.today?.scores.readiness {
-            return L("준비도 \(readiness) · 가장 어려운 일은 \(next.label)에.",
-                     "Readiness \(readiness) · put the hardest thing in \(next.label).")
+            return L("준비도 \(readiness) · 가장 어려운 일은 \(next.label)에 하세요.",
+                     "Readiness \(readiness) · do the hardest thing in \(next.label).")
         }
         if let next = vitals.nextFocusWindow() {
             return L("오늘 \(next.label)이 가장 깊어지는 시간이에요.",
@@ -316,6 +316,6 @@ enum MorningNotifier {
             return L("오늘 준비도 \(readiness) · \(VitalsScoring.readinessLabel(readiness))",
                      "Readiness \(readiness) · \(VitalsScoring.readinessLabel(readiness))")
         }
-        return L("어젯밤 기록을 확인해 볼까요?", "Shall we look at last night?")
+        return L("어젯밤 수면 기록을 확인해 보세요.", "Check how you slept last night.")
     }
 }

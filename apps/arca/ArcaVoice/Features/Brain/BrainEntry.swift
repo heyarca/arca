@@ -35,7 +35,7 @@ struct BrainPreviewCard: View {
                     Text(L("메모리 브레인", "Memory Brain"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("\(totalNodeCount) notes · \(totalEdgeCount) links")
+                    Text(L("기억 \(totalNodeCount)개 · 연결 \(totalEdgeCount)개", "\(totalNodeCount) notes · \(totalEdgeCount) links"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

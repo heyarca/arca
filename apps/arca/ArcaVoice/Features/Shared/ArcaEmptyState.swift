@@ -13,17 +13,18 @@ struct ArcaEmptyState: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ArcaFace(mood: .idle, size: 84, halo: true)
-                .frame(width: 100, height: 100)
+            ArcaMascot.full.image(width: 104)
                 .padding(.bottom, 4)
             Text(title)
-                .font(.system(.title3, design: .rounded, weight: .bold))
-                .foregroundStyle(.white)
+                .arcaText(.title2)
+                .foregroundStyle(ArcaTheme.ink)
                 .multilineTextAlignment(.center)
+                // Wrap onto a second line rather than ellipsize ("Ask me anythi…").
+                .fixedSize(horizontal: false, vertical: true)
             if !message.isEmpty {
             Text(message)
-                .font(.system(.subheadline, design: .rounded))
-                .foregroundStyle(.white.opacity(0.72))
+                .arcaText(.sub)
+                .foregroundStyle(ArcaTheme.mute)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -35,8 +36,8 @@ struct ArcaEmptyState: View {
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .padding(.horizontal, 18)
                         .padding(.vertical, 11)
-                        .background(ArcaFace.ember, in: Capsule())
-                        .foregroundStyle(.black)
+                        .background(ArcaTheme.ember, in: Capsule())
+                        .foregroundStyle(.white)
                 }
                 .buttonStyle(.arcaPress)
                 .padding(.top, 6)

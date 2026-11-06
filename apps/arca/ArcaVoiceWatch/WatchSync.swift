@@ -82,7 +82,7 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
                     continuation.resume(returning: secret)
                 } else {
                     continuation.resume(throwing: LiveTalkError.phone(
-                        (reply["error"] as? String) ?? L("아이폰이 대화 세션을 못 열었어요", "Your iPhone couldn't open a talk session")))
+                        (reply["error"] as? String) ?? L("아이폰과 대화를 연결하지 못했어요. 다시 눌러주세요", "Couldn't connect to your iPhone. Tap to try again")))
                 }
             }, errorHandler: { error in
                 continuation.resume(throwing: LiveTalkError.phone(error.localizedDescription))

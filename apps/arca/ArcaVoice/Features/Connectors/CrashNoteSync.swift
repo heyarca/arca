@@ -62,7 +62,7 @@ enum CrashNoteSync {
         defaults.set(newestSeen, forKey: cursorKey)
         if written > 0 {
             AppServices.shared.notch.showNotice(
-                "크래시 리포트 \(written)개를 옵시디언 ARCA 폴더에 적어뒀어요", seconds: 7)
+                "옵시디언 ARCA 폴더에 크래시 리포트 \(written)개를 저장했어요", seconds: 7)
         }
     }
 

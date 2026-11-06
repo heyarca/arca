@@ -108,13 +108,13 @@ struct VitalsStatTile: View {
                     .contentTransition(.numericText())
                 if score != nil {
                     Text("/100")
-                        .font(.system(.caption2, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, design: .rounded, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.35))
                 }
             }
 
             Text(caption)
-                .font(.system(.caption2, design: .rounded))
+                .font(.system(.caption, design: .rounded))
                 .foregroundStyle(.white.opacity(0.62))
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -153,7 +153,7 @@ struct FocusWindowChart: View {
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18], id: \.self) { hour in
                     Text(hour == 0 ? L("0시", "0:00") : L("\(hour)시", "\(hour):00"))
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.35))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

@@ -21,7 +21,7 @@ public enum AutonomyLevel: Int, Codable, Sendable, CaseIterable, Comparable {
         case .off: return L("Off (suggestions only)", ko: "끄기 (제안만)")
         case .readOnly: return L("Read & organize only", ko: "읽기·정리만")
         case .draftComms: return L("Draft only", ko: "초안까지만")
-        case .sendRoutine: return L("Handle routine tasks & send", ko: "루틴한 일은 알아서 처리")
+        case .sendRoutine: return L("Handle routine tasks and send", ko: "반복되는 일은 알아서 처리")
         case .fullDelegate: return L("Full delegation (arca it)", ko: "완전 위임 (arca it)")
         }
     }
@@ -29,20 +29,20 @@ public enum AutonomyLevel: Int, Codable, Sendable, CaseIterable, Comparable {
     public var detail: String {
         switch self {
         case .off:
-            return L("ARCA won't act on its own — it only makes suggestions.",
-                     ko: "ARCA가 스스로 행동하지 않아요 — 제안만 해요.")
+            return L("ARCA won't act on its own. It only suggests.",
+                     ko: "ARCA는 직접 움직이지 않아요. 제안만 해요.")
         case .readOnly:
-            return L("Gathers info, summarizes, and researches only. No outbound actions.",
-                     ko: "정보 수집·요약·리서치만 해요. 밖으로 나가는 행동은 없어요.")
+            return L("Only gathers, summarizes and researches. Sends nothing out.",
+                     ko: "정보를 모으고 요약하고 찾아보기만 해요. 밖으로 보내는 일은 하지 않아요.")
         case .draftComms:
-            return L("Prepares email/message drafts, but you send them yourself.",
-                     ko: "이메일·메시지 초안까지만 준비하고, 보내는 건 직접 하세요.")
+            return L("Writes email and message drafts. You send them yourself.",
+                     ko: "메일과 메시지 초안까지만 써요. 보내기는 직접 해주세요.")
         case .sendRoutine:
-            return L("Handles routine replies, scheduling, and filing on its own. Routine document requests (사업자등록증 등) get sent and reported back.",
-                     ko: "루틴한 회신·일정·정리는 알아서 처리해요. 사업자등록증 요청 같은 건 보내고 나서 \"처리했어요\"라고 알려드려요.")
+            return L("Handles routine replies, scheduling and filing on its own. Sends routine documents, like a business registration, and tells you after.",
+                     ko: "반복되는 답장, 일정, 정리는 알아서 해요. 사업자등록증 같은 서류 요청은 보내고 나서 알려줘요.")
         case .fullDelegate:
-            return L("Handles most tasks end-to-end on its own.",
-                     ko: "대부분의 일을 끝까지 알아서 처리해요.")
+            return L("Handles most tasks from start to finish.",
+                     ko: "대부분의 일을 끝까지 알아서 해요.")
         }
     }
 
@@ -78,10 +78,10 @@ public enum TaskUrgency: String, Codable, Sendable, CaseIterable {
 
     public var label: String {
         switch self {
-        case .now: return L("지금", "NOW")
-        case .today: return L("오늘", "TODAY")
-        case .soon: return L("곧", "SOON")
-        case .someday: return L("언젠가", "SOMEDAY")
+        case .now: return L("지금", "Now")
+        case .today: return L("오늘", "Today")
+        case .soon: return L("곧", "Soon")
+        case .someday: return L("언젠가", "Someday")
         }
     }
 }
@@ -137,6 +137,9 @@ public final class TodoTask {
     /// When this needs to be done, if known (meeting action items carry one;
     /// user tasks get one when stated). Drives the D-day chip.
     public var dueAt: Date?
+    /// The action plan of the inbound this task came from (`[PlanStep]` as
+    /// JSON) — what ARCA already did and what it will do next.
+    public var planJSON: String?
 
     public var state: TaskState {
         get { TaskState(rawValue: stateRaw) ?? .open }
@@ -243,14 +246,49 @@ public final class ChatLogEntry {
     public var projectName: String?
     /// Optional attached image (a screenshot the turn was about), JPEG.
     public var imageData: Data?
+    /// Task cards this turn carried (TodoTask uids, comma-separated), so a
+    /// reopened chat shows the same live cards.
+    public var taskUIDs: String?
 
     public init(role: String, text: String, conversationId: String = UUID().uuidString,
-                projectName: String? = nil, imageData: Data? = nil, createdAt: Date = .now) {
+                projectName: String? = nil, imageData: Data? = nil, taskUIDs: [UUID] = [],
+                createdAt: Date = .now) {
         self.roleRaw = role
         self.text = text
         self.conversationId = conversationId
         self.projectName = projectName
         self.imageData = imageData
+        self.taskUIDs = taskUIDs.isEmpty ? nil : taskUIDs.map(\.uuidString).joined(separator: ",")
         self.createdAt = createdAt
+    }
+
+    public var taskIDs: [UUID] {
+        (taskUIDs ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+    }
+}
+
+public enum TaskStepKind: String, Codable, Sendable {
+    case plan, step, draft, done, failed, interrupted, cancelled
+}
+
+/// One line in a task's work log — what ARCA did and when. Local to the
+/// device that ran the task; the relay only carries the task itself.
+@Model
+public final class TaskStep {
+    public var taskUID: UUID = UUID()
+    public var at: Date = Date.now
+    public var text: String = ""
+    public var kindRaw: String = "step"
+
+    public var kind: TaskStepKind {
+        get { TaskStepKind(rawValue: kindRaw) ?? .step }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    public init(taskUID: UUID, text: String, kind: TaskStepKind = .step, at: Date = .now) {
+        self.taskUID = taskUID
+        self.text = text
+        self.kindRaw = kind.rawValue
+        self.at = at
     }
 }
