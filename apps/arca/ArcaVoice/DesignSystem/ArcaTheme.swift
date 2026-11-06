@@ -174,6 +174,10 @@ struct ArcaBackground: View {
             layers(t: reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate)
         }
         .ignoresSafeArea()
+        // Paint inside the pane it backs. The glow is a RadialGradient scaled
+        // 1.6x horizontally; without this clip it bled over the neighbouring
+        // list column (the note pane is drawn after it, so it landed on top).
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
