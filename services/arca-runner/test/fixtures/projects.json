@@ -1,0 +1,5 @@
+[
+  { "id": "ring", "name": "Arca Ring", "aliases": ["반지", "링", "Arca Ring", "세라믹", "펌웨어"], "summary": "스마트링 하드웨어: 제조 견적, 펌웨어, 터치 조작, develop 페이지" },
+  { "id": "note", "name": "ARCA Note", "aliases": ["노트앱", "ARCA Note", "아카노트", "녹음"], "summary": "iOS/Android 회의 녹음·요약 앱: 구독 결제, TestFlight, 플레이스토어 출시" },
+  { "id": "cheriexx", "name": "체리엑스엑스", "aliases": ["체리", "CherieXX", "체리엑스엑스", "AX"], "summary": "AX 컨설팅 고객사: 계약, 슬랙 봇, 게이트웨이, 합작법인(JV), 파일럿" }
+]
