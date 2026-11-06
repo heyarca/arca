@@ -494,10 +494,8 @@ enum FinalPassRunner {
     /// An empty or inaudible recording comes back titled "<UNKNOWN>" — keep
     /// the dated default instead.
     private static func applyTitle(_ raw: String, to record: RecordingSession) {
-        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let placeholder = (title.hasPrefix("<") && title.hasSuffix(">"))
-            || ["unknown", "untitled", "제목 없음"].contains(title.lowercased())
-        if !title.isEmpty, !placeholder { record.title = title }
+        guard !SessionTitle.isPlaceholder(raw) else { return }
+        record.title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func summarizeLiveTranscriptOnly(record: RecordingSession, ownerName: String) async {

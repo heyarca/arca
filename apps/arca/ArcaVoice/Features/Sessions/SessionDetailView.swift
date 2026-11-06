@@ -116,10 +116,24 @@ struct SessionDetailView: View {
         )
     }
 
+    /// The stored title, or the dated "Recording …" default when it is blank.
+    private var displayTitle: String {
+        SessionTitle.display(session.title, createdAt: session.createdAt)
+    }
+
     var body: some View {
         let model = makeTranscriptModel()
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                // The page names itself. The title used to appear only in the
+                // window bar and the list row, so a note opened with the list
+                // narrow or hidden had no name at all.
+                Text(displayTitle)
+                    .arcaText(.title2)
+                    .foregroundStyle(ArcaTheme.pInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
                 header
 
                 // Core loop status first: where this recording is right now.
@@ -169,7 +183,7 @@ struct SessionDetailView: View {
         }
         .scrollContentBackground(.hidden)
         .background { ArcaBackground(glow: .init(x: 0.15, y: 0), intensity: 0.45) }
-        .navigationTitle(session.title)
+        .navigationTitle(displayTitle)
         .toolbar {
             // Re-runs only the summarizer over the transcript already on disk —
             // no re-upload, no re-transcription. The escape hatch for a meeting
