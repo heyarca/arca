@@ -25,3 +25,10 @@ final class TimelineTests: XCTestCase {
     XCTAssertEqual(t.items.count, 1)
   }
 }
+
+final class RelayDateTests: XCTestCase {
+  func testParsesFractionalSeconds() {
+    XCTAssertNotNil(parseRelayDate("2026-11-06T18:52:44.398Z"))
+    XCTAssertNotNil(parseRelayDate("2026-11-06T18:52:44Z"))
+  }
+}

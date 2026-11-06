@@ -2,6 +2,11 @@ import SwiftUI
 import QuickLook
 import ArcaMaxKit
 
+/// Agent/worker text arrives as markdown (**bold**, `code`); render it instead of showing the markers.
+func md(_ s: String) -> AttributedString {
+  (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+}
+
 struct CardView: View {
   let item: Item
   @State private var expanded = false
@@ -15,7 +20,7 @@ struct CardView: View {
           Text(acked ? "받음" : "보내는 중").font(.system(size: 11)).foregroundStyle(.secondary) }
       }.frame(maxWidth: .infinity, alignment: .trailing)
     case let .agent(_, text, refs):
-      VStack(alignment: .leading, spacing: 4) { Text(text).textSelection(.enabled)
+      VStack(alignment: .leading, spacing: 4) { Text(md(text)).textSelection(.enabled)
         if !refs.isEmpty { Text("근거 \(refs.count)개").font(.system(size: 11)).foregroundStyle(.secondary) } }
     case let .worker(_, project, model, steps, done, ok, summary):
       VStack(alignment: .leading, spacing: 6) {
@@ -24,7 +29,7 @@ struct CardView: View {
           Button(expanded ? "접기" : "단계 \(steps.count)") { expanded.toggle() }.buttonStyle(.borderless).font(.system(size: 12)) }
         if expanded { ForEach(steps, id: \.self) { Text($0).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) } }
         else if let last = steps.last, !done { Text(last).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
-        if let summary { Text(summary).font(.system(size: 13)) }
+        if let summary { Text(md(summary)).font(.system(size: 13)) }
       }.padding(12).background(.background.secondary, in: .rect(cornerRadius: 12))
     case let .artifact(path):
       Button { preview = URL(fileURLWithPath: path) } label: { Label((path as NSString).lastPathComponent, systemImage: "doc.richtext") }

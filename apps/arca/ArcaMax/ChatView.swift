@@ -21,7 +21,7 @@ import ArcaMaxKit
       while !Task.isCancelled {
         if let r = try? await client.runners() {
           let now = Date()
-          self?.runnerOnline = r.contains { now.timeIntervalSince(ISO8601DateFormatter().date(from: $0.lastSeen) ?? .distantPast) < 60 }
+          self?.runnerOnline = r.contains { now.timeIntervalSince(parseRelayDate($0.lastSeen) ?? .distantPast) < 60 }
         }
         try? await Task.sleep(for: .seconds(15))
       }

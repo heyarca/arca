@@ -36,3 +36,9 @@ public actor RelayClient {
     struct R: Decodable { let runners: [Runner] }; return try JSONDecoder().decode(R.self, from: d).runners
   }
 }
+
+/// The relay emits ISO-8601 with milliseconds ("…44.398Z"), which a default ISO8601DateFormatter rejects.
+public func parseRelayDate(_ s: String) -> Date? {
+  let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+}
