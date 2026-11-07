@@ -15,19 +15,6 @@ import UIKit
 
 enum PetMood: Equatable, Sendable {
     case idle, listening, thinking, working, done, sleeping, excited, needsYou
-
-    /// The old pixel face's states, for surfaces that still think in them.
-    init(_ face: ArcaFace.Mood) {
-        switch face {
-        case .idle: self = .idle
-        case .listening: self = .listening
-        case .thinking: self = .thinking
-        case .working: self = .working
-        case .happy: self = .done
-        case .zone: self = .sleeping
-        case .needsYou: self = .needsYou
-        }
-    }
 }
 
 enum PetSprite: String, CaseIterable, Sendable {
@@ -88,8 +75,6 @@ struct PetPose: Equatable {
     var perk: Double = 0
     /// Leaning toward the viewer (needs-you hop), 0…1.
     var forward: Double = 0
-    /// Being petted: giggling, 0…1. Drives the wiggle, blush and hearts.
-    var giggle: Double = 0
 
     /// Parts only move on the base body sprite; the other poses are one piece.
     var movesParts: Bool { sprite == .body && (feetA > 0.01 || feetB > 0.01 || abs(tail) > 0.3) }
@@ -180,10 +165,9 @@ enum PetLife {
     /// The pose at time `t`. `tapAge`/`moodAge` are seconds since the last tap
     /// and since the mood last changed.
     static func pose(t: Double, mood: PetMood, tapAge: Double = .infinity,
-                     moodAge: Double = .infinity, finger: CGPoint? = nil, tilt: CGPoint = .zero,
-                     petAge: Double = .infinity) -> PetPose {
+                     moodAge: Double = .infinity, finger: CGPoint? = nil, tilt: CGPoint = .zero) -> PetPose {
         var p = PetPose()
-        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 2.8 : mood == .excited ? 1.6 : 2.4
+        let period: Double = mood == .sleeping ? 5.2 : mood == .listening ? 1.3 : mood == .excited ? 1.6 : 2.4
         p.breath = sin(t * 2 * .pi / period)
         p.tail = wag(t)
 
@@ -215,11 +199,11 @@ enum PetLife {
         case .idle:
             break
         case .listening:
-            p.pupil = 1
+            p.pupil = 1.18
             look = finger ?? CGPoint(x: look.x * 0.25, y: -0.1)
             p.lid = min(p.lid, 0.6)
-            p.perk = 0.2 + 0.05 * sin(t * 2)
-            p.tilt = sin(t * 1.2) * 1.5
+            p.perk = 0.8 + 0.2 * sin(t * 5)
+            p.tilt = sin(t * 2.4) * 3.5
         case .thinking:
             let k = (t * 0.5).truncatingRemainder(dividingBy: 1)
             look = CGPoint(x: k < 0.5 ? 0.75 : -0.6, y: -0.85)
@@ -254,24 +238,6 @@ enum PetLife {
             p.perk = 0.6
             if p.height > 0.3 { p.sprite = .hop }
         }
-        // Petted (stroked side to side): giggles. Eyes go ^^, the jelly
-        // shakes with laughter, ears perk, feet patter, tail wags hard.
-        // Fades out over ~1.4 s after the last stroke.
-        if mood != .sleeping, petAge < 1.4 {
-            let g = 1 - smooth(petAge / 1.4)
-            p.giggle = g
-            p.happyEyes = true
-            p.closedEyes = false
-            p.tilt += sin(t * 2 * .pi * 4.2) * 7 * g
-            p.squash += sin(t * 2 * .pi * 6.5) * 0.22 * g
-            p.height = max(p.height, abs(sin(t * 2 * .pi * 2.1)) * 0.07 * g)
-            p.perk = max(p.perk, g)
-            let step = sin(t * 2 * .pi * 5)
-            p.feetA = max(p.feetA, max(0, step) * g)
-            p.feetB = max(p.feetB, max(0, -step) * g)
-            p.tail = sin(t * 2 * .pi * 3.4) * 18 * g
-            look = .zero
-        }
         if p.happyEyes || p.closedEyes { p.lid = 0 }
         p.look = CGPoint(x: max(-1, min(1, look.x)), y: max(-1, min(1, look.y)))
         if mood != .sleeping, mood != .excited, mood != .needsYou, p.squash > 0.5, tapAge < 0.4 { p.sprite = .squish }
@@ -281,12 +247,6 @@ enum PetLife {
 
 /// One rendered frame. Pure: same inputs, same pixels.
 struct ArcaPetFrame: View {
-    /// How far each glyph eye sits outward from the art's socket, as a fraction
-    /// of the eye box width. 0.12 was the old wide set; -0.14 (B+, Min 11/3) sits closer.
-    nonisolated(unsafe) static var eyeSpread: Double = -0.14
-    /// Glyph eye size multiplier (1 = the original bead; 1.3 chosen by Min 11/3).
-    nonisolated(unsafe) static var eyeScale: Double = 1.3
-
     let size: CGFloat
     let t: Double
     let mood: PetMood
@@ -313,16 +273,13 @@ struct ArcaPetFrame: View {
                     .opacity(1 - pose.height * 0.55)
                     .offset(y: s * (baseline - 0.5))
             }
+            if mood == .listening { rings(s) }
 
             ZStack {
                 sprite(s)
                     .offset(y: (baseline - pose.sprite.feet) * s)
                 eyes(s)
                     .offset(y: (baseline - pose.sprite.feet) * s)
-                if pose.giggle > 0.01 {
-                    blush(s)
-                        .offset(y: (baseline - pose.sprite.feet) * s)
-                }
             }
             .frame(width: s, height: s)
             .scaleEffect(x: sx, y: sy, anchor: UnitPoint(x: 0.5, y: baseline))
@@ -330,7 +287,6 @@ struct ArcaPetFrame: View {
             .scaleEffect(1 + pose.forward * 0.08, anchor: UnitPoint(x: 0.5, y: baseline))
             .offset(y: -lift)
 
-            if pose.giggle > 0.01 { hearts(s) }
             if mood == .thinking { thinkingDots(s) }
             if mood == .working { sparks(s) }
             if mood == .sleeping { zzz(s) }
@@ -359,8 +315,8 @@ struct ArcaPetFrame: View {
             let h = (boxes.l.height + boxes.r.height) / 2 * s
             for (f, side) in [(boxes.l, -1.0), (boxes.r, 1.0)] {
                 let r = CGRect(x: f.midX * s - w / 2, y: f.midY * s - h / 2, width: w, height: h)
-                // Min's B+ eyes: closer together, slightly lower than the art's sockets.
-                drawEye(&ctx, r.offsetBy(dx: side * r.width * Self.eyeSpread, dy: r.height * 0.18), side: side)
+                // Baby schema: beads sit a little lower and wider apart than the art's eye sockets.
+                drawEye(&ctx, r.offsetBy(dx: side * r.width * 0.12, dy: r.height * 0.18), side: side)
             }
         }
         .frame(width: s, height: s)
@@ -412,14 +368,14 @@ struct ArcaPetFrame: View {
         }
 
         let bright = pose.pupil > 1                    // listening / excited: taller, brighter
-        let w = r.width * (size < 64 ? 0.58 : 0.46) * Self.eyeScale
+        let w = r.width * 0.46
         var h = w * (bright ? 1.75 : 1.5)
         if mood == .thinking { h *= 0.86 }             // slight squint, still a pill
         if mood == .working { h *= 0.9 }
         h = max(h, w * 1.15)                           // never a dot outside a blink
         h *= 1 - pose.lid                              // blink squashes to a line
         // Gaze moves the whole shape; feet stay put.
-        let c = CGPoint(x: r.midX + pose.look.x * r.width * 0.26, y: r.midY + pose.look.y * r.height * 0.24)
+        let c = CGPoint(x: r.midX + pose.look.x * r.width * 0.12, y: r.midY + pose.look.y * r.height * 0.14)
         // A soft capsule; squashes cleanly into the blink line.
         let e = CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
         let pill = Path(roundedRect: e, cornerRadius: min(w, h) / 2)
@@ -440,38 +396,17 @@ struct ArcaPetFrame: View {
         }
     }
 
-    /// Soft pink cheeks under each eye while giggling.
-    private func blush(_ s: CGFloat) -> some View {
-        Canvas { ctx, _ in
-            let boxes = pose.sprite.eyes
-            var soft = ctx
-            soft.addFilter(.blur(radius: s * 0.018))
-            for (f, side) in [(boxes.l, -1.0), (boxes.r, 1.0)] {
-                let c = CGPoint(x: (f.midX + side * f.width * (Self.eyeSpread + 0.22)) * s, y: (f.maxY + f.height * 0.5) * s)
-                let r = CGRect(x: c.x - s * 0.055, y: c.y - s * 0.022, width: s * 0.11, height: s * 0.044)
-                soft.fill(Path(ellipseIn: r), with: .color(Color(red: 1, green: 0.45, blue: 0.5).opacity(0.55 * pose.giggle)))
-            }
-        }
-        .frame(width: s, height: s)
-        .allowsHitTesting(false)
-    }
-
-    /// Little hearts popping up and drifting away while it giggles.
-    private func hearts(_ s: CGFloat) -> some View {
+    private func rings(_ s: CGFloat) -> some View {
         ZStack {
-            ForEach(0..<4, id: \.self) { i in
-                let p = (t / 1.1 + Double(i) / 4).truncatingRemainder(dividingBy: 1)
-                let side: CGFloat = i % 2 == 0 ? 1 : -1
-                Image(systemName: "heart.fill")
-                    .font(.system(size: s * (0.06 + 0.02 * Double(i % 2)), weight: .bold))
-                    .foregroundStyle(Color(red: 1, green: 0.55, blue: 0.5))
-                    .opacity(sin(p * .pi) * pose.giggle)
-                    .scaleEffect(0.5 + p * 0.7)
-                    .rotationEffect(.degrees(Double(side) * (10 + p * 15)))
-                    .offset(x: side * s * (0.26 + 0.06 * CGFloat(i / 2)) + sin(p * 9) * s * 0.02,
-                            y: -s * (0.2 + p * 0.28))
+            ForEach(0..<3, id: \.self) { i in
+                let phase = (t / 1.8 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                Circle()
+                    .stroke(Color(red: 1, green: 0.48, blue: 0.18).opacity((1 - phase) * (0.25 + level * 0.5)),
+                            lineWidth: 1.5 + level * 2)
+                    .frame(width: s * (0.8 + phase * (0.45 + level * 0.35)))
             }
         }
+        .offset(y: s * 0.06)
         .allowsHitTesting(false)
     }
 
@@ -578,8 +513,6 @@ struct ArcaPet: View {
     var level: Double = 0
     /// Small or static spots (avatars, lists) skip the clock entirely.
     var animated = true
-    /// Desktop panels remain visible while another app owns focus.
-    var desktopCompanion = false
     var onTap: (() -> Void)?
     var onLongPress: (() -> Void)?
 
@@ -588,8 +521,6 @@ struct ArcaPet: View {
     @State private var tapAt: Date?
     @State private var moodAt = Date.distantPast
     @State private var finger: CGPoint?
-    @State private var pettedAt: Date?
-    @State private var stroke = PetStroke()
     #if os(iOS)
     @State private var tilt = PetTilt()
     #endif
@@ -599,7 +530,7 @@ struct ArcaPet: View {
     var body: some View {
         Group {
             if animated && !reduceMotion {
-                TimelineView(.animation(minimumInterval: frameInterval, paused: !desktopCompanion && scenePhase != .active)) { ctx in
+                TimelineView(.animation(minimumInterval: frameInterval, paused: scenePhase != .active)) { ctx in
                     frame(at: ctx.date)
                 }
             } else {
@@ -610,23 +541,7 @@ struct ArcaPet: View {
         .frame(width: size, height: size)
         .contentShape(Circle().scale(0.8))
         .modifier(PetGestures(enabled: interactive, size: size,
-                              onTap: poke, onLongPress: hold, finger: $finger,
-                              onStroke: { x in if stroke.feed(x: x, at: .now, minTravel: size * 0.1) { pettedAt = .now } }))
-        #if os(macOS)
-        .onContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-                // Stroking side to side over any pet makes it giggle.
-                if stroke.feed(x: location.x, at: .now, minTravel: size * 0.1) { pettedAt = .now }
-                guard desktopCompanion else { return }
-                finger = CGPoint(x: max(-1, min(1, (location.x - size / 2) / (size / 2))),
-                                 y: max(-1, min(1, (location.y - size / 2) / (size / 2))))
-            case .ended:
-                stroke = PetStroke()
-                finger = nil
-            }
-        }
-        #endif
+                              onTap: poke, onLongPress: hold, finger: $finger))
         .onChange(of: mood) { _, _ in moodAt = .now }
         #if os(iOS)
         .onAppear { if animated && interactive && !reduceMotion { tilt.start() } }
@@ -636,11 +551,9 @@ struct ArcaPet: View {
 
     /// 30 fps resting, 60 while something is moving fast, 15 asleep.
     private var frameInterval: Double {
-        if desktopCompanion { return 1 / 24 }
         if mood == .sleeping { return 1 / 15 }
         if mood == .listening || mood == .excited || mood == .working || mood == .needsYou || finger != nil { return 1 / 60 }
         if let tapAt, Date.now.timeIntervalSince(tapAt) < 1.2 { return 1 / 60 }
-        if let pettedAt, Date.now.timeIntervalSince(pettedAt) < 1.4 { return 1 / 60 }
         return 1 / 30
     }
 
@@ -653,13 +566,7 @@ struct ArcaPet: View {
         var pose = PetLife.pose(t: t, mood: mood,
                                 tapAge: tapAt.map { date.timeIntervalSince($0) } ?? .infinity,
                                 moodAge: date.timeIntervalSince(moodAt),
-                                finger: finger, tilt: tiltPoint,
-                                petAge: pettedAt.map { date.timeIntervalSince($0) } ?? .infinity)
-        if desktopCompanion && !still && mood == .idle {
-            // Head tilt remains legible at menu-bar size; keep hops inside the band.
-            pose.tilt += pose.look.x * 7 + sin(t * 1.7) * 2
-            pose.height *= 0.25
-        }
+                                finger: finger, tilt: tiltPoint)
         if still { pose.lid = 0; pose.height = 0; pose.squash = mood == .sleeping ? 0.05 : 0; pose.breath = 0 }
         return ArcaPetFrame(size: size, t: t, mood: mood, pose: pose, level: level)
     }
@@ -680,30 +587,6 @@ struct ArcaPet: View {
     }
 }
 
-/// Detects petting: the pointer (or a finger) sweeping side to side over the
-/// pet. Three direction changes, each after real travel, within 0.9 s = a pet.
-struct PetStroke: Equatable {
-    private var lastX: CGFloat?
-    private var dir = 0
-    private var anchorX: CGFloat = 0
-    private var turns: [Date] = []
-
-    /// Feed a pointer x; returns true while the movement counts as petting.
-    mutating func feed(x: CGFloat, at now: Date, minTravel: CGFloat) -> Bool {
-        defer { lastX = x }
-        guard let lastX, abs(x - lastX) > 0.5 else { return false }
-        let d = x > lastX ? 1 : -1
-        if dir == 0 { dir = d; anchorX = lastX; return false }
-        if d != dir {
-            if abs(lastX - anchorX) >= minTravel { turns.append(now) }
-            dir = d
-            anchorX = lastX
-        }
-        turns.removeAll { now.timeIntervalSince($0) > 0.9 }
-        return turns.count >= 3
-    }
-}
-
 /// Tap / long-press / finger-follow, attached only to interactive pets.
 private struct PetGestures: ViewModifier {
     let enabled: Bool
@@ -711,7 +594,6 @@ private struct PetGestures: ViewModifier {
     let onTap: () -> Void
     let onLongPress: () -> Void
     @Binding var finger: CGPoint?
-    var onStroke: (CGFloat) -> Void = { _ in }
 
     func body(content: Content) -> some View {
         if enabled {
@@ -725,7 +607,6 @@ private struct PetGestures: ViewModifier {
                 // 8pt of travel so a plain tap still reaches the tap gesture.
                 .simultaneousGesture(DragGesture(minimumDistance: 8)
                     .onChanged { v in
-                        onStroke(v.location.x)
                         finger = CGPoint(x: max(-1, min(1, (v.location.x - size / 2) / (size / 2))),
                                          y: max(-1, min(1, (v.location.y - size / 2) / (size / 2))))
                     }
