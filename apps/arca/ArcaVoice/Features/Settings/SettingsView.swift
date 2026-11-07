@@ -53,6 +53,9 @@ struct SettingsView: View {
     @State private var anthropicKey = ""
     @State private var transcriptionEngine = EngineFactory.transcriptionEngine
     @State private var saved = false
+    #if os(iOS)
+    @State private var showActionButton = false
+    #endif
 
     var body: some View {
         Form {
@@ -63,6 +66,9 @@ struct SettingsView: View {
             #endif
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .sheet(isPresented: $showActionButton) { ActionButtonSheet() }
+        #endif
         .navigationTitle(L("설정", "Settings"))
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
@@ -462,6 +468,14 @@ struct SettingsView: View {
             }
 
             ArcaCloudSection()
+
+            #if os(iOS)
+            Section {
+                Button { showActionButton = true } label: {
+                    Label(L("동작 버튼에 연결", "Connect to Action Button"), systemImage: "button.programmable")
+                }
+            }
+            #endif
 
             Section {
                 Picker(L("언어", "Language"), selection: Binding(
