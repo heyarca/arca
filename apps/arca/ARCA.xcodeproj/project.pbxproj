@@ -178,6 +178,7 @@
 		643572A87436F0C521F11054 /* StorageSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4641A269CC7CD4159C61976 /* StorageSettingsView.swift */; };
 		644FFA60D7949368499BCC8A /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2295B2F2A54A71248802D0A1 /* SessionListView.swift */; };
 		651725966B3E7D1B8EEE0C9F /* SessionAudioBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D298B08E99B3C3E752482E39 /* SessionAudioBar.swift */; };
+		655E7310F8A6F9EDB6929B04 /* MacMiniHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B720239B93720F36C620CB /* MacMiniHandoff.swift */; };
 		6578435762FF9D15791181F5 /* EngineFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E297C0A34F32907C8096A8 /* EngineFactory.swift */; };
 		657C109F1D3451D90FEEC2CF /* GoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3032A2E637E47889988C282 /* GoogleSignIn.swift */; };
 		659F1BEFED6CC860216FE4D2 /* RelaySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71690C5DDCBB80162041242A /* RelaySync.swift */; };
@@ -382,6 +383,7 @@
 		C382540473D03DB11EA5E569 /* AsideBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1645C01E93CC9717B1F0EC /* AsideBridge.swift */; };
 		C3AD6CD06172C8FA93B6DF34 /* BrowserAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AC922DC1E22782DF5CE7FD /* BrowserAgent.swift */; };
 		C3B180FAA7E4835FC2E35812 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = D82A64C1372801A4ADF4B9B7 /* PostHog */; };
+		C3B74439CF2F3FD5714DF329 /* MacMiniHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B720239B93720F36C620CB /* MacMiniHandoff.swift */; };
 		C59700E228CB354F3B9C93C1 /* NotionDBAutoSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7EDE2779A0CC4CC9D5DADF3 /* NotionDBAutoSync.swift */; };
 		C674B1B13289B9BA5B7C95EA /* ArcaPet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC760782EFAD3FB05C470B6 /* ArcaPet.swift */; };
 		C6C3F8FB686C4D6793D39ADB /* FaceRecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F78A32E703ECAAC127268AFC /* FaceRecordView.swift */; };
@@ -439,6 +441,7 @@
 		EC23E9848A3D275FC9F6442D /* ActionButtonCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4527AE926CB99A286EC3CD8F /* ActionButtonCard.swift */; };
 		EC6284E258BEC77CE4842838 /* ArcaTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16F2EB7A5B10040606E35425 /* ArcaTheme.swift */; };
 		ED279BE553EE28D60D4DE596 /* FloatingCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */; };
+		EEB2FC2840F6AF8B2C4CD865 /* MacMiniHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B720239B93720F36C620CB /* MacMiniHandoff.swift */; };
 		EF1E159AC864EFC90CC1242B /* BrainEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A2E73A6DB6F112E58F3F5A /* BrainEntry.swift */; };
 		F02C529E261CC98DF1C8B78C /* CodexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488E853E67519340E1F4AD47 /* CodexBridge.swift */; };
 		F09589FD7D2836CCE2993B64 /* EngineFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E297C0A34F32907C8096A8 /* EngineFactory.swift */; };
@@ -690,6 +693,7 @@
 		DFAFE61E357444FF63E6554B /* PhoneWatchSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneWatchSync.swift; sourceTree = "<group>"; };
 		E0D01F1B4CB7F151B2E9EE5C /* ArcaVoiceKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ArcaVoiceKit; path = Packages/ArcaVoiceKit; sourceTree = SOURCE_ROOT; };
 		E37C83D49E48C2C908912BF5 /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
+		E4B720239B93720F36C620CB /* MacMiniHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMiniHandoff.swift; sourceTree = "<group>"; };
 		E4D8DCE930FE2F4A70415494 /* ZoneSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSources.swift; sourceTree = "<group>"; };
 		E54488392E83C5D2F055F1BF /* NotificationBell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationBell.swift; sourceTree = "<group>"; };
 		E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingCompanion.swift; sourceTree = "<group>"; };
@@ -828,6 +832,7 @@
 		262A3DDEF3DD04790324B34A /* Tasks */ = {
 			isa = PBXGroup;
 			children = (
+				E4B720239B93720F36C620CB /* MacMiniHandoff.swift */,
 				0DF842C8DFF404FC80539511 /* MeetingDelegation.swift */,
 				A56B192B6C772E42CB6713D0 /* TaskEngine.swift */,
 				3A3CCCFF29D14A575824E7E2 /* TaskListView.swift */,
@@ -1618,6 +1623,7 @@
 				BB5CA82891A149C3948D205E /* HotkeyMonitor.swift in Sources */,
 				7BD8DE659AF6152FC713481B /* ImageDownscaler.swift in Sources */,
 				F4FD65445C7EE688A485781E /* IntentTagger.swift in Sources */,
+				C3B74439CF2F3FD5714DF329 /* MacMiniHandoff.swift in Sources */,
 				2546F0C2BA65F2C1A5D534FA /* MacOnboardingGate.swift in Sources */,
 				83533E48AC7218E00331343A /* MacPermissionCoach.swift in Sources */,
 				5707E27CAB2A58DBEDA6F9B5 /* MeetingChatSheet.swift in Sources */,
@@ -1777,6 +1783,7 @@
 				21912877959F3E63A51EF6C0 /* HotkeyMonitor.swift in Sources */,
 				5A3B52C0E69C23F0A08D5095 /* ImageDownscaler.swift in Sources */,
 				E11A400F82C0DDB084BFD6FC /* IntentTagger.swift in Sources */,
+				655E7310F8A6F9EDB6929B04 /* MacMiniHandoff.swift in Sources */,
 				4B7502399FFA6BDC0326E4FD /* MacOnboardingGate.swift in Sources */,
 				ACC5533AC8013A7FAB2D6F6D /* MacPermissionCoach.swift in Sources */,
 				73F160F7D7F3796B876048AF /* MeetingChatSheet.swift in Sources */,
@@ -1922,6 +1929,7 @@
 				A3707929DDDD31434A6F6191 /* HotkeyMonitor.swift in Sources */,
 				3A4166CF0B0BF34BED219BB2 /* ImageDownscaler.swift in Sources */,
 				F457979AD1DB2F9EC52DE621 /* IntentTagger.swift in Sources */,
+				EEB2FC2840F6AF8B2C4CD865 /* MacMiniHandoff.swift in Sources */,
 				C7F8362013B099962AC5CCE0 /* MacOnboardingGate.swift in Sources */,
 				7F26B56122162B8D5376DB7F /* MacPermissionCoach.swift in Sources */,
 				8215C5E22B581C5DD5D11057 /* MeetingChatSheet.swift in Sources */,

@@ -87,10 +87,40 @@ final class RelaySync {
             lastError = nil
             #if os(macOS)
             runRelayedTasks(context: context)
+            #else
+            MacMiniHandoff.watch()
             #endif
         } catch {
             lastError = UserFacingError.message(for: error)
         }
+    }
+
+    /// Tasks only: pull → merge → push when something changed. Cheap enough to
+    /// poll every few seconds while a Mac mini hand-off is out, so its card
+    /// moves (보냄 → 하는 중 → 완료) without waiting for the next full sync.
+    func refreshTasks() async {
+        guard !syncing, let context = container?.mainContext,
+              let relay = GitHubRelay() else { return }
+        syncing = true
+        defer { syncing = false }
+        do {
+            let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
+            let remoteWires = remote.value ?? []
+            let merged = merge(remoteWires, into: context)
+            if Self.fingerprint(merged) != Self.fingerprint(remoteWires) {
+                try await relay.push(merged, path: "tasks.json", sha: remote.sha,
+                                     message: "sync from \(Self.deviceName)")
+            }
+            lastSyncAt = .now
+            lastError = nil
+        } catch {
+            lastError = UserFacingError.message(for: error)
+        }
+    }
+
+    private static func fingerprint(_ wires: [TaskWire]) -> [String] {
+        wires.map { "\($0.uid)|\($0.stateRaw)|\($0.updatedAt.timeIntervalSince1970)|\($0.resultMarkdown?.count ?? -1)" }
+            .sorted()
     }
 
     // MARK: - Sessions (transcripts + notes; audio stays local)
@@ -276,7 +306,11 @@ final class RelaySync {
                 let wireRank = TodoTask.rank(of: TaskState(rawValue: wire.stateRaw) ?? .open)
                 let wireWins = wireRank > localRank
                     || (wireRank == localRank && wire.updatedAt > local.updatedAt)
-                if wireWins { wire.apply(to: local) }
+                if wireWins {
+                    let before = local.state
+                    wire.apply(to: local)
+                    MacMiniHandoff.noteTransition(local, from: before)
+                }
             } else {
                 let task = TodoTask(title: wire.title)
                 wire.apply(to: task)
@@ -304,7 +338,8 @@ final class RelaySync {
     /// level lets ARCA take end-to-end without being asked.
     private func runRelayedTasks(context: ModelContext) {
         let tasks = (try? context.fetch(FetchDescriptor<TodoTask>())) ?? []
-        for task in tasks {
+        // `arca:*` hand-offs belong to the Mac mini's Hermes ARCA — never run them here too.
+        for task in tasks where !task.isMacMiniHandoff {
             switch task.state {
             case .open where task.autonomyRationale.isEmpty && task.sourceRaw != "mac":
                 Task { @MainActor in

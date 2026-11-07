@@ -10,6 +10,7 @@ enum ChatTaskPreviews {
     struct IDs {
         var prax = UUID(), meta = UUID(), research = UUID(), approval = UUID()
         var meeting: [UUID] = []
+        var handoff: [UUID] = []
     }
 
     static func seeded() -> (ModelContainer, IDs) {
@@ -49,6 +50,34 @@ enum ChatTaskPreviews {
             add("김대표님 후속 메일", .send, .open, [], why: "초안 쓰고 승인 받을게요"),
             add("계약서 검토 일정 잡기", .send, .open, [], why: "일정 제안 초안까지"),
         ]
+        func handoff(_ title: String, _ state: TaskState, _ lines: [(TimeInterval, String, TaskStepKind)],
+                     result: String?) -> UUID {
+            let task = TodoTask(title: title, actionKind: .broad, source: "meeting:preview")
+            task.handToMacMini()
+            task.state = state
+            task.resultMarkdown = result
+            context.insert(task)
+            for (ago, text, kind) in lines {
+                context.insert(TaskStep(taskUID: task.uid, text: text, kind: kind, at: now.addingTimeInterval(-ago)))
+            }
+            return task.uid
+        }
+        ids.handoff = [
+            add("반지 경쟁사 정리해서 공유", .research, .open, [], why: "찾아서 정리해 둘게요"),
+            handoff("투자 미팅 IR 자료 최신본으로 업데이트", .open, [(4, "Mac mini ARCA에게 보냈어요", .plan)],
+                    result: "▸ Mac mini ARCA에게 보냈어요"),
+            handoff("골든웰드 견적 비교표 만들기", .running,
+                    [(95, "Mac mini ARCA에게 보냈어요", .plan), (80, "Mac mini ARCA가 시작했어요", .step)],
+                    result: "▸ Mac mini ARCA가 시작했어"),
+            handoff("킹스크로스 정산 메일 초안", .needsUser,
+                    [(400, "Mac mini ARCA에게 보냈어요", .plan), (390, "Mac mini ARCA가 시작했어요", .step),
+                     (200, "확인이 필요해요", .draft)],
+                    result: "**ARCA 픽업** (11/07 20:30 KST)\n\n초안 써뒀어, 보내면 돼.\n- 받는 사람: 킹스크로스 담당자\n- 70병 2,910,000원, 11/15까지"),
+            handoff("Arca Ring RFQ 회신 정리", .done,
+                    [(900, "Mac mini ARCA에게 보냈어요", .plan), (880, "Mac mini ARCA가 시작했어요", .step),
+                     (610, "끝났어요", .done)],
+                    result: "**ARCA 픽업** (11/07 20:12 KST)\n\n회신 3곳 정리해서 rfq-compare.md에 저장했어.\n- 최저 MOQ 500개, 샘플 2주"),
+        ]
         try? context.save()
         return (container, ids)
     }
@@ -76,6 +105,14 @@ enum ChatTaskPreviews {
         Stage {
             ChatBubbleView(message: ChatMessage(role: .assistant, parts:
                 [.text("‘테스트 회의’ 회의에서 나온 일 4개 — 맡길까요?")] + ids.meeting.map { .task($0) }),
+                compact: true, showFace: false)
+        }
+    }
+
+    static func handoffs(_ ids: IDs) -> some View {
+        Stage {
+            ChatBubbleView(message: ChatMessage(role: .assistant, parts:
+                [.text("회의에서 나온 일이에요. ARCA한테 시키면 Mac mini가 해요.")] + ids.handoff.map { .task($0) }),
                 compact: true, showFace: false)
         }
     }
@@ -141,6 +178,9 @@ enum ChatTaskPreviews {
             ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 760),
             ("meeting-proposals", AnyView(meeting(ids)), 560),
             ("pet-states", AnyView(pets), 860),
+            ("handoff-cards", AnyView(handoffs(ids)), 640),
+            ("handoff-detail-needs", AnyView(TaskDetailView(taskID: ids.handoff[3], scrolls: false)), 760),
+            ("handoff-detail-done", AnyView(TaskDetailView(taskID: ids.handoff[4], scrolls: false)), 760),
         ]
         for (name, view, height) in scenes {
             let renderer = ImageRenderer(content: view

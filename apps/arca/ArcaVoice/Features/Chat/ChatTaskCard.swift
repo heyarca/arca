@@ -32,7 +32,7 @@ struct ChatTaskCard: View {
     private func card(_ task: TodoTask) -> some View {
         let chip = TaskChip(task: task, steps: steps)
         return HStack(spacing: 12) {
-            if task.state == .running || task.state == .tossed || task.state == .needsUser {
+            if task.state == .running || task.state == .tossed || task.state == .needsUser || task.isHandoffInFlight {
                 ArcaPet(size: 20, mood: chip.mood)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -44,16 +44,21 @@ struct ChatTaskCard: View {
                     StateDot(color: chip.dot, live: chip.live)
                     HStack(spacing: 4) {
                         Text(chip.text)
-                        if task.state != .open {
-                            ElapsedLabel(steps: steps, live: task.state == .running)
+                        if task.state != .open || task.isMacMiniHandoff {
+                            ElapsedLabel(steps: steps, live: chip.live)
                         }
                     }
                 }
                 .font(ChatType.small)
                 .foregroundStyle(ChatInk.secondary)
+                if task.state == .open && !task.isMacMiniHandoff {
+                    // 맡기기 = this phone drafts it; ARCA한테 시키기 = the Mac mini does it for real.
+                    HandToArcaButton(compact: true) { MacMiniHandoff.send(task) }
+                        .padding(.top, 2)
+                }
             }
             Spacer(minLength: 0)
-            if task.state == .open {
+            if task.state == .open && !task.isMacMiniHandoff {
                 Button(L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
                     .font(ChatType.small.weight(.semibold))
                     .padding(.horizontal, 16).padding(.vertical, 8)
@@ -77,6 +82,7 @@ struct TaskChip {
     private var interrupted: Bool { task.state == .failed && steps.last?.kind == .interrupted }
 
     var text: String {
+        if task.isMacMiniHandoff { return task.handoffStateText }
         switch task.state {
         case .open: return L("제안", "Proposed")
         case .running: return L("진행 중", "Working")
@@ -93,14 +99,16 @@ struct TaskChip {
     var dot: Color {
         switch task.state {
         case .running, .tossed, .needsUser: return ChatInk.accent
+        case .open where task.isMacMiniHandoff: return ChatInk.accent
         case .done: return ChatInk.muted
         default: return ChatInk.tertiary
         }
     }
 
-    var live: Bool { task.state == .running || task.state == .tossed }
+    var live: Bool { task.state == .running || task.state == .tossed || task.isHandoffInFlight }
 
     var mood: PetMood {
+        if task.isHandoffInFlight { return .working }
         switch task.state {
         case .running, .tossed: return .working
         case .done: return .done
@@ -187,7 +195,7 @@ struct TaskDetailView: View {
                             StateDot(color: chip.dot, live: chip.live)
                             HStack(spacing: 4) {
                                 Text(chip.text)
-                                ElapsedLabel(steps: steps, live: task.state == .running)
+                                ElapsedLabel(steps: steps, live: chip.live)
                             }
                         }
                         .font(ChatType.small)
@@ -197,13 +205,15 @@ struct TaskDetailView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(steps) { step in
                             StepRow(step: step, isLast: step.id == steps.last?.id,
-                                    live: task.state == .running)
+                                    live: chip.live)
                         }
                     }
 
-                    if let result = task.resultMarkdown, !result.isEmpty, task.state != .running {
+                    if let result = task.resultMarkdown, !result.isEmpty, task.state != .running,
+                       !(task.isMacMiniHandoff && task.state == .open) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(task.state == .needsUser ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
+                            Text(task.isMacMiniHandoff ? L("Mac mini ARCA 결과", "From ARCA on the Mac mini")
+                                 : task.state == .needsUser ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
                                 .font(ChatType.small)
                                 .foregroundStyle(ChatInk.secondary)
                             MarkdownText(result, font: ChatType.body, tint: ChatInk.accent)
@@ -227,6 +237,45 @@ struct TaskDetailView: View {
 
     @ViewBuilder
     private func actions(_ task: TodoTask) -> some View {
+        if task.isMacMiniHandoff {
+            handoffActions(task)
+        } else {
+            localActions(task)
+        }
+    }
+
+    /// The Mac mini runs it; the phone only approves, re-sends or lets it go.
+    @ViewBuilder
+    private func handoffActions(_ task: TodoTask) -> some View {
+        switch task.state {
+        case .needsUser:
+            HStack(spacing: 10) {
+                secondary(L("그만두기", "Drop it")) { Self.drop(task) }
+                primary(L("승인하고 진행", "Approve & go")) { MacMiniHandoff.followUp(task); dismiss() }
+            }
+        case .failed:
+            primary(L("다시 시키기", "Send again")) { MacMiniHandoff.followUp(task); dismiss() }
+        case .open, .running, .tossed:
+            Text(L("Mac mini ARCA가 하고 있어요. 앱을 닫아도 계속해요.",
+                   "ARCA on the Mac mini is on it. It keeps going if you close the app."))
+                .font(ChatType.small)
+                .foregroundStyle(ChatInk.secondary)
+                .frame(maxWidth: .infinity)
+        default:
+            EmptyView()
+        }
+    }
+
+    private static func drop(_ task: TodoTask) {
+        task.state = .done
+        task.resultMarkdown = (task.resultMarkdown ?? "") + L("\n\n→ 그만두기로 했어요", "\n\n→ Dropped")
+        task.touch()
+        try? task.modelContext?.save()
+        RelaySync.shared.scheduleSync()
+    }
+
+    @ViewBuilder
+    private func localActions(_ task: TodoTask) -> some View {
         switch task.state {
         case .needsUser:
             HStack(spacing: 10) {
@@ -238,7 +287,10 @@ struct TaskDetailView: View {
         case .failed:
             primary(L("다시 실행", "Run again")) { TaskEngine.shared.start(task) }
         case .open:
-            primary(L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
+            VStack(spacing: 10) {
+                primary(L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
+                secondary(L("ARCA한테 시키기 · Mac mini", "Hand to ARCA · Mac mini")) { MacMiniHandoff.send(task) }
+            }
         default:
             EmptyView()
         }

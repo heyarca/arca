@@ -255,12 +255,12 @@ private struct QuestRow: View {
     @State private var showingResult = false
 
     /// ARCA judged it can do this itself and the user hasn't answered yet.
-    private var isAsking: Bool { task.state == .open && !task.actionKind.isManual }
+    private var isAsking: Bool { task.state == .open && !task.actionKind.isManual && !task.isMacMiniHandoff }
 
     /// One plain line on what "네" will do — not the classifier's reasoning,
     /// which read like an internal log ("…즉시 처리 필요").
     private var planLine: String? {
-        guard task.state == .open else { return nil }
+        guard task.state == .open, !task.isMacMiniHandoff else { return nil }
         switch task.actionKind {
         case .research: return L("찾아보고 출처와 함께 정리할게요.", "I'll look it up and summarize it with sources.")
         case .draft, .send: return L("바로 보낼 수 있게 초안을 써둘게요.", "I'll write a draft you can send as is.")
@@ -299,7 +299,15 @@ private struct QuestRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                statusLine
+                if task.isMacMiniHandoff {
+                    HandoffStatusLine(taskID: task.uid)
+                } else {
+                    statusLine
+                    if task.state == .open {
+                        HandToArcaButton(compact: true) { MacMiniHandoff.send(task) }
+                            .padding(.top, 2)
+                    }
+                }
                 if task.planJSON != nil {
                     PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
                         await ActionPlanRunner.run(task, context: planContext)
@@ -427,7 +435,7 @@ private struct QuestRow: View {
     }
 
     @ViewBuilder private var trailing: some View {
-        if task.actionKind == .manual && task.state == .open {
+        if task.actionKind == .manual && task.state == .open && !task.isMacMiniHandoff {
             Image(systemName: "person.fill")
                 .foregroundStyle(.secondary)
                 .help(L("직접 해야 하는 일이에요", "This one needs you"))
@@ -527,7 +535,7 @@ private extension String {
 private extension TodoTask {
     /// Where a to-do came from, in words a tester knows.
     var sourceLabel: String {
-        if sourceRaw.hasPrefix("meeting:") { return L("회의에서 · ", "From a meeting · ") }
+        if sourceRaw.hasPrefix("meeting:") || sourceRaw.hasPrefix("arca:meeting:") { return L("회의에서 · ", "From a meeting · ") }
         if sourceRaw == "user" { return "" }
         return ""
     }
