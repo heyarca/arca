@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { isOutward } from "../src/guard.ts";
 
 test("outward actions are detected", () => {
-  for (const t of ["체리 대표님께 슬랙 보내줘", "메일 발송해", "카톡 전송해줘", "30만원 송금해", "결제 진행해", "인스타에 게시해", "운영에 배포해줘", "send the deck to Juno", "publish the post", "pay the invoice", "답장 써서 보내"])
+  for (const t of ["체리 대표님께 슬랙 보내줘", "메일 발송해", "카톡 전송해줘", "30만원 송금해", "결제 진행해", "인스타에 게시해", "운영에 배포해줘", "send the deck to Juno", "publish the post", "pay the invoice", "답장 써서 보내", "오래된 브랜치 삭제해", "그 파일 지워줘", "delete the old tag"])
     assert.equal(isOutward(t), true, t);
 });
 

@@ -26,3 +26,9 @@ test("creates the header when the file is missing or has none", () => {
   appendPending(join(dir, "b.md"), "- two");
   assert.equal(readFileSync(join(dir, "b.md"), "utf8"), "# notes\n\n## pending\n- two\n");
 });
+
+test("who and ref fill the actor and evidence columns", () => {
+  const at = new Date("2026-11-07T05:04:00Z");
+  const line = ledgerLine({ at, project: "research", task: "t", result: "r", eventId: 5, who: "슬랙 박민성", ref: "slack:C1/1.0" });
+  assert.equal(line, "- 2026-11-07 14:04 | Arca Max(슬랙 박민성) | research | 실행 | t → r | event:5 slack:C1/1.0");
+});

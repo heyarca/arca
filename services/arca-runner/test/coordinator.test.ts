@@ -99,3 +99,41 @@ test("voice answer: ledger line; typed message: none", async () => {
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(ledger.length, 1); assert.match(ledger[0], /→ 정리했어요\. 세부는 대화에 있어요\. \| event:9$/);
 });
+
+const slack = (id: number, text: string, extra: Record<string, unknown> = {}) => ({ ...msg(id, text), actor: "slack:U1", payload: { text, source: "slack", slack: { team: "T1", channel: "C1", threadTs: "1.0", msgTs: "1.0", user: "U1", userName: "박민성" }, ...extra } });
+
+test("slack outward task without approval: blocked, no worker", async () => {
+  let started = 0;
+  const c = new Coordinator({ ...base, post: async () => {}, llm: routeTo("work"),
+    engine: { start: async () => { started++; return { ok: true, worktree: "", branch: "", text: "" }; } }, ledger: () => {}, notify: async () => {} });
+  c.handle(slack(11, "me@thezonebio.com으로 메일 보내줘"));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(started, 0);
+});
+
+test("slack task approved in Slack runs the worker; ledger names the asker and the thread; no Telegram notify", async () => {
+  const ledger: string[] = [], notes: string[] = [];
+  let started = 0;
+  const c = new Coordinator({ ...base, post: async () => {}, llm: routeTo("work"),
+    engine: { start: async () => { started++; return { ok: true, worktree: "/w", branch: "max/x", text: "보냈어요" }; } },
+    ledger: (l) => ledger.push(l), notify: async (t) => { notes.push(t); } });
+  c.handle(slack(12, "me@thezonebio.com으로 메일 보내줘", { approved: true, approvedBy: "U1" }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(started, 1);
+  assert.equal(ledger.length, 1);
+  assert.match(ledger[0], /\| Arca Max\(슬랙 박민성\) \| research \| 실행 \| .* → 완료: 보냈어요 \| event:12 slack:C1\/1\.0$/);
+  assert.equal(notes.length, 0);
+});
+
+test("worker_done: one artifact per changed file, small text inlined", async () => {
+  const posted: any[] = [];
+  const c = new Coordinator({ ...base, post: async (e) => { posted.push(e); }, llm: routeTo("work"),
+    engine: { start: async () => ({ ok: true, worktree: "/w", branch: "max/x", text: "커밋했어요", commit: "abc1234", files: [{ path: "/w/research/t.md", content: "hello" }, { path: "/w/big.bin" }] }) } });
+  c.handle(slack(13, "research 폴더에 테스트 파일 만들고 커밋해"));
+  await new Promise((r) => setTimeout(r, 30));
+  const done = posted.find((p) => p.kind === "worker_done");
+  assert.equal(done.payload.commit, "abc1234");
+  assert.ok(!("files" in done.payload), "file contents ride on artifact events, not worker_done");
+  const arts = posted.filter((p) => p.kind === "artifact").map((p) => p.payload);
+  assert.deepEqual(arts.map((a) => [a.path, a.content]), [["/w/research/t.md", "hello"], ["/w/big.bin", undefined]]);
+});
