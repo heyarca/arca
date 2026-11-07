@@ -100,10 +100,23 @@ final class ChatSession {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draftText = ""
+        submit(text)
+    }
+
+    /// The one path every message takes, typed or spoken. `voice` is the
+    /// "Arca에게 말하기" shortcut: an outward ask (send, pay, post) never runs
+    /// from there — it becomes a desk task forced to `.send`, which the desk
+    /// only ever drafts and parks at 확인 필요 until the user taps 승인.
+    func submit(_ text: String, voice: Bool = false) {
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
-        IntentTagger.tag(text, surface: "chat")
+        IntentTagger.tag(text, surface: voice ? "voice" : "chat")
+        if voice, VoiceReply.isOutward(text) {
+            startTask(title: String(text.prefix(60)), kind: .send, ack: VoiceReply.approvalAck,
+                      request: text, sibling: nil)
+            return
+        }
         guard let key = ArcaCloud.anthropicKey, !key.isEmpty, TaskEngine.shared.desk != nil else {
             runTurn()
             return
@@ -121,6 +134,36 @@ final class ChatSession {
                           sibling: attachTo.map { running[$0] })
             }
         }
+    }
+
+    // MARK: - Voice ("Arca에게 말하기")
+
+    /// Every spoken message lands in this one conversation, so it shows up in
+    /// the chat history like any other thread.
+    static let voiceConversationId = "arca-voice"
+    static var voiceTaskSource: String { "chat:\(voiceConversationId)" }
+
+    /// Runs a spoken message through the normal chat path and returns what to
+    /// say back: the start of the answer, "맡겼어요…" for a task, or the
+    /// approval line for an outward ask. Gives up talking after `timeout`;
+    /// the answer still lands in the chat.
+    static func askByVoice(_ text: String, timeout: Duration = .seconds(20)) async -> String {
+        let session = ChatSession(conversationId: voiceConversationId)
+        if let context = AppServices.shared.container?.mainContext {
+            let id = voiceConversationId
+            let entries = (try? context.fetch(FetchDescriptor<ChatLogEntry>(
+                predicate: #Predicate { $0.conversationId == id },
+                sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+            session.restore(from: Array(entries.suffix(20)))
+        }
+        let start = session.messages.count + 1
+        session.submit(text, voice: true)
+        let reply = await VoiceReply.waitFor(timeout: timeout, every: .milliseconds(250)) { @MainActor in
+            VoiceReply.reply(after: session.messages.dropFirst(start).filter { $0.role == .assistant }.map {
+                VoiceReply.Turn(text: $0.displayText, hasTask: $0.parts.contains { $0.taskID != nil }, pending: $0.isPending)
+            })
+        }
+        return reply ?? VoiceReply.timeoutReply
     }
 
     /// The chat's tasks still working, oldest first — what "그것도 같이" means.

@@ -36,8 +36,38 @@ struct RecordWithARCAIntent: AppIntent {
     }
 }
 
+/// "Arca에게 말하기" — the Action Button / Siri / Shortcuts entry. Runs
+/// without opening the app, from the lock screen too: the system's on-device
+/// dictation turns speech into the text parameter (no audio leaves the
+/// phone), the normal chat path answers into the "arca-voice" conversation,
+/// and the start of the reply is spoken back.
+struct AskArcaIntent: AppIntent {
+    static let title: LocalizedStringResource = "Arca에게 말하기"
+    static let description = IntentDescription("앱을 열지 않고 Arca에게 말하고, 대답을 바로 들어요.")
+    static let openAppWhenRun = false
+
+    @Parameter(title: "할 말", requestValueDialog: IntentDialog("무엇을 할까요?"))
+    var text: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let reply = await ChatSession.askByVoice(text)
+        return .result(dialog: "\(reply)")
+    }
+}
+
 struct ArcaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: AskArcaIntent(),
+            phrases: [
+                "\(.applicationName)에게 말하기",
+                "\(.applicationName)한테 물어봐",
+                "\(.applicationName)에게 물어봐",
+                "Ask \(.applicationName)",
+            ],
+            shortTitle: "Arca에게 말하기",
+            systemImageName: "bubble.left.and.text.bubble.right.fill")
         AppShortcut(
             intent: TalkToARCAIntent(),
             phrases: ["Talk to \(.applicationName)"],

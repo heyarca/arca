@@ -51,6 +51,7 @@
 		225496038B58E3099EB410B0 /* ZoneEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376E7AEBEFE4B145D56F821E /* ZoneEngine.swift */; };
 		225EE0F54E720E61061F39DC /* FocusMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1242AE25F7831562835F5E0F /* FocusMode.swift */; };
 		23508B446043F29680AC05FD /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
+		23E053C6D71F0361E1A54E47 /* ActionButtonCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4527AE926CB99A286EC3CD8F /* ActionButtonCard.swift */; };
 		2474C1F5CA3BF7003AF54A98 /* AppServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82731CD2C6E93B4C80F2272C /* AppServices.swift */; };
 		2493E4003B27898955F20AA9 /* VitalsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 543C02423F6F88E226119621 /* VitalsStore.swift */; };
 		2507446A56FAF998D45DF30D /* ArcaVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51B238B02822DC0AE2DDFFD8 /* ArcaVoiceApp.swift */; };
@@ -389,6 +390,7 @@
 		CB4D5288CD4BA1170FFE7411 /* TranscriptionPrefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EC4336384285DD9ED9D8280 /* TranscriptionPrefs.swift */; };
 		CC8256CCAC8A5BEA15A4C314 /* DayLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53522C2C5C3826D2AFB9F83B /* DayLogView.swift */; };
 		CD1002CA56927BF8FE91D31A /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF038E0787776F6E8E323E0D /* SessionDetailView.swift */; };
+		CE03D164ADCD4C3C0D477BA0 /* ActionButtonCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4527AE926CB99A286EC3CD8F /* ActionButtonCard.swift */; };
 		CEED398AE19D9E47C8240B55 /* SkinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785C78DA8EA61A38047E7465 /* SkinsView.swift */; };
 		CFB46A60755F5B0D8452FEF3 /* NotchAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124BC3BE9E2377DC2DC7DDC4 /* NotchAgent.swift */; };
 		D133CBEEB29745F330342B8F /* BrowserAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AC922DC1E22782DF5CE7FD /* BrowserAgent.swift */; };
@@ -426,6 +428,7 @@
 		EA53283BE0501CB2B4952970 /* CompanionGenesis.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC41829B6BEE8B993A3C5FC0 /* CompanionGenesis.swift */; };
 		EAA84E44F0EE06E51C6805D8 /* CompanionTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC68367DF6F2A00E8819A7B /* CompanionTour.swift */; };
 		EB2B7D8092776D72356B639F /* ScreenGrab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944F799FBFBD4F5DCE3019C7 /* ScreenGrab.swift */; };
+		EC23E9848A3D275FC9F6442D /* ActionButtonCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4527AE926CB99A286EC3CD8F /* ActionButtonCard.swift */; };
 		EC6284E258BEC77CE4842838 /* ArcaTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16F2EB7A5B10040606E35425 /* ArcaTheme.swift */; };
 		ED279BE553EE28D60D4DE596 /* FloatingCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */; };
 		EF1E159AC864EFC90CC1242B /* BrainEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A2E73A6DB6F112E58F3F5A /* BrainEntry.swift */; };
@@ -555,6 +558,7 @@
 		3C72D6C67FF4E97FD1414728 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
 		3EEEF947D0CEDC84F37C7F8D /* VitalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VitalsView.swift; sourceTree = "<group>"; };
 		3FA024F3A5A5113B70C6C446 /* CalendarEventCreator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEventCreator.swift; sourceTree = "<group>"; };
+		4527AE926CB99A286EC3CD8F /* ActionButtonCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionButtonCard.swift; sourceTree = "<group>"; };
 		454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiLibraryView.swift; sourceTree = "<group>"; };
 		455508D2F1E7E4283B429942 /* ArcaVoiceWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ArcaVoiceWatch.entitlements; sourceTree = "<group>"; };
 		45667ADF4278F8378B7393B0 /* BrainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainView.swift; sourceTree = "<group>"; };
@@ -1145,6 +1149,7 @@
 		C434109B3684D151749A0B61 /* Chat */ = {
 			isa = PBXGroup;
 			children = (
+				4527AE926CB99A286EC3CD8F /* ActionButtonCard.swift */,
 				092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */,
 				7C1645C01E93CC9717B1F0EC /* AsideBridge.swift */,
 				D7C41EE7D1BF8EBD222BF745 /* ChatBubbleView.swift */,
@@ -1480,6 +1485,7 @@
 			files = (
 				081DAE58119388F801DCB143 /* AIAccountView.swift in Sources */,
 				33D7BD22F21FD3DEBF62CE92 /* AccountSwitcher.swift in Sources */,
+				23E053C6D71F0361E1A54E47 /* ActionButtonCard.swift in Sources */,
 				61963EE7F217ED4FBB78BC6F /* ActionItemsCard.swift in Sources */,
 				4B33069A5489B1B5FBB17C69 /* ActionPlanRunner.swift in Sources */,
 				35D7CAEF66CBDFDA74642857 /* AmbientOps.swift in Sources */,
@@ -1635,6 +1641,7 @@
 			files = (
 				2001A96891D8377F8C2F8073 /* AIAccountView.swift in Sources */,
 				29C617BF860550A479D20379 /* AccountSwitcher.swift in Sources */,
+				CE03D164ADCD4C3C0D477BA0 /* ActionButtonCard.swift in Sources */,
 				A3C8A637CBF3D17816618F86 /* ActionItemsCard.swift in Sources */,
 				1C9FCDF8250E0BB5CFD6F6F9 /* ActionPlanRunner.swift in Sources */,
 				F336100BAB08C31DD593C25F /* AmbientOps.swift in Sources */,
@@ -1777,6 +1784,7 @@
 			files = (
 				DA5734FDF5B7528A059808A2 /* AIAccountView.swift in Sources */,
 				68B8FE1F5770DE4242C18347 /* AccountSwitcher.swift in Sources */,
+				EC23E9848A3D275FC9F6442D /* ActionButtonCard.swift in Sources */,
 				875E14D09F06A687C82DE18E /* ActionItemsCard.swift in Sources */,
 				39896751AD7E131AA2B5365A /* ActionPlanRunner.swift in Sources */,
 				786B1AC912D50EF59A2C67A5 /* AmbientOps.swift in Sources */,

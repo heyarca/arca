@@ -1,6 +1,9 @@
 import Foundation
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Classifies tasks (autonomy judgment) and runs the ones ARCA is allowed to
 /// "toss" — research/draft via Claude anywhere; send/broad via Codex on the
@@ -28,6 +31,13 @@ final class TaskEngine {
         guard desk == nil else { return }
         let desk = TaskDesk(context: context, work: { [weak self] task, draftOnly, log in
             guard let self else { throw TaskError.noKey }
+            #if os(iOS)
+            // A task started from the shortcut runs with the app in the
+            // background; ask iOS for the extra minute it allows.
+            // ponytail: ~30s of background time; longer work finishes when the app is next opened.
+            let bg = UIApplication.shared.beginBackgroundTask(withName: "arca-task")
+            defer { UIApplication.shared.endBackgroundTask(bg) }
+            #endif
             return try await self.work(task, draftOnly: draftOnly, log: log)
         }, send: { [weak self] task in
             guard let self else { throw TaskError.noKey }
@@ -37,6 +47,13 @@ final class TaskEngine {
             guard let self else { return }
             if self.deskRunning > desk.runningCount, task.state == .done || task.state == .needsUser {
                 self.lastFinishedAt = .now
+                #if os(iOS)
+                // A task asked for by voice: the shortcut already said "맡겼어요",
+                // so the finish (or the draft waiting for 승인) is a notification.
+                if task.sourceRaw == ChatSession.voiceTaskSource {
+                    SummaryNotifier.taskHandled(title: task.title, needsReview: task.state == .needsUser)
+                }
+                #endif
             }
             self.deskRunning = desk.runningCount
             RelaySync.shared.scheduleSync()

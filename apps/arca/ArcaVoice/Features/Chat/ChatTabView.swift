@@ -18,6 +18,8 @@ struct ChatTabView: View {
             VStack(spacing: 0) {
                 ChatPetHeader(thinking: chat.isThinking, listening: voice.isListening)
                     .padding(.horizontal, 16).padding(.vertical, 6)
+                ActionButtonCard()
+                    .padding(.horizontal, 16).padding(.bottom, 6)
                 conversationRail
                 messages
                     // Swipe the thread down (or tap it) to put the keyboard

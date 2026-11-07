@@ -39,6 +39,10 @@ targets:
       path: ArcaVoice/Support/Info.plist
       properties:
         CFBundleDisplayName: ARCA
+        # Siri hears "아카" — lets "아카한테 물어봐" match the Arca에게 말하기 shortcut.
+        INAlternativeAppNames:
+          - INAlternativeAppName: 아카
+          - INAlternativeAppName: 아르카
         # Encryption is provided solely by Apple OS frameworks (CryptoKit/TLS).
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
