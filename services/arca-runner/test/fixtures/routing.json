@@ -1,0 +1,22 @@
+[
+  { "text": "반지 세라믹 견적 보내줘", "projectId": "ring" },
+  { "text": "ARCA Note 월 12,900으로 가격 바꿔줘", "projectId": "note" },
+  { "text": "체리 대표님 답 왔어?", "projectId": "cheriexx" },
+  { "text": "오늘 점심 뭐 먹지", "projectId": null },
+  { "text": "펌웨어 터치 제스처 꾹 누르기 코드 고쳐줘", "projectId": "ring" },
+  { "text": "노트앱 구독 결제 화면에서 영수증 복원 버튼 추가해", "projectId": "note" },
+  { "text": "체리 파일럿 5명 슬랙 봇 세팅 상태 확인해줘", "projectId": "cheriexx" },
+  { "text": "내일 날씨 알려줘", "projectId": null },
+  { "text": "반지 제조사 샘플 일정 언제까지라고 했지?", "projectId": "ring" },
+  { "text": "플레이스토어 테스트 12명 모집 글 써줘", "projectId": "note" },
+  { "text": "체리엑스엑스 AX 계약 재서명 일정 정리해", "projectId": "cheriexx" },
+  { "text": "녹음 원본 파일 내보내기 버그 원인 찾아봐", "projectId": "note" },
+  { "text": "Arca Ring develop 페이지에 배터리 스펙 섹션 추가하고 배포해", "projectId": "ring" },
+  { "text": "인스타 릴스 아이디어 3개만 줘", "projectId": null },
+  { "text": "체리 게이트웨이 인증값 갱신됐는지 확인", "projectId": "cheriexx" },
+  { "text": "아카노트 TestFlight 새 빌드 올려줘", "projectId": "note" },
+  { "text": "링 충전 케이스 렌더 이미지 만들어줘", "projectId": "ring" },
+  { "text": "엄마 생신 선물 추천해줘", "projectId": null },
+  { "text": "체리 JV 지분 구조 메모 읽고 요약해줘", "projectId": "cheriexx" },
+  { "text": "앱 요약이 너무 길다는 피드백 있었는데 요약 프롬프트 손봐줘 (회의록 앱)", "projectId": "note" }
+]
