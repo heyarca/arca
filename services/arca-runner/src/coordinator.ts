@@ -4,9 +4,13 @@ import type { WorkerEngine } from "./engine.ts";
 import type { Step } from "./stream.ts";
 import { route, type Project } from "./router.ts";
 import { statusContext, ledgerLinesFor } from "./status.ts";
+import { isOutward } from "./guard.ts";
+import { ledgerLine } from "./ledger.ts";
 import type { MaxEventInput, MaxEventRow } from "./types.ts";
 
-type Deps = { post: (e: MaxEventInput) => Promise<unknown>; llm: Llm; engine: WorkerEngine; projects: () => Project[]; repoOf: (id: string) => string | null; history: () => MaxEventRow[]; ledgerText: () => string; maxWorkers?: number };
+type Deps = { post: (e: MaxEventInput) => Promise<unknown>; llm: Llm; engine: WorkerEngine; projects: () => Project[]; repoOf: (id: string) => string | null; history: () => MaxEventRow[]; ledgerText: () => string; maxWorkers?: number;
+  /** Voice-originated tasks only: one CORE ledger-outbox line each, and a completion notice when a worker ends. */
+  ledger?: (line: string) => void; notify?: (text: string) => Promise<void> };
 const ARTIFACT = /(?:^|[\s`'"(])(\/[^\s`'")]+\.(?:pdf|png|jpg|html))/g;
 
 export class Coordinator {
@@ -22,25 +26,33 @@ export class Coordinator {
 
   private async run(e: MaxEventRow) {
     const text = String(e.payload.text);
+    const voice = e.payload.source === "voice";
+    const log = (projectId: string | null, result: string) => { if (voice) this.d.ledger?.(ledgerLine({ project: projectId ?? "-", task: text, result, eventId: e.id })); };
     await this.d.post({ kind: "ack", actor: "coordinator", payload: { forId: e.id } });
     const projects = this.d.projects();
     const r = await route(text, projects, this.d.llm);
     await this.d.post({ kind: "route", actor: "coordinator", projectId: r.projectId, payload: { forId: e.id, ...r } });
+    if (isOutward(text)) {
+      const answer = "결재가 필요해요. 밖으로 나가는 일이라 바로 실행하지 않았어요. 맥에서 확인한 뒤 진행할게요.";
+      await this.d.post({ kind: "agent_msg", actor: "coordinator", projectId: r.projectId, payload: { forId: e.id, text: answer, approval: { action: text, status: "pending", options: ["승인", "취소"] } } });
+      return log(r.projectId, "결재 대기");
+    }
     const project = projects.find((p) => p.id === r.projectId);
     if (project && /어디까지|진행|상태/.test(text)) {
       const ctx = statusContext(project.id, this.d.history(), ledgerLinesFor(project, this.d.ledgerText()));
       const answer = await this.d.llm(ctx.prompt, "sonnet");
       await this.d.post({ kind: "agent_msg", actor: "coordinator", projectId: project.id, payload: { forId: e.id, text: answer }, refs: ctx.refs.slice(0, 20) });
-      return;
+      return log(project.id, answer);
     }
     const repo = r.projectId ? this.d.repoOf(r.projectId) : null;
-    if (r.mode === "work" && repo) return this.work(e, text, r.projectId!, repo);
+    if (r.mode === "work" && repo) return this.work(e, text, r.projectId!, repo, voice ? log : null);
     const answer = await this.d.llm(text, "sonnet");
     await this.d.post({ kind: "agent_msg", actor: "coordinator", projectId: r.projectId, payload: { forId: e.id, text: answer } });
+    log(r.projectId, answer);
     for (const m of answer.matchAll(ARTIFACT)) await this.d.post({ kind: "artifact", actor: "coordinator", projectId: r.projectId, payload: { path: m[1] } });
   }
 
-  private async work(e: MaxEventRow, text: string, projectId: string, repo: string) {
+  private async work(e: MaxEventRow, text: string, projectId: string, repo: string, log: ((p: string, result: string) => void) | null) {
     if (this.running >= (this.d.maxWorkers ?? 4)) await new Promise<void>((r) => this.queue.push(r));
     this.running++;
     const workerId = randomUUID().slice(0, 8);
@@ -58,6 +70,11 @@ export class Coordinator {
       const res = await this.d.engine.start({ id: workerId, repo, prompt: text, model: "sonnet" }, onStep);
       await chain;
       await this.d.post({ kind: "worker_done", actor: `worker:${workerId}`, projectId, payload: { workerId, ...res } });
+      if (log) {
+        const result = `${res.ok ? "완료" : "실패"}: ${res.text}`;
+        log(projectId, result);
+        await this.d.notify?.(`Arca Max ${projectId}: ${text.slice(0, 80)}\n→ ${result.slice(0, 300)}`).catch(() => {});
+      }
       for (const m of res.text.matchAll(ARTIFACT)) await this.d.post({ kind: "artifact", actor: `worker:${workerId}`, projectId, payload: { workerId, path: m[1] } });
     } finally {
       this.running--;

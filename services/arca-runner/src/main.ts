@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { Relay, follow } from "./relay.ts";
 import { claudeLlm } from "./llm.ts";
 import { DirectEngine } from "./engine.ts";
 import { Coordinator } from "./coordinator.ts";
+import { appendPending } from "./ledger.ts";
 import type { Project } from "./router.ts";
 import type { MaxEventRow } from "./types.ts";
 
@@ -20,6 +21,15 @@ const load = <T>(f: string, dflt: T): T => (existsSync(join(CFG, f)) ? JSON.pars
 const projects = () => load<(Project & { repo?: string })[]>("projects.json", []);
 const ledgerPath = process.env.ARCA_MAX_LEDGER ?? join(homedir(), "orca/projects/CORE/ledger");
 const history: MaxEventRow[] = [];
+// Voice tasks: one line in the ARCA ledger outbox (synced into the CORE ledger), completion via the Arca Telegram bot (no APNs yet).
+const outbox = process.env.ARCA_MAX_OUTBOX ?? join(homedir(), "Documents/ME/arca/ledger-outbox.md");
+const reportMin = process.env.ARCA_MAX_NOTIFY_CMD ?? join(homedir(), "orca/projects/CORE/bin/report-min");
+const notify = (text: string) => new Promise<void>((resolve) => {
+  const p = spawn(reportMin, [], { stdio: ["pipe", "inherit", "inherit"] });
+  p.on("error", (err) => { console.error("notify failed", err.message); resolve(); });
+  p.on("close", (code) => { if (code) console.error("notify exit", code); resolve(); });
+  p.stdin.end(text);
+});
 
 const coord = new Coordinator({
   post: (e) => relay.post(e),
@@ -28,6 +38,8 @@ const coord = new Coordinator({
   projects,
   repoOf: (id) => projects().find((p) => p.id === id)?.repo ?? null,
   history: () => history,
+  ledger: (line) => { try { appendPending(outbox, line); } catch (err) { console.error("ledger failed", (err as Error).message); } },
+  notify,
   ledgerText: () => { try { return execFileSync("sh", ["-c", `cat "${ledgerPath}"/*.md`]).toString(); } catch { return ""; } },
 });
 

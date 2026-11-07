@@ -55,3 +55,47 @@ test("a path in a plain answer (even in backticks) becomes an artifact event", a
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(posted.find((p) => p.kind === "artifact")?.payload.path, "/tmp/x/index.html");
 });
+
+const voice = (id: number, text: string) => ({ ...msg(id, text), payload: { text, source: "voice" } });
+const routeTo = (mode: "work" | "answer") => async (p: string) => (p.includes("JSON 한 줄") ? `{"projectId":"research","confidence":0.9,"mode":"${mode}"}` : "정리했어요. 세부는 대화에 있어요.");
+const base = { projects: () => [{ id: "research", name: "Research", aliases: [], summary: "" }], repoOf: () => "/repo", history: () => [], ledgerText: () => "" };
+
+test("outward voice command: no worker, approval agent_msg, ledger line, no notify", async () => {
+  const posted: any[] = [], ledger: string[] = [], notes: string[] = [];
+  let started = 0;
+  const c = new Coordinator({ ...base, post: async (e) => { posted.push(e); }, llm: routeTo("work"),
+    engine: { start: async () => { started++; return { ok: true, worktree: "", branch: "", text: "" }; } },
+    ledger: (l) => ledger.push(l), notify: async (t) => { notes.push(t); } });
+  c.handle(voice(7, "체리 대표님께 슬랙 보내줘"));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(started, 0);
+  const a = posted.find((p) => p.kind === "agent_msg");
+  assert.equal(a.payload.forId, 7);
+  assert.match(a.payload.text, /^결재가 필요해요/);
+  assert.equal(a.payload.approval.status, "pending");
+  assert.ok(!posted.some((p) => p.kind === "worker_started"));
+  assert.equal(ledger.length, 1); assert.match(ledger[0], /결재 대기 \| event:7$/);
+  assert.equal(notes.length, 0);
+});
+
+test("voice worker: one ledger line and one notify at worker_done", async () => {
+  const ledger: string[] = [], notes: string[] = [];
+  const c = new Coordinator({ ...base, post: async () => {}, llm: routeTo("work"),
+    engine: { start: async () => ({ ok: true, worktree: "/w", branch: "max/x", text: "폴더 3개로 정리했어요" }) },
+    ledger: (l) => ledger.push(l), notify: async (t) => { notes.push(t); } });
+  c.handle(voice(8, "research 폴더 정리해줘"));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(ledger.length, 1); assert.match(ledger[0], /\| research \| 실행 \| research 폴더 정리해줘 → 완료: 폴더 3개로 정리했어요 \| event:8$/);
+  assert.equal(notes.length, 1); assert.match(notes[0], /폴더 3개로 정리했어요/);
+});
+
+test("voice answer: ledger line; typed message: none", async () => {
+  const ledger: string[] = [];
+  const c = new Coordinator({ ...base, post: async () => {}, llm: routeTo("answer"),
+    engine: { start: async () => ({ ok: true, worktree: "", branch: "", text: "" }) },
+    ledger: (l) => ledger.push(l), notify: async () => {} });
+  c.handle(voice(9, "리서치 몇 개야"));
+  c.handle(msg(10, "리서치 몇 개야"));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(ledger.length, 1); assert.match(ledger[0], /→ 정리했어요\. 세부는 대화에 있어요\. \| event:9$/);
+});
