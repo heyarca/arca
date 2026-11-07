@@ -8,6 +8,9 @@ import ArcaVoiceKit
 /// open our own Settings page, then follow this coach mark. Shared by the
 /// onboarding page, the chat card and Settings.
 enum ActionButtonSetup {
+    /// Landing page with the signed "Arca" shortcut (Dictate → Arca에게 말하기).
+    static let shortcutPage = URL(string: "https://teams.heyarca.app/shortcut")!
+
     static func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
@@ -20,6 +23,15 @@ enum ActionButtonSetup {
         ("단축어 선택", "옆으로 넘겨 ‘단축어’ › ‘단축어 선택’"),
         ("Arca에게 말하기", "ARCA › Arca에게 말하기"),
     ]
+}
+
+/// "단축어 한 번에 받기": opens the landing page in Safari, where one tap
+/// hands the signed shortcut to the Shortcuts app's Add sheet.
+struct GetShortcutButton: View {
+    var body: some View {
+        Link(L("단축어 한 번에 받기", "Get the shortcut"), destination: ActionButtonSetup.shortcutPage)
+            .buttonStyle(.arcaSecondary)
+    }
 }
 
 /// Looping mock of the three Settings screens, with the tapped row pulsing.
@@ -85,6 +97,7 @@ struct ActionButtonSheet: View {
                 .font(.title3.weight(.bold)).foregroundStyle(ArcaTheme.ink)
             ActionButtonCoach()
             Spacer(minLength: 0)
+            GetShortcutButton()
             Button(L("설정 열기", "Open Settings")) {
                 ActionButtonSetup.openSettings()
                 onDone()
@@ -94,7 +107,7 @@ struct ActionButtonSheet: View {
         }
         .padding(24)
         .background(ArcaTheme.bg)
-        .presentationDetents([.medium])
+        .presentationDetents([.fraction(0.6)])
     }
 }
 #endif

@@ -297,7 +297,10 @@ private struct ActionButtonPage: View {
                    cta: L("설정 열기", "Open Settings"),
                    action: { ActionButtonSetup.openSettings(); UserDefaults.standard.set(true, forKey: "arca.actionButtonCard.dismissed"); action() },
                    secondary: (L("나중에 할게요", "Later"), action)) {
-            ActionButtonCoach()
+            VStack(spacing: 16) {
+                ActionButtonCoach()
+                GetShortcutButton()
+            }
         }
     }
 }

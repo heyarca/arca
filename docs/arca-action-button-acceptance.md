@@ -34,3 +34,10 @@ Unit tests: `VoiceReplyTests` 6/6 (reply selection, speakable trimming, timeout,
 - Real-device check of items 1 and 2 (latency, lock screen, notification).
 - Korean Siri phrase ("아카한테 물어봐") is untested: the app's development language is en. If Siri does not match, add `AppShortcuts.xcstrings` with ko.
 - Long tasks only get ~30s of background time; the rest finishes the next time the app is opened. Handing long work to the Mac is the next step.
+
+## "단축어 한 번에 받기" (2026-11-07)
+
+- Page: https://teams.heyarca.app/shortcut (Vercel `arca-teams-download`, source `~/orca/projects/arca-teams-download/shortcut/`).
+- File: `/shortcut/Arca.shortcut`, signed with `shortcuts sign --mode anyone` (Apple cert chain only, no signer identity). Two actions: Dictate Text → `com.thezone.arca.voice.AskArcaIntent` (`text` = dictated text). No token: auth stays in the installed app.
+- App: onboarding Action Button page and the "동작 버튼에 연결" sheet have a "단축어 한 번에 받기" button that opens the page.
+- Not yet: an iCloud share link (needs the Shortcuts share UI), and real-iPhone import.
