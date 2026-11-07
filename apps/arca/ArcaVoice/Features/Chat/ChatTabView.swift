@@ -55,6 +55,7 @@ struct ChatTabView: View {
             .navigationTitle(L("채팅", "Chat"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { NoticeBellButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         startNewChat()
@@ -264,29 +265,39 @@ struct ChatTabView: View {
             }
             .overlay {
                 if chat.messages.isEmpty && activeLog.isEmpty {
-                    VStack(spacing: 18) {
-                        ArcaEmptyState(
-                            title: L("무엇이든 물어보세요", "Ask anything"))
-                            .frame(maxHeight: 320)
-                        VStack(spacing: 8) {
-                            ForEach([L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
-                                     L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
-                                     L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?")], id: \.self) { prompt in
-                                Button {
-                                    chat.draftText = prompt
-                                    chat.send()
-                                } label: {
-                                    Text(prompt)
-                                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.9))
-                                        .padding(.horizontal, 16).padding(.vertical, 10)
-                                        .background(.white.opacity(0.08), in: Capsule())
-                                }
-                                .buttonStyle(.arcaPress)
-                            }
+                    // With the keyboard up the thread is short: drop the pet
+                    // rather than let the prompts spill over the composer
+                    // (they sat on top of the text field and ate its taps).
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: 18) {
+                            ArcaEmptyState(title: L("무엇이든 물어보세요", "Ask anything"))
+                                .frame(maxHeight: 320)
+                            starterPrompts
                         }
+                        starterPrompts
+                        Color.clear
                     }
                 }
+            }
+        }
+    }
+
+    private var starterPrompts: some View {
+        VStack(spacing: 8) {
+            ForEach([L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
+                     L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
+                     L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?")], id: \.self) { prompt in
+                Button {
+                    chat.draftText = prompt
+                    chat.send()
+                } label: {
+                    Text(prompt)
+                        .font(.system(.subheadline, design: .rounded, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.arcaPress)
             }
         }
     }

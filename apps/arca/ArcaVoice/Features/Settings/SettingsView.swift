@@ -58,14 +58,7 @@ struct SettingsView: View {
     #endif
 
     var body: some View {
-        Form {
-            #if os(iOS)
-            simpleSections
-            #else
-            fullSections
-            #endif
-        }
-        .formStyle(.grouped)
+        settingsContent
         #if os(iOS)
         .sheet(isPresented: $showActionButton) { ActionButtonSheet() }
         #endif
@@ -669,61 +662,178 @@ struct SettingsView: View {
             #endif
     }
 
+    @ViewBuilder private var settingsContent: some View {
+        #if os(iOS)
+        phoneSettings
+        #else
+        Form { fullSections }
+            .formStyle(.grouped)
+        #endif
+    }
+
     #if os(iOS)
     @State private var signingIn = false
+    @AppStorage(ActionButtonSetup.doneKey) private var shortcutDone = false
+    @Environment(\.openURL) private var openURL
 
-    /// The phone's settings: one thing per row, no keys or engines on show.
-    @ViewBuilder private var simpleSections: some View {
-        Section {
-            NavigationLink {
-                ProfileView()
-            } label: {
-                Label(ownerName.isEmpty ? L("프로필", "Profile") : ownerName, systemImage: "person.crop.circle")
-            }
-            Picker(L("언어", "Language"), selection: Binding(
-                get: { language.choice },
-                set: { language.set($0) }
-            )) {
-                ForEach(ArcaLanguage.Choice.allCases) { choice in
-                    Text(choice.label).tag(choice)
-                }
-            }
-            if let email = AccountDefaults.string("cloudAccountEmail") {
-                LabeledContent(L("계정", "Account"), value: email)
-            } else {
-                Button(signingIn ? L("여는 중이에요", "Opening") : L("Google로 로그인", "Sign in with Google")) {
-                    signingIn = true
-                    Task { @MainActor in
-                        _ = await GoogleSignIn.shared.signIn()
-                        signingIn = false
+    /// The phone's settings, in ARCA's own clothes: the pet and your name on
+    /// top, then grouped night cards with an ember icon per row. One thing per
+    /// row; keys and engines stay behind 고급 설정.
+    private var phoneSettings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                profileCard
+
+                settingsGroup(L("동작 버튼·단축어", "Action Button & Shortcut")) {
+                    SettingsRowButton(icon: "button.programmable",
+                                      title: L("동작 버튼에 연결", "Connect to Action Button"),
+                                      sub: L("누르고 말하면 앱을 열지 않아도 대답해요", "Press and talk, no app needed")) {
+                        showActionButton = true
+                    }
+                    rowDivider
+                    SettingsRowButton(icon: "square.and.arrow.down",
+                                      title: L("단축어 한 번에 받기", "Get the shortcut"),
+                                      sub: shortcutDone ? L("받았어요. 다시 받아도 돼요", "Done. You can get it again")
+                                                        : L("Safari에서 한 번 누르면 추가돼요", "One tap in Safari adds it"),
+                                      trailing: shortcutDone ? "checkmark" : "arrow.up.right") {
+                        ActionButtonSetup.markDone()
+                        openURL(ActionButtonSetup.shortcutPage)
                     }
                 }
-                .disabled(signingIn)
+
+                settingsGroup(L("알림", "Notifications")) {
+                    SettingsRow(icon: "sun.horizon.fill", title: L("아침 브리핑", "Morning brief"),
+                                sub: L("하루 시작에 오늘 할 일과 컨디션을 알려드려요", "Today's tasks and condition, first thing")) {
+                        Toggle("", isOn: $morningBriefEnabled).labelsHidden().tint(ArcaTheme.emberDeep)
+                    }
+                    if morningBriefEnabled {
+                    rowDivider
+                    Menu {
+                        Picker(L("알림 시각", "Brief time"), selection: $morningBriefHour) {
+                            ForEach(5...11, id: \.self) { hour in
+                                Text(L("오전 \(hour)시", "\(hour):00")).tag(hour)
+                            }
+                        }
+                    } label: {
+                        SettingsRow(icon: "clock.fill", title: L("브리핑 시각", "Brief time"),
+                                    value: L("오전 \(morningBriefHour)시", "\(morningBriefHour):00"), trailing: "chevron.up.chevron.down")
+                    }
+                    }
+                    rowDivider
+                    SettingsRowButton(icon: "bell.badge.fill", title: L("알림 허용", "Allow notifications"),
+                                      sub: L("iPhone 설정에서 켜고 끌 수 있어요", "Turn them on or off in iPhone Settings"),
+                                      trailing: "arrow.up.right") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                }
+
+                settingsGroup(L("계정", "Account")) {
+                    if let email = AccountDefaults.string("cloudAccountEmail") {
+                        SettingsRow(icon: "person.crop.circle.fill", title: L("Google 계정", "Google account"), sub: email)
+                    } else {
+                        SettingsRowButton(icon: "person.crop.circle.badge.plus",
+                                          title: signingIn ? L("여는 중이에요", "Opening") : L("Google로 로그인", "Sign in with Google"),
+                                          sub: L("로그인하면 맥과 기록을 이어서 봐요", "Sign in to pick up on your Mac")) {
+                            signingIn = true
+                            Task { @MainActor in
+                                _ = await GoogleSignIn.shared.signIn()
+                                signingIn = false
+                            }
+                        }
+                        .disabled(signingIn)
+                    }
+                    rowDivider
+                    SettingsLink(icon: "sparkles", title: L("AI 계정", "AI account")) { AIAccountView() }
+                    rowDivider
+                    SettingsLink(icon: "app.connected.to.app.below.fill", title: L("연결된 앱", "Connected apps")) { ConnectorsView() }
+                }
+
+                settingsGroup(L("일반", "General")) {
+                    Menu {
+                        Picker(L("언어", "Language"), selection: Binding(
+                            get: { language.choice },
+                            set: { language.set($0) }
+                        )) {
+                            ForEach(ArcaLanguage.Choice.allCases) { choice in
+                                Text(choice.label).tag(choice)
+                            }
+                        }
+                    } label: {
+                        SettingsRow(icon: "globe", title: L("언어", "Language"),
+                                    value: language.choice.label, trailing: "chevron.up.chevron.down")
+                    }
+                    rowDivider
+                    SettingsLink(icon: "internaldrive.fill", title: L("저장 공간", "Storage")) { StorageSettingsView() }
+                    rowDivider
+                    SettingsLink(icon: "slider.horizontal.3", title: L("고급 설정", "Advanced"),
+                                 sub: L("받아쓰기 엔진, API 키, 바이탈, 메일", "Engines, API keys, vitals, mail")) {
+                        Form { Group { fullSections }.listRowBackground(ArcaTheme.surface) }
+                            .scrollContentBackground(.hidden)
+                            .background { ArcaBackground(glow: .init(x: 0.8, y: 0), intensity: 0.3) }
+                            .tint(ArcaTheme.ember)
+                            .navigationTitle(L("고급 설정", "Advanced"))
+                    }
+                }
+
+                Text(versionLine)
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(ArcaTheme.faint)
+                    .frame(maxWidth: .infinity)
             }
+            .padding(.horizontal, ArcaSpacing.gutter)
+            .padding(.top, 8).padding(.bottom, 40)
         }
-        Section {
-            NavigationLink {
-                AIAccountView()
-            } label: {
-                Label(L("AI 계정", "AI account"), systemImage: "sparkles")
+        .scrollContentBackground(.hidden)
+        .background { ArcaBackground(glow: .init(x: 0.2, y: 0.02), intensity: 0.42) }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .presentationBackground(ArcaTheme.bg)
+        .tint(ArcaTheme.ember)
+        .onChange(of: morningBriefEnabled) { _, _ in Task { await MorningNotifier.reschedule() } }
+        .onChange(of: morningBriefHour) { _, _ in Task { await MorningNotifier.reschedule() } }
+    }
+
+    /// The pet beside your name: who this ARCA belongs to. Tap for 프로필.
+    private var profileCard: some View {
+        NavigationLink { ProfileView() } label: {
+            HStack(spacing: 14) {
+                ArcaPet(size: 64, mood: .idle)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ownerName.isEmpty || ownerName == "Me" ? L("내 프로필", "My profile") : ownerName)
+                        .arcaText(.title2).foregroundStyle(ArcaTheme.ink)
+                    Text(AccountDefaults.string("cloudAccountEmail")
+                         ?? L("\(HatchedCompanion.load()?.name ?? "Arca")와 함께해요", "With \(HatchedCompanion.load()?.name ?? "Arca")"))
+                        .arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ArcaTheme.faint)
             }
-            NavigationLink {
-                ConnectorsView()
-            } label: {
-                Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
-            }
-            NavigationLink {
-                StorageSettingsView()
-            } label: {
-                Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
-            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .arcaCard(radius: ArcaRadius.xl - 4)
         }
-        Section {
-            NavigationLink(L("고급 설정", "Advanced")) {
-                Form { fullSections }
-                    .navigationTitle(L("고급 설정", "Advanced"))
-            }
+        .buttonStyle(.arcaPress)
+    }
+
+    private func settingsGroup<C: View>(_ title: String, @ViewBuilder _ rows: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(ArcaTheme.o1)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { rows() }
+                .arcaCard()
         }
+    }
+
+    private var rowDivider: some View {
+        ArcaTheme.line.frame(height: 1).padding(.leading, 62).padding(.trailing, 14)
+    }
+
+    private var versionLine: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? ""
+        let b = info?["CFBundleVersion"] as? String ?? ""
+        return "Arca \(v) (\(b))"
     }
     #endif
 
@@ -893,3 +1003,82 @@ struct SettingsView: View {
         obsidianVaultPath = AccountDefaults.string("obsidianVaultPath") ?? ""
     }
 }
+
+#if os(iOS)
+/// One settings row on a night card: ember icon tile, title, a quiet sub line
+/// or a value on the right, then a trailing glyph or control.
+struct SettingsRow<Accessory: View>: View {
+    let icon: String
+    let title: String
+    var sub: String? = nil
+    var value: String? = nil
+    var trailing: String? = nil
+    @ViewBuilder var accessory: () -> Accessory
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(ArcaTheme.o1)
+                .frame(width: 34, height: 34)
+                .background(ArcaTheme.ember.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
+                if let sub {
+                    Text(sub).arcaText(.caption).foregroundStyle(ArcaTheme.mute).lineLimit(2)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 8)
+            if let value {
+                Text(value).arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+            }
+            accessory()
+            if let trailing {
+                Image(systemName: trailing).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ArcaTheme.faint)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(minHeight: 58)
+        .contentShape(Rectangle())
+    }
+}
+
+extension SettingsRow where Accessory == EmptyView {
+    init(icon: String, title: String, sub: String? = nil, value: String? = nil, trailing: String? = nil) {
+        self.init(icon: icon, title: title, sub: sub, value: value, trailing: trailing, accessory: { EmptyView() })
+    }
+}
+
+/// A tappable row (opens a sheet, a page in Safari, a system screen).
+struct SettingsRowButton: View {
+    let icon: String
+    let title: String
+    var sub: String? = nil
+    var trailing: String = "chevron.right"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SettingsRow(icon: icon, title: title, sub: sub, trailing: trailing)
+        }
+        .buttonStyle(.arcaPress)
+    }
+}
+
+/// A row that pushes a screen.
+struct SettingsLink<Destination: View>: View {
+    let icon: String
+    let title: String
+    var sub: String? = nil
+    @ViewBuilder var destination: () -> Destination
+
+    var body: some View {
+        NavigationLink { destination() } label: {
+            SettingsRow(icon: icon, title: title, sub: sub, trailing: "chevron.right")
+        }
+        .buttonStyle(.arcaPress)
+    }
+}
+#endif

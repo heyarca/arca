@@ -180,6 +180,12 @@ struct HomeView: View {
             }
             }
         }
+        // The bell, top right like on the other tabs. Home has no bar, so it
+        // floats in the same glass circle a toolbar button gets.
+        .overlay(alignment: .topTrailing) {
+            NoticeBellButton(floating: true)
+                .padding(.trailing, 16).padding(.top, 4)
+        }
         .overlay(alignment: .bottom) {
             ArcaToastStack(toasts: $toasts)
                 .padding(.horizontal, 16).padding(.bottom, 12)

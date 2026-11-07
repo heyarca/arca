@@ -57,6 +57,7 @@ struct TaskListView: View {
             .background { ArcaBackground(glow: .init(x: 0.25, y: 0.1), intensity: 0.4) }
             .navigationTitle(L("할 일", "Tasks"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { NoticeBellButton() } }
         }
     }
 
@@ -71,9 +72,10 @@ struct TaskListView: View {
             Button(action: addTask) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(draftTitleIsEmpty ? Color.secondary : ArcaTheme.pixel)
+                    .foregroundStyle(draftTitleIsEmpty ? Color.secondary : ArcaTheme.ember)
             }
             .disabled(draftTitleIsEmpty)
+            .accessibilityLabel(L("할 일 추가", "Add task"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)

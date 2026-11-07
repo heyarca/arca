@@ -9,9 +9,15 @@ import ArcaVoiceKit
 /// onboarding page, the chat card and Settings.
 enum ActionButtonSetup {
     /// Landing page with the signed "Arca" shortcut (Dictate → Arca에게 말하기).
-    static let shortcutPage = URL(string: "https://teams.heyarca.app/shortcut")!
+    static let shortcutPage = URL(string: "https://heyarca.app/shortcut")!
+
+    /// Set once the user took either way out (got the shortcut or opened
+    /// Settings) — closes the "단축어를 설정할 수 있어요" notice.
+    static let doneKey = "arca.shortcutSetup.done"
+    static func markDone() { UserDefaults.standard.set(true, forKey: doneKey) }
 
     static func openSettings() {
+        markDone()
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
         }
@@ -28,9 +34,16 @@ enum ActionButtonSetup {
 /// "단축어 한 번에 받기": opens the landing page in Safari, where one tap
 /// hands the signed shortcut to the Shortcuts app's Add sheet.
 struct GetShortcutButton: View {
+    var onOpen: () -> Void = {}
+    @Environment(\.openURL) private var openURL
+
     var body: some View {
-        Link(L("단축어 한 번에 받기", "Get the shortcut"), destination: ActionButtonSetup.shortcutPage)
-            .buttonStyle(.arcaSecondary)
+        Button(L("단축어 한 번에 받기", "Get the shortcut")) {
+            ActionButtonSetup.markDone()
+            openURL(ActionButtonSetup.shortcutPage)
+            onOpen()
+        }
+        .buttonStyle(.arcaSecondary)
     }
 }
 
@@ -97,7 +110,7 @@ struct ActionButtonSheet: View {
                 .font(.title3.weight(.bold)).foregroundStyle(ArcaTheme.ink)
             ActionButtonCoach()
             Spacer(minLength: 0)
-            GetShortcutButton()
+            GetShortcutButton(onOpen: onDone)
             Button(L("설정 열기", "Open Settings")) {
                 ActionButtonSetup.openSettings()
                 onDone()

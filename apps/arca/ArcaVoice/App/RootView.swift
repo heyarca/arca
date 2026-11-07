@@ -10,6 +10,10 @@ struct RootView: View {
     @State private var selectedSession: RecordingSession?
     @State private var showSettings = false
     @State private var showRecorder = false
+    /// Which Library column a compact iPhone shows. The recorder and a note
+    /// live in the detail column, which an iPhone only shows when told to —
+    /// without this the 새 녹음 mic flipped `showRecorder` on a column nobody saw.
+    @State private var libraryColumn: NavigationSplitViewColumn = .sidebar
     #if os(iOS)
     @State private var selectedTab: AppTab = .home
     @State private var contextItem: SharedInbox.Item?
@@ -57,6 +61,7 @@ struct RootView: View {
                     BrainView().analyticsScreen("메모리").analyticsPrivate()
                         .navigationTitle(L("메모리", "Memory"))
                         .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { NoticeBellButton() } }
                 }
             } label: {
                 Label(L("메모리", "Memory"), image: "TabMemory")
@@ -142,6 +147,8 @@ struct RootView: View {
                 services.stopRecording()
             case "chat":
                 selectedTab = .chat
+            case "tasks":
+                selectedTab = .tasks
             case "home":
                 selectedTab = .home
             case "context":
@@ -207,13 +214,16 @@ struct RootView: View {
     #endif
 
     private var library: some View {
-        NavigationSplitView {
+        NavigationSplitView(preferredCompactColumn: $libraryColumn) {
             LibraryRoot(selection: $selectedSession)
                 .navigationTitle(L("라이브러리", "Library"))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
+                    #if os(iOS)
+                    ToolbarItem(placement: .topBarTrailing) { NoticeBellButton() }
+                    #endif
                     ToolbarItem {
                         Button {
                             showSettings = true
@@ -225,6 +235,7 @@ struct RootView: View {
                         Button {
                             selectedSession = nil
                             showRecorder = true
+                            libraryColumn = .detail
                         } label: {
                             Label(L("새 녹음", "New Recording"), systemImage: "mic.badge.plus")
                         }
@@ -258,8 +269,21 @@ struct RootView: View {
             if let session {
                 showRecorder = false
                 selectedSession = session
+                libraryColumn = .detail
                 services.sessionToOpen = nil
             }
+        }
+        // Back to the list: the recorder is closed unless a recording runs,
+        // so the next note tapped shows the note, not the recorder.
+        .onChange(of: libraryColumn) { _, column in
+            if column == .sidebar, coordinator.phase == .idle { showRecorder = false }
+        }
+        // A recording started from the Library list ("녹음하기" in the empty
+        // state) shows its live transcript instead of running unseen.
+        .onChange(of: coordinator.phase) { old, new in
+            #if os(iOS)
+            if old == .idle, new == .recording, selectedTab == .library { libraryColumn = .detail }
+            #endif
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in

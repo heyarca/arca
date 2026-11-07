@@ -37,7 +37,7 @@ Unit tests: `VoiceReplyTests` 6/6 (reply selection, speakable trimming, timeout,
 
 ## "단축어 한 번에 받기" (2026-11-07)
 
-- Page: https://teams.heyarca.app/shortcut (Vercel `arca-teams-download`, source `~/orca/projects/arca-teams-download/shortcut/`).
+- Page: https://heyarca.app/shortcut (Vercel `heyarca-web`, route `app/(en)/shortcut`, file `public/shortcut/Arca.shortcut`). The old teams.heyarca.app/shortcut paths 308-redirect there.
 - File: `/shortcut/Arca.shortcut`, signed with `shortcuts sign --mode anyone` (Apple cert chain only, no signer identity). Two actions: Dictate Text → `com.thezone.arca.voice.AskArcaIntent` (`text` = dictated text). No token: auth stays in the installed app.
 - App: onboarding Action Button page and the "동작 버튼에 연결" sheet have a "단축어 한 번에 받기" button that opens the page.
 - Not yet: an iCloud share link (needs the Shortcuts share UI), and real-iPhone import.
