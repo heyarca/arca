@@ -23,13 +23,19 @@ targets:
     supportedDestinations: [macOS]
     sources:
       - path: ArcaMax
+      # The live pet, shared with ARCA (plain SwiftUI, no ArcaTheme). Sprites are copied into ArcaMax/Assets.xcassets.
+      - path: ArcaVoice/DesignSystem/ArcaPet.swift
     dependencies:
       - package: ArcaMaxKit
         product: ArcaMaxKit
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
     info:
       path: ArcaMax/Support/Info.plist
       properties:
         CFBundleDisplayName: Arca Max
+        NSMicrophoneUsageDescription: "말로 Arca에게 일을 맡길 때 마이크를 써요. 소리는 이 Mac에서 바로 글자로 바뀌고, 녹음 파일은 어디에도 보내지 않아요."
+        NSSpeechRecognitionUsageDescription: "말한 내용을 이 Mac 안에서 글자로 바꿔 Arca에게 보내요."
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "15.0"

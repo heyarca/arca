@@ -7,8 +7,10 @@ public actor RelayClient {
     r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization"); r.setValue("application/json", forHTTPHeaderField: "Content-Type"); r.timeoutInterval = 35
     return r
   }
-  public func send(text: String) async throws -> MaxEvent {
-    let body = try JSONSerialization.data(withJSONObject: ["kind": "user_msg", "actor": "user", "payload": ["text": text], "clientId": UUID().uuidString])
+  /// `source: "voice"` marks a dictated message (transcript only — audio never leaves the Mac).
+  public func send(text: String, source: String? = nil) async throws -> MaxEvent {
+    var payload = ["text": text]; if let source { payload["source"] = source }
+    let body = try JSONSerialization.data(withJSONObject: ["kind": "user_msg", "actor": "user", "payload": payload, "clientId": UUID().uuidString])
     let (d, _) = try await URLSession.shared.data(for: req("api/arca/max/events", "POST", body: body))
     struct R: Decodable { let event: MaxEvent }; return try JSONDecoder().decode(R.self, from: d).event
   }
