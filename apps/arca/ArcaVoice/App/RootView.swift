@@ -85,6 +85,7 @@ struct RootView: View {
             }
             #endif
             presentPendingContextIfNeeded()
+            await NowCardSync.refresh()
             await RelaySync.shared.syncNow()
             await AmbientOps.shared.harvest(context: modelContext)
         }
@@ -92,6 +93,7 @@ struct RootView: View {
             if phase == .active {
                 presentPendingContextIfNeeded()
                 Task {
+                    await NowCardSync.refresh()
                     await RelaySync.shared.syncNow()
                     await AmbientOps.shared.harvest(context: modelContext)
                 }

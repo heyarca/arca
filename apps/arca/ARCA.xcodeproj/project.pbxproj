@@ -235,6 +235,7 @@
 		801A933869C8C63F63CA6E70 /* NotionDBAutoSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7EDE2779A0CC4CC9D5DADF3 /* NotionDBAutoSync.swift */; };
 		80D20DE45431D7ED588D4175 /* ZoneSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4D8DCE930FE2F4A70415494 /* ZoneSources.swift */; };
 		80DA502016DD74D05B883C8C /* OrphanRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59E1551A8B3072F0E9D0ED7F /* OrphanRecovery.swift */; };
+		810A57B3F22177CC03D82702 /* NowWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1289C9072AE7AD831AD864A /* NowWidget.swift */; };
 		813647902A9B1E5B100C6C9E /* ContextEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22851F7BFFF353A5775CEA3 /* ContextEngine.swift */; };
 		816ABA846AA793CC5178F403 /* ArcaSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251782279561DB97C74E91BD /* ArcaSection.swift */; };
 		821322D39F0C0A6B069DFB72 /* TaskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56B192B6C772E42CB6713D0 /* TaskEngine.swift */; };
@@ -283,6 +284,7 @@
 		93E51D2FEC96CAA565AD7CC0 /* OrphanRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59E1551A8B3072F0E9D0ED7F /* OrphanRecovery.swift */; };
 		93F85BAD90DB4B5B346AC98D /* SharedInboxProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE87B57917E47D51D3017668 /* SharedInboxProcessor.swift */; };
 		94A8065ADFDE3C4E2E7943CC /* ArcaClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4969DB3DB0D7100E819714DC /* ArcaClipboard.swift */; };
+		9536C1FEB9954EC3BEDB316C /* NowCardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF47E70D6A9D033917E8025 /* NowCardSync.swift */; };
 		959D1987E74A9D396A90C815 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 331A655D08E04AC43DB31558 /* Assets.xcassets */; };
 		95D34F10E946443FB6E24BA0 /* ConnectorHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51DC533C114CBD275C79DF5 /* ConnectorHub.swift */; };
 		95E6808CF7292237E8DE9427 /* CompanionTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC68367DF6F2A00E8819A7B /* CompanionTour.swift */; };
@@ -364,6 +366,7 @@
 		BAF5FCB6B9F619BB54C57DCD /* SharedInboxProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE87B57917E47D51D3017668 /* SharedInboxProcessor.swift */; };
 		BB5CA82891A149C3948D205E /* HotkeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69B74064D232506B6F096FF /* HotkeyMonitor.swift */; };
 		BBD0C138343110A0D1B9B693 /* NightlyDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5544B905C9F4B84834415444 /* NightlyDigest.swift */; };
+		BD3ABAC4ED248599F82E5DA3 /* NowCardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF47E70D6A9D033917E8025 /* NowCardSync.swift */; };
 		BDAC7E79F997527C47E9E678 /* CodexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488E853E67519340E1F4AD47 /* CodexBridge.swift */; };
 		BDCBA473A4D4FD427FA3E224 /* ArcaVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A33D78D5CB16004B3F0AFE2 /* ArcaVault.swift */; };
 		BDFD1A073BD0CD8A4BD11617 /* FocusMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1242AE25F7831562835F5E0F /* FocusMode.swift */; };
@@ -423,6 +426,7 @@
 		DC4A25D9832A91BE21AAF6FA /* NotificationBell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54488392E83C5D2F055F1BF /* NotificationBell.swift */; };
 		DC62D814CF6C5FA73F33E090 /* NoticeBell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2953AE529C542D9D57D1CDAA /* NoticeBell.swift */; };
 		DCAEEBEB8BBA40678F030042 /* WatchLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD2C83E58AEB77B8852236DB /* WatchLocalization.swift */; };
+		DD046501EE75D0646B007B5F /* NowCardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF47E70D6A9D033917E8025 /* NowCardSync.swift */; };
 		DD5284EEA3864A8B74D5EBD5 /* NotchAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124BC3BE9E2377DC2DC7DDC4 /* NotchAgent.swift */; };
 		DD62BEE8A6C3FEF001E8135E /* GoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3032A2E637E47889988C282 /* GoogleSignIn.swift */; };
 		DDE129E0F4ADE20CEC855C07 /* BrainEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB356FCDCAA7ACF45363761F /* BrainEngine.swift */; };
@@ -629,6 +633,7 @@
 		836495A6A9F0B481863F388F /* ArcaVoice-macOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "ArcaVoice-macOS.entitlements"; sourceTree = "<group>"; };
 		836DD8E5C0A97B2815EC4745 /* SummaryNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryNotifier.swift; sourceTree = "<group>"; };
 		8813ADC9AB95B6982790C7CC /* RecordingActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivityController.swift; sourceTree = "<group>"; };
+		8BF47E70D6A9D033917E8025 /* NowCardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowCardSync.swift; sourceTree = "<group>"; };
 		8C8F34227A026607BF3996A0 /* ActionButtonSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionButtonSetup.swift; sourceTree = "<group>"; };
 		8D3579E1E01B619CAAF06566 /* ObsidianImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObsidianImporter.swift; sourceTree = "<group>"; };
 		9017F59421D2C0F63F092C3D /* AudioRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRelay.swift; sourceTree = "<group>"; };
@@ -659,6 +664,7 @@
 		AC9A9AED04BB6EA962518D23 /* UserWikiView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserWikiView.swift; sourceTree = "<group>"; };
 		AD1E8C4B355B25B526FC2496 /* HatchOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HatchOnboardingView.swift; sourceTree = "<group>"; };
 		AD204029AF2329934E3322BD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B1289C9072AE7AD831AD864A /* NowWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowWidget.swift; sourceTree = "<group>"; };
 		B3032A2E637E47889988C282 /* GoogleSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleSignIn.swift; sourceTree = "<group>"; };
 		B94B6BF8FC0AF92C49C3B621 /* ArcaEmptyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaEmptyState.swift; sourceTree = "<group>"; };
 		B9EE7FD61A7FCB124D824768 /* OpsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpsViews.swift; sourceTree = "<group>"; };
@@ -890,6 +896,7 @@
 				F170B521AAE3E0648270D31B /* Assets.xcassets */,
 				AD204029AF2329934E3322BD /* Info.plist */,
 				639AF413AD3B18F420354954 /* LiveActivityViews.swift */,
+				B1289C9072AE7AD831AD864A /* NowWidget.swift */,
 				A682151C405E802D8E34197D /* RecordingIntents.swift */,
 				32119B9D537A00E6D116EA27 /* RecordingLiveActivity.swift */,
 				7789DEEB3D5D740130D28C07 /* VitalsWidget.swift */,
@@ -1105,6 +1112,7 @@
 				D1E297C0A34F32907C8096A8 /* EngineFactory.swift */,
 				3A791969313C6DC8730BABA5 /* FinalPassRunner.swift */,
 				080812F94A60EA101F0EB2BB /* IntentTagger.swift */,
+				8BF47E70D6A9D033917E8025 /* NowCardSync.swift */,
 				59E1551A8B3072F0E9D0ED7F /* OrphanRecovery.swift */,
 				D3D28C36173C5BEC1625F471 /* PassRetryScheduler.swift */,
 				DFAFE61E357444FF63E6554B /* PhoneWatchSync.swift */,
@@ -1639,6 +1647,7 @@
 				DC62D814CF6C5FA73F33E090 /* NoticeBell.swift in Sources */,
 				B1CD4EDE8F5058096B8153DB /* NotificationBell.swift in Sources */,
 				C59700E228CB354F3B9C93C1 /* NotionDBAutoSync.swift in Sources */,
+				DD046501EE75D0646B007B5F /* NowCardSync.swift in Sources */,
 				3F912A22A9BE2C7452C08199 /* ObsidianAutoImport.swift in Sources */,
 				B0B352F5C777C6A583690650 /* ObsidianExporter.swift in Sources */,
 				B39038945742E00A8AC54CDF /* ObsidianImporter.swift in Sources */,
@@ -1702,6 +1711,7 @@
 				2F088BEA4D0F2BC98E90CF2C /* ArcaTalkControl.swift in Sources */,
 				09E4EB92F8B681714B2CDC3A /* ArcaVoiceWidgetsBundle.swift in Sources */,
 				78C0B474574959A7AFB0E3E6 /* LiveActivityViews.swift in Sources */,
+				810A57B3F22177CC03D82702 /* NowWidget.swift in Sources */,
 				2A540D8A36A52CF650EF0A35 /* RecordingIntents.swift in Sources */,
 				560B7C76DCC15F93BA691BB5 /* RecordingLiveActivity.swift in Sources */,
 				536A0AD4438A9250E5E50AF8 /* VitalsWidget.swift in Sources */,
@@ -1799,6 +1809,7 @@
 				40459973DA24759EC3EBF567 /* NoticeBell.swift in Sources */,
 				DC4A25D9832A91BE21AAF6FA /* NotificationBell.swift in Sources */,
 				801A933869C8C63F63CA6E70 /* NotionDBAutoSync.swift in Sources */,
+				9536C1FEB9954EC3BEDB316C /* NowCardSync.swift in Sources */,
 				C28F915E28669660B31E54B5 /* ObsidianAutoImport.swift in Sources */,
 				F2DB196BE9E7EB724781D972 /* ObsidianExporter.swift in Sources */,
 				782EFC269E0629B7DCECAF4E /* ObsidianImporter.swift in Sources */,
@@ -1945,6 +1956,7 @@
 				8F72C7CA6EC4A83536FC2EC6 /* NoticeBell.swift in Sources */,
 				ACAA43DD26C2710CBDD31327 /* NotificationBell.swift in Sources */,
 				8742FFD28FCE0046ABBC1D9D /* NotionDBAutoSync.swift in Sources */,
+				BD3ABAC4ED248599F82E5DA3 /* NowCardSync.swift in Sources */,
 				A8F968B50847620BF10146A7 /* ObsidianAutoImport.swift in Sources */,
 				4D8D4024DAC7671D6C7D3C5C /* ObsidianExporter.swift in Sources */,
 				D4A342E948D858AE87794949 /* ObsidianImporter.swift in Sources */,
