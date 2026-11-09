@@ -42,6 +42,9 @@ struct NowTimelineProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowEntry>) -> Void) {
+        // Same escape hatch as BackgroundRefresh: WidgetKit calls the
+        // completion exactly once, from whatever thread; it isn't Sendable-typed.
+        nonisolated(unsafe) let completion = completion
         Task {
             var notLinked = false
             var card = NowCardStore.read()
