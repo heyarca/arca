@@ -24,7 +24,8 @@ public func uploadBody(_ session: URLSession, for request: URLRequest, body: Dat
 /// rather than merely wasteful: a multi-hour recording's multipart payload is
 /// hundreds of megabytes, and iOS jetsam kills the app long before the upload
 /// finishes. The caller owns `bodyFile` and should delete it when done.
-public func uploadFile(_ session: URLSession, for request: URLRequest, bodyFile: URL) async throws -> (Data, URLResponse) {
+public func uploadFile(_ session: URLSession, for request: URLRequest, bodyFile: URL,
+                       cacheKey: String? = nil) async throws -> (Data, URLResponse) {
     #if os(macOS)
     return try await CurlTransport.send(request: request, bodyFile: bodyFile)
     #else
@@ -34,7 +35,7 @@ public func uploadFile(_ session: URLSession, for request: URLRequest, bodyFile:
     // process. A caller that injected its own session (tests, or anything that
     // deliberately wants an in-process transfer) keeps the direct path.
     if session === URLSession.shared {
-        return try await BackgroundUploader.shared.upload(request, bodyFile: bodyFile)
+        return try await BackgroundUploader.shared.upload(request, bodyFile: bodyFile, cacheKey: cacheKey)
     }
     return try await session.upload(for: request, fromFile: bodyFile)
     #endif

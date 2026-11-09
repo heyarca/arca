@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import Synchronization
 
 /// Uploads a request whose body is already a file, through a background
 /// `URLSession`.
@@ -43,6 +44,8 @@ public final class BackgroundUploader: NSObject, @unchecked Sendable {
 
     private let lock = NSLock()
     private var waiters: [Int: Waiter] = [:]
+    /// Response bodies by task, kept for tasks that outlive their waiter.
+    private let bodies = Mutex<[Int: Data]>([:])
     private var launchCompletion: (@Sendable () -> Void)?
     private var session: URLSession!
 
@@ -56,7 +59,17 @@ public final class BackgroundUploader: NSObject, @unchecked Sendable {
         config.allowsCellularAccess = true
         config.timeoutIntervalForResource = Self.resourceTimeout
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        // Uploads queued by an older build carry no label and nobody will
+        // ever read their answer; left alone, `nsurlsessiond` replays them for
+        // hours (the same meeting's chunks arriving at the server again and
+        // again while the app sat closed). Labeled ones are kept — their
+        // results land in `UploadResultCache`.
+        session.getAllTasks { tasks in
+            for task in tasks where (task.taskDescription ?? "").isEmpty { task.cancel() }
+        }
     }
+
+    static let uncachedMarker = "-"
 
     /// Recreates the shared session if it was torn down, so a background launch
     /// has somewhere to deliver its events. Cheap and idempotent.
@@ -64,15 +77,39 @@ public final class BackgroundUploader: NSObject, @unchecked Sendable {
         _ = shared
     }
 
-    public func upload(_ request: URLRequest, bodyFile: URL) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            let task = session.uploadTask(with: request, fromFile: bodyFile)
-            let waiter = Waiter()
-            waiter.continuation = continuation
-            lock.lock()
-            waiters[task.taskIdentifier] = waiter
-            lock.unlock()
-            task.resume()
+    /// - Parameter cacheKey: where a 2xx body goes in `UploadResultCache` if it
+    ///   arrives after its caller is gone (app killed, pass cancelled). Rides in
+    ///   the task's `taskDescription`, which `nsurlsessiond` keeps across a
+    ///   relaunch, so the result of a transfer iOS finished while ARCA was dead
+    ///   is kept for the next pass instead of thrown away.
+    public func upload(_ request: URLRequest, bodyFile: URL, cacheKey: String? = nil) async throws -> (Data, URLResponse) {
+        let task = session.uploadTask(with: request, fromFile: bodyFile)
+        // Always set, so the launch sweep below can tell this build's tasks
+        // from the unlabeled leftovers of older ones.
+        task.taskDescription = cacheKey ?? Self.uncachedMarker
+        let waiter = Waiter()
+        bodies.withLock { $0[task.taskIdentifier] = Data() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiter.continuation = continuation
+                lock.lock()
+                waiters[task.taskIdentifier] = waiter
+                lock.unlock()
+                // Cancelled before the waiter was registered: the task's
+                // completion may already have come and gone with nobody to
+                // tell, so answer here rather than wait forever.
+                if Task.isCancelled, let waiter = take(task.taskIdentifier), let pending = waiter.continuation {
+                    waiter.continuation = nil
+                    task.cancel()
+                    pending.resume(throwing: CancellationError())
+                    return
+                }
+                task.resume()
+            }
+        } onCancel: {
+            // A cancelled pass must not leave its upload queued in the daemon:
+            // those are what replayed old chunks hours later.
+            task.cancel()
         }
     }
 
@@ -98,14 +135,20 @@ extension BackgroundUploader: URLSessionDataDelegate {
         lock.lock()
         waiters[dataTask.taskIdentifier]?.body.append(data)
         lock.unlock()
+        bodies.withLock { $0[dataTask.taskIdentifier, default: Data()].append(data) }
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let body = bodies.withLock { $0.removeValue(forKey: task.taskIdentifier) } ?? Data()
         guard let waiter = take(task.taskIdentifier),
               let continuation = waiter.continuation else {
-            // No waiter: this task finished while the app was not running, so
-            // whoever asked for it is long gone. The stranded-session scan
-            // redoes the pass instead.
+            // No waiter: this task finished while the app was not running (or
+            // after its pass was cancelled). Keep a good answer for the next
+            // pass — it was paid for — instead of re-uploading the chunk.
+            if error == nil, let key = task.taskDescription, !key.isEmpty, key != Self.uncachedMarker,
+               let status = (task.response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) {
+                UploadResultCache.store(body, for: key)
+            }
             return
         }
         waiter.continuation = nil

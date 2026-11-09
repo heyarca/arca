@@ -137,7 +137,12 @@ struct SessionDetailView: View {
                 header
 
                 // Core loop status first: where this recording is right now.
-                if session.state == .processing || session.state == .recording {
+                if let phase = FinalPassStatus.shared.phase(session.directoryName), !session.segments.isEmpty,
+                   !FinalPassRunner.isStalled(session.directoryName) {
+                    ShimmerText(text: FinalPassStatus.line(for: phase), base: ArcaTheme.pMute, highlight: ArcaTheme.pInk)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                } else if session.state == .processing || session.state == .recording {
                     // Paper colors: the defaults (mute → ink) are for the night
                     // and sweep a near-white band across near-white paper.
                     ShimmerText(text: processingLine, base: ArcaTheme.pMute, highlight: ArcaTheme.pInk)
@@ -145,7 +150,11 @@ struct SessionDetailView: View {
                         .padding(.vertical, 24)
                 }
 
-                if let error = session.processingError {
+                // Hidden while a pass is running: what's on the row is the
+                // previous attempt's outcome, and the status line says more.
+                if let error = session.processingError,
+                   FinalPassStatus.shared.phase(session.directoryName) == nil
+                    || FinalPassRunner.isStalled(session.directoryName) {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(ArcaTheme.pAccent)
@@ -516,13 +525,37 @@ struct SessionDetailView: View {
             // deserves to know which one they're looking at: the recording had
             // nothing in it, or the pass still owes it a transcript. The second
             // one is recoverable, so it gets a button instead of a shrug.
-            if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+            if let phase = FinalPassStatus.shared.phase(session.directoryName),
+               !FinalPassRunner.isStalled(session.directoryName) {
+                // The pass is running right now. Saying "no transcript yet,
+                // retry" over a live upload is what made the button look dead.
+                ContentUnavailableView {
+                    Label(L("받아 적는 중이에요", "Transcribing"), systemImage: "waveform")
+                } description: {
+                    Text(FinalPassStatus.line(for: phase))
+                } actions: {
+                    if phase == .queued {
+                        // Other owed recordings are ahead in the line; the one
+                        // the user is looking at is the one they want.
+                        Button(L("이 녹음 먼저 받아쓰기", "Do this one first")) {
+                            FinalPassRunner.retry(
+                                record: session,
+                                ownerName: AppServices.shared.ownerName,
+                                languageHints: TranscriptionPrefs.languageHints,
+                                userInitiated: true)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            } else if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
                 ContentUnavailableView {
                     Label(L("받아쓰기가 아직 없어요", "No transcript yet"),
                           systemImage: "arrow.trianglehead.2.clockwise")
                 } description: {
-                    Text(L("오디오는 이 기기에 있어요. 인터넷이 연결되면 다시 시도해요. 지금 바로 시작해도 돼요.",
-                           "The audio is still on this device. It retries once you're online, or you can start now."))
+                    Text(L("오디오는 이 기기에 있어요. 앱을 열어두면 자동으로 다시 받아 적어요. 지금 바로 시작해도 돼요.",
+                           "The audio is still on this device. With ARCA open it retries on its own, or you can start now."))
                         + Text(verbatim: "\n")
                         + Text(recoveryCostHint)
                 } actions: {
