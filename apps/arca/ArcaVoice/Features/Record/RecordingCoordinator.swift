@@ -90,6 +90,10 @@ final class RecordingCoordinator {
     /// transcriber counts from 0 again.
     private var segmentOffset: TimeInterval = 0
     private var segmentFlushTask: Task<Void, Never>?
+    /// Pushes the transcript so far to the relay's `live/` every minute.
+    private var liveRelayTask: Task<Void, Never>?
+    private var liveRelaySha: String?
+    private static let liveRelayInterval = Duration.seconds(60)
 
     /// Utterances buffered before a write, and the deadline that flushes a
     /// partial batch. A kill then costs a few seconds of transcript instead of
@@ -222,6 +226,7 @@ final class RecordingCoordinator {
             }
 
             attachLivePipeline(session, channels: channels, locale: locale)
+            startLiveRelay()
 
             #if os(iOS)
             liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: startedAt ?? .now)
@@ -375,6 +380,7 @@ final class RecordingCoordinator {
         DebugTrace.log("record: resuming killed recording \(record.directoryName) — \(Int(session.resumedOffset))s already on disk")
         BrainClient.track("recording_resumed")
         attachLivePipeline(session, channels: channels, locale: locale)
+        startLiveRelay()
         #if os(iOS)
         liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: record.createdAt)
         #endif
@@ -429,6 +435,34 @@ final class RecordingCoordinator {
             pausedNoticeScheduled = true
             SummaryNotifier.recordingPaused(after: 8)
         }
+    }
+
+    // MARK: - Live relay
+
+    private func startLiveRelay() {
+        liveRelayTask?.cancel()
+        liveRelaySha = nil
+        liveRelayTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.liveRelayInterval)
+                guard let self, !Task.isCancelled, self.phase == .recording,
+                      let record = self.liveRecord else { return }
+                self.flushLiveState()
+                self.liveRelaySha = await RelaySync.shared.pushLive(record, sha: self.liveRelaySha)
+            }
+        }
+    }
+
+    /// One last live push with everything the on-device pass heard, so the
+    /// transcript is on the relay the moment the user stops — the final pass
+    /// and the `sessions/` sync can take minutes after that.
+    private func stopLiveRelay(finalPushOf record: RecordingSession?) {
+        liveRelayTask?.cancel()
+        liveRelayTask = nil
+        let sha = liveRelaySha
+        liveRelaySha = nil
+        guard let record, !record.segments.isEmpty else { return }
+        Task { @MainActor in _ = await RelaySync.shared.pushLive(record, sha: sha) }
     }
 
     // MARK: - Incremental persistence
@@ -609,6 +643,7 @@ final class RecordingCoordinator {
             // The user stopped: no capture may outlive that, owned or not.
             sweepOrphanCaptures()
             RelaySync.shared.uploadCaptureTrace(directoryName: directoryName, since: startedAtSnapshot)
+            stopLiveRelay(finalPushOf: record)
             FinalPassRunner.run(record: record, files: artifacts.files, userNotes: roughNotes,
                                 // Read now, not at start: the live pass has
                                 // just heard which language this recording is in.
@@ -647,6 +682,7 @@ final class RecordingCoordinator {
         transcriberTasks = []
         flushLiveState()
         let record = liveRecord
+        stopLiveRelay(finalPushOf: record)
         if let record {
             if record.duration == 0, let startedAt = recordingStartedAt {
                 record.duration = Date.now.timeIntervalSince(startedAt)
