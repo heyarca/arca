@@ -130,6 +130,9 @@ enum FinalPassRunner {
                     fileProgress[dir] = nil
                     FinalPassStatus.shared.set(dir, nil)
                 }
+                // The session only crosses the relay once it is `.ready`; don't
+                // wait for the next foreground for that to happen.
+                RelaySync.shared.scheduleSync(after: 3)
             }
             // One pass at a time. The sweep used to start every owed recording
             // at once — eleven five-minute uploads in parallel from one phone

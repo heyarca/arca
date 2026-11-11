@@ -67,6 +67,11 @@ final class RelaySync {
               let relay = GitHubRelay() else { return }
         syncing = true
         defer { syncing = false }
+        // Tasks are one file every device rewrites; sessions, chats and
+        // presence are separate files. A tasks.json failure (too big, a bad
+        // row, a conflict streak) used to abort the whole cycle, so recordings
+        // sat on the phone for two days while the task file was over 1 MiB.
+        var taskError: Error?
         do {
             for attempt in 0..<2 {
                 let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
@@ -79,19 +84,53 @@ final class RelaySync {
                     continue
                 }
             }
-            await syncSessions(relay: relay, context: context)
-            await syncChats(relay: relay, context: context)
-            await syncVitals(relay: relay)
-            await DevicePresenceRelay.sync(relay: relay)
-            lastSyncAt = .now
-            lastError = nil
-            #if os(macOS)
-            runRelayedTasks(context: context)
-            #else
-            MacMiniHandoff.watch()
-            #endif
         } catch {
-            lastError = UserFacingError.message(for: error)
+            taskError = error
+            DebugTrace.log("relay: tasks.json sync failed, syncing sessions anyway — \(error)")
+        }
+        await syncSessions(relay: relay, context: context)
+        await syncChats(relay: relay, context: context)
+        await syncVitals(relay: relay)
+        await DevicePresenceRelay.sync(relay: relay)
+        lastSyncAt = .now
+        lastError = taskError.map { UserFacingError.message(for: $0) }
+        guard taskError == nil else { return }
+        #if os(macOS)
+        runRelayedTasks(context: context)
+        #else
+        MacMiniHandoff.watch()
+        #endif
+    }
+
+    // MARK: - Live session (transcript while still recording)
+
+    /// Pushes the recording in progress to `live/<uid>.json` so the Mac mini
+    /// can read the conversation within a minute instead of after the final
+    /// pass and the next foreground sync. Separate directory on purpose:
+    /// `sessions/` is the shared library every device imports, and a row in
+    /// `.recording` there would look like a killed recording to the Mac app.
+    /// Returns the new blob sha (pass it back next time), or the old one on
+    /// failure — a live push is best-effort and never blocks recording.
+    func pushLive(_ session: RecordingSession, sha: String?) async -> String? {
+        guard let relay = GitHubRelay() else { return sha }
+        var wire = SessionWire(session)
+        wire.updatedAt = .now
+        // The row's duration is only set at stop; readers window by it.
+        if wire.duration == 0 {
+            wire.duration = max(Date.now.timeIntervalSince(session.createdAt),
+                                wire.segments.map(\.end).max() ?? 0)
+        }
+        let path = "live/\(session.directoryName).json"
+        let message = "live session from \(Self.deviceName)"
+        do {
+            return try await relay.push(wire, path: path, sha: sha, message: message)
+        } catch GitHubRelay.RelayError.conflict {
+            // A resumed recording (or a lost response) left the file there.
+            guard let remote = try? await relay.pull(SessionWire.self, path: path) else { return nil }
+            return try? await relay.push(wire, path: path, sha: remote.sha, message: message)
+        } catch {
+            DebugTrace.log("relay: live push failed — \(error)")
+            return sha
         }
     }
 

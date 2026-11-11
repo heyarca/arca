@@ -87,11 +87,20 @@ public struct GitHubRelay: Sendable {
             throw RelayError.api(status, String(data: data, encoding: .utf8) ?? "")
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let sha = json["sha"] as? String,
-              let b64 = (json["content"] as? String)?
-                  .replacingOccurrences(of: "\n", with: ""),
-              let blob = Data(base64Encoded: b64)
+              let sha = json["sha"] as? String
         else { throw RelayError.api(status, "unexpected contents payload") }
+        let blob: Data
+        if let b64 = (json["content"] as? String)?.replacingOccurrences(of: "\n", with: ""),
+           !b64.isEmpty, let inline = Data(base64Encoded: b64) {
+            blob = inline
+        } else if let raw = try await pullRaw(path: path) {
+            // Over 1 MiB the contents API answers `encoding: "none"` with an
+            // empty body. Throwing here used to abort the whole sync, so one
+            // fat tasks.json stopped every recording from leaving the phone.
+            blob = raw
+        } else {
+            throw RelayError.api(status, "unexpected contents payload")
+        }
         let value = try Self.decoder().decode(T.self, from: blob)
         return Remote(value: value, sha: sha)
     }
