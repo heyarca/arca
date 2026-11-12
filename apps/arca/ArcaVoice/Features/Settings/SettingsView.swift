@@ -4,6 +4,10 @@ import ArcaVoiceKit
 import AppKit
 #endif
 
+enum SettingsStatusColor {
+    static let success = Color.adaptive(light: 0x237A3B, dark: 0x52DB73)
+}
+
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var language = ArcaLanguage.shared
@@ -64,6 +68,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("설정", "Settings"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
         #endif
@@ -100,12 +107,12 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
                         Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                            .foregroundStyle(granted ? ConnectorPalette.green : .orange)
+                            .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(permission.title)
                             Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
                                 .font(.caption)
-                                .foregroundStyle(granted ? ConnectorPalette.green : .orange)
+                                .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         }
                         Spacer()
                         if !granted {
@@ -129,7 +136,7 @@ struct SettingsView: View {
                             Text(L("허용했어요. 다시 시작하면 적용돼요.",
                                    "Allowed. Restart ARCA to apply it."))
                                 .font(.caption)
-                                .foregroundStyle(ConnectorPalette.green)
+                                .foregroundStyle(SettingsStatusColor.success)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
                                 .controlSize(.small)
@@ -181,7 +188,7 @@ struct SettingsView: View {
                         "This engine turns on by itself once you're online."),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ArcaTheme.o1)
             }
         } header: {
             Text(L("받아쓰기", "Transcription"))
@@ -207,7 +214,7 @@ struct SettingsView: View {
                             "Add a Composio key to link connectors"),
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ArcaTheme.o1)
                     Text(L("아래에 키와 사용자 ID를 넣어주세요. 맥에서는 ~/.arca/connections.json 파일이 있으면 자동으로 읽어요.",
                            "Enter a key and user ID below. On the Mac, ARCA reads ~/.arca/connections.json automatically."))
                         .font(.caption)
@@ -228,7 +235,7 @@ struct SettingsView: View {
                     Image(systemName: connector.symbol)
                         .frame(width: 20)
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                         ? ConnectorPalette.green : .secondary)
+                                         ? SettingsStatusColor.success : .secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(connector.displayName)
                         Text(connectorHub.accounts[connector.slug] != nil
@@ -236,7 +243,7 @@ struct SettingsView: View {
                              : L("미연결", "Not connected"))
                             .font(.caption)
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                             ? ConnectorPalette.green : .secondary)
+                                             ? SettingsStatusColor.success : .secondary)
                     }
                     Spacer()
                     if connectorHub.accounts[connector.slug] == nil {
@@ -248,13 +255,13 @@ struct SettingsView: View {
                         .disabled(!connectorHub.isConfigured || connectingSlug == connector.slug)
                     } else {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(ConnectorPalette.green)
+                            .foregroundStyle(SettingsStatusColor.success)
                     }
                 }
             }
 
             NavigationLink {
-                ConnectorsView()
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
             } label: {
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
@@ -425,17 +432,17 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
-                    ConnectorsView()
+                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 } label: {
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
                 }
                 NavigationLink {
-                    SkinsView()
+                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 } label: {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
                 NavigationLink {
-                    BrainView()
+                    BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
@@ -694,7 +701,7 @@ struct SettingsView: View {
                 Label(L("AI 계정", "AI account"), systemImage: "sparkles")
             }
             NavigationLink {
-                ConnectorsView()
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
             } label: {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
             }
@@ -708,6 +715,9 @@ struct SettingsView: View {
             NavigationLink(L("고급 설정", "Advanced")) {
                 Form { fullSections }
                     .navigationTitle(L("고급 설정", "Advanced"))
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
             }
         }
     }
@@ -735,7 +745,7 @@ struct SettingsView: View {
                 if let accountNotice {
                     Text(accountNotice)
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ArcaTheme.o1)
                 }
             }
 

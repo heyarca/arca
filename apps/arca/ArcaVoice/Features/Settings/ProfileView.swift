@@ -29,7 +29,7 @@ struct ProfileView: View {
                     .buttonStyle(.plain)
                     Text(L("사진 바꾸기", "Change photo"))
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(ArcaTheme.ember)
+                        .foregroundStyle(ArcaTheme.o1)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
@@ -63,6 +63,9 @@ struct ProfileView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("프로필", "Profile"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task { await load() }
         .onChange(of: pickedItem) { _, item in
             Task { await adopt(item) }
