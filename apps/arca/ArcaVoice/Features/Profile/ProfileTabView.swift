@@ -10,6 +10,7 @@ import AppKit
 #endif
 
 struct ProfileTabView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("ownerName") private var ownerName = ""
     @State private var profile = ArcaProfileClient.Profile()
     @State private var photo: Data?
@@ -86,6 +87,7 @@ struct ProfileTabView: View {
                     .buttonStyle(.plain)
                 }
                 .overlay(alignment: .topTrailing) {
+                    if !dynamicTypeSize.isAccessibilitySize {
                     HStack(spacing: -6) {
                         ForEach(recentPeople.prefix(3)) { person in
                             ProfileIdentityAvatar(name: person.name, personID: person.id, size: 22)
@@ -94,6 +96,7 @@ struct ProfileTabView: View {
                     }
                     .padding(.top, 19).padding(.trailing, 18)
                     .accessibilityHidden(true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ArcaListCard {
