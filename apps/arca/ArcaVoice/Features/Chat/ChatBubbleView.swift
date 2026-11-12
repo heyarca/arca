@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import ArcaVoiceKit
 #if os(macOS)
 import AppKit
