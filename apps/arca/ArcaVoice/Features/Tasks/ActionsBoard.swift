@@ -1,4 +1,3 @@
-
 import Foundation
 import SwiftData
 import ArcaVoiceKit
@@ -262,7 +261,7 @@ struct ProjectTimeline {
                 steps.append(Step(id: "followup", state: .now,
                                   title: L("맥에서 처리 중", "With your Mac"), detail: primary.title))
             case .done:
-                if hasDraft {
+                if hasDraft, primary.resultMarkdown?.isEmpty == false {
                     steps.append(Step(id: "draft", state: .done,
                                       title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
                 }
