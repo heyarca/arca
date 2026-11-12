@@ -47,7 +47,7 @@ struct LibraryTabView: View {
         .task {
             switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
-            case "recording": services.pendingRoute = "record"
+            case "recording": coordinator.prepareInertRecordingPreview()
             default: break
             }
         }

@@ -143,6 +143,13 @@ struct RecordView: View {
                     .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
                     .accessibilityValue("\(Int(coordinator.micLevel * 100))%")
                     .accessibilityElement(children: .ignore)
+                    #if DEBUG
+                    .onAppear {
+                        if coordinator.isInertPreview {
+                            recentLevels = Array(repeating: coordinator.micLevel, count: 40)
+                        }
+                    }
+                    #endif
                     .onChange(of: coordinator.micLevel) { _, level in
                         recentLevels.removeFirst()
                         recentLevels.append(min(1, max(0, level)))
