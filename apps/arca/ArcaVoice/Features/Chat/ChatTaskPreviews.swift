@@ -58,7 +58,7 @@ enum ChatTaskPreviews {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
         let mode = args[index + 1]
-        guard ["empty", "short", "long", "markdown", "dated"].contains(mode), chat.messages.isEmpty else { return }
+        guard ["empty", "short", "long", "markdown", "dated", "recording", "recording-missing"].contains(mode), chat.messages.isEmpty else { return }
         var entries: [ChatLogEntry] = []
         func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
             ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
@@ -86,6 +86,20 @@ enum ChatTaskPreviews {
         } else if mode != "empty" {
             let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
             task.state = .needsUser
+            task.resultMarkdown = "Please review the contract draft by Friday and send the recap."
+            if mode == "recording" || mode == "recording-missing" {
+                let session = RecordingSession(title: "Investor call", source: .voiceMemo,
+                                               directoryName: "chat-recording-preview")
+                session.state = .ready
+                session.duration = 18 * 60
+                if mode == "recording" {
+                    let note = SessionNote()
+                    note.decisionsJSON = try? JSONEncoder().encode(["Kim reviews the contract draft by Friday."])
+                    session.note = note
+                }
+                context.insert(session)
+                task.sourceRaw = "meeting:\(session.directoryName)"
+            }
             context.insert(task)
             entries.append(entry("user", "Draft the follow-up"))
             entries.append(entry("assistant", "Done. Nothing is sent until you review it.", tasks: [task.uid]))

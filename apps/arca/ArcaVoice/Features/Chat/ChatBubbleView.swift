@@ -38,6 +38,7 @@ struct ChatBubbleView: View {
             }
             if !taskIDs.isEmpty {
                 VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                    if !isUser { ChatRecordingCards(taskIDs: taskIDs) }
                     ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
                 }
                 .padding(.top, texts.isEmpty ? 0 : 4)
@@ -249,5 +250,104 @@ private struct ToolStepPill: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(ArcaTheme.surface, in: Capsule())
+    }
+}
+
+/// Meeting task sources are the persisted link from a chat turn to its recording.
+private struct ChatRecordingCards: View {
+    @Query private var tasks: [TodoTask]
+    let taskIDs: [UUID]
+
+    init(taskIDs: [UUID]) {
+        self.taskIDs = taskIDs
+        _tasks = Query(filter: #Predicate<TodoTask> { taskIDs.contains($0.uid) })
+    }
+
+    private struct Link: Identifiable {
+        let id: String
+        let nextStep: String
+    }
+
+    private var links: [Link] {
+        var seen = Set<String>()
+        return taskIDs.compactMap { id in
+            guard let task = tasks.first(where: { $0.uid == id }),
+                  task.sourceRaw.hasPrefix("meeting:") else { return nil }
+            let directory = String(task.sourceRaw.dropFirst("meeting:".count))
+            guard !directory.isEmpty, !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  seen.insert(directory).inserted else { return nil }
+            return Link(id: directory, nextStep: task.title)
+        }
+    }
+
+    var body: some View {
+        ForEach(links) { link in
+            ChatRecordingCard(directoryName: link.id, nextStep: link.nextStep)
+        }
+    }
+}
+
+private struct ChatRecordingCard: View {
+    @Query private var recordings: [RecordingSession]
+    let nextStep: String
+    @State private var showRecording = false
+
+    init(directoryName: String, nextStep: String) {
+        self.nextStep = nextStep
+        _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
+    }
+
+    var body: some View {
+        if let session = recordings.first,
+           !session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           session.duration > 0,
+           let data = session.note?.decisionsJSON,
+           let decisions = try? JSONDecoder().decode([String].self, from: data),
+           let decision = decisions.first,
+           !decision.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ArcaInfoCard {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(session.title, systemImage: "waveform")
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                        .foregroundStyle(ArcaTheme.ink)
+                    Text(metadata(session))
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.dim)
+                }
+                ArcaInfoFields {
+                    ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision)
+                    ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
+                }
+                Button { showRecording = true } label: {
+                    Text(L("녹음 열기", "Open recording"))
+                        .underline()
+                        .arcaTypography(size: 15, lineHeight: 20)
+                        .foregroundStyle(ArcaTheme.link)
+                }
+                .buttonStyle(.plain)
+            }
+            .sheet(isPresented: $showRecording) {
+                NavigationStack { SessionDetailView(session: session) }
+                #if os(macOS)
+                    .frame(minWidth: 600, minHeight: 620)
+                #endif
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            .onAppear {
+                if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenRecording") {
+                    showRecording = true
+                }
+            }
+            #endif
+        }
+    }
+
+    private func metadata(_ session: RecordingSession) -> String {
+        let locale = ArcaLanguageResolver.formatterLocale
+        let when = Calendar.current.isDateInToday(session.createdAt)
+            ? L("오늘", "Today") + " " + session.createdAt.formatted(.dateTime.hour().minute().locale(locale))
+            : session.createdAt.formatted(.dateTime.month().day().hour().minute().locale(locale))
+        let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated).locale(locale))
+        return "\(when) · \(duration)"
     }
 }
