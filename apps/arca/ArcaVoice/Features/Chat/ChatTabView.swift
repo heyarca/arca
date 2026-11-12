@@ -146,7 +146,7 @@ struct ChatTabView: View {
     private var messages: some View {
         ScrollView {
             VStack(spacing: 0) {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(chat.messages) { message in
                         ChatBubbleView(message: message, compact: true, showFace: false)
                     }
@@ -167,12 +167,6 @@ struct ChatTabView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollPosition($scrollPosition)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentSize.height
-        } action: { _, _ in
-            guard !scrollPosition.isPositionedByUser else { return }
-            scrollPosition.scrollTo(edge: .bottom)
-        }
         .overlay {
             if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
         }
