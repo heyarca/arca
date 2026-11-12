@@ -13,6 +13,7 @@ struct ChatTaskCard: View {
     @Query private var tasks: [TodoTask]
     @Query private var steps: [TaskStep]
     @State private var showDetail = false
+    @State private var showReview = false
 
     init(taskID: UUID) {
         self.taskID = taskID
@@ -23,14 +24,34 @@ struct ChatTaskCard: View {
     var body: some View {
         if let task = tasks.first {
             let chip = TaskChip(task: task, steps: steps)
-            Button { showDetail = true } label: { card(task, chip) }
+            Button {
+                showReview = task.state == .needsUser
+                showDetail = true
+            } label: { card(task, chip) }
                 .buttonStyle(.arcaPress)
                 .sheet(isPresented: $showDetail) {
-                    TaskDetailView(taskID: taskID)
+                    Group {
+                        if showReview {
+                            NavigationStack {
+                                ActionsReviewScreen(subject: .task(task)) { _ in showDetail = false }
+                            }
+                        } else {
+                            TaskDetailView(taskID: taskID)
+                        }
+                    }
                     #if os(macOS)
-                        .frame(minWidth: 460, minHeight: 560)
+                    .frame(minWidth: 460, minHeight: 560)
                     #endif
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                .onAppear {
+                    if task.state == .needsUser,
+                       ProcessInfo.processInfo.arguments.contains("-arcaChatOpenReview") {
+                        showReview = true
+                        showDetail = true
+                    }
+                }
+                #endif
         }
     }
 
@@ -59,6 +80,8 @@ struct ChatTaskCard: View {
             pillButton(chip.text, action: L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
         case .failed:
             pillButton(chip.text, action: L("다시 실행", "Run again")) { TaskEngine.shared.start(task) }
+        case .needsUser:
+            pillRuns(L("초안", "Draft"), L("검토하기", "Review"))
         case .running:
             HStack(spacing: 0) {
                 Text(chip.text).fontWeight(.regular).foregroundStyle(ArcaTheme.mute)
@@ -406,6 +429,7 @@ struct ChatComposer: View {
     var snapshot = false
     var onMic: () -> Void = {}
     var onSend: () -> Void = {}
+    var onImage: (Data) -> Void = { _ in }
     var body: some View {
         ArcaComposerShell {
             #if os(iOS)
@@ -450,10 +474,7 @@ struct ChatComposer: View {
                     return
                 }
                 try Task.checkCancellation()
-                NotificationCenter.default.post(name: .arcaChatWithShare, object: nil, userInfo: [
-                    "conversationId": UUID().uuidString,
-                    "imageData": jpeg,
-                ])
+                onImage(jpeg)
             } catch is CancellationError {
                 return
             } catch {
@@ -539,7 +560,7 @@ enum ChatStarters {
     static var prompts: [String] { [
         L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
         L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
-        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?"),
+        L("최근 회의에서 결정된 것들 알려줘", "What did we decide in recent meetings?"),
     ] }
 }
 

@@ -106,6 +106,11 @@ final class ChatSession {
     /// Seeds the conversation with an image (a dragged or captured screenshot).
     func begin(withImage data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
         messages = []
+        appendImage(data, mediaType: mediaType, prompt: prompt)
+    }
+
+    /// Adds a photo to the current conversation without discarding earlier turns.
+    func appendImage(_ data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
         var parts: [ChatMessage.Part] = [.image(data, mediaType: mediaType)]
         parts.append(.text(prompt ?? "I'm looking at this screen. Tell me what you see and what I should do. I'll ask follow-up questions after this."))
         let userMessage = ChatMessage(role: .user, parts: parts)

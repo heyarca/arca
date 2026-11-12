@@ -312,6 +312,11 @@ struct ChatTabView: View {
                         voice.voiceRepliesOn = false
                         chat.send()
                     }
+                },
+                onImage: { data in
+                    voice.stopSpeaking()
+                    chat.appendImage(data)
+                    inputFocused = true
                 }
             )
             .frame(maxWidth: .infinity)
