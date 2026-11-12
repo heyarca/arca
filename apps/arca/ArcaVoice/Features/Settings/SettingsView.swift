@@ -9,7 +9,9 @@ enum SettingsStatusColor {
 }
 
 struct SettingsView: View {
+    #if os(macOS)
     @Environment(\.dismiss) private var dismiss
+    #endif
     @State private var language = ArcaLanguage.shared
     @AppStorage("ownerName") private var ownerName = "Me"
     @AppStorage("transcribeLocale") private var localeID = "auto"
@@ -77,12 +79,12 @@ struct SettingsView: View {
         #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
-        #endif
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L("완료", "Done")) { dismiss() }
             }
         }
+        #endif
         .onAppear {
             reloadAccounts()
             loadScopedSettings()
