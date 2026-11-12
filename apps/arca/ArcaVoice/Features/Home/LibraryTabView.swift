@@ -84,10 +84,7 @@ struct LibraryTabView: View {
                 let output = URL.documentsDirectory.appendingPathComponent("library-self-test.txt")
                 do {
                     LibraryCraftPreviews.checkSearchAndDrafts()
-                    // View replacement must not cancel the file-decoder self-test.
-                    let result = try await Task.detached {
-                        try await SessionAudioWaveformSelfTest.run()
-                    }.value
+                    let result = try await SessionAudioWaveformSelfTest.run()
                     try ("Search and draft checks passed.\n" + result).write(to: output, atomically: true, encoding: .utf8)
                 } catch {
                     try? "Library self-test FAILED: \(error)".write(to: output, atomically: true, encoding: .utf8)
