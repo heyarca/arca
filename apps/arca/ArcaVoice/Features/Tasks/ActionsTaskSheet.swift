@@ -84,7 +84,7 @@ struct ActionsTaskSheet: View {
         else if task.sourceRaw == "user" { parts.append(L("직접 적음", "You wrote it")) }
         if let due = task.dueAt {
             parts.append(TodoTriage.dueLabel(for: due).text)
-        } else if task.urgency == .now || task.urgency == .today {
+        } else {
             parts.append(task.urgency.label)
         }
         return parts.joined(separator: " · ")
@@ -115,7 +115,13 @@ struct ActionsTaskSheet: View {
                     .foregroundStyle(ArcaTheme.o1)
                     .lineLimit(3)
             }
-        case .done, .open, .trashed:
+        case .done:
+            if task.resultMarkdown?.isEmpty != false {
+                Text(L("직접 끝낸 일이에요.", "You completed this yourself."))
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.mute)
+            }
+        case .open, .trashed:
             EmptyView()
         }
     }
@@ -176,7 +182,7 @@ struct ActionsTaskSheet: View {
                                            : role == .destructive ? ArcaTheme.o1 : ArcaTheme.mute)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(prominent ? AnyShapeStyle(ArcaTheme.primaryButton)
-                                      : AnyShapeStyle(ArcaTheme.surface2), in: Capsule())
+                                      : AnyShapeStyle(ArcaTheme.surface), in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -223,6 +229,7 @@ struct TaskResultSheet: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
+        .arcaLegacyDark()
         #if os(iOS)
         .safeAreaInset(edge: .bottom) {
             HStack {

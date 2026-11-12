@@ -2,6 +2,9 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Timeline stroke/cell colors that the frozen palette doesn't carry.
 enum ActionsTimelineColors {
@@ -18,7 +21,13 @@ struct ActionsProjectCard: View {
     let project: ActionsBoard.Project
     let onEvent: (ActionsEvent) -> Void
 
-    private var timeline: ProjectTimeline { ProjectTimeline(project: project) }
+    private let timeline: ProjectTimeline
+
+    init(project: ActionsBoard.Project, onEvent: @escaping (ActionsEvent) -> Void) {
+        self.project = project
+        self.onEvent = onEvent
+        self.timeline = ProjectTimeline(project: project)
+    }
 
     var body: some View {
         ArcaInfoCard {
@@ -60,7 +69,9 @@ struct ActionsProjectCard: View {
     }
 
     private var subtitle: String {
-        let open = project.openTasks.count + (project.primary.map { $0.state == .done ? 0 : 1 } ?? 0)
+        var openIDs = Set(project.openTasks.map(\.uid))
+        if let primary = project.primary, primary.state != .done { openIDs.insert(primary.uid) }
+        let open = openIDs.count
         if open > 0 {
             return L("남은 일 \(open)개", open == 1 ? "1 item open" : "\(open) items open")
         }
@@ -116,6 +127,7 @@ struct ActionsProjectCard: View {
             .padding(.bottom, showsConnector ? 12 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .fixedSize(horizontal: false, vertical: true)
         let stateLabel = step.state == .done ? L("완료", "Done")
             : step.state == .now ? L("진행 중", "Current") : L("다음", "Next")
         if let task = step.reviewTask {
@@ -156,7 +168,8 @@ struct ActionsProjectCard: View {
             if showsConnector {
                 RoundedRectangle(cornerRadius: 1)
                     .fill(ActionsTimelineColors.empty)
-                    .frame(width: 1.5, height: 28)
+                    .frame(width: 1.5)
+                    .frame(maxHeight: .infinity)
             }
         }
         .frame(width: 18)
@@ -210,7 +223,9 @@ struct ActionsProjectTaskRow: View {
                 Button(action: complete) {
                     Circle()
                         .strokeBorder(ArcaTheme.mute, lineWidth: 1.5)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("완료", "Complete"))
@@ -220,7 +235,7 @@ struct ActionsProjectTaskRow: View {
                         .foregroundStyle(ArcaTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
-                        if task.urgency == .now || task.urgency == .today {
+                        Group {
                             Text(task.urgency.label)
                                 .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                                 .foregroundStyle(ArcaTheme.o1)
@@ -251,6 +266,9 @@ struct ActionsProjectTaskRow: View {
     }
 
     private func complete() {
+        #if os(iOS)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
         task.state = .done
         task.touch()
         try? task.modelContext?.save()

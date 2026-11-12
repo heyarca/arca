@@ -51,9 +51,10 @@ struct ActionsBoard {
     /// screen, which re-derives one project after a send.
     static func projects(sessions: [RecordingSession], tasks: [TodoTask]) -> [Project] {
         var projects: [Project] = []
+        let tasksBySource = Dictionary(grouping: tasks, by: \.sourceRaw)
         for session in sessions where session.note != nil {
             let source = "meeting:\(session.directoryName)"
-            let meetingTasks = tasks.filter { $0.sourceRaw == source }
+            let meetingTasks = tasksBySource[source] ?? []
             guard !meetingTasks.isEmpty else { continue }
             let primary = meetingTasks.first { $0.state == .needsUser && !$0.actionKind.isManual }
                 ?? meetingTasks.first { [.draft, .send, .broad].contains($0.actionKind) && $0.state == .done }
