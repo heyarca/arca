@@ -57,16 +57,20 @@ struct LibraryTabView: View {
             switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
+            case "recording-meeting":
+                services.participantPrep.prepareInertPreview()
+                coordinator.prepareInertRecordingPreview()
             case "list", "search":
                 _ = LibraryCraftPreviews.seed(in: modelContext)
                 if let query = UserDefaults.standard.string(forKey: "arcaLibrarySearch") {
                     searchText = query
                     isSearching = true
                 }
-            case "draft":
-                let session = LibraryCraftPreviews.seed(in: modelContext)
-                LibraryCraftPreviews.seedDraft(in: modelContext, session: session)
-                selectedSession = session
+            case "draft", "draft-list":
+                let session = LibraryCraftPreviews.seedDraft(in: modelContext)
+                if UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "draft" {
+                    selectedSession = session
+                }
             case "audio", "deleted":
                 let session = LibraryCraftPreviews.seed(in: modelContext)
                 do {
@@ -153,7 +157,7 @@ struct LibraryTabView: View {
                     if isSearching {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(ArcaTheme.mute)
-                            TextField(L("제목 또는 요약 검색", "Search titles or summaries"), text: $searchText)
+                            TextField(L("녹음 검색", "Search recordings"), text: $searchText)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .submitLabel(.search)

@@ -388,6 +388,12 @@ struct SessionDetailView: View {
                     .analyticsPrivate()
 
                     ForEach(LibraryPendingDrafts.tasks(for: session, from: pendingTasks)) { task in
+                        if let name = draftAssignee(for: task) {
+                            ArcaTextBubble(joinsNext: true) {
+                                Text(L("\(name)의 약속을 바탕으로 후속 초안을 작성했어요.",
+                                       "I drafted the follow-up from \(name)'s commitment."))
+                            }
+                        }
                         ArcaActionCard(caption: task.title, symbol: "doc.text") {
                             Button { draftToReview = task } label: {
                                 Text(L("초안 · 검토하기", "Draft · Review draft"))
@@ -503,10 +509,31 @@ struct SessionDetailView: View {
         }
     }
 
+    private func draftAssignee(for task: TodoTask) -> String? {
+        guard let data = session.note?.actionItemsJSON,
+              let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
+              let item = items.first(where: { $0.todoTaskUID == task.uid.uuidString }),
+              let name = item.assigneeName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return nil }
+        return name
+    }
+
+    private var recordingDateLine: String {
+        let locale = Locale(identifier: L("ko_KR", "en_US"))
+        let time = session.createdAt.formatted(.dateTime.hour().minute().locale(locale))
+        let date = Calendar.current.isDateInToday(session.createdAt)
+            ? L("오늘", "Today")
+            : session.createdAt.formatted(.dateTime.year().month(.abbreviated).day().locale(locale))
+        let seconds = Int(max(0, session.duration))
+        let length = seconds >= 60
+            ? L("\(seconds / 60)분", "\(seconds / 60) min")
+            : L("\(seconds)초", "\(seconds) sec")
+        return "\(date) \(time) · \(length)"
+    }
+
     private var header: some View {
         VStack(spacing: 4) {
-            Text(session.createdAt.formatted(date: .abbreviated, time: .shortened)
-                 + " · " + Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
+            Text(recordingDateLine)
                 .arcaTypography(size: 12, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.mute)
             if session.source == .macMeeting {
@@ -1401,15 +1428,30 @@ enum LibraryCraftPreviews {
     }
 
     #if os(iOS)
-    static func seedDraft(in context: ModelContext, session: RecordingSession) {
-        let source = "meeting:\(session.directoryName)"
-        let descriptor = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.sourceRaw == source })
-        guard (try? context.fetch(descriptor))?.isEmpty != false else { return }
-        let task = TodoTask(title: "Review the fictional follow-up", actionKind: .send, source: source)
+    static func seedDraft(in context: ModelContext) -> RecordingSession {
+        let directoryName = "phase-d-fictional-juniper"
+        let descriptor = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
+        if let existing = (try? context.fetch(descriptor))?.first { return existing }
+        let session = RecordingSession(title: "Juniper project review", source: .voiceMemo,
+                                       directoryName: directoryName)
+        session.state = .ready
+        session.duration = 18 * 60 + 42
+        let note = SessionNote()
+        note.summaryMarkdown = "Juniper will send Rowan the fictional project recap."
+        note.decisionsJSON = try? JSONEncoder().encode(["Review the fictional project recap on Friday."])
+        let task = TodoTask(title: "Review the fictional follow-up", actionKind: .send,
+                            source: "meeting:\(directoryName)")
         task.state = .needsUser
         task.resultMarkdown = "DEBUG fixture: the fictional recap is ready for review. Nothing has been sent."
+        note.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "Prepare the fictional recap", assigneeName: "Juniper",
+                                    todoTaskUID: task.uid.uuidString)
+        ])
+        session.note = note
+        context.insert(session)
         context.insert(task)
         try? context.save()
+        return session
     }
 
     static func addAudio(to session: RecordingSession, deleted: Bool) throws {
@@ -1436,6 +1478,8 @@ enum LibraryCraftPreviews {
         precondition(SessionListView.matches(session, query: "contract"))
         precondition(SessionListView.matches(session, query: " "))
         precondition(!SessionListView.matches(session, query: "unrelated"))
+        session.segments = [StoredSegment(text: "A transcript-only phrase", start: 0, end: 1, channel: .microphone, isFinal: true)]
+        precondition(SessionListView.matches(session, query: "transcript-only"))
         let task = TodoTask(title: "Follow-up", actionKind: .send, source: "meeting:check-search")
         task.state = .needsUser
         task.resultMarkdown = "Prepared draft"
@@ -1448,6 +1492,12 @@ enum LibraryCraftPreviews {
         task.sourceRaw = "meeting:check-search"
         task.resultMarkdown = "  "
         precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
+        task.resultMarkdown = "Draft"
+        task.sourceRaw = "user"
+        note.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "Linked action", assigneeName: "Juniper", todoTaskUID: task.uid.uuidString)
+        ])
+        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).count == 1)
     }
     #endif
 

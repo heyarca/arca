@@ -23,6 +23,7 @@ struct SessionListView: View {
         return query.isEmpty
             || SessionTitle.display(session.title, createdAt: session.createdAt).localizedStandardContains(query)
             || (session.note?.summaryMarkdown?.localizedStandardContains(query) ?? false)
+            || session.segments.contains { $0.text.localizedStandardContains(query) }
     }
 
     /// Recordings whose transcript is missing while their audio is still here.
