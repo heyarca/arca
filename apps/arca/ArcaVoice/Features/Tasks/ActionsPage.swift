@@ -65,9 +65,11 @@ struct ActionsSections: View {
             }
             if board.completedCount > 0 { completedRow }
         }
+        .frame(maxWidth: 408, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.top, 3)
         .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
