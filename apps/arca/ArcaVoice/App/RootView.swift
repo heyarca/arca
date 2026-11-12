@@ -11,7 +11,9 @@ struct RootView: View {
     @State private var showSettings = false
     @State private var showRecorder = false
     #if os(iOS)
-    @State private var selectedTab: AppTab = .home
+    @State private var selectedTab: ArcaPhoneTab = .chat
+    @State private var showHome = false
+    @State private var showMemory = false
     @State private var contextItem: SharedInbox.Item?
     #endif
     @Environment(\.modelContext) private var modelContext
@@ -24,59 +26,46 @@ struct RootView: View {
 
     var body: some View {
         #if os(iOS)
-        // Tab glyphs are ARCA's own (Assets: Tab*) — chunky and round like
-        // her, instead of thin, detailed SF Symbols.
-        TabView(selection: $selectedTab) {
-            Tab(value: AppTab.home) {
-                HomeView().analyticsScreen("홈")
-            } label: {
-                Label {
-                    Text(L("홈", "Home"))
-                } icon: {
-                    Image("TabHome")
-                        .renderingMode(.original)
-                }
+        GeometryReader { geometry in
+            TabView(selection: $selectedTab) {
+                Tab(value: ArcaPhoneTab.chat) {
+                    ChatTabView().analyticsScreen("채팅")
+                } label: { Label(L("채팅", "Chat"), image: "TabChat") }
+                Tab(value: ArcaPhoneTab.library) {
+                    library.analyticsScreen("라이브러리")
+                } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }
+                Tab(value: ArcaPhoneTab.actions) {
+                    TaskListView().analyticsScreen("할 일")
+                } label: { Label(L("액션", "Actions"), image: "TabTasks") }
+                Tab(value: ArcaPhoneTab.profile) {
+                    ArcaProfileContainer().analyticsScreen("프로필")
+                } label: { Label(L("프로필", "Profile"), image: "TabMemory") }
             }
-            Tab(value: AppTab.chat) {
-                ChatTabView().analyticsScreen("채팅")
-            } label: {
-                Label {
-                    Text(L("채팅", "Chat"))
-                } icon: {
-                    Image("TabChat")
-                        .renderingMode(.template)
-                }
+            .toolbar(.hidden, for: .tabBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: max(0, 93 - geometry.safeAreaInsets.bottom))
             }
-            Tab(value: AppTab.tasks) {
-                TaskListView().analyticsScreen("할 일")
-            } label: {
-                Label(L("할 일", "Tasks"), image: "TabTasks")
-            }
-            Tab(value: AppTab.brain) {
-                NavigationStack {
-                    BrainView().analyticsScreen("메모리").analyticsPrivate()
-                        .navigationTitle(L("메모리", "Memory"))
-                        .navigationBarTitleDisplayMode(.inline)
-                }
-            } label: {
-                Label(L("메모리", "Memory"), image: "TabMemory")
-            }
-            Tab(value: AppTab.library) {
-                library.analyticsScreen("라이브러리")
-            } label: {
-                Label(L("라이브러리", "Library"), image: "TabLibrary")
+            .overlay(alignment: .bottom) {
+                ArcaFloatingTabBar(selection: $selectedTab)
+                    .padding(.horizontal, 21).padding(.bottom, 21)
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(.container, edges: .bottom)
             }
         }
-        // ARCA is a night creature: the home is painted dark, so every other
-        // tab follows or the app looks like two apps. One accent everywhere.
-        .preferredColorScheme(.dark)
-        .tint(ArcaTheme.emberDeep)
+        .background(ArcaTheme.bg).tint(ArcaTheme.o1)
+        .sheet(isPresented: $showHome) { HomeView() }
+        .sheet(isPresented: $showMemory) {
+            NavigationStack { BrainView().navigationTitle(L("메모리", "Memory")) }
+        }
         .task {
             #if DEBUG
             // `-arcaStartTab chat|tasks|brain|library` — Simulator screenshots.
             if let tab = UserDefaults.standard.string(forKey: "arcaStartTab") {
                 try? await Task.sleep(for: .seconds(2))
-                selectedTab = ["chat": .chat, "tasks": .tasks, "brain": .brain, "library": .library][tab] ?? .home
+                selectedTab = ["chat": .chat, "tasks": .actions, "actions": .actions,
+                               "brain": .profile, "profile": .profile, "library": .library, "home": .library][tab] ?? .chat
+                showMemory = tab == "brain"
+                showHome = tab == "home"
             }
             #endif
             presentPendingContextIfNeeded()
@@ -135,7 +124,8 @@ struct RootView: View {
                 selectedTab = .chat
                 services.voiceTurnRequested = true
             case "record":
-                selectedTab = .home
+                selectedTab = .library
+                showHome = true
                 if coordinator.phase == .idle { services.startRecording() }
             case "stop":
                 // arca://stop — Shortcuts, and the verification harness.
@@ -143,7 +133,17 @@ struct RootView: View {
             case "chat":
                 selectedTab = .chat
             case "home":
-                selectedTab = .home
+                selectedTab = .library
+                showHome = true
+            case "library":
+                selectedTab = .library
+            case "tasks", "actions":
+                selectedTab = .actions
+            case "brain", "memory":
+                selectedTab = .profile
+                showMemory = true
+            case "profile":
+                selectedTab = .profile
             case "context":
                 // The share extension just deep-linked us open — present the
                 // shared item's action sheet immediately.
@@ -193,8 +193,6 @@ struct RootView: View {
     }
 
     #if os(iOS)
-    enum AppTab: Hashable { case home, chat, tasks, brain, library }
-
     /// The share extension raises a flag in the App Group; the next activation
     /// jumps straight into the context flow for the newest shared item.
     private func presentPendingContextIfNeeded() {
@@ -209,6 +207,25 @@ struct RootView: View {
     private var library: some View {
         NavigationSplitView {
             LibraryRoot(selection: $selectedSession)
+                #if os(iOS)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    Button { showHome = true } label: {
+                        HStack(spacing: 14) {
+                            ArcaPet(size: 64, mood: .idle)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("ARCA와 녹음하기", "Record with ARCA")).arcaText(.headline)
+                                Text(L("말하거나 녹음을 시작하세요", "Talk or start a recording"))
+                                    .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                        .foregroundStyle(ArcaTheme.ink).padding(.horizontal, 18)
+                        .background(ArcaTheme.bg)
+                    }
+                    .buttonStyle(.plain)
+                }
+                #endif
                 .navigationTitle(L("라이브러리", "Library"))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -324,6 +341,31 @@ private struct SharedOfferBanner: View {
         .padding(14)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .shadow(radius: 10, y: 3)
+    }
+}
+#endif
+
+#if os(iOS)
+/// Secondary destinations remain reachable from Profile.
+struct ArcaProfileContainer: View {
+    var body: some View {
+        NavigationStack {
+            List {
+                NavigationLink {
+                    BrainView().analyticsScreen("메모리").analyticsPrivate()
+                        .navigationTitle(L("메모리", "Memory"))
+                } label: {
+                    Label(L("메모리", "Memory"), systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                NavigationLink {
+                    SettingsView()
+                } label: {
+                    Label(L("설정", "Settings"), systemImage: "gearshape")
+                }
+            }
+            .scrollContentBackground(.hidden).background(ArcaTheme.bg)
+            .navigationTitle(L("프로필", "Profile"))
+        }
     }
 }
 #endif
