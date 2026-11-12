@@ -695,28 +695,41 @@ struct ProfilePersonView: View {
         }
     }
 
-    private var socialLinks: [(label: String, url: URL)] {
+    private var socialLinks: [(label: String, url: URL, icon: String?)] {
         let names = ["linkedin": "LinkedIn", "x": "X", "instagram": "Instagram", "github": "GitHub", "youtube": "YouTube", "tiktok": "TikTok", "facebook": "Facebook", "threads": "Threads", "website": L("웹사이트", "Website")]
-        let socials = (current.socials ?? [:]).sorted { $0.key < $1.key }.map { (label: names[$0.key] ?? $0.key, value: $0.value) }
-        let links = (current.links ?? []).map { (label: URL(string: $0)?.host ?? $0, value: $0) }
+        let socials = (current.socials ?? [:]).sorted { $0.key < $1.key }.map { (label: names[$0.key] ?? $0.key, value: $0.value, icon: $0.key == "github" ? "Brand-github" : nil) }
+        let links = (current.links ?? []).map { (label: URL(string: $0)?.host ?? $0, value: $0, icon: nil as String?) }
         return (socials + links).compactMap { item in
             guard let url = URL(string: item.value), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
-            return (item.label, url)
+            return (item.label, url, item.icon)
         }
     }
 
     private var socials: some View {
         ForEach(Array(socialLinks.enumerated()), id: \.offset) { _, link in
             Link(destination: link.url) {
-                Text(link.label).arcaTypography(size: 13, lineHeight: 18, weight: .medium)
-                    .padding(.horizontal, 12).frame(minHeight: 44).arcaGlass(radius: 22)
-            }.buttonStyle(.plain)
+                if let icon = link.icon {
+                    Image(icon).resizable().renderingMode(.template).scaledToFit()
+                        .frame(width: 20, height: 20).frame(width: 44, height: 44).arcaGlass(radius: 22)
+                } else {
+                    Text(link.label).arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                        .padding(.horizontal, 12).frame(minHeight: 44).arcaGlass(radius: 22)
+                }
+            }.buttonStyle(.plain).accessibilityLabel(link.label)
         }
     }
 
     private var timeline: some View {
         ArcaInfoCard {
-            ProfileCardTitle(title: L("\(firstName)님과의 만남", "With \(firstName)"), symbol: "clock")
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                ProfileCardTitle(title: L("\(firstName)님과의 만남", "With \(firstName)"), symbol: "clock")
+                if let detail {
+                    let count = detail.encounters.filter { $0.via == "meeting" }.count
+                    Text(L("회의 \(count)회", count == 1 ? "1 meeting" : "\(count) meetings"))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
             if loading {
                 ProgressView(L("만남을 불러오는 중", "Loading history"))
             }
@@ -858,6 +871,7 @@ private enum ProfilePersonDate {
 }
 
 struct ProfileConnectionsView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let hub: ConnectorHub
     #if os(iOS)
     @Environment(\.openURL) private var openURL
@@ -946,26 +960,31 @@ struct ProfileConnectionsView: View {
     }
     private func connectorRow(_ connector: ConnectorInfo, connected: Bool, last: Bool) -> some View {
         ArcaListRow(showsSeparator: !last) {
-            HStack(spacing: 10) {
-                BrandMark(slug: connector.toolkitSlug, tile: .white,
-                          glyph: connected ? connector.brandColor : Color(hex: 0x9EA2AC), size: 44)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(ArcaTheme.line.opacity(0.85), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                    .overlay(alignment: .bottomTrailing) {
-                        if connected {
-                            Circle().fill(Color(hex: 0x23A55A)).frame(width: 11, height: 11)
-                                .overlay(Circle().stroke(.white, lineWidth: 2)).offset(x: 2, y: 2)
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                HStack(spacing: 10) {
+                    BrandMark(slug: connector.toolkitSlug, tile: .white,
+                              glyph: connected ? connector.brandColor : Color(hex: 0x9EA2AC), size: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(ArcaTheme.line.opacity(0.85), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                        .overlay(alignment: .bottomTrailing) {
+                            if connected {
+                                Circle().fill(Color(hex: 0x23A55A)).frame(width: 11, height: 11)
+                                    .overlay(Circle().stroke(.white, lineWidth: 2)).offset(x: 2, y: 2)
+                            }
+                        }
+                        .frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                        if let identity = hub.identities[connector.slug], !identity.isEmpty {
+                            Text(identity).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                                .lineLimit(1).truncationMode(.middle)
                         }
                     }
-                    .frame(width: 48, height: 48)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                    if let identity = hub.identities[connector.slug], !identity.isEmpty {
-                        Text(identity).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 if connected {
                     HStack(spacing: 5) {
                         Circle().fill(Color(hex: 0x23A55A)).frame(width: 6, height: 6)
@@ -974,6 +993,8 @@ struct ProfileConnectionsView: View {
                     }
                 } else {
                     Text(L("연결하기", "Connect")).arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
                         .padding(.vertical, 7).padding(.horizontal, 13).arcaGlass(radius: 15)
                 }
             }
@@ -1035,7 +1056,7 @@ enum ProfileCraftFixtures {
         var contact = person
         let scene = UserDefaults.standard.string(forKey: "arcaProfileScene")
         contact.recordingConsent = scene == "person-declined" ? false : (scene == "person-unknown" ? nil : true)
-        contact.socials = ["linkedin": "https://www.linkedin.com/in/example", "x": "https://x.com/example"]
+        contact.socials = ["github": "https://github.com/example", "linkedin": "https://www.linkedin.com/in/example", "x": "https://x.com/example"]
         contact.links = ["https://example.com"]
         if scene == "person-empty" { return BrainPersonDetail(person: contact) }
         return BrainPersonDetail(person: contact, encounters: [
