@@ -16,6 +16,7 @@ struct ChatTabView: View {
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var composerHeight: CGFloat = 0
     private let headerClearance: CGFloat = 97
 
     var body: some View {
@@ -172,18 +173,24 @@ struct ChatTabView: View {
         .scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
         .onChange(of: chat.messages.last?.displayText) {
+            guard !scrollPosition.isPositionedByUser else { return }
             withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
         }
         .onChange(of: chat.messages.last?.parts.count) {
+            guard !scrollPosition.isPositionedByUser else { return }
             withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
         }
-        .onChange(of: inputFocused) {
+        .onChange(of: inputFocused) { _, focused in
+            guard focused, !scrollPosition.isPositionedByUser else { return }
             withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
         }
-        .onChange(of: chat.draftText) {
+        .onChange(of: composerHeight) { oldHeight, newHeight in
+            guard newHeight > oldHeight, !scrollPosition.isPositionedByUser else { return }
             withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
         }
-
+        .onChange(of: chat.conversationId) {
+            scrollPosition = ScrollPosition(edge: .bottom)
+        }
     }
 
     // MARK: - Empty state
@@ -258,6 +265,11 @@ struct ChatTabView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 10)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.height
+        } action: { height in
+            composerHeight = height
+        }
         .animation(.easeOut(duration: 0.2), value: voice.isListening)
     }
 
