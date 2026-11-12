@@ -7,12 +7,13 @@ import AppKit
 struct ProfileTabView: View {
     @AppStorage("ownerName") private var ownerName = ""
     @State private var profile = ArcaProfileClient.Profile()
-    @State private var photo = ProfilePhotoStore.load()
+    @State private var photo: Data?
     @State private var editing = false
     @State private var settings = false
     @State private var hub = ConnectorHub()
     @State private var linkStatus: ArcaCloudAccount.LinkStatus?
     @State private var previewPath: [String] = []
+    @State private var refreshed = false
 
     private var name: String {
         [profile.displayName, AccountDefaults.string("cloudAccountName") ?? "", ownerName]
@@ -25,7 +26,7 @@ struct ProfileTabView: View {
                 ArcaFloatingHeader {
                     ArcaHeaderRoundButton(symbol: "gearshape", label: L("설정", "Settings")) { settings = true }
                 } center: {
-                    ArcaHeaderIdentity(name: name) {
+                    ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name) {
                         ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
                     }
                 } trailing: {
@@ -34,23 +35,10 @@ struct ProfileTabView: View {
             } content: {
                 if !profile.headline.isEmpty || !profile.company.isEmpty {
                     Text([profile.headline, profile.company].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                        .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                         .frame(maxWidth: .infinity)
                 }
-                ArcaInfoCard {
-                    ProfileCardTitle(title: L("내 프로필", "My profile"), symbol: "person.crop.rectangle")
-                    HStack(spacing: 12) {
-                        ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 48)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
-                            if let email = linkStatus?.email ?? AccountDefaults.string("cloudAccountEmail"), !email.isEmpty {
-                                Text(email).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    ProfileConnectLink()
-                }
+                ArcaInfoCard { ProfileConnectLink() }
                 ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
                     NavigationLink { ProfilePeopleView() } label: {
                         Text(L("모두 보기", "See everyone")).frame(maxWidth: .infinity, minHeight: 50)
@@ -63,7 +51,7 @@ struct ProfileTabView: View {
                         .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
                     NavigationLink {
                         Form { ArcaCloudSection() }.formStyle(.grouped)
-                            .navigationTitle(L("ARCA 계정", "ARCA account")).arcaLegacyDark()
+                            .navigationTitle(L("ARCA 계정", "ARCA account"))
                     } label: {
                         ProfileSettingsRow(title: L("ARCA 계정", "ARCA account"), value: accountLabel)
                     }
@@ -74,7 +62,7 @@ struct ProfileTabView: View {
                         ProfileSettingsRow(title: L("연결된 앱", "Connected apps"), value: hub.lastError == nil ? "\(hub.accounts.count)" : "—")
                     }
                     NavigationLink {
-                        BrainView().analyticsScreen("메모리").analyticsPrivate().arcaLegacyDark()
+                        BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                             .navigationTitle(L("메모리", "Memory"))
                     } label: {
                         ProfileSettingsRow(title: L("메모리", "Memory"), value: "")
@@ -82,6 +70,7 @@ struct ProfileTabView: View {
                     NavigationLink { SettingsView() } label: {
                         ProfileSettingsRow(title: L("모든 설정", "All settings"), value: "", separator: false)
                     }
+                    Color.clear.frame(height: 6)
                 }
                 .buttonStyle(.plain)
             }
@@ -94,7 +83,12 @@ struct ProfileTabView: View {
                 }
                 if UserDefaults.standard.bool(forKey: "arcaProfileSeed") { return }
                 #endif
+                guard !refreshed else { return }
+                refreshed = true
                 await refresh()
+            }
+            .onChange(of: editing) { _, isEditing in
+                if !isEditing { Task { await refreshIdentity() } }
             }
             #if DEBUG
             .navigationDestination(for: String.self) { scene in
@@ -119,10 +113,14 @@ struct ProfileTabView: View {
         return linkStatus.linked ? L("연결됨", "Linked") : L("미연결", "Not linked")
     }
 
-    private func refresh() async {
+    private func refreshIdentity() async {
         photo = ProfilePhotoStore.load()
         if let remote = await ArcaProfileClient.fetch() { profile = remote }
         linkStatus = await ArcaCloudAccount.refreshLinkStatus()
+    }
+
+    private func refresh() async {
+        await refreshIdentity()
         await hub.refresh()
     }
 }
@@ -153,7 +151,7 @@ private struct ProfilePage<Header: View, Content: View>: View {
         }
         .background(ArcaTheme.bg.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            header().padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
+            header().padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 1)
                 .frame(maxWidth: .infinity).background(ArcaTheme.bg.opacity(0.95))
         }
         .foregroundStyle(ArcaTheme.ink)
@@ -194,8 +192,8 @@ private struct ProfileSettingsRow: View {
             HStack(spacing: 8) {
                 Text(title)
                 Spacer(minLength: 8)
-                if !value.isEmpty { Text(value).foregroundStyle(ArcaTheme.dim) }
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(ArcaTheme.mute)
+                if !value.isEmpty { Text(value).foregroundStyle(ArcaTheme.mute) }
+                Image(systemName: "chevron.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
@@ -206,6 +204,7 @@ private struct ProfileIdentityAvatar: View {
     var name: String
     var photo: Data? = nil
     var url = ""
+    var personID: String? = nil
     var size: CGFloat
 
     var body: some View {
@@ -218,16 +217,29 @@ private struct ProfileIdentityAvatar: View {
             } else { initial }
         }
         .frame(width: size, height: size).clipShape(Circle())
-        .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1.5))
+        .overlay {
+            if personID == nil { Circle().stroke(.white.opacity(0.9), lineWidth: 1.5) }
+        }
+        .shadow(color: .black.opacity(personID == nil ? 0.12 : 0), radius: 10, y: 3)
         .accessibilityHidden(true)
     }
 
     private var initial: some View {
         ZStack {
-            LinearGradient(colors: [Color(hex: 0x8E96A8), Color(hex: 0x565D6E)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: avatarColors, startPoint: .top, endPoint: .bottom)
             Text(String(name.prefix(1)).uppercased())
                 .font(ArcaFont.font(size * 0.375, weight: .semibold)).foregroundStyle(.white)
         }
+    }
+
+    private var avatarColors: [Color] {
+        guard let personID else { return [Color(hex: 0x8E96A8), Color(hex: 0x565D6E)] }
+        let pairs: [(UInt32, UInt32)] = [
+            (0x6CC5B0, 0x3E9C88), (0x7FA3E8, 0x4C6FC0), (0x8CC97A, 0x5A9E48),
+            (0xE59AB0, 0xC05C7E), (0xA893E8, 0x7459C8), (0xE8C26A, 0xC99A2E)
+        ]
+        let index = personID.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % pairs.count }
+        return [Color(hex: pairs[index].0), Color(hex: pairs[index].1)]
     }
 
     private func image(_ data: Data) -> Image? {
@@ -241,12 +253,15 @@ private struct ProfileIdentityAvatar: View {
 
 private struct ProfileConnectLink: View {
     var body: some View {
-        Link(destination: URL(string: "https://ring.heyarca.app")!) {
-            ArcaInsetPill {
-                Label(L("ARCA Connect 열기", "Open ARCA Connect"), systemImage: "arrow.up.right")
+        VStack(alignment: .leading, spacing: 12) {
+            ProfileCardTitle(title: "ARCA Connect", symbol: "person.crop.rectangle")
+            Text(L("명함과 반지는 ARCA Connect 앱에서 설정해요", "Set up your card and ring in the ARCA Connect app"))
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            Link(destination: URL(string: "https://ring.heyarca.app")!) {
+                ArcaInsetPill { Label(L("웹사이트 열기", "Open website"), systemImage: "arrow.up.right") }
             }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -257,6 +272,7 @@ struct ProfilePeopleView: View {
     @State private var failed = false
     @State private var nextOffset: Int?
     @State private var searching = false
+    @State private var loadedQuery: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -266,7 +282,10 @@ struct ProfilePeopleView: View {
             } center: {
                 ArcaHeaderTitlePill(title: L("사람들", "People"))
             } trailing: {
-                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("검색", "Search")) { searching.toggle() }
+                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("검색", "Search")) {
+                    searching.toggle()
+                    if !searching { query = "" }
+                }
             }
         } content: {
             if searching {
@@ -274,7 +293,7 @@ struct ProfilePeopleView: View {
                     .textFieldStyle(.roundedBorder).submitLabel(.search)
             }
             Text(L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account"))
-                .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                 .frame(maxWidth: .infinity)
             if people.isEmpty {
                 if loading { ProgressView().frame(maxWidth: .infinity).padding() }
@@ -294,13 +313,19 @@ struct ProfilePeopleView: View {
                     Button(L("더 불러오지 못했어요. 다시 시도", "Couldn't load more. Try again")) { Task { await load(reset: false) } }
                 } else if nextOffset != nil {
                     Button { Task { await load(reset: false) } } label: {
-                        ArcaInsetPill { Text(loading ? L("불러오는 중", "Loading") : L("더 보기", "Load more")) }
+                        Text(loading ? L("불러오는 중", "Loading") : L("더 보기", "Load more"))
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .medium).foregroundStyle(ArcaTheme.link)
                     }.disabled(loading)
                 }
             }
         }
         .analyticsPrivate()
-        .task(id: query) { await load(reset: true) }
+        .task(id: query) {
+            guard loadedQuery != query else { return }
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled else { return }
+            await load(reset: true)
+        }
         .refreshable { await load(reset: true) }
     }
 
@@ -308,6 +333,7 @@ struct ProfilePeopleView: View {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "arcaProfileSeed") {
             people = ProfileCraftFixtures.people.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+            loadedQuery = query
             return
         }
         #endif
@@ -315,11 +341,11 @@ struct ProfilePeopleView: View {
         let offset = reset ? 0 : (nextOffset ?? 0)
         loading = true
         failed = false
-        if reset { people = []; nextOffset = nil }
         let page = await PeopleClient.page(query: requestedQuery, offset: offset)
         guard !Task.isCancelled, requestedQuery == query else { return }
         loading = false
         guard let page else { failed = true; return }
+        loadedQuery = requestedQuery
         if reset { people = page.people }
         else {
             let existing = Set(people.map(\.id))
@@ -343,29 +369,38 @@ private struct ProfilePeopleGroups: View {
     }
     var body: some View {
         VStack(spacing: 14) {
-            if !recent.isEmpty { group(recent, title: L("이번 주", "This week")) }
+            if !recent.isEmpty { group(recent, title: L("이번 주", "This week"), isRecent: true) }
             if !earlier.isEmpty { group(earlier, title: L("이전", "Earlier")) }
         }
     }
 
-    private func group(_ rows: [BrainPerson], title: String) -> some View {
+    private func group(_ rows: [BrainPerson], title: String, isRecent: Bool = false) -> some View {
         VStack(spacing: 8) {
-            Text(title).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                .foregroundStyle(ArcaTheme.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(rows.count)")
+            }
+            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            .foregroundStyle(isRecent ? ArcaTheme.o1 : ArcaTheme.mute).padding(.horizontal, 8)
             ArcaListCard {
                 ForEach(rows) { person in
                     NavigationLink { ProfilePersonView(person: person) } label: {
                         ArcaListRow(showsSeparator: person.id != rows.last?.id) {
                             HStack(spacing: 12) {
-                                ProfileIdentityAvatar(name: person.name, size: 40)
+                                ProfileIdentityAvatar(name: person.name, personID: person.id, size: 40)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(person.name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                                    Text(person.name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                                     if !person.subtitle.isEmpty {
                                         Text(person.subtitle).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
                                     }
                                     if person.lastMetAt != nil || person.lastPlace != nil {
-                                        Label(ProfilePersonView.metLabel(person), systemImage: "mappin.and.ellipse")
-                                            .arcaTypography(size: 12, lineHeight: 16, weight: .medium).foregroundStyle(ArcaTheme.dim)
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "mappin.and.ellipse").font(.system(size: 13)).accessibilityHidden(true)
+                                            Text(ProfilePersonView.metLabel(person))
+                                        }
+                                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium).foregroundStyle(ArcaTheme.mute)
+                                        .padding(.top, 2)
                                     }
                                     if !person.verified {
                                         Text(L("신원 미확인", "Identity unverified")).arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
@@ -392,11 +427,11 @@ struct ProfilePersonView: View {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
             } center: {
-                ArcaHeaderIdentity(name: person.name) { ProfileIdentityAvatar(name: person.name, size: 58) }
+                ArcaHeaderIdentity(name: person.name.split(separator: " ").first.map(String.init) ?? person.name) { ProfileIdentityAvatar(name: person.name, personID: person.id, size: 58) }
             } trailing: { EmptyView() }
         } content: {
             if !person.subtitle.isEmpty {
-                Text(person.subtitle).arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                Text(person.subtitle).arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                     .frame(maxWidth: .infinity)
             }
             ArcaInfoCard {
@@ -424,7 +459,7 @@ struct ProfilePersonView: View {
                     ArcaInfoField(label: L("기억 동의", "Consent to remember"), value: consent)
                 }
             }
-            ProfileConnectLink().frame(maxWidth: 394)
+            ArcaInfoCard { ProfileConnectLink() }
         }
         .analyticsPrivate()
     }
@@ -444,56 +479,94 @@ struct ProfilePersonView: View {
 }
 
 struct ProfileConnectionsView: View {
-    @State var hub: ConnectorHub
+    let hub: ConnectorHub
+    @State private var refreshed = false
     var body: some View {
         ProfilePage { ProfileBackHeader(title: L("연결된 앱", "Connected apps")) } content: {
             Text(L("연결만으로 메시지를 보내지는 않아요", "Connecting never sends anything on its own"))
-                .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                 .frame(maxWidth: .infinity)
             if let error = hub.lastError {
                 Text(error).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
             }
+            if !hub.isConfigured {
+                Text(L("모든 설정에서 Composio 키를 추가하면 앱을 연결할 수 있어요.", "Add a Composio key in All settings to connect apps."))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            }
             connections(connected: true)
             connections(connected: false)
-            NavigationLink { ConnectorsView().arcaLegacyDark() } label: {
-                ArcaInsetPill { Text(L("연결 관리", "Manage connections")) }
-            }.buttonStyle(.plain)
+            ArcaInfoCard {
+                NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
+                    ArcaInsetPill { Text(L("연결 관리", "Manage connections")) }
+                }.buttonStyle(.plain)
+            }
         }
-        .task { await hub.refresh() }
-        .refreshable { await hub.refresh() }
+        .task { await hub.refresh(); refreshed = true }
+        .refreshable { await hub.refresh(); refreshed = true }
     }
 
+    @ViewBuilder
     private func connections(connected: Bool) -> some View {
         let rows = ConnectorHub.catalog.filter { (hub.accounts[$0.slug] != nil) == connected }
-        return ArcaListCard {
-            ProfileCardTitle(title: connected ? L("연결됨", "Connected") : L("연결 가능한 앱", "Available"), symbol: connected ? "link" : "plus")
+        if connected || !rows.isEmpty {
+            ArcaListCard {
+                HStack(spacing: 8) {
+                    ProfileCardTitle(title: connected ? L("연결됨", "Connected") : L("연결 가능한 앱", "Available"), symbol: connected ? "link" : "plus")
+                    Text("\(rows.count)").arcaTypography(size: 13, lineHeight: 16, weight: .medium).foregroundStyle(ArcaTheme.dim)
+                }
                 .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
-            if rows.isEmpty {
-                Text(L("아직 연결한 앱이 없어요", "No connected apps yet"))
-                    .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim).padding(18)
-            }
-            ForEach(rows) { connector in
-                NavigationLink { ConnectorsView().arcaLegacyDark() } label: {
-                    ArcaListRow(showsSeparator: connector.id != rows.last?.id) {
-                        HStack(spacing: 10) {
-                            Image(systemName: connector.symbol).font(.system(size: 22))
-                                .frame(width: 44, height: 44).background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 12))
-                            Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .medium)
-                            Spacer(minLength: 4)
-                            Image(systemName: connected ? "checkmark.circle.fill" : "chevron.right")
-                                .foregroundStyle(connected ? ArcaTheme.o1 : ArcaTheme.mute)
-                                .accessibilityLabel(connected ? L("연결됨", "Connected") : L("연결하기", "Connect"))
+                if connected && rows.isEmpty && refreshed {
+                    Text(L("아직 연결한 앱이 없어요", "No connected apps yet"))
+                        .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim).padding(18)
+                }
+                ForEach(rows) { connector in
+                    NavigationLink {
+                        ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    } label: {
+                        ArcaListRow(showsSeparator: connector.id != rows.last?.id) {
+                            HStack(spacing: 10) {
+                                BrandMark(slug: connector.toolkitSlug, tile: ArcaTheme.surface2,
+                                          glyph: connected ? connector.brandColor : Color(hex: 0x9EA2AC), size: 44)
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(ArcaTheme.line.opacity(0.85), lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if connected {
+                                            Circle().fill(Color(hex: 0x23A55A)).frame(width: 11, height: 11)
+                                                .overlay(Circle().stroke(ArcaTheme.surface2, lineWidth: 2)).offset(x: 2, y: 2)
+                                        }
+                                    }
+                                    .frame(width: 48, height: 48)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                    if let identity = hub.identities[connector.slug], !identity.isEmpty {
+                                        Text(identity).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                if connected {
+                                    HStack(spacing: 5) {
+                                        Circle().fill(Color(hex: 0x23A55A)).frame(width: 6, height: 6)
+                                        Text(L("연결됨", "Connected")).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                                            .foregroundStyle(ArcaTheme.dim)
+                                    }
+                                } else {
+                                    Text(L("연결하기", "Connect")).arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                                        .padding(.vertical, 7).padding(.horizontal, 13).arcaGlass(radius: 15)
+                                }
+                            }
+                            .padding(.vertical, 5)
                         }
-                        .padding(.vertical, 7)
-                    }
-                }.buttonStyle(.plain)
+                    }.buttonStyle(.plain)
+                }
+                Color.clear.frame(height: 8)
             }
         }
     }
 }
 
 private struct ProfileVoiceSettingsView: View {
-    @AppStorage("ownerName") private var ownerName = ""
+    @AppStorage("ownerName") private var ownerName = "Me"
     @AppStorage("transcribeLocale") private var locale = "auto"
     @State private var engine = EngineFactory.transcriptionEngine
 
@@ -549,7 +622,7 @@ enum ProfileCraftPreviews {
             ("profile", AnyView(ProfileTabView())),
             ("people", AnyView(ProfilePage { ProfileBackHeader(title: L("사람들", "People")) } content: {
                 Text(L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account"))
-                    .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.dim).frame(maxWidth: .infinity)
+                    .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute).frame(maxWidth: .infinity)
                 ProfilePeopleGroups(people: ProfileCraftFixtures.people)
             })),
             ("person", AnyView(ProfilePersonView(person: ProfileCraftFixtures.person))),
