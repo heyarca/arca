@@ -167,6 +167,12 @@ struct ChatTabView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentSize.height
+        } action: { _, _ in
+            guard !scrollPosition.isPositionedByUser else { return }
+            scrollPosition.scrollTo(edge: .bottom)
+        }
         .overlay {
             if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
         }
