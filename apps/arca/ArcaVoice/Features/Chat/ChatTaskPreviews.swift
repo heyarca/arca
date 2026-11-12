@@ -53,27 +53,165 @@ enum ChatTaskPreviews {
         return (container, ids)
     }
 
+    /// Inert simulator fixtures: restore messages without sending a turn or running a task.
+    static func seedSimulator(_ chat: ChatSession, context: ModelContext) {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
+        let mode = args[index + 1]
+        guard ["empty", "short", "long", "markdown"].contains(mode), chat.messages.isEmpty else { return }
+        var entries: [ChatLogEntry] = []
+        func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
+            ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
+        }
+        if mode == "long" {
+            for number in 1...12 {
+                entries.append(entry("user", "Question \(number): what did we decide?"))
+                entries.append(entry("assistant", "Decision \(number) is ready to review. No message has been sent."))
+            }
+        }
+        if mode == "markdown" {
+            entries.append(entry("user", "Show the summary and next steps"))
+            entries.append(entry("assistant", "Here is [the source](https://example.com)."))
+            entries.append(entry("assistant", "### Summary\nTwo decisions are ready to review.\n\n---\n**Next steps**\n- Review the draft\n- Confirm the timing"))
+        } else if mode != "empty" {
+            let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
+            task.state = .needsUser
+            context.insert(task)
+            entries.append(entry("user", "Draft the follow-up"))
+            entries.append(entry("assistant", "Done. Nothing is sent until you review it.", tasks: [task.uid]))
+        }
+        chat.restore(from: entries)
+        if args.contains("-arcaChatLongDraft") {
+            chat.draftText = "Please include the decisions from our meeting and the next steps in the follow-up.\nAdd a clear deadline and leave the draft here for my review before sending anything.\nThis is a third line of a deliberately long draft."
+        }
+    }
+
     private static func user(_ text: String) -> ChatMessage {
         ChatMessage(role: .user, parts: [.text(text)])
     }
 
-    private static func arca(_ text: String, _ task: UUID) -> ChatMessage {
-        ChatMessage(role: .assistant, parts: [.text(text), .task(task)])
+    private static func arca(_ text: String, tasks: [UUID] = []) -> ChatMessage {
+        ChatMessage(role: .assistant, parts: [.text(text)] + tasks.map { .task($0) })
     }
 
-    static func chat(_ ids: IDs) -> some View {
-        Stage {
-            ChatBubbleView(message: user("PRAX 합격 회신 메일 보내"), compact: true)
-            ChatBubbleView(message: arca("바로 발송할게요!", ids.prax), compact: true, showFace: false)
-            ChatBubbleView(message: user("메타아이앤씨도"), compact: true)
-            ChatBubbleView(message: arca("이것도 같이 할게요!", ids.meta), compact: true, showFace: false)
-            ChatBubbleView(message: user("그라놀라 요금제 알아봐"), compact: true)
-            ChatBubbleView(message: arca("찾아놨어요.", ids.research), compact: true, showFace: false)
+    // MARK: - Crafted chat scenes
+
+    /// The running-conversation scene from the `chat` frame, at 440x956.
+    static func craftChat(_ ids: IDs) -> some View {
+        CraftChatStage(messages: {
+            ChatBubbleView(message: user("오늘 일정 알려줘"), compact: true, showFace: false)
+            ChatBubbleView(message: arca("오늘 오후 2시에 투자사 미팅이 하나 있어요. 녹음할까요?"), compact: true, showFace: false)
+            ChatBubbleView(message: user("응, 녹음해줘"), compact: true, showFace: false)
+            CraftTimestamp("오늘 오후 2:22")
+            ChatBubbleView(message: arca("저장했어요. 미팅에서 나온 내용이에요.", tasks: [ids.approval]), compact: true, showFace: false)
+            ChatBubbleView(message: user("김대표님 후속 메일도 써줘"), compact: true, showFace: false)
+            ChatBubbleView(message: arca("다 됐어요. 검토하기 전까지는 아무것도 보내지 않아요.", tasks: [ids.prax]), compact: true, showFace: false)
+        }, bottomAnchored: true)
+    }
+    /// The empty conversation from the `chat-empty` frame, at 440x956.
+    static var craftChatEmpty: some View {
+        CraftChatStage {
+            VStack(spacing: 14) {
+                Spacer(minLength: 0)
+                ChatEmptyPet()
+                Text(L("무엇이든 물어보세요", "Ask anything"))
+                    .arcaText(.title2)
+                    .foregroundStyle(ArcaTheme.ink)
+                VStack(spacing: 8) {
+                    ForEach(ChatStarters.prompts, id: \.self) { prompt in
+                        ChatStarterChip(prompt: prompt)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+
         }
     }
 
+    private struct CraftTimestamp: View {
+        let text: String
+        init(_ text: String) { self.text = text }
+        var body: some View {
+            Text(text).arcaTypography(size: 12, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.faint)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, -3)
+        }
+    }
+
+    /// The chat frame's fixed chrome — header, composer, tab bar — with the
+    /// message column below the header. macOS-renderable mirror of the phone
+    /// ChatTabView layout (ChatTabView itself is iOS-only). ImageRenderer
+    /// can't draw scroll content, so the column is a plain VStack.
+    private struct CraftChatStage<Messages: View>: View {
+        @ViewBuilder var messages: Messages
+        /// A conversation hugs the composer; the empty page centers its column.
+        var bottomAnchored = false
+        @State private var tab: ArcaPhoneTab = .chat
+        @State private var draft = ""
+        @FocusState private var focused: Bool
+
+        var body: some View {
+            ZStack(alignment: .top) {
+                Color.clear.overlay(alignment: bottomAnchored ? .bottomLeading : .topLeading) {
+                    VStack(alignment: .leading, spacing: 12) { messages }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 159)
+                        .padding(.bottom, 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: bottomAnchored ? .bottomLeading : .topLeading)
+                }
+                .clipped()
+                ChatHeaderFade().frame(height: 176)
+                header
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 10) {
+                    ChatComposer(text: $draft, focus: $focused, snapshot: true, onMic: {}, onSend: {})
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 24)
+                    ArcaFloatingTabBar(selection: $tab)
+                        .padding(.horizontal, 20.5)
+                }
+                .padding(.bottom, 21)
+            }
+            .background(ArcaTheme.bg)
+            .frame(width: 440, height: 956)
+        }
+
+        private var header: some View {
+            ArcaFloatingHeader {
+                ArcaHeaderRoundButton(label: "Conversations", action: {})
+            } center: {
+                ArcaHeaderIdentity(name: "ARCA") { ArcaPetAvatar(size: 58) }
+                    .allowsHitTesting(false)
+            } trailing: {
+                ArcaHeaderCapsuleButton(title: "New", action: {})
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 68)
+        }
+    }
+
+    // MARK: - Task scenes
+
+    static func chat(_ ids: IDs) -> some View {
+        CraftChatStage(messages: {
+            ChatBubbleView(message: user("PRAX 합격 회신 메일 보내"), compact: true, showFace: false)
+            ChatBubbleView(message: arca("바로 발송할게요!", tasks: [ids.prax]), compact: true, showFace: false)
+            ChatBubbleView(message: user("메타아이앤씨도"), compact: true, showFace: false)
+            ChatBubbleView(message: arca("이것도 같이 할게요!", tasks: [ids.meta]), compact: true, showFace: false)
+            ChatBubbleView(message: user("그라놀라 요금제 알아봐"), compact: true, showFace: false)
+            ChatBubbleView(message: arca("찾아놨어요.", tasks: [ids.research]), compact: true, showFace: false)
+        }, bottomAnchored: true)
+    }
+
     static func meeting(_ ids: IDs) -> some View {
-        Stage {
+        CraftChatStage {
             ChatBubbleView(message: ChatMessage(role: .assistant, parts:
                 [.text("‘테스트 회의’ 회의에서 나온 일 4개 — 맡길까요?")] + ids.meeting.map { .task($0) }),
                 compact: true, showFace: false)
@@ -92,8 +230,8 @@ enum ChatTaskPreviews {
                     HStack(spacing: 20) {
                         ArcaPetFrame(size: 96, t: state.2, mood: state.0, pose: PetLife.pose(t: state.2, mood: state.0, tapAge: state.3, moodAge: state.4))
                         Text(state.1)
-                            .font(ChatType.body)
-                            .foregroundStyle(ChatInk.secondary)
+                            .arcaTypography(size: 15, lineHeight: 20)
+                            .foregroundStyle(ArcaTheme.dim)
                         Spacer()
                     }
                 }
@@ -113,24 +251,6 @@ enum ChatTaskPreviews {
         (.idle, "tap · 꾹", 0.05, 0.03, .infinity),
     ]
 
-    private struct Stage<Content: View>: View {
-        @ViewBuilder var content: Content
-        @State private var draft = ""
-        @FocusState private var focused: Bool
-        var body: some View {
-            ZStack(alignment: .top) {
-                ArcaChatBackdrop()
-                VStack(alignment: .leading, spacing: 16) {
-                    ChatPetHeader(thinking: false)
-                    content
-                    Spacer(minLength: 0)
-                    ChatComposer(text: $draft, focus: $focused, snapshot: true, onMic: {}, onSend: {})
-                }
-                .padding(16)
-            }
-        }
-    }
-
     #if os(macOS)
     /// Writes one PNG per scene into `dir`.
     static func render(to dir: URL) {
@@ -139,17 +259,33 @@ enum ChatTaskPreviews {
         LibraryCraftPreviews.renderAll(into: dir)
         ProfileCraftPreviews.renderAll(into: dir)
         let (container, ids) = seeded()
-        let scenes: [(String, AnyView, CGFloat)] = [
-            ("chat-running", AnyView(chat(ids)), 720),
-            ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 760),
-            ("meeting-proposals", AnyView(meeting(ids)), 560),
-            ("pet-states", AnyView(pets), 860),
+        let chatScenes: [(String, AnyView)] = [
+            ("craft-chat", AnyView(craftChat(ids))),
+            ("craft-chat-empty", AnyView(craftChatEmpty)),
         ]
-        for (name, view, height) in scenes {
+        for (name, view) in chatScenes {
+            for scheme in [ColorScheme.light, .dark] {
+                let renderer = ImageRenderer(content: view
+                    .modelContainer(container)
+                    .environment(\.colorScheme, scheme))
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { continue }
+                let rep = NSBitmapImageRep(cgImage: image)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: dir.appendingPathComponent("\(name)-\(scheme == .light ? "light" : "dark").png"))
+            }
+        }
+        let taskScenes: [(String, AnyView, CGFloat, CGFloat)] = [
+            ("chat-running", AnyView(chat(ids)), 440, 956),
+            ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 393, 760),
+            ("meeting-proposals", AnyView(meeting(ids)), 440, 956),
+            ("pet-states", AnyView(pets), 393, 860),
+        ]
+        for (name, view, width, height) in taskScenes {
             let renderer = ImageRenderer(content: view
                 .modelContainer(container)
                 .environment(\.colorScheme, .dark)
-                .frame(width: 393, height: height))
+                .frame(width: width, height: height))
             renderer.scale = 2
             guard let image = renderer.cgImage else { continue }
             let rep = NSBitmapImageRep(cgImage: image)
@@ -160,9 +296,20 @@ enum ChatTaskPreviews {
     #endif
 }
 
+#Preview("craft chat · light") {
+    let (container, ids) = ChatTaskPreviews.seeded()
+    return ChatTaskPreviews.craftChat(ids).modelContainer(container)
+        .environment(\.colorScheme, .light)
+}
+
+#Preview("craft chat empty · light") {
+    ChatTaskPreviews.craftChatEmpty
+        .environment(\.colorScheme, .light)
+}
+
 #Preview("chat · 2 running + 1 done") {
     let (container, ids) = ChatTaskPreviews.seeded()
-    return ChatTaskPreviews.chat(ids).modelContainer(container).frame(width: 393, height: 720)
+    return ChatTaskPreviews.chat(ids).modelContainer(container)
 }
 
 #Preview("task detail") {
@@ -172,7 +319,7 @@ enum ChatTaskPreviews {
 
 #Preview("meeting → proposals") {
     let (container, ids) = ChatTaskPreviews.seeded()
-    return ChatTaskPreviews.meeting(ids).modelContainer(container).frame(width: 393, height: 560)
+    return ChatTaskPreviews.meeting(ids).modelContainer(container)
 }
 
 #Preview("pet states") {

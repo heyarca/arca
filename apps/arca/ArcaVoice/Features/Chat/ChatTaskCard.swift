@@ -2,8 +2,9 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// A task ARCA took on from the chat, shown right in the conversation: title,
-/// then state and a live timer. Tap for the step log.
+/// A task ARCA took on from the chat, drawn as the action card: caption row
+/// (glyph + title) and one inset pill that carries the state and the action.
+/// Tap the card for the step log.
 struct ChatTaskCard: View {
     let taskID: UUID
     @Query private var tasks: [TodoTask]
@@ -18,7 +19,8 @@ struct ChatTaskCard: View {
 
     var body: some View {
         if let task = tasks.first {
-            Button { showDetail = true } label: { card(task) }
+            let chip = TaskChip(task: task, steps: steps)
+            Button { showDetail = true } label: { card(task, chip) }
                 .buttonStyle(.arcaPress)
                 .sheet(isPresented: $showDetail) {
                     TaskDetailView(taskID: taskID)
@@ -29,43 +31,67 @@ struct ChatTaskCard: View {
         }
     }
 
-    private func card(_ task: TodoTask) -> some View {
-        let chip = TaskChip(task: task, steps: steps)
-        return HStack(spacing: 12) {
-            if task.state == .running || task.state == .tossed || task.state == .needsUser {
-                ArcaPet(size: 20, mood: chip.mood)
+    private func card(_ task: TodoTask, _ chip: TaskChip) -> some View {
+        ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind)) {
+            pill(task, chip)
+        }
+    }
+
+    private static func symbol(for kind: TaskActionKind) -> String {
+        switch kind {
+        case .send: return "envelope"
+        case .draft: return "square.and.pencil"
+        case .research: return "magnifyingglass"
+        case .broad: return "sparkles"
+        case .manual: return "hand.raised"
+        }
+    }
+
+    /// The inset pill: muted status run, then the medium action run. States
+    /// that only have a status show it alone.
+    @ViewBuilder
+    private func pill(_ task: TodoTask, _ chip: TaskChip) -> some View {
+        switch task.state {
+        case .open:
+            pillButton(chip.text, action: L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
+        case .failed:
+            pillButton(chip.text, action: L("다시 실행", "Run again")) { TaskEngine.shared.start(task) }
+        case .running:
+            HStack(spacing: 0) {
+                Text(chip.text).fontWeight(.regular).foregroundStyle(ArcaTheme.mute)
+                Text(" · ").foregroundStyle(ArcaTheme.mute)
+                ElapsedLabel(steps: steps, live: true)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(task.title)
-                    .font(ChatType.body.weight(.semibold))
-                    .foregroundStyle(ChatInk.primary)
-                    .lineLimit(1)
-                HStack(spacing: 8) {
-                    StateDot(color: chip.dot, live: chip.live)
-                    HStack(spacing: 4) {
-                        Text(chip.text)
-                        if task.state != .open {
-                            ElapsedLabel(steps: steps, live: task.state == .running)
-                        }
-                    }
-                }
-                .font(ChatType.small)
-                .foregroundStyle(ChatInk.secondary)
-            }
-            Spacer(minLength: 0)
-            if task.state == .open {
-                Button(L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
-                    .font(ChatType.small.weight(.semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(ChatInk.accent, in: Capsule())
-                    .foregroundStyle(ChatInk.onAccent)
-                    .buttonStyle(.arcaPress)
+        default:
+            pillRuns(chip.text, chip.pillAction)
+        }
+    }
+
+    private func pillButton(_ status: String, action: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) { pillRuns(status, action) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(status) · \(action)")
+    }
+
+    private func pillRuns(_ status: String, _ action: String?) -> some View {
+        HStack(spacing: 0) {
+            Text(status).fontWeight(.regular).foregroundStyle(ArcaTheme.mute)
+            if let action {
+                Text(" · ").foregroundStyle(ArcaTheme.mute)
+                Text(action).foregroundStyle(ArcaTheme.ink)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ChatInk.surface, in: RoundedRectangle(cornerRadius: 14))
-        .tracking(-0.3)
+    }
+}
+
+extension TaskChip {
+    /// The action run for states whose only move is opening the detail.
+    var pillAction: String? {
+        switch task.state {
+        case .needsUser: return L("검토하기", "Review")
+        case .done: return L("결과 보기", "See result")
+        default: return nil
+        }
     }
 }
 
@@ -83,18 +109,16 @@ struct TaskChip {
         case .tossed: return L("Mac에서", "On your Mac")
         case .done: return L("완료", "Done")
         case .needsUser: return L("확인 필요", "Needs you")
-        case .failed: return interrupted ? L("중단됨 · 다시 실행", "Stopped · run again") : L("실패", "Failed")
+        case .failed: return interrupted ? L("중단됨", "Stopped") : L("실패", "Failed")
         case .trashed: return L("삭제됨", "Deleted")
         }
     }
 
-    /// One accent only: orange means ARCA is on it (pulsing) or needs you
-    /// (solid); done is a muted gray, so the active cards are what you see.
     var dot: Color {
         switch task.state {
-        case .running, .tossed, .needsUser: return ChatInk.accent
-        case .done: return ChatInk.muted
-        default: return ChatInk.tertiary
+        case .running, .tossed, .needsUser: return ArcaTheme.ember
+        case .done: return ArcaTheme.mute
+        default: return ArcaTheme.faint
         }
     }
 
@@ -131,7 +155,7 @@ struct ElapsedLabel: View {
 
     private func text(_ seconds: TimeInterval) -> some View {
         let s = max(0, Int(seconds))
-        return Text("· " + String(format: "%d:%02d", s / 60, s % 60))
+        return Text(String(format: "%d:%02d", s / 60, s % 60))
             .monospacedDigit()
     }
 }
@@ -155,7 +179,7 @@ struct TaskDetailView: View {
 
     var body: some View {
         ZStack {
-            ArcaChatBackdrop()
+            ArcaBackground()
             if let task = tasks.first {
                 content(task)
             }
@@ -169,29 +193,32 @@ struct TaskDetailView: View {
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(ChatInk.secondary)
-                        .padding(8)
+                        .foregroundStyle(ArcaTheme.dim)
+                        .frame(width: 36, height: 36)
+                        .background(ArcaTheme.surface, in: Circle())
                 }
                 .buttonStyle(.arcaPress)
+                .accessibilityLabel(L("닫기", "Close"))
             }
-            .padding(.horizontal, 20).padding(.top, 16)
+            .padding(.horizontal, 16).padding(.top, 12)
 
             ScrollIf(scrolls) {
-                VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 28) {
                     VStack(alignment: .leading, spacing: 8) {
                         ArcaPet(size: 44, mood: chip.mood)
                         Text(task.title)
-                            .font(ChatType.title)
-                            .foregroundStyle(ChatInk.primary)
+                            .arcaText(.title2)
+                            .foregroundStyle(ArcaTheme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
                             StateDot(color: chip.dot, live: chip.live)
-                            HStack(spacing: 4) {
-                                Text(chip.text)
-                                ElapsedLabel(steps: steps, live: task.state == .running)
-                            }
+                            Text(chip.text)
+                                .arcaTypography(size: 13, lineHeight: 16)
+                                .foregroundStyle(ArcaTheme.dim)
+                            ElapsedLabel(steps: steps, live: task.state == .running)
+                                .arcaTypography(size: 13, lineHeight: 16)
+                                .foregroundStyle(ArcaTheme.dim)
                         }
-                        .font(ChatType.small)
-                        .foregroundStyle(ChatInk.secondary)
                     }
 
                     VStack(alignment: .leading, spacing: 0) {
@@ -204,24 +231,23 @@ struct TaskDetailView: View {
                     if let result = task.resultMarkdown, !result.isEmpty, task.state != .running {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(task.state == .needsUser ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
-                                .font(ChatType.small)
-                                .foregroundStyle(ChatInk.secondary)
-                            MarkdownText(result, font: ChatType.body, tint: ChatInk.accent)
-                                .foregroundStyle(ChatInk.primary)
-                                .tint(ChatInk.accent)
+                                .arcaTypography(size: 13, lineHeight: 16)
+                                .foregroundStyle(ArcaTheme.dim)
+                            MarkdownText(result, font: ArcaFont.font(16), tint: ArcaTheme.link)
+                                .foregroundStyle(ArcaTheme.ink)
+                                .tint(ArcaTheme.link)
                                 .textSelection(.enabled)
                         }
-                        .padding(16)
+                        .padding(18)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ChatInk.surface, in: RoundedRectangle(cornerRadius: 16))
+                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                     }
                 }
-                .padding(.horizontal, 24).padding(.vertical, 16)
+                .padding(.horizontal, 20).padding(.vertical, 16)
             }
-            .tracking(-0.3)
 
             actions(task)
-                .padding(.horizontal, 24).padding(.vertical, 16)
+                .padding(.horizontal, 20).padding(.vertical, 16)
         }
     }
 
@@ -247,10 +273,10 @@ struct TaskDetailView: View {
     private func primary(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(ChatType.body.weight(.semibold))
-                .frame(maxWidth: .infinity).padding(.vertical, 16)
-                .background(ChatInk.accent, in: RoundedRectangle(cornerRadius: 16))
-                .foregroundStyle(ChatInk.onAccent)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                .frame(maxWidth: .infinity).padding(.vertical, 15)
+                .background(ArcaTheme.ink, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .foregroundStyle(ArcaTheme.bg)
         }
         .buttonStyle(.arcaPress)
     }
@@ -258,10 +284,10 @@ struct TaskDetailView: View {
     private func secondary(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(ChatType.body.weight(.semibold))
-                .frame(maxWidth: .infinity).padding(.vertical, 16)
-                .background(ChatInk.surface, in: RoundedRectangle(cornerRadius: 16))
-                .foregroundStyle(ChatInk.primary)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                .frame(maxWidth: .infinity).padding(.vertical, 15)
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .foregroundStyle(ArcaTheme.ink)
         }
         .buttonStyle(.arcaPress)
     }
@@ -274,9 +300,9 @@ private struct StepRow: View {
 
     private var color: Color {
         switch step.kind {
-        case .draft: return ChatInk.accent
-        case .failed, .cancelled, .interrupted: return ChatInk.tertiary
-        default: return isLast ? ChatInk.primary : ChatInk.tertiary
+        case .draft: return ArcaTheme.ember
+        case .failed, .cancelled, .interrupted: return ArcaTheme.o1
+        default: return isLast ? ArcaTheme.ink : ArcaTheme.faint
         }
     }
 
@@ -286,18 +312,18 @@ private struct StepRow: View {
                 StateDot(color: color, live: isLast && live)
                     .frame(height: 20)
                 if !isLast {
-                    Rectangle().fill(ChatInk.hairline).frame(width: 1).frame(maxHeight: .infinity)
+                    Rectangle().fill(ArcaTheme.line).frame(width: 1).frame(maxHeight: .infinity)
                 }
             }
             HStack(alignment: .firstTextBaseline) {
                 Text(step.text)
-                    .font(ChatType.body)
-                    .foregroundStyle(isLast ? ChatInk.primary : ChatInk.secondary)
+                    .arcaTypography(size: 16, lineHeight: 20)
+                    .foregroundStyle(isLast ? ArcaTheme.ink : ArcaTheme.dim)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(step.at, format: .dateTime.hour().minute())
-                    .font(ChatType.small)
-                    .foregroundStyle(ChatInk.tertiary)
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.faint)
                     .monospacedDigit()
             }
             .padding(.bottom, 16)
@@ -320,27 +346,8 @@ struct StateDot: View {
     }
 }
 
-/// v1.1 palette: warm black, off-white, one gray, one orange.
-enum ChatInk {
-    static let accent = Color(red: 1.0, green: 0.376, blue: 0.0)          // #ff6000
-    static let onAccent = Color(red: 0.055, green: 0.043, blue: 0.035)
-    static let primary = Color(red: 0.96, green: 0.94, blue: 0.91)       // off-white
-    static let secondary = Color(red: 0.659, green: 0.62, blue: 0.592)   // #A89E97, readable on cards
-    static let muted = Color(red: 0.42, green: 0.39, blue: 0.365)        // #6B635D, finished
-    static let tertiary = primary.opacity(0.28)
-    static let surface = primary.opacity(0.06)
-    static let hairline = primary.opacity(0.08)
-}
-
-/// Two sizes, two weights per screen.
-enum ChatType {
-    static let body = Font.system(size: 15)
-    static let small = Font.system(size: 13)
-    static let title = Font.system(size: 22, weight: .semibold)
-}
-
-/// The pet at the top of the chat: small, and its mood is the chat's state —
-/// working while tasks run, a hop when one lands, looking up when one needs you.
+/// The pet line at the top of the Mac chat window: the living pet and its
+/// name. The phone chat uses the floating header identity instead.
 struct ChatPetHeader: View {
     var thinking: Bool
     var listening: Bool = false
@@ -365,11 +372,10 @@ struct ChatPetHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // Trots while anything runs, hops when one lands, bounces when one needs you.
             ArcaPet(size: 32, mood: mood, onTap: {})
             Text(HatchedCompanion.load()?.name ?? "ARCA")
-                .font(ChatType.body.weight(.semibold))
-                .foregroundStyle(ChatInk.primary)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                .foregroundStyle(ArcaTheme.ink)
             Spacer()
         }
         .onChange(of: engine.lastFinishedAt) { _, _ in
@@ -382,64 +388,61 @@ struct ChatPetHeader: View {
     }
 }
 
-/// The chat's input bar: mic, "아카에게 말하기", send. Stays live while tasks
-/// run — you keep talking, ARCA keeps working.
+/// The chat composer in the Crafted shape: a 392x52 glass capsule with
+/// the field, mic, and one 36 pt primary button. The primary button sends
+/// when there is a draft and starts a voice turn when there is not.
 struct ChatComposer: View {
     @Binding var text: String
     var listening = false
     var focus: FocusState<Bool>.Binding
     /// Static snapshots only (ImageRenderer can't draw a TextField).
     var snapshot = false
-    var onMic: () -> Void
-    var onSend: () -> Void
-
+    var onMic: () -> Void = {}
+    var onSend: () -> Void = {}
     var body: some View {
-        HStack(spacing: 8) {
+        ArcaComposerShell {
+            field
             Button(action: onMic) {
-                Image(systemName: listening ? "waveform" : "mic.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(listening ? ChatInk.onAccent : ChatInk.primary)
-                    .frame(width: 40, height: 40)
-                    .background(listening ? ChatInk.accent : ChatInk.surface, in: Circle())
+                Image(systemName: listening ? "waveform" : "mic")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(listening ? ArcaTheme.o1 : ArcaTheme.ink)
                     .symbolEffect(.pulse, isActive: listening)
+                    .frame(width: 22, height: 22)
+                    .padding(11)
+                    .contentShape(Rectangle())
+                    .padding(-11)
             }
-            .buttonStyle(.arcaPress)
+            .buttonStyle(.plain)
             .accessibilityLabel(L("말하기", "Talk"))
-            if snapshot {
-                Text(L("아카에게 말하기", "Talk to ARCA"))
-                    .font(ChatType.body)
-                    .foregroundStyle(ChatInk.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+            ArcaPrimaryRoundButton(
+                symbol: text.isEmpty && !listening ? "waveform" : "arrow.up",
+                label: text.isEmpty && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
+                action: listening ? onMic : onSend)
+        }
+    }
+
+    @ViewBuilder private var field: some View {
+        if snapshot {
+            Text(L("아카에게 말하기", "Talk to ARCA"))
+                .arcaTypography(size: 16, lineHeight: 20)
+                .foregroundStyle(ArcaTheme.placeholder)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
             TextField("", text: $text,
-                      prompt: Text(L("아카에게 말하기", "Talk to ARCA")).foregroundStyle(ChatInk.secondary),
+                      prompt: Text(L("아카에게 말하기", "Talk to ARCA")).foregroundStyle(ArcaTheme.placeholder),
                       axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(ChatType.body)
-                .foregroundStyle(ChatInk.primary)
-                .lineLimit(1...4)
+                .arcaTypography(size: 16, lineHeight: 20)
+                .foregroundStyle(ArcaTheme.ink)
+                .lineLimit(1...2)
                 .focused(focus)
                 .onSubmit(onSend)
-            }
-            Button(action: onSend) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(text.isEmpty ? ChatInk.secondary : ChatInk.onAccent)
-                    .frame(width: 32, height: 32)
-                    .background(text.isEmpty ? ChatInk.surface : ChatInk.accent, in: Circle())
-            }
-            .buttonStyle(.arcaPress)
-            .disabled(text.isEmpty)
-            .accessibilityLabel(L("보내기", "Send"))
         }
-        .padding(.leading, 4).padding(.trailing, 8).padding(.vertical, 4)
-        .background(ChatInk.surface, in: Capsule())
-        .tracking(-0.3)
     }
 }
 
-/// Warm black, a burnt-orange glow low on the screen, and film grain that
-/// drifts slowly — the chat's room.
+/// Warm black, a burnt-orange glow low on the screen — the Mac chat window's
+/// room. The phone chat uses the neutral adaptive background.
 struct ArcaChatBackdrop: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
@@ -449,7 +452,7 @@ struct ArcaChatBackdrop: View {
     var body: some View {
         ZStack {
             Self.warmBlack
-            RadialGradient(colors: [ChatInk.accent.opacity(0.16), .clear],
+            RadialGradient(colors: [ArcaTheme.ember.opacity(0.16), .clear],
                            center: UnitPoint(x: 0.5, y: 1.05), startRadius: 0, endRadius: 520)
             Grain()
                 .opacity(0.06)
@@ -480,6 +483,68 @@ struct ArcaChatBackdrop: View {
             }
             .padding(-60)
         }
+    }
+}
+
+/// The three starter prompts in the chat's empty state.
+enum ChatStarters {
+    static var prompts: [String] { [
+        L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
+        L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
+        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?"),
+    ] }
+}
+
+/// The pet in the chat's empty state: warm light behind a living pet.
+struct ChatEmptyPet: View {
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        ZStack {
+            Ellipse()
+                .fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                .frame(width: 180, height: 180)
+                .blur(radius: 44)
+                .allowsHitTesting(false)
+            ArcaPet(size: 176, mood: .idle, onTap: onTap)
+        }
+        .frame(width: 240, height: 196)
+    }
+}
+
+/// Prompt chips hug short text and wrap at larger accessibility sizes.
+struct ChatStarterChip: View {
+    let prompt: String
+
+    var body: some View {
+        Text(prompt)
+            .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+            .foregroundStyle(ArcaTheme.ink)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
+/// One masked material layer keeps scrolling content out of the status bar.
+struct ChatHeaderFade: View {
+    private var mask: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: .white.opacity(0.98), location: 0),
+            .init(color: .white.opacity(0.95), location: 0.45),
+            .init(color: .white.opacity(0.82), location: 0.70),
+            .init(color: .white.opacity(0.40), location: 0.88),
+            .init(color: .clear, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial).mask(mask)
+            ArcaTheme.bg.mask(mask)
+        }
+        .allowsHitTesting(false)
     }
 }
 

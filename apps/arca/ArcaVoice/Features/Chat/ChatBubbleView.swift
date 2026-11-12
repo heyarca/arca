@@ -4,10 +4,10 @@ import ArcaVoiceKit
 import AppKit
 #endif
 
-/// One message in any ARCA chat surface. Assistant turns can carry three
-/// kinds of parts and each gets its own shape: thoughts in a cloud that
-/// streams while ARCA is still thinking, tool steps as small status pills,
-/// and the answer itself as rendered markdown with a "save as note" action.
+/// One message in any ARCA chat surface, drawn with the shared Crafted
+/// components: user and assistant text as 22 pt bubbles, assistant replies
+/// with markdown, and task cards as action cards. Works on both schemes —
+/// the Mac chat window resolves the same tokens dark.
 struct ChatBubbleView: View {
     let message: ChatMessage
     var compact = false
@@ -27,78 +27,112 @@ struct ChatBubbleView: View {
     var body: some View { bubble.analyticsPrivate() }
 
     @ViewBuilder private var bubble: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
-                if isUser { Spacer(minLength: compact ? 40 : 80) }
+                if isUser { Spacer(minLength: 46) }
                 if !isUser, showFace {
                     ArcaAvatarView(size: 30)
                 }
-                VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
-                    ForEach(Array(images.enumerated()), id: \.offset) { _, data in
-                        imageView(data)
-                    }
-                    if !isUser, !thoughts.isEmpty {
-                        ThoughtCloud(text: thoughts.joined(), live: stillThinking, expanded: $thoughtsExpanded)
-                    }
-                    if !isUser, !tools.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
-                                ToolStepPill(part: tool)
-                            }
-                        }
-                    }
-                    ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
-                        textBubble(text)
-                    }
-
-                    if stillThinking, thoughts.isEmpty, tools.isEmpty {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text(L("생각 중…", "Thinking…")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                    }
-                }
-                if !isUser { Spacer(minLength: compact ? 40 : 80) }
+                parts
+                if !isUser { Spacer(minLength: 6) }
             }
-            .padding(.horizontal, compact ? 0 : 28)
             if !taskIDs.isEmpty {
-                VStack(spacing: 8) {
+                VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
                     ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
                 }
-                .padding(.horizontal, compact ? 0 : 28)
+                .padding(.top, texts.isEmpty ? 0 : 4)
             }
         }
+        .padding(.horizontal, compact ? 0 : 28)
         .animation(.easeOut(duration: 0.2), value: message.parts.count)
     }
 
-    private func textBubble(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if isUser {
-                Text(text)
-                    .font(ChatType.body)
-                    .foregroundStyle(ChatInk.primary)
-                    .textSelection(.enabled)
-            } else {
-                MarkdownText(text, font: ChatType.body, tint: ChatInk.accent)
-                    .foregroundStyle(ChatInk.primary)
-                    .tint(ChatInk.accent)
-                if !message.isPending, let onSaveNote, text.count > 120 {
-                    Button {
-                        onSaveNote(text)
-                    } label: {
-                        Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
-                            .font(.caption.weight(.semibold))
+    /// Part stack: images, then the streaming extras, then the text group
+    /// (2 pt gaps, joined corners), then task cards (4 pt below the text).
+    @ViewBuilder private var parts: some View {
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+            ForEach(Array(images.enumerated()), id: \.offset) { _, data in
+                imageView(data)
+            }
+            if !isUser, !thoughts.isEmpty {
+                ThoughtCloud(text: thoughts.joined(), live: stillThinking, expanded: $thoughtsExpanded)
+            }
+            if !isUser, !tools.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
+                        ToolStepPill(part: tool)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(ArcaFace.ember.opacity(0.9))
                 }
             }
+            if !texts.isEmpty {
+                VStack(alignment: isUser ? .trailing : .leading, spacing: 2) {
+                    ForEach(Array(texts.enumerated()), id: \.offset) { index, text in
+                        textBubble(text,
+                                   joinsPrevious: index > 0,
+                                   joinsNext: index < texts.count - 1 || !taskIDs.isEmpty)
+                    }
+                }
+            }
+            if stillThinking, thoughts.isEmpty, tools.isEmpty {
+                HStack(spacing: 6) {
+                    DotLoader(size: 14, color: ArcaTheme.ember)
+                    Text(L("생각 중…", "Thinking…"))
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.mute)
+                }
+                .padding(.leading, 4)
+            }
         }
-        // Toss/ChatGPT: the user's words in a quiet fill, ARCA's as plain text.
-        .padding(.horizontal, isUser ? 16 : 0)
-        .padding(.vertical, isUser ? 8 : 0)
-        .background(isUser ? ChatInk.surface.opacity(2) : .clear, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func textBubble(_ text: String, joinsPrevious: Bool, joinsNext: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ArcaTextBubble(isUser: isUser, joinsPrevious: joinsPrevious, joinsNext: joinsNext) {
+                if isUser {
+                    Text(text).textSelection(.enabled)
+                } else {
+                    replyText(text)
+                }
+            }
+            if !isUser, !message.isPending, let onSaveNote, text.count > 120 {
+                Button {
+                    onSaveNote(text)
+                } label: {
+                    Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.o1)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 2)
+            }
+        }
+    }
+
+    /// A plain reply is one natural-width Text with inline markdown; a
+    /// block-markdown reply (bullets, headings, code) goes through the full
+    /// block renderer inside the bubble.
+    @ViewBuilder private func replyText(_ text: String) -> some View {
+        let blocks = MarkdownBlockParser.parse(text)
+        if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
+            Text(ChatBubbleView.inlineMarkdown(paragraph))
+                .textSelection(.enabled)
+        } else {
+            MarkdownText(text, font: ArcaFont.font(16), tint: ArcaTheme.link)
+                .textSelection(.enabled)
+        }
+    }
+
+    private static func inlineMarkdown(_ text: String) -> AttributedString {
+        var attributed = (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace,
+                           failurePolicy: .returnPartiallyParsedIfPossible)
+        )) ?? AttributedString(text)
+        for run in attributed.runs where run.link != nil {
+            attributed[run.range].foregroundColor = ArcaTheme.link
+            attributed[run.range].underlineStyle = .single
+        }
+        return attributed
     }
 
     @ViewBuilder
@@ -107,26 +141,27 @@ struct ChatBubbleView: View {
         if let image = NSImage(data: data) {
             Image(nsImage: image).resizable().scaledToFit()
                 .frame(maxWidth: 260, maxHeight: 180)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         #else
         if let image = UIImage(data: data) {
             Image(uiImage: image).resizable().scaledToFit()
                 .frame(maxWidth: 260, maxHeight: 180)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         #endif
     }
 }
 
-/// ARCA's thinking, drawn as a thought cloud. Streams while live (last few
-/// lines visible, gently pulsing), then folds into a one-line summary you
-/// can expand.
+/// ARCA's thinking, drawn as a thought cloud. Streams while live, then folds
+/// into a one-line summary you can expand.
 private struct ThoughtCloud: View {
     let text: String
     let live: Bool
     @Binding var expanded: Bool
     @State private var pulse = false
+
+    private static let accent = ArcaFace.zoneViolet
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -137,26 +172,22 @@ private struct ThoughtCloud: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "cloud.fill")
-                        .foregroundStyle(ArcaFace.zoneViolet.opacity(pulse ? 1 : 0.6))
+                        .foregroundStyle(Self.accent.opacity(pulse ? 1 : 0.6))
                     Text(live ? L("생각하는 중…", "Thinking…") : L("생각 과정 \(expanded ? "접기" : "보기")", expanded ? "Hide thinking" : "Show thinking"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.dim)
                     if !live {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.caption2.weight(.bold)).foregroundStyle(.white.opacity(0.4))
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(ArcaTheme.mute)
                     }
                 }
             }
             .buttonStyle(.plain)
 
-            // The model thinks in English and out loud; streaming that into
-            // a Korean chat read as ARCA talking to itself. The pulse says
-            // it's thinking; the text is there only if you open it after.
             if expanded && !live {
                 Text(trimmed)
-                    .font(.system(.caption, design: .rounded))
-                    .italic()
-                    .foregroundStyle(.white.opacity(live ? 0.62 : 0.72))
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.mute)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 460, alignment: .leading)
@@ -166,10 +197,11 @@ private struct ThoughtCloud: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(
             ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 18).fill(ArcaFace.zoneViolet.opacity(0.10))
-                RoundedRectangle(cornerRadius: 18).strokeBorder(ArcaFace.zoneViolet.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                Circle().fill(ArcaFace.zoneViolet.opacity(0.18)).frame(width: 10, height: 10).offset(x: -4, y: 8)
-                Circle().fill(ArcaFace.zoneViolet.opacity(0.14)).frame(width: 6, height: 6).offset(x: -10, y: 14)
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ArcaTheme.surface)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Self.accent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                Circle().fill(Self.accent.opacity(0.18)).frame(width: 10, height: 10).offset(x: -4, y: 8)
+                Circle().fill(Self.accent.opacity(0.14)).frame(width: 6, height: 6).offset(x: -10, y: 14)
             }
         )
         .onAppear {
@@ -203,19 +235,19 @@ private struct ToolStepPill: View {
             Group {
                 switch part.toolStatus {
                 case .running: ProgressView().controlSize(.mini)
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.orange)
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(ArcaTheme.mute)
+                case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(ArcaTheme.o1)
                 case .none: Image(systemName: symbol)
                 }
             }
             .frame(width: 14)
-            Image(systemName: symbol).foregroundStyle(.white.opacity(0.6))
+            Image(systemName: symbol).foregroundStyle(ArcaTheme.mute)
             Text(part.text ?? part.toolName ?? "")
-                .font(.system(.caption, design: .rounded, weight: .medium))
-                .foregroundStyle(.white.opacity(0.75))
+                .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.dim)
                 .lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(.white.opacity(0.06), in: Capsule())
+        .background(ArcaTheme.surface, in: Capsule())
     }
 }
