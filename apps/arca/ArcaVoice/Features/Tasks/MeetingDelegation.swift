@@ -95,6 +95,7 @@ extension MeetingDelegation {
     /// meeting and runs it through the real summary → plan path, so the
     /// "대신 처리할까요?" loop can be exercised on a Simulator with no mic.
     static func seedIfRequested(context: ModelContext) {
+        seedActionsProjectIfRequested(context: context)
         // `-arcaSeedMemories`: a full brain (140 facts sharing keywords), to
         // see the 메모리 screen at the size real users reach.
         if ProcessInfo.processInfo.arguments.contains("-arcaSeedMemories") {
@@ -107,6 +108,7 @@ extension MeetingDelegation {
             }
             try? context.save()
         }
+
         guard ProcessInfo.processInfo.arguments.contains("-arcaSeedMeeting"),
               let summarizer = EngineFactory.summarizer() else { return }
         let owner = UserDefaults.standard.string(forKey: "ownerName") ?? "나"
@@ -134,6 +136,97 @@ extension MeetingDelegation {
                 DebugTrace.log("seed meeting: summary failed — \(error)")
             }
         }
+    }
+
+    /// `-arcaSeedActionsProject` (Debug builds only): files the crafted-pass
+    /// Actions scenes into the real store with no network — a meeting whose
+    /// follow-up draft waits for review, a second meeting with open work, a
+    /// proposed Gmail reply with an attachment, and a folded sent reply — so
+    /// the Actions tab can be exercised on a Simulator.
+    static func seedActionsProjectIfRequested(context: ModelContext) {
+        guard ProcessInfo.processInfo.arguments.contains("-arcaSeedActionsProject") else { return }
+        let now = Date.now
+
+        let seedMeeting = RecordingSession(
+            title: "Seed round", source: .macMeeting,
+            directoryName: "seed-actions-seed-round", createdAt: now.addingTimeInterval(-2.4 * 3600))
+        seedMeeting.duration = 18 * 60
+        seedMeeting.state = .ready
+        let seedNote = SessionNote()
+        seedNote.summaryMarkdown = "투자 통화: 시장 상황, 덱 피드백, 다음 단계."
+        seedNote.decisionsJSON = try? JSONEncoder().encode([
+            "김대표에게 회의록과 덱을 보내기로 함",
+            "후속 미팅은 계약서 검토 뒤에 잡기로 함",
+        ])
+        let followUpID = UUID()
+        seedNote.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "김대표님 후속 메일", todoTaskUID: followUpID.uuidString),
+            MeetingNotes.ActionItem(text: "계약서 초안 검토", assigneeName: "김대표",
+                                    due: now.addingTimeInterval(3 * 86400)),
+        ])
+        seedMeeting.note = seedNote
+        context.insert(seedMeeting)
+
+        let followUp = TodoTask(title: "김대표님 후속 메일", actionKind: .send,
+                                autonomyRationale: "초안을 쓰고 승인을 받을게요",
+                                source: "meeting:seed-actions-seed-round")
+        followUp.uid = followUpID
+        followUp.state = .needsUser
+        followUp.resultMarkdown = """
+        받는 사람: kim@example.com
+
+        김대표님, 오늘 통화 감사합니다.
+        논의한 내용을 정리해 보내드립니다. 개정된 덱을 첨부했어요.
+        말씀하신 대로 계약서 초안은 금요일까지 검토해 회신드리겠습니다.
+
+        민성 드림
+        """
+        context.insert(followUp)
+
+        let betaMeeting = RecordingSession(
+            title: "Beta 10 launch", source: .macMeeting,
+            directoryName: "seed-actions-beta-10", createdAt: now.addingTimeInterval(-27 * 3600))
+        betaMeeting.duration = 32 * 60
+        betaMeeting.state = .ready
+        let betaNote = SessionNote()
+        betaNote.summaryMarkdown = "제품 체크인: 베타 10 범위와 릴리즈 날짜."
+        betaNote.decisionsJSON = try? JSONEncoder().encode([
+            "릴리즈 날짜는 팀 캘린더 정리 뒤 확정하기로 함",
+        ])
+        let betaTaskID = UUID()
+        betaNote.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "릴리즈 날짜 팀과 확정", todoTaskUID: betaTaskID.uuidString),
+        ])
+        betaMeeting.note = betaNote
+        context.insert(betaMeeting)
+
+        let betaTask = TodoTask(title: "릴리즈 날짜 팀과 확정", actionKind: .send,
+                                autonomyRationale: "일정 제안 초안까지 쓸 수 있어요",
+                                source: "meeting:seed-actions-beta-10")
+        betaTask.uid = betaTaskID
+        betaTask.state = .open
+        context.insert(betaTask)
+
+        let proposal = ReplyProposal(
+            source: "gmail", channel: "kim@example.com", threadTs: "",
+            author: "김대표",
+            original: "민성님, 오늘 통화 감사합니다. 정리된 회의록과 다음 단계를 공유 부탁드립니다.",
+            draft: "김대표님, 오늘 통화 감사합니다.\n논의한 내용을 정리해 보내드립니다. 개정된 덱을 첨부했어요.\n말씀하신 대로 계약서 초안은 금요일까지 검토해 회신드리겠습니다.\n\n민성 드림")
+        proposal.subject = "투자 통화: 정리와 다음 단계"
+        proposal.question = "김대표님께 후속 메일을 보낼까요?"
+        proposal.createdAt = now.addingTimeInterval(-2 * 3600)
+        context.insert(proposal)
+
+        let sent = ReplyProposal(
+            source: "gmail", channel: "kim@example.com", threadTs: "",
+            author: "김대표", original: "감사합니다.", draft: "감사합니다.")
+        sent.subject = "투자 통화: 정리와 다음 단계"
+        sent.stateRaw = "sent"
+        sent.sentAt = now.addingTimeInterval(-45 * 60)
+        sent.createdAt = now.addingTimeInterval(-3 * 3600)
+        context.insert(sent)
+
+        try? context.save()
     }
 }
 #endif
