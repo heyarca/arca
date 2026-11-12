@@ -2,7 +2,7 @@ import SwiftUI
 import ArcaVoiceKit
 #if os(iOS)
 import SwiftData
-import Contacts
+import QuickLook
 import UniformTypeIdentifiers
 #endif
 #if os(macOS)
@@ -58,11 +58,17 @@ struct ProfileTabView: View {
                         ArcaInfoCard { ProfilePairedLink(handle: handle) }
                     }
                 }
-                if handlesLoading { ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link")) }
-                if handlesFailed {
-                    Text(L("Connect 연결 정보를 불러오지 못했어요.", "Couldn't load your Connect link."))
-                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                    Button(L("다시 시도", "Try again")) { Task { await refreshHandles() } }
+                if handlesLoading || handlesFailed {
+                    ArcaInfoCard {
+                        if handlesLoading { ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link")) }
+                        if handlesFailed {
+                            Text(handles.isEmpty
+                                 ? L("Connect 연결 정보를 불러오지 못했어요.", "Couldn't load your Connect link.")
+                                 : L("새로 불러오지 못했어요. 이전에 불러온 링크를 표시해요.", "Couldn't refresh your Connect link. Showing the link loaded earlier."))
+                                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                            Button(L("다시 시도", "Try again")) { Task { await refreshHandles() } }
+                        }
+                    }
                 }
                 #else
                 ArcaInfoCard { ProfileConnectLink() }
@@ -160,8 +166,10 @@ struct ProfileTabView: View {
             .navigationDestination(for: String.self) { scene in
                 switch scene {
                 case "people": ProfilePeopleView()
+                #if os(iOS)
                 case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown":
                     ProfilePersonView(person: ProfileCraftFixtures.person)
+                #endif
                 case "connections": ProfileConnectionsView(hub: hub)
                 case "voice": ProfileVoiceSettingsView()
                 case "settings": SettingsView()
@@ -421,8 +429,8 @@ struct ProfilePeopleView: View {
         #if os(iOS)
         if loadedQuery == query, nextOffset == nil {
             return query.isEmpty
-                ? L("\(people.count)명 · ARCA 계정에 저장했어요", "\(people.count) people · kept in your ARCA account")
-                : L("검색 결과 \(people.count)명", "\(people.count) people found")
+                ? L("\(people.count)명 · ARCA 계정에 저장했어요", people.count == 1 ? "1 person · kept in your ARCA account" : "\(people.count) people · kept in your ARCA account")
+                : L("검색 결과 \(people.count)명", people.count == 1 ? "1 person found" : "\(people.count) people found")
         }
         #endif
         return L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account")
@@ -485,7 +493,11 @@ private struct ProfilePeopleGroups: View {
             .foregroundStyle(isRecent ? ArcaTheme.o1 : ArcaTheme.mute).padding(.horizontal, 8)
             ArcaListCard {
                 ForEach(rows) { person in
-                    NavigationLink { ProfilePersonView(person: person) } label: {
+                    NavigationLink {
+                        #if os(iOS)
+                        ProfilePersonView(person: person)
+                        #endif
+                    } label: {
                         ArcaListRow(showsSeparator: person.id != rows.last?.id) {
                             HStack(spacing: 12) {
                                 ProfileIdentityAvatar(name: person.name, personID: person.id, size: 40)
@@ -508,7 +520,7 @@ private struct ProfilePeopleGroups: View {
                                     if person.lastMetAt != nil || person.lastPlace != nil {
                                         HStack(spacing: 5) {
                                             Image(systemName: "mappin.and.ellipse").font(.system(size: 13)).accessibilityHidden(true)
-                                            Text(ProfilePersonView.metLabel(person))
+                                            Text(ProfilePersonDate.metLabel(person))
                                         }
                                         .arcaTypography(size: 12, lineHeight: 16, weight: .medium).foregroundStyle(ArcaTheme.mute)
                                         .padding(.top, 2)
@@ -529,78 +541,17 @@ private struct ProfilePeopleGroups: View {
     }
 }
 
-#if !os(iOS)
-struct ProfilePersonView: View {
-    let person: BrainPerson
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ProfilePage {
-            ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
-            } center: {
-                ArcaHeaderIdentity(name: person.name.split(separator: " ").first.map(String.init) ?? person.name) { ProfileIdentityAvatar(name: person.name, personID: person.id, size: 58) }
-            } trailing: { EmptyView() }
-        } content: {
-            if !person.subtitle.isEmpty {
-                Text(person.subtitle).arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
-                    .frame(maxWidth: .infinity)
-            }
-            ArcaInfoCard {
-                ProfileCardTitle(title: L("연락처", "Contact"), symbol: "person.crop.rectangle")
-                ArcaInfoFields {
-                    ForEach(person.emails, id: \.self) { email in
-                        ArcaInfoField(label: L("이메일", "Email"), value: email)
-                    }
-                    ForEach(person.phones, id: \.self) { phone in
-                        ArcaInfoField(label: L("전화번호", "Phone"), value: phone)
-                    }
-                    if person.emails.isEmpty && person.phones.isEmpty {
-                        Text(L("저장된 연락처가 없어요.", "No contact details saved."))
-                            .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
-                    }
-                }.textSelection(.enabled)
-            }
-            ArcaInfoCard {
-                ProfileCardTitle(title: L("만남", "Encounters"), symbol: "clock")
-                ArcaInfoFields {
-                    ArcaInfoField(label: L("만난 횟수", "Times met"), value: "\(person.encounterCount)")
-                    if person.lastMetAt != nil || person.lastPlace != nil {
-                        ArcaInfoField(label: L("최근 만남", "Last met"), value: Self.metLabel(person))
-                    }
-                    ArcaInfoField(label: L("기억 동의", "Consent to remember"), value: consent)
-                }
-            }
-        }
-        .analyticsPrivate()
-    }
-
-    private var consent: String {
-        switch person.recordingConsent {
-        case true: L("동의했어요", "Agreed")
-        case false: L("동의하지 않았어요", "Not agreed")
-        case nil: L("아직 확인하지 않았어요", "Not asked")
-        }
-    }
-
-    static func metLabel(_ person: BrainPerson) -> String {
-        [person.lastPlace, person.lastMetAt.map { $0.formatted(date: .abbreviated, time: .omitted) }]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-#endif
 
 #if os(iOS)
 private struct ProfilePairedLink: View {
     let handle: ConnectHandle
-    @State private var copied = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ProfileCardTitle(title: "ARCA Connect", symbol: "person.crop.rectangle")
             if let ringURL = handle.ringURL {
-                Link(ringURL.absoluteString.replacingOccurrences(of: "https://", with: ""), destination: ringURL)
+                Text(ringURL.absoluteString.replacingOccurrences(of: "https://", with: ""))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                    .textSelection(.enabled)
             }
             if let shareURL = handle.shareURL {
                 ViewThatFits(in: .horizontal) {
@@ -615,8 +566,7 @@ private struct ProfilePairedLink: View {
             .buttonStyle(.plain)
         Button {
             UIPasteboard.general.url = url
-            copied = true
-        } label: { ArcaInsetPill { Text(copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) } }
+        } label: { ArcaInsetPill { Text(L("링크 복사", "Copy link")) } }
             .buttonStyle(.plain)
     }
 }
@@ -625,13 +575,7 @@ private struct ProfileContactCard: Transferable {
     let person: BrainPerson
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .vCard) { card in
-            let contact = CNMutableContact()
-            contact.givenName = card.person.name
-            contact.organizationName = card.person.company ?? ""
-            contact.jobTitle = card.person.role ?? ""
-            contact.emailAddresses = card.person.emails.map { CNLabeledValue(label: CNLabelOther, value: $0 as NSString) }
-            contact.phoneNumbers = card.person.phones.map { CNLabeledValue(label: CNLabelOther, value: CNPhoneNumber(stringValue: $0)) }
-            return try CNContactVCardSerialization.data(with: [contact])
+            card.person.vCardData
         }.suggestedFileName { card in
             card.person.name.replacingOccurrences(of: "/", with: "-") + ".vcf"
         }
@@ -642,69 +586,82 @@ struct ProfilePersonView: View {
     let person: BrainPerson
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var sessions: [RecordingSession]
     @State private var detail: BrainPersonDetail?
     @State private var loading = true
     @State private var failed = false
     @State private var showRecorder = false
+    @State private var contactPreviewURL: URL?
+    @State private var contactExportError: String?
+    @State private var services = AppServices.shared
     private var current: BrainPerson { detail?.person ?? person }
     private var firstName: String { current.name.split(separator: " ").first.map(String.init) ?? current.name }
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ProfilePage {
-                ArcaFloatingHeader {
-                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
-                } center: {
-                    ArcaHeaderIdentity(name: firstName) {
-                        ProfileIdentityAvatar(name: current.name, personID: current.id, size: 58)
+        ProfilePage {
+            ArcaFloatingHeader {
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+            } center: {
+                ArcaHeaderIdentity(name: firstName) {
+                    ProfileIdentityAvatar(name: current.name, personID: current.id, size: 58)
+                }
+            } trailing: {
+                Menu {
+                    ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
+                        Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
                     }
-                } trailing: {
-                    Menu {
-                        ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
-                            Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
+                    ForEach(current.emails, id: \.self) { email in
+                        Button { UIPasteboard.general.string = email } label: {
+                            Label(L("이메일 복사: \(email)", "Copy email: \(email)"), systemImage: "doc.on.doc")
                         }
-                        ForEach(current.emails, id: \.self) { email in
-                            Button { UIPasteboard.general.string = email } label: {
-                                Label(L("이메일 복사: \(email)", "Copy email: \(email)"), systemImage: "doc.on.doc")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 43, height: 43).arcaGlass(radius: 22)
                     }
-                    .accessibilityLabel(L("더 보기", "More"))
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 20, weight: .medium)).frame(width: 43, height: 43).arcaGlass(radius: 22)
                 }
-            } content: {
-                if !current.subtitle.isEmpty {
-                    Text(current.subtitle).arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
-                        .frame(maxWidth: .infinity)
-                }
-                contact
-                timeline
-                ArcaActionCard(caption: consent, symbol: "mic") {
-                    Button {
-                        showRecorder = true
-                        AppServices.shared.startRecording(participants: [MeetingParticipant(name: current.name, email: current.emails.first)])
-                    } label: {
-                        Text(L("대화 시작", "Start conversation")).frame(maxWidth: .infinity, minHeight: 50)
-                    }.buttonStyle(.plain)
-                }
-                .id("person-bottom")
+                .accessibilityLabel(L("더 보기", "More"))
             }
-            .task {
-                await load()
-                #if DEBUG
-                if ["person-bottom", "person-declined", "person-unknown"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? "") {
-                    scroll.scrollTo("person-bottom", anchor: .bottom)
-                }
-                #endif
+        } content: {
+            if !current.subtitle.isEmpty {
+                Text(current.subtitle).arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+                    .frame(maxWidth: .infinity)
             }
+            contact
+            timeline
+            ArcaActionCard(caption: consent, symbol: "mic") {
+                Button {
+                    showRecorder = true
+                    if services.coordinator.phase == .idle {
+                        services.startRecording(participants: [MeetingParticipant(name: current.name, email: current.emails.first)])
+                    }
+                } label: {
+                    Text(services.coordinator.phase == .idle ? L("대화 시작", "Start conversation") : L("녹음 열기", "Open recording"))
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                }.buttonStyle(.plain)
+            }
+        }
+        .task {
+            await load()
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "arcaProfileContactPreview") { previewContact() }
+            #endif
         }
         .navigationDestination(isPresented: $showRecorder) {
             RecordView { _ in showRecorder = false }
                 .environment(AppServices.shared.coordinator)
         }
+        .quickLookPreview($contactPreviewURL)
+        .alert(L("연락처를 열지 못했어요", "Couldn't open contact card"), isPresented: Binding(
+            get: { contactExportError != nil }, set: { if !$0 { contactExportError = nil } }
+        )) { Button(L("확인", "OK")) { contactExportError = nil } }
+        message: { Text(contactExportError ?? "") }
         .analyticsPrivate()
+    }
+
+    private func previewContact() {
+        do {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("vcf")
+            try current.vCardData.write(to: url, options: .atomic)
+            contactPreviewURL = url
+        } catch { contactExportError = error.localizedDescription }
     }
 
     private var contact: some View {
@@ -724,7 +681,7 @@ struct ProfilePersonView: View {
                     VStack(alignment: .leading, spacing: 10) { socials }
                 }
             }
-            ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
+            Button(action: previewContact) {
                 Text(L("연락처에 추가", "Add to Contacts")).underline()
                     .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.link)
                     .frame(minHeight: 44)
@@ -733,8 +690,9 @@ struct ProfilePersonView: View {
     }
 
     private var socialLinks: [(label: String, url: URL)] {
-        let socials = (current.socials ?? [:]).sorted { $0.key < $1.key }.map { (label: $0.key, value: $0.value) }
-        let links = (current.links ?? []).map { (label: L("웹사이트", "Website"), value: $0) }
+        let names = ["linkedin": "LinkedIn", "x": "X", "instagram": "Instagram", "github": "GitHub", "youtube": "YouTube", "tiktok": "TikTok", "facebook": "Facebook", "threads": "Threads", "website": L("웹사이트", "Website")]
+        let socials = (current.socials ?? [:]).sorted { $0.key < $1.key }.map { (label: names[$0.key] ?? $0.key, value: $0.value) }
+        let links = (current.links ?? []).map { (label: URL(string: $0)?.host ?? $0, value: $0) }
         return (socials + links).compactMap { item in
             guard let url = URL(string: item.value), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
             return (item.label, url)
@@ -755,12 +713,16 @@ struct ProfilePersonView: View {
             ProfileCardTitle(title: L("\(firstName)님과의 만남", "With \(firstName)"), symbol: "clock")
             if loading {
                 ProgressView(L("만남을 불러오는 중", "Loading history"))
-            } else if failed {
-                Text(L("자세한 만남을 불러오지 못했어요. 저장된 연락처는 볼 수 있어요.", "Couldn't load history. Your saved contact is still available."))
+            }
+            if failed {
+                Text(detail == nil
+                     ? L("자세한 만남을 불러오지 못했어요. 저장된 연락처는 볼 수 있어요.", "Couldn't load history. Your saved contact is still available.")
+                     : L("새로 불러오지 못했어요. 이전에 불러온 만남을 표시해요.", "Couldn't refresh history. Showing history loaded earlier."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                summary
+                if detail == nil { summary }
                 Button(L("다시 시도", "Try again")) { Task { await load() } }
-            } else if let detail {
+            }
+            if let detail {
                 if detail.encounters.isEmpty && detail.commitments.open.isEmpty {
                     Text(L("저장된 만남이 없어요.", "No encounters saved."))
                         .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
@@ -791,7 +753,7 @@ struct ProfilePersonView: View {
         ArcaInfoFields {
             ArcaInfoField(label: L("만난 횟수", "Times met"), value: "\(person.encounterCount)")
             if person.lastMetAt != nil || person.lastPlace != nil {
-                ArcaInfoField(label: L("최근 만남", "Last met"), value: Self.metLabel(person))
+                ArcaInfoField(label: L("최근 만남", "Last met"), value: ProfilePersonDate.metLabel(person))
             }
         }
     }
@@ -812,7 +774,10 @@ struct ProfilePersonView: View {
 
     private func session(for encounter: BrainPersonEncounter) -> RecordingSession? {
         guard let ref = encounter.sourceRef, ref.hasPrefix("meeting:") else { return nil }
-        return sessions.first { $0.directoryName == String(ref.dropFirst("meeting:".count)) }
+        let directory = String(ref.dropFirst("meeting:".count))
+        var query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directory })
+        query.fetchLimit = 1
+        return try? modelContext.fetch(query).first
     }
 
     private func encounterTitle(_ encounter: BrainPersonEncounter) -> String {
@@ -828,7 +793,7 @@ struct ProfilePersonView: View {
     }
 
     private func encounterCaption(_ encounter: BrainPersonEncounter, session: RecordingSession? = nil) -> String {
-        var parts = [Self.shortDate(encounter.at)]
+        var parts = [ProfilePersonDate.shortDate(encounter.at)]
         if encounter.via == "meeting" {
             parts[0] += ", " + encounter.at.formatted(.dateTime.hour().minute().locale(ArcaLanguageResolver.formatterLocale))
         }
@@ -836,7 +801,7 @@ struct ProfilePersonView: View {
         if encounter.via == "ring" { parts.append(L("반지 탭", "ring tap")) }
         if let session, let data = session.note?.decisionsJSON,
            let decisions = try? JSONDecoder().decode([String].self, from: data), !decisions.isEmpty {
-            parts.append(L("결정 \(decisions.count)개", "\(decisions.count) decisions"))
+            parts.append(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
         }
         return parts.joined(separator: " · ")
     }
@@ -850,11 +815,15 @@ struct ProfilePersonView: View {
     }
 
     private func load() async {
-        loading = true
+        loading = detail == nil
         failed = false
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "arcaProfileSeed"),
-           UserDefaults.standard.string(forKey: "arcaProfileScene") != "person-failure" {
+        if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-failure" {
+            failed = true
+            loading = false
+            return
+        }
+        if UserDefaults.standard.bool(forKey: "arcaProfileSeed") {
             detail = ProfileCraftFixtures.detail(for: person)
             ProfileCraftFixtures.seedSession(in: modelContext)
             loading = false
@@ -863,29 +832,30 @@ struct ProfilePersonView: View {
         #endif
         let result = await PeopleClient.detail(id: person.id)
         guard !Task.isCancelled else { return }
-        detail = result
+        if let result { detail = result }
         failed = result == nil
         loading = false
     }
+}
+#endif
 
+private enum ProfilePersonDate {
     static func shortDate(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return L("오늘", "today") }
-        let formatter = DateFormatter()
-        formatter.locale = ArcaLanguageResolver.formatterLocale
-        formatter.setLocalizedDateFormatFromTemplate("MMM d")
-        return formatter.string(from: date)
+        let format = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(ArcaLanguageResolver.formatterLocale)
+        return date.formatted(Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) ? format : format.year())
     }
 
     static func metLabel(_ person: BrainPerson) -> String {
         [person.lastPlace, person.lastMetAt.map(shortDate)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
-#endif
 
 struct ProfileConnectionsView: View {
     let hub: ConnectorHub
     #if os(iOS)
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var connecting: String?
     @State private var connectionError: String?
     #endif
@@ -918,6 +888,11 @@ struct ProfileConnectionsView: View {
         }
         .task { await hub.refresh(); refreshed = true }
         .refreshable { await hub.refresh(); refreshed = true }
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await hub.refresh(); refreshed = true } }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -951,7 +926,7 @@ struct ProfileConnectionsView: View {
                             }
                         } label: {
                             connectorRow(connector, connected: false, last: connector.id == rows.last?.id)
-                        }.buttonStyle(.plain).disabled(connecting != nil)
+                        }.buttonStyle(.plain).disabled(connecting != nil || !hub.isConfigured)
                     }
                     #else
                     NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
@@ -964,40 +939,40 @@ struct ProfileConnectionsView: View {
         }
     }
     private func connectorRow(_ connector: ConnectorInfo, connected: Bool, last: Bool) -> some View {
-                        ArcaListRow(showsSeparator: !last) {
-                            HStack(spacing: 10) {
-                                BrandMark(slug: connector.toolkitSlug, tile: .white,
-                                          glyph: connected ? connector.brandColor : Color(hex: 0x9EA2AC), size: 44)
-                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(ArcaTheme.line.opacity(0.85), lineWidth: 1))
-                                    .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        if connected {
-                                            Circle().fill(Color(hex: 0x23A55A)).frame(width: 11, height: 11)
-                                                .overlay(Circle().stroke(.white, lineWidth: 2)).offset(x: 2, y: 2)
-                                        }
-                                    }
-                                    .frame(width: 48, height: 48)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                                    if let identity = hub.identities[connector.slug], !identity.isEmpty {
-                                        Text(identity).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
-                                            .lineLimit(1).truncationMode(.middle)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                if connected {
-                                    HStack(spacing: 5) {
-                                        Circle().fill(Color(hex: 0x23A55A)).frame(width: 6, height: 6)
-                                        Text(L("연결됨", "Connected")).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                                            .foregroundStyle(ArcaTheme.dim)
-                                    }
-                                } else {
-                                    Text(L("연결하기", "Connect")).arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
-                                        .padding(.vertical, 7).padding(.horizontal, 13).arcaGlass(radius: 15)
-                                }
-                            }
-                            .padding(.vertical, 5)
+        ArcaListRow(showsSeparator: !last) {
+            HStack(spacing: 10) {
+                BrandMark(slug: connector.toolkitSlug, tile: .white,
+                          glyph: connected ? connector.brandColor : Color(hex: 0x9EA2AC), size: 44)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(ArcaTheme.line.opacity(0.85), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                    .overlay(alignment: .bottomTrailing) {
+                        if connected {
+                            Circle().fill(Color(hex: 0x23A55A)).frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(.white, lineWidth: 2)).offset(x: 2, y: 2)
                         }
+                    }
+                    .frame(width: 48, height: 48)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    if let identity = hub.identities[connector.slug], !identity.isEmpty {
+                        Text(identity).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if connected {
+                    HStack(spacing: 5) {
+                        Circle().fill(Color(hex: 0x23A55A)).frame(width: 6, height: 6)
+                        Text(L("연결됨", "Connected")).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                } else {
+                    Text(L("연결하기", "Connect")).arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                        .padding(.vertical, 7).padding(.horizontal, 13).arcaGlass(radius: 15)
+                }
+            }
+            .padding(.vertical, 5)
+        }
     }
 
 }
@@ -1054,14 +1029,14 @@ enum ProfileCraftFixtures {
         var contact = person
         let scene = UserDefaults.standard.string(forKey: "arcaProfileScene")
         contact.recordingConsent = scene == "person-declined" ? false : (scene == "person-unknown" ? nil : true)
-        contact.socials = ["LinkedIn": "https://www.linkedin.com/in/example", "X": "https://x.com/example"]
+        contact.socials = ["linkedin": "https://www.linkedin.com/in/example", "x": "https://x.com/example"]
         contact.links = ["https://example.com"]
         if scene == "person-empty" { return BrainPersonDetail(person: contact) }
         return BrainPersonDetail(person: contact, encounters: [
             BrainPersonEncounter(id: "preview-meeting", at: .now, via: "meeting", source: "meeting", sourceRef: "meeting:profile-preview-meeting"),
-            BrainPersonEncounter(id: "preview-ring", at: Calendar.current.date(byAdding: .day, value: -10, to: .now)!, place: "Helsinki", placeLabel: "Met at SLUSH", via: "ring", source: "connect")
+            BrainPersonEncounter(id: "preview-ring", at: Calendar.current.date(byAdding: .day, value: -10, to: .now)!, place: "SLUSH, Helsinki", placeLabel: "SLUSH, Helsinki", via: "ring", source: "connect")
         ], commitments: BrainPersonCommitments(open: [
-            BrainPersonCommitment(id: "preview-promise", title: "Jiwoo reviews the contract draft", status: "open", due: "Friday", createdAt: .now)
+            BrainPersonCommitment(id: "preview-promise", title: "Jiwoo reviews the contract draft", status: "accepted", due: "Friday", createdAt: .now)
         ]))
     }
 
@@ -1102,7 +1077,6 @@ enum ProfileCraftPreviews {
                     .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute).frame(maxWidth: .infinity)
                 ProfilePeopleGroups(people: ProfileCraftFixtures.people)
             })),
-            ("person", AnyView(ProfilePersonView(person: ProfileCraftFixtures.person))),
             ("connections", AnyView(ProfileConnectionsView(hub: ConnectorHub())))
         ]
         for scheme in [ColorScheme.light, .dark] {
