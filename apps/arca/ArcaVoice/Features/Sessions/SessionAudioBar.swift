@@ -15,6 +15,7 @@ struct SessionAudioBar: View {
     @State private var relay = AudioRelay.shared
 
     #if os(iOS)
+    @State private var hasCheckedLocalFiles = false
     @State private var waveformPeaks: [Float]?
     @State private var waveformSourceFiles: [SessionWaveformFile] = []
 
@@ -100,24 +101,28 @@ struct SessionAudioBar: View {
     #if os(iOS)
     private var iosBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if session.audioAssets.isEmpty, session.duration > 0 {
-                playerRow
-                ArcaInfoCard { purgedRow }
-            } else if localFiles.isEmpty {
-                playerRow
-                ArcaInfoCard { downloadRow }
-            } else {
-                playerRow
-                sendRow.padding(.horizontal, 8)
+            if hasCheckedLocalFiles {
+                if session.audioAssets.isEmpty, session.duration > 0 {
+                    playerRow
+                    ArcaInfoCard { purgedRow }
+                } else if localFiles.isEmpty {
+                    playerRow
+                    ArcaInfoCard { downloadRow }
+                } else {
+                    playerRow
+                    sendRow.padding(.horizontal, 8)
+                }
             }
             statusRow.padding(.horizontal, 8)
         }
         .task(id: waveformRequest) {
+            hasCheckedLocalFiles = false
             waveformPeaks = nil
             let files = await SessionWaveformCache.shared.localFiles(at: waveformRequest.urls)
             guard !Task.isCancelled else { return }
             if waveformSourceFiles != files { playback.stop() }
             waveformSourceFiles = files
+            hasCheckedLocalFiles = true
             let peaks = await SessionWaveformCache.shared.peaks(for: files)
             guard !Task.isCancelled else { return }
             waveformPeaks = peaks
