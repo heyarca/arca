@@ -206,6 +206,7 @@ struct ArcaActionCard<Action: View>: View {
                     Text(trailingLabel)
                         .arcaTypography(size: 13, lineHeight: 16)
                         .lineLimit(1)
+                        .layoutPriority(1)
                         .multilineTextAlignment(.trailing)
                 }
             }
