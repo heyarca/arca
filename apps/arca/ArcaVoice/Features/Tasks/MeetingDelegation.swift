@@ -175,7 +175,7 @@ extension MeetingDelegation {
                                 autonomyRationale: "초안을 쓰고 승인을 받을게요",
                                 source: "meeting:seed-actions-seed-round")
         followUp.uid = followUpID
-        followUp.state = afterSend ? .done : .needsUser
+        followUp.state = afterSend ? .done : args.contains("-arcaSeedActionsFailure") ? .failed : .needsUser
         followUp.updatedAt = now.addingTimeInterval(-45 * 60)
         followUp.resultMarkdown = """
         받는 사람: kim@example.com
@@ -189,7 +189,17 @@ extension MeetingDelegation {
         if afterSend {
             followUp.resultMarkdown? += "\n\n✓ " + L("보냈어요 — kim@example.com", "Sent — kim@example.com")
         }
-        if !args.contains("-arcaOpenReview") { context.insert(followUp) }
+        if !args.contains("-arcaOpenReview") {
+            context.insert(followUp)
+            context.insert(TaskStep(taskUID: followUp.uid, text: L("초안 준비됨", "Draft ready"),
+                                    kind: .draft, at: now.addingTimeInterval(-3600)))
+            if args.contains("-arcaSeedActionsFailure") {
+                context.insert(TaskStep(taskUID: followUp.uid,
+                                        text: L("보낼 연결이 없어요. 초안을 복사해서 직접 보내 주세요.",
+                                                "No sending connection. Copy the draft and send it yourself."),
+                                        kind: .failed, at: now))
+            }
+        }
 
         let betaMeeting = RecordingSession(
             title: "Beta 10 launch", source: .macMeeting,
@@ -224,6 +234,21 @@ extension MeetingDelegation {
         proposal.question = "김대표님께 후속 메일을 보낼까요?"
         proposal.createdAt = now.addingTimeInterval(-2 * 3600)
         if args.contains("-arcaOpenReview") { context.insert(proposal) }
+
+        if args.contains("-arcaSeedActionsHistory") {
+            let archived = RecordingSession(title: "Archived project", source: .macMeeting,
+                                            directoryName: "seed-actions-archived",
+                                            createdAt: now.addingTimeInterval(-3 * 86400))
+            archived.state = .ready
+            archived.duration = 600
+            archived.note = SessionNote()
+            context.insert(archived)
+            let completed = TodoTask(title: "Manually completed follow-up", actionKind: .send,
+                                     source: "meeting:seed-actions-archived")
+            completed.state = .done
+            completed.updatedAt = now.addingTimeInterval(-2 * 86400)
+            context.insert(completed)
+        }
 
         try? context.save()
     }

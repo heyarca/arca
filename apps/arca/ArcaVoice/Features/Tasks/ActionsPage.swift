@@ -15,6 +15,9 @@ struct ActionsPageContent: View {
             ActionsSections(board: board, onEvent: onEvent)
         }
         .scrollDismissesKeyboard(.interactively)
+        #if DEBUG
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-arcaActionsScrollBottom") ? .bottom : nil)
+        #endif
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
     }

@@ -77,7 +77,11 @@ enum ActionsCraftPreviews {
         followUpSent.state = .done
         followUpSent.resultMarkdown = "받는 사람: kim@example.com\n\n(동일한 초안)\n\n✓ 보냈어요 — kim@example.com"
         followUpSent.updatedAt = now.addingTimeInterval(-45 * 60)
-        if sent { context.insert(followUpSent) }
+        if sent {
+            context.insert(followUpSent)
+            context.insert(TaskStep(taskUID: followUpSent.uid, text: "Draft ready", kind: .draft,
+                                    at: now.addingTimeInterval(-3600)))
+        }
 
         // The beta-launch meeting: work still ahead, nothing in flight.
         let betaMeeting = RecordingSession(

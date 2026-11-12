@@ -67,9 +67,14 @@ struct TaskListView: View {
     /// seeded screens directly — Simulator screenshots have no way to tap.
     private func debugOpenRequestedScreen() {
         let args = ProcessInfo.processInfo.arguments
-        guard args.contains("-arcaOpenReview") || args.contains("-arcaOpenReceipt") else { return }
+        guard args.contains("-arcaOpenReview") || args.contains("-arcaOpenReceipt")
+            || args.contains("-arcaOpenTaskReview") || args.contains("-arcaOpenHistory") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
+            if args.contains("-arcaOpenHistory") { path = [.completedHistory] }
+            if args.contains("-arcaOpenTaskReview"), let task = tasks.first(where: { $0.state == .needsUser || $0.state == .failed }) {
+                path = [.reviewTask(task.uid)]
+            }
             if args.contains("-arcaOpenReview"), let first = board.needsYou.first {
                 switch first {
                 case .proposal(let p): path = [.reviewProposal(p.uid)]
