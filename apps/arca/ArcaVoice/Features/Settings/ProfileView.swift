@@ -62,6 +62,10 @@ struct ProfileView: View {
             }
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #endif
         .navigationTitle(L("프로필", "Profile"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

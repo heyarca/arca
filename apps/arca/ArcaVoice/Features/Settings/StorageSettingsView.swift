@@ -55,6 +55,10 @@ struct StorageSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #endif
         .navigationTitle(L("저장 공간", "Storage"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

@@ -69,6 +69,10 @@ struct ProfileTabView: View {
                         .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
                     NavigationLink {
                         Form { ArcaCloudSection() }.formStyle(.grouped)
+                            #if os(iOS)
+                            .scrollContentBackground(.hidden)
+                            .background(ArcaTheme.bg)
+                            #endif
                             .navigationTitle(L("ARCA 계정", "ARCA account"))
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
@@ -617,6 +621,8 @@ private struct ProfileVoiceSettingsView: View {
         }
         .formStyle(.grouped).navigationTitle(L("내 목소리", "Your voice"))
         #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }

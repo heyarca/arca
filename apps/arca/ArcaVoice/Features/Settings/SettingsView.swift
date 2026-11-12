@@ -67,6 +67,10 @@ struct SettingsView: View {
             #endif
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #endif
         .navigationTitle(L("설정", "Settings"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -714,6 +718,10 @@ struct SettingsView: View {
         Section {
             NavigationLink(L("고급 설정", "Advanced")) {
                 Form { fullSections }
+                    #if os(iOS)
+                    .scrollContentBackground(.hidden)
+                    .background(ArcaTheme.bg)
+                    #endif
                     .navigationTitle(L("고급 설정", "Advanced"))
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
