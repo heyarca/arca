@@ -16,29 +16,11 @@ struct ActionsReviewScreen: View {
     /// Called after a successful send; the host swaps in the receipt.
     let onSent: (Subject) -> Void
 
-    @Environment(\.modelContext) private var context
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
-    @State private var sending = false
-    @State private var editing = false
-    @State private var showingOriginal = false
-    @State private var showDirection = false
-    @State private var direction = ""
-    @State private var revising = false
-    @State private var failure: String?
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                sourceLine
-                infoCard
-                planSteps
-                actionCard
-                secondaryControls
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() })
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) { header }
@@ -55,6 +37,37 @@ struct ActionsReviewScreen: View {
             EmptyView()
         }
         .padding(.top, 6).padding(.bottom, 10)
+    }
+}
+
+/// The review content, separated from its scroll so the render harness draws
+/// the same tree without a ScrollView.
+struct ActionsReviewBody: View {
+    let subject: ActionsReviewScreen.Subject
+    let onSent: (ActionsReviewScreen.Subject) -> Void
+    var onClose: () -> Void = {}
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
+    @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
+    @State private var sending = false
+    @State private var editing = false
+    @State private var showingOriginal = false
+    @State private var showDirection = false
+    @State private var direction = ""
+    @State private var revising = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            sourceLine
+            infoCard
+            planSteps
+            actionCard
+            secondaryControls
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
     }
 
     // MARK: Source line ("메일 · susan.song@hanmi.com · 2시간 전")
@@ -303,7 +316,7 @@ struct ActionsReviewScreen: View {
                     Spacer()
                     Button {
                         AmbientOps.shared.skip(p, context: context)
-                        dismiss()
+                        onClose()
                     } label: {
                         Text(L("아니요", "No"))
                             .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)

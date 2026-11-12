@@ -139,26 +139,60 @@ enum ActionsCraftPreviews {
     }
 
     // MARK: Scenes
+    //
+    // ImageRenderer lays out no ScrollView content, so the scenes compose the
+    // real section bodies under the real header pieces without the scroll.
+    // The full-screen composition is proven by the Simulator screenshots.
+
+    private static func sceneHeader(_ title: String) -> some View {
+        ArcaFloatingHeader {
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {}
+        } center: {
+            ArcaHeaderTitlePill(title: title)
+        } trailing: {
+            EmptyView()
+        }
+        .padding(.top, 6).padding(.bottom, 10)
+    }
 
     static func actionsScene(_ seeds: Seeds) -> some View {
         let board = ActionsBoard(proposals: [], tasks: [seeds.followUp, seeds.betaTask],
                                  completedTasks: [], sessions: [seeds.seedMeeting, seeds.betaMeeting])
-        return ActionsPageContent(board: board) { _ in }
+        return VStack(spacing: 0) {
+            ActionsTabHeader(onAdd: {})
+            ActionsSections(board: board) { _ in }
+        }
+        .background(ArcaBackground())
     }
 
     static func actionsSentScene(_ seeds: Seeds) -> some View {
         let board = ActionsBoard(proposals: [seeds.kimSent], tasks: [seeds.betaTask],
                                  completedTasks: [seeds.followUpSent],
                                  sessions: [seeds.seedMeeting, seeds.betaMeeting])
-        return ActionsPageContent(board: board) { _ in }
+        return VStack(spacing: 0) {
+            ActionsTabHeader(onAdd: {})
+            ActionsSections(board: board) { _ in }
+        }
+        .background(ArcaBackground())
     }
 
     static func reviewScene(_ seeds: Seeds) -> some View {
-        ActionsReviewScreen(subject: .proposal(seeds.kimProposal)) { _ in }
+        VStack(spacing: 0) {
+            sceneHeader(L("검토", "Review"))
+            ActionsReviewBody(subject: .proposal(seeds.kimProposal), onSent: { _ in })
+        }
+        .background(ArcaBackground())
     }
 
     static func receiptScene(_ seeds: Seeds) -> some View {
-        ActionsReceiptScreen(subject: .task(seeds.followUpSent))
+        let project = ActionsBoard.projects(sessions: [seeds.seedMeeting, seeds.betaMeeting],
+                                            tasks: [seeds.betaTask, seeds.followUpSent])
+            .first { $0.meetingSource == seeds.followUpSent.sourceRaw }
+        return VStack(spacing: 0) {
+            sceneHeader(L("보냈어요", "Sent"))
+            ActionsReceiptBody(subject: .task(seeds.followUpSent), project: project)
+        }
+        .background(ArcaBackground())
     }
 
     #if os(macOS)
@@ -180,6 +214,7 @@ enum ActionsCraftPreviews {
                     .modelContainer(container)
                     .environment(\.colorScheme, scheme)
                     .frame(width: 440, height: 956))
+                renderer.proposedSize = ProposedViewSize(width: 440, height: 956)
                 renderer.scale = 2
                 guard let image = renderer.cgImage else { continue }
                 let rep = NSBitmapImageRep(cgImage: image)

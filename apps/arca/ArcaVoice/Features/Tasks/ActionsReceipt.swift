@@ -13,24 +13,13 @@ struct ActionsReceiptScreen: View {
 
     let subject: Subject
 
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
     // The project card under a task receipt, when the task grew from a meeting.
     @State private var project: ActionsBoard.Project?
-    @State private var showingResult = false
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                contextLine
-                receiptCard
-                if let project {
-                    ActionsProjectCard(project: project, onEvent: { _ in })
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            ActionsReceiptBody(subject: subject, project: project)
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
@@ -47,6 +36,42 @@ struct ActionsReceiptScreen: View {
             EmptyView()
         }
         .padding(.top, 6).padding(.bottom, 10)
+    }
+
+    // MARK: Project card
+
+    /// The receipt of a meeting follow-up sits on the meeting it came from,
+    /// with the timeline already moved past the send.
+    private func reloadProject() {
+        guard case .task(let task) = subject,
+              task.sourceRaw.hasPrefix("meeting:") else { return }
+        guard let context = task.modelContext else { return }
+        let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
+        let allTasks = (try? context.fetch(FetchDescriptor<TodoTask>())) ?? []
+        project = ActionsBoard.projects(sessions: sessions, tasks: allTasks)
+            .first { $0.meetingSource == task.sourceRaw }
+    }
+}
+
+/// The receipt content, separated from its scroll for the render harness.
+struct ActionsReceiptBody: View {
+    let subject: ActionsReceiptScreen.Subject
+    var project: ActionsBoard.Project?
+
+    @Environment(\.openURL) private var openURL
+    @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
+    @State private var showingResult = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            contextLine
+            receiptCard
+            if let project {
+                ActionsProjectCard(project: project, onEvent: { _ in })
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
     }
 
     // MARK: Context line
@@ -160,19 +185,6 @@ struct ActionsReceiptScreen: View {
         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
     }
 
-    // MARK: Project card
-
-    /// The receipt of a meeting follow-up sits on the meeting it came from,
-    /// with the timeline already moved past the send.
-    private func reloadProject() {
-        guard case .task(let task) = subject,
-              task.sourceRaw.hasPrefix("meeting:") else { return }
-        guard let context = task.modelContext else { return }
-        let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
-        let allTasks = (try? context.fetch(FetchDescriptor<TodoTask>())) ?? []
-        project = ActionsBoard.projects(sessions: sessions, tasks: allTasks)
-            .first { $0.meetingSource == task.sourceRaw }
-    }
 }
 
 private extension ReplyProposal {
