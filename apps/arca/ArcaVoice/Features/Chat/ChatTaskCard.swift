@@ -529,8 +529,6 @@ struct ChatStarterChip: View {
 
 /// One masked material layer keeps scrolling content out of the status bar.
 struct ChatHeaderFade: View {
-    @Environment(\.colorScheme) private var scheme
-
     private var mask: LinearGradient {
         LinearGradient(stops: [
             .init(color: .white.opacity(0.98), location: 0),
@@ -543,9 +541,7 @@ struct ChatHeaderFade: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-                .opacity(scheme == .dark ? 0.35 : 1)
-                .mask(mask)
+            Rectangle().fill(.ultraThinMaterial).mask(mask)
             ArcaTheme.bg.mask(mask)
         }
         .allowsHitTesting(false)
