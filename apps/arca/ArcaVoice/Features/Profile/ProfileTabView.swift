@@ -23,6 +23,8 @@ struct ProfileTabView: View {
     @State private var peopleCount: Int?
     #if os(iOS)
     @State private var handles: [ConnectHandle] = []
+    @State private var handlesFailed = false
+    @State private var handlesLoading = false
     #endif
 
     private var name: String {
@@ -55,6 +57,12 @@ struct ProfileTabView: View {
                     ForEach(handles, id: \.relayOwnerId) { handle in
                         ArcaInfoCard { ProfilePairedLink(handle: handle) }
                     }
+                }
+                if handlesLoading { ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link")) }
+                if handlesFailed {
+                    Text(L("Connect 연결 정보를 불러오지 못했어요.", "Couldn't load your Connect link."))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                    Button(L("다시 시도", "Try again")) { Task { await refreshHandles() } }
                 }
                 #else
                 ArcaInfoCard { ProfileConnectLink() }
@@ -178,9 +186,19 @@ struct ProfileTabView: View {
         linkStatus = await ArcaCloudAccount.refreshLinkStatus()
     }
 
+    #if os(iOS)
+    private func refreshHandles() async {
+        handlesLoading = true
+        handlesFailed = false
+        if let result = await PeopleClient.connectHandles() { handles = result }
+        else { handlesFailed = true }
+        handlesLoading = false
+    }
+    #endif
+
     private func refreshConnectionsAndPeople() async {
         #if os(iOS)
-        handles = await PeopleClient.connectHandles() ?? []
+        await refreshHandles()
         #endif
         await hub.refresh()
         if let page = await PeopleClient.page() {
@@ -628,6 +646,7 @@ struct ProfilePersonView: View {
     @State private var detail: BrainPersonDetail?
     @State private var loading = true
     @State private var failed = false
+    @State private var showRecorder = false
     private var current: BrainPerson { detail?.person ?? person }
     private var firstName: String { current.name.split(separator: " ").first.map(String.init) ?? current.name }
 
@@ -664,6 +683,7 @@ struct ProfilePersonView: View {
                 timeline
                 ArcaActionCard(caption: consent, symbol: "mic") {
                     Button {
+                        showRecorder = true
                         AppServices.shared.startRecording(participants: [MeetingParticipant(name: current.name, email: current.emails.first)])
                     } label: {
                         Text(L("대화 시작", "Start conversation")).frame(maxWidth: .infinity, minHeight: 50)
@@ -679,6 +699,10 @@ struct ProfilePersonView: View {
                 }
                 #endif
             }
+        }
+        .navigationDestination(isPresented: $showRecorder) {
+            RecordView { _ in showRecorder = false }
+                .environment(AppServices.shared.coordinator)
         }
         .analyticsPrivate()
     }
@@ -805,6 +829,9 @@ struct ProfilePersonView: View {
 
     private func encounterCaption(_ encounter: BrainPersonEncounter, session: RecordingSession? = nil) -> String {
         var parts = [Self.shortDate(encounter.at)]
+        if encounter.via == "meeting" {
+            parts[0] += ", " + encounter.at.formatted(.dateTime.hour().minute().locale(ArcaLanguageResolver.formatterLocale))
+        }
         if let place = encounter.place, place != encounter.placeLabel { parts.append(place) }
         if encounter.via == "ring" { parts.append(L("반지 탭", "ring tap")) }
         if let session, let data = session.note?.decisionsJSON,
@@ -828,7 +855,7 @@ struct ProfilePersonView: View {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "arcaProfileSeed"),
            UserDefaults.standard.string(forKey: "arcaProfileScene") != "person-failure" {
-            detail = ProfileCraftFixtures.detail
+            detail = ProfileCraftFixtures.detail(for: person)
             ProfileCraftFixtures.seedSession(in: modelContext)
             loading = false
             return
@@ -916,6 +943,7 @@ struct ProfileConnectionsView: View {
                     } else {
                         Button {
                             Task {
+                                connectionError = nil
                                 connecting = connector.slug
                                 defer { connecting = nil }
                                 do { openURL(try await hub.connectURL(for: connector.slug)) }
@@ -1021,7 +1049,8 @@ private extension EnvironmentValues {
 enum ProfileCraftFixtures {
     #if os(iOS)
     static let handle = ConnectHandle(handle: "mira-preview", relayOwnerId: "preview-owner", linkedAt: .now)
-    static var detail: BrainPersonDetail {
+    static func detail(for person: BrainPerson) -> BrainPersonDetail {
+        guard person.id == Self.person.id else { return BrainPersonDetail(person: person) }
         var contact = person
         let scene = UserDefaults.standard.string(forKey: "arcaProfileScene")
         contact.recordingConsent = scene == "person-declined" ? false : (scene == "person-unknown" ? nil : true)
