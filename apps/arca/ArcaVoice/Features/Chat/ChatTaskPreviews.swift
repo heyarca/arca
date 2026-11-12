@@ -200,14 +200,14 @@ enum ChatTaskPreviews {
     // MARK: - Task scenes
 
     static func chat(_ ids: IDs) -> some View {
-        CraftChatStage {
+        CraftChatStage(messages: {
             ChatBubbleView(message: user("PRAX 합격 회신 메일 보내"), compact: true, showFace: false)
             ChatBubbleView(message: arca("바로 발송할게요!", tasks: [ids.prax]), compact: true, showFace: false)
             ChatBubbleView(message: user("메타아이앤씨도"), compact: true, showFace: false)
             ChatBubbleView(message: arca("이것도 같이 할게요!", tasks: [ids.meta]), compact: true, showFace: false)
             ChatBubbleView(message: user("그라놀라 요금제 알아봐"), compact: true, showFace: false)
             ChatBubbleView(message: arca("찾아놨어요.", tasks: [ids.research]), compact: true, showFace: false)
-        }
+        }, bottomAnchored: true)
     }
 
     static func meeting(_ ids: IDs) -> some View {
