@@ -345,9 +345,7 @@ private struct ChatRecordingCard: View {
 
     private func metadata(_ session: RecordingSession) -> String {
         let locale = ArcaLanguageResolver.formatterLocale
-        let when = Calendar.current.isDateInToday(session.createdAt)
-            ? L("오늘", "Today") + " " + session.createdAt.formatted(.dateTime.hour().minute().locale(locale))
-            : session.createdAt.formatted(.dateTime.month().day().hour().minute().locale(locale))
+        let when = ChatTimestamp.label(session.createdAt)
         let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated).locale(locale))
         return "\(when) · \(duration)"
     }

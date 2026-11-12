@@ -1,6 +1,7 @@
 import SwiftUI
 #if os(iOS)
 import PhotosUI
+import ImageIO
 #endif
 import SwiftData
 import ArcaVoiceKit
@@ -427,9 +428,11 @@ struct ChatComposer: View {
     var focus: FocusState<Bool>.Binding
     /// Static snapshots only (ImageRenderer can't draw a TextField).
     var snapshot = false
+    var attachment: Data? = nil
     var onMic: () -> Void = {}
     var onSend: () -> Void = {}
     var onImage: (Data) -> Void = { _ in }
+    var onRemoveImage: () -> Void = {}
     var body: some View {
         ArcaComposerShell {
             #if os(iOS)
@@ -445,7 +448,29 @@ struct ChatComposer: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L("사진 첨부", "Attach photo"))
             #endif
-            field
+            VStack(alignment: .leading, spacing: 8) {
+                #if os(iOS)
+                if let attachment, let image = UIImage(data: attachment) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .accessibilityLabel(L("첨부한 사진", "Attached photo"))
+                        Button(action: onRemoveImage) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(ArcaTheme.dim)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("첨부한 사진 삭제", "Remove attached photo"))
+                        Spacer(minLength: 0)
+                    }
+                }
+                #endif
+                field
+            }
             Button(action: onMic) {
                 Image(systemName: listening ? "waveform" : "mic")
                     .font(.system(size: 17, weight: .medium))
@@ -459,8 +484,8 @@ struct ChatComposer: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L("말하기", "Talk"))
             ArcaPrimaryRoundButton(
-                symbol: text.isEmpty && !listening ? "waveform" : "arrow.up",
-                label: text.isEmpty && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
+                symbol: text.isEmpty && attachment == nil && !listening ? "waveform" : "arrow.up",
+                label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
                 action: listening ? onMic : onSend)
         }
         #if os(iOS)
@@ -468,8 +493,7 @@ struct ChatComposer: View {
             guard let photo = selectedPhoto else { return }
             do {
                 guard let data = try await photo.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data),
-                      let jpeg = image.jpegData(compressionQuality: 0.9) else {
+                      let jpeg = ChatPhotoAttachment.jpeg(from: data) else {
                     photoLoadFailed = true
                     return
                 }
@@ -507,6 +531,35 @@ struct ChatComposer: View {
                 .focused(focus)
                 .onSubmit(onSend)
         }
+    }
+}
+
+#if os(iOS)
+enum ChatPhotoAttachment {
+    /// Decode directly to bounded pixels, independent of the device's screen scale.
+    static func jpeg(from data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1600,
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.7)
+    }
+}
+#endif
+
+enum ChatTimestamp {
+    static func label(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let locale = ArcaLanguageResolver.formatterLocale
+        let time = date.formatted(.dateTime.hour().minute().locale(locale))
+        if calendar.isDateInToday(date) { return L("오늘", "Today") + " " + time }
+        if calendar.isDateInYesterday(date) { return L("어제", "Yesterday") + " " + time }
+        if calendar.component(.year, from: date) != calendar.component(.year, from: Date()) {
+            return date.formatted(.dateTime.year().month().day().hour().minute().locale(locale))
+        }
+        return date.formatted(.dateTime.month().day().hour().minute().locale(locale))
     }
 }
 

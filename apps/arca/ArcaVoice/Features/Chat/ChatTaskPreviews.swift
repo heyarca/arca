@@ -104,11 +104,35 @@ enum ChatTaskPreviews {
             entries.append(entry("user", "Draft the follow-up"))
             entries.append(entry("assistant", "Done. Nothing is sent until you review it.", tasks: [task.uid]))
         }
+        if ProcessInfo.processInfo.arguments.contains("-arcaChatPastDates") {
+            entries = [0, -1, -400].map { days in
+                let item = entry("assistant", "A dated preview turn.")
+                item.createdAt = Calendar.current.date(byAdding: .day, value: days, to: Date())!
+                return item
+            }
+        }
         chat.restore(from: entries)
         if args.contains("-arcaChatLongDraft") {
             chat.draftText = "Please include the decisions from our meeting and the next steps in the follow-up.\nAdd a clear deadline and leave the draft here for my review before sending anything.\nThis is a third line of a deliberately long draft."
         }
     }
+
+    #if os(iOS)
+    static func attachmentFixture() -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2400, height: 1800), format: format).image { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2400, height: 1800))
+            UIColor.white.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 700, y: 400, width: 1000, height: 1000))
+        }
+        let data = ChatPhotoAttachment.jpeg(from: image.pngData()!)!
+        let decoded = UIImage(data: data)!.cgImage!
+        assert(decoded.width == 1600 && decoded.height == 1200)
+        return data
+    }
+    #endif
 
     private static let markdownFixture = """
     ### Summary

@@ -92,6 +92,10 @@ final class ChatSession {
     }
 
     #if DEBUG
+    func appendPreviewUserMessage() {
+        messages.append(ChatMessage(role: .user, parts: [.text("Preview user turn sent from older messages.")]))
+    }
+
     func appendPreviewMessage() {
         messages.append(ChatMessage(role: .assistant, parts: [.text("New preview reply. No request was sent.")], isPending: true))
     }
@@ -106,17 +110,24 @@ final class ChatSession {
     /// Seeds the conversation with an image (a dragged or captured screenshot).
     func begin(withImage data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
         messages = []
-        appendImage(data, mediaType: mediaType, prompt: prompt)
-    }
-
-    /// Adds a photo to the current conversation without discarding earlier turns.
-    func appendImage(_ data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
         var parts: [ChatMessage.Part] = [.image(data, mediaType: mediaType)]
         parts.append(.text(prompt ?? "I'm looking at this screen. Tell me what you see and what I should do. I'll ask follow-up questions after this."))
         let userMessage = ChatMessage(role: .user, parts: parts)
         messages.append(userMessage)
         hasNewTurns = true
         persist(role: "user", text: prompt ?? "Asked about this screen", imageData: data)
+        runTurn()
+    }
+
+    /// A picked photo carries only the user's own draft, or no text at all.
+    func send(image: Data) {
+        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftText = ""
+        var parts: [ChatMessage.Part] = [.image(image)]
+        if !text.isEmpty { parts.append(.text(text)) }
+        messages.append(ChatMessage(role: .user, parts: parts))
+        hasNewTurns = true
+        persist(role: "user", text: text, imageData: image)
         runTurn()
     }
 

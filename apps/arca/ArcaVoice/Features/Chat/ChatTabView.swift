@@ -17,10 +17,13 @@ struct ChatTabView: View {
     @State private var showConversations = false
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var isAwayFromLatest = false
+    @State private var isAtLatest = true
+    @State private var pendingImage: Data?
     private let headerClearance: CGFloat = 97
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
     @State private var previewReplyExpanded = false
+    @State private var previewUserSent = false
     #endif
 
     var body: some View {
@@ -107,10 +110,13 @@ struct ChatTabView: View {
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             ChatTaskPreviews.seedSimulator(chat, context: context)
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatPendingPhoto") {
+                pendingImage = ChatTaskPreviews.attachmentFixture()
+            }
             #endif
             voice.onAutoFinish = { text in
                 chat.draftText = text
-                chat.send()
+                sendDraft()
             }
         }
         .sheet(isPresented: $showConversations) {
@@ -161,19 +167,19 @@ struct ChatTabView: View {
                     }
                     .scaleEffect(x: 1, y: -1)
                 }
-                ForEach(Array(chat.messages.enumerated().reversed()), id: \.element.id) { index, message in
+                ForEach(datedMessages.reversed()) { row in
                     VStack(spacing: 9) {
-                        if let date = sectionDate(at: index) {
-                            Text(date, format: .dateTime.month().day().hour().minute())
+                        if let date = row.sectionDate {
+                            Text(ChatTimestamp.label(date))
                                 .arcaTypography(size: 12, lineHeight: 18)
                                 .foregroundStyle(ArcaTheme.faint)
                                 .frame(maxWidth: .infinity)
                         }
-                        ChatBubbleView(message: message, compact: true, showFace: false)
+                        ChatBubbleView(message: row.message, compact: true, showFace: false)
                     }
                     .scaleEffect(x: 1, y: -1)
                     .accessibilityElement(children: .contain)
-                    .accessibilitySortPriority(Double(chat.messages.count - index))
+                    .accessibilitySortPriority(row.sortPriority)
                 }
             }
             .padding(.horizontal, 16)
@@ -182,14 +188,23 @@ struct ChatTabView: View {
         // Offset zero is the latest turn, even before older rows are measured.
         .defaultScrollAnchor(.top)
         .scrollPosition($scrollPosition)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top > 44
-        } action: { _, away in
-            isAwayFromLatest = away
+        .onScrollGeometryChange(for: ScrollEdges.self) { geometry in
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            return ScrollEdges(atLatest: offset <= 1, showsLatestButton: offset > 44)
+        } action: { _, edges in
+            isAtLatest = edges.atLatest
+            isAwayFromLatest = edges.showsLatestButton
         }
         .scaleEffect(x: 1, y: -1)
         .overlay {
             if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
+        }
+        .overlay(alignment: .bottom) {
+            if !isAtLatest && !chat.messages.isEmpty {
+                ChatHeaderFade().frame(height: 32)
+                    .scaleEffect(x: 1, y: -1)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             if isAwayFromLatest && !chat.messages.isEmpty {
@@ -217,8 +232,17 @@ struct ChatTabView: View {
         .onChange(of: chat.conversationId) {
             scrollPosition.scrollTo(y: 0)
             isAwayFromLatest = false
+            isAtLatest = true
+            pendingImage = nil
         }
         #if DEBUG && targetEnvironment(simulator)
+        .onChange(of: isAwayFromLatest) { _, away in
+            if away && !previewUserSent && ProcessInfo.processInfo.arguments.contains("-arcaChatSendFromOlder") {
+                previewUserSent = true
+                chat.appendPreviewUserMessage()
+                revealLatest()
+            }
+        }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
             let offset = UserDefaults.standard.double(forKey: "arcaChatScrollOffset")
             let expandsReply = ProcessInfo.processInfo.arguments.contains("-arcaChatExpandPreview")
@@ -239,11 +263,32 @@ struct ChatTabView: View {
         #endif
     }
 
-    private func sectionDate(at index: Int) -> Date? {
-        guard let date = chat.messageDates[chat.messages[index].id] else { return nil }
-        guard index > 0, let previous = chat.messageDates[chat.messages[index - 1].id] else { return date }
-        return !Calendar.current.isDate(date, inSameDayAs: previous)
-            || date.timeIntervalSince(previous) >= 30 * 60 ? date : nil
+    private struct DatedMessage: Identifiable {
+        let message: ChatMessage
+        let sectionDate: Date?
+        let sortPriority: Double
+        var id: UUID { message.id }
+    }
+
+    private var datedMessages: [DatedMessage] {
+        let snapshot = chat.messages
+        let dates = chat.messageDates
+        var previous: Date?
+        return snapshot.enumerated().map { index, message in
+            let date = dates[message.id]
+            let startsSection = date.map { date in
+                previous.map { !Calendar.current.isDate(date, inSameDayAs: $0)
+                    || date.timeIntervalSince($0) >= 30 * 60 } ?? true
+            } ?? false
+            previous = date
+            return DatedMessage(message: message, sectionDate: startsSection ? date : nil,
+                                sortPriority: Double(snapshot.count - index))
+        }
+    }
+
+    private struct ScrollEdges: Equatable {
+        let atLatest: Bool
+        let showsLatestButton: Bool
     }
 
     // MARK: - Empty state
@@ -265,7 +310,7 @@ struct ChatTabView: View {
                 ForEach(ChatStarters.prompts, id: \.self) { prompt in
                     Button {
                         chat.draftText = prompt
-                        chat.send()
+                        sendDraft()
                     } label: {
                         ChatStarterChip(prompt: prompt)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -296,6 +341,7 @@ struct ChatTabView: View {
                 text: $chat.draftText,
                 listening: voice.isListening,
                 focus: $inputFocused,
+                attachment: pendingImage,
                 onMic: {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     if voice.isListening {
@@ -305,19 +351,20 @@ struct ChatTabView: View {
                     }
                 },
                 onSend: {
-                    if chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if pendingImage == nil && chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Task { await beginVoiceTurn() }
                     } else {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         voice.voiceRepliesOn = false
-                        chat.send()
+                        sendDraft()
                     }
                 },
                 onImage: { data in
                     voice.stopSpeaking()
-                    chat.appendImage(data)
+                    pendingImage = data
                     inputFocused = true
-                }
+                },
+                onRemoveImage: { pendingImage = nil }
             )
             .frame(maxWidth: .infinity)
         }
@@ -338,7 +385,21 @@ struct ChatTabView: View {
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         chat.draftText = text
-        chat.send()
+        sendDraft()
+    }
+
+    private func sendDraft() {
+        if let image = pendingImage {
+            chat.send(image: image)
+            pendingImage = nil
+        } else {
+            chat.send()
+        }
+        revealLatest()
+    }
+
+    private func revealLatest() {
+        scrollPosition.scrollTo(y: 0)
     }
 
     private var listeningBar: some View {
