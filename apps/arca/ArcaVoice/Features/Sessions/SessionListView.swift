@@ -203,7 +203,7 @@ struct SessionListView: View {
                                 base: ArcaTheme.o1, highlight: ArcaTheme.ink)
                 }
             }
-            .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+            .font(embedded ? ArcaFont.font(12, weight: .medium) : .system(size: 12, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(ArcaTheme.mute)
             .padding(.top, embedded ? 3 : 5)

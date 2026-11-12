@@ -29,7 +29,7 @@ struct UserWikiView: View {
                 ScrollView {
                     Text(.init(markdown))
                         .font(.system(.body, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(ArcaTheme.ink)
                         .lineSpacing(5)
                         .textSelection(.enabled)
                         .frame(maxWidth: 760, alignment: .leading)
@@ -42,7 +42,7 @@ struct UserWikiView: View {
                     .foregroundStyle(.orange)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                    .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
             }
         }
         .padding(24)
@@ -57,12 +57,12 @@ struct UserWikiView: View {
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 Text(L("ARCA가 기록한 내 이야기", "Your story, as ARCA recorded it"))
                     .font(.system(.callout, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(ArcaTheme.dim)
                 if let generatedDate {
                     Text(L("\(generatedDate.formatted(date: .abbreviated, time: .shortened))에 만들었어요",
                            "Last generated \(generatedDate.formatted(date: .abbreviated, time: .shortened))"))
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.38))
+                        .foregroundStyle(ArcaTheme.mute)
                 }
             }
             Spacer()
@@ -90,7 +90,7 @@ struct UserWikiView: View {
                  : L("ARCA가 알게 된 내용으로 여기에 위키를 만들어요.",
                      "Your wiki appears here, built from what ARCA knows about you."))
                 .font(.system(.title3, design: .rounded, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.84))
+                .foregroundStyle(ArcaTheme.ink)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 520)
             Button {
@@ -100,7 +100,7 @@ struct UserWikiView: View {
                     .font(.system(.callout, design: .rounded, weight: .bold))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
-                    .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.arcaPress)
             .disabled(isGenerating)
@@ -160,7 +160,6 @@ struct UserWikiScreen: View {
         UserWikiView(ownerName: AppServices.shared.ownerDisplayName,
                      facts: facts,
                      sessions: sessions)
-            .background(ArcaTheme.spiritNight.ignoresSafeArea())
-            .arcaLegacyDark()
+            .background(ArcaTheme.bg)
     }
 }

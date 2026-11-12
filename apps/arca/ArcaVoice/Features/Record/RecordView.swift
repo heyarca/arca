@@ -8,8 +8,10 @@ import UIKit
 /// Live capture, transcript and rough notes. Volatile text settles when finalized.
 struct RecordView: View {
     @State private var idlePulse = false
+    #if os(iOS)
     @State private var recentLevels = Array(repeating: Double.zero, count: 40)
     @Environment(\.dismiss) private var dismiss
+    #endif
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
     @AppStorage("ownerName") private var ownerName = "Me"
@@ -73,7 +75,11 @@ struct RecordView: View {
                     .arcaText(.title1)
                 Text(L("ARCA를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
                        "Tap ARCA to start listening. When you stop, you get the summary, decisions and to-dos."))
+                    #if os(macOS)
+                    .font(.callout)
+                    #else
                     .arcaText(.body)
+                    #endif
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
@@ -266,19 +272,7 @@ struct RecordView: View {
 
             Spacer()
 
-            Button {
-                #if os(iOS)
-                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                #endif
-                Task {
-                    if let saved = await coordinator.stop(modelContext: modelContext, ownerName: ownerName) {
-                        #if os(iOS)
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        #endif
-                        onSaved(saved)
-                    }
-                }
-            } label: {
+            Button(action: stopRecording) {
                 Label(coordinator.phase == .stopping
                         ? L("마무리하는 중이에요", "Finishing up")
                         : L("녹음 끝내기", "Stop recording"),
@@ -320,11 +314,19 @@ struct RecordView: View {
         @Bindable var coordinator = coordinator
         return VStack(alignment: .leading, spacing: 8) {
             Label(L("메모", "Rough notes"), systemImage: "square.and.pencil")
+                #if os(macOS)
+                .font(.caption)
+                #else
                 .arcaText(.caption)
+                #endif
                 .foregroundStyle(.secondary)
                 .padding([.top, .horizontal])
             TextEditor(text: $coordinator.roughNotes)
+                #if os(macOS)
+                .font(.body)
+                #else
                 .font(ArcaFont.font(16))
+                #endif
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
         }

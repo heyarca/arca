@@ -81,7 +81,7 @@ struct WikiIndexView: View {
             // No wiki yet: the existing screen owns the generate flow.
             VStack(spacing: 0) {
                 TodayDigestCard(sessions: sessions)
-                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .padding(.bottom, 8)
                 UserWikiScreen()
             }
         } else {
