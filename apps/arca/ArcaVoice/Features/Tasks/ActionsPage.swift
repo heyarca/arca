@@ -16,6 +16,7 @@ struct ActionsPageContent: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) { header }
+        .background(ArcaBackground())
     }
 
     var header: some View {
