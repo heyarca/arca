@@ -412,7 +412,7 @@ struct ArcaPetFrame: View {
         }
 
         let bright = pose.pupil > 1                    // listening / excited: taller, brighter
-        let w = r.width * (size < 64 ? 0.58 : 0.46) * Self.eyeScale
+        let w = r.width * 0.58 * Self.eyeScale
         var h = w * (bright ? 1.75 : 1.5)
         if mood == .thinking { h *= 0.86 }             // slight squint, still a pill
         if mood == .working { h *= 0.9 }
