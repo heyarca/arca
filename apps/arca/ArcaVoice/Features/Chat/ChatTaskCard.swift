@@ -1,4 +1,8 @@
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+import ImageIO
+#endif
 import SwiftData
 import ArcaVoiceKit
 
@@ -9,7 +13,7 @@ struct ChatTaskCard: View {
     let taskID: UUID
     @Query private var tasks: [TodoTask]
     @Query private var steps: [TaskStep]
-    @State private var showDetail = false
+    @State private var destination: ChatTaskDestination?
 
     init(taskID: UUID) {
         self.taskID = taskID
@@ -18,17 +22,45 @@ struct ChatTaskCard: View {
     }
 
     var body: some View {
-        if let task = tasks.first {
-            let chip = TaskChip(task: task, steps: steps)
-            Button { showDetail = true } label: { card(task, chip) }
-                .buttonStyle(.arcaPress)
-                .sheet(isPresented: $showDetail) {
-                    TaskDetailView(taskID: taskID)
-                    #if os(macOS)
-                        .frame(minWidth: 460, minHeight: 560)
-                    #endif
+        ZStack(alignment: .leading) {
+            Color.clear.frame(width: 0, height: 0)
+            if let task = tasks.first {
+                let chip = TaskChip(task: task, steps: steps)
+                #if os(iOS)
+                if task.state == .needsUser {
+                    card(task, chip)
+                        .contentShape(RoundedRectangle(cornerRadius: 26))
+                        .onTapGesture { destination = .detail }
+                        .accessibilityRepresentation {
+                            Button(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)")) { destination = .detail }
+                            Button(L("초안 검토: \(task.title)", "Review draft: \(task.title)")) { destination = .review }
+                        }
+                } else {
+                    Button { destination = .detail } label: { card(task, chip) }
+                        .buttonStyle(.arcaPress)
+                        .accessibilityLabel(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)"))
                 }
+                #else
+                Button { destination = .detail } label: { card(task, chip) }
+                    .buttonStyle(.arcaPress)
+                #endif
+            }
         }
+        .sheet(item: $destination) { route in
+            ChatTaskDestinationView(taskID: taskID, route: route)
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 560)
+                #endif
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .onAppear {
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenReview") {
+                destination = .review
+            } else if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenDetail") {
+                destination = .detail
+            }
+        }
+        #endif
     }
 
     private func card(_ task: TodoTask, _ chip: TaskChip) -> some View {
@@ -56,6 +88,18 @@ struct ChatTaskCard: View {
             pillButton(chip.text, action: L("맡기기", "Hand off")) { TaskEngine.shared.start(task) }
         case .failed:
             pillButton(chip.text, action: L("다시 실행", "Run again")) { TaskEngine.shared.start(task) }
+        case .needsUser:
+            #if os(iOS)
+            Button { destination = .review } label: {
+                pillRuns(L("초안", "Draft"), L("검토하기", "Review"))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("초안 검토: \(task.title)", "Review draft: \(task.title)"))
+            #else
+            pillRuns(chip.text, chip.pillAction)
+            #endif
         case .running:
             HStack(spacing: 0) {
                 Text(chip.text).fontWeight(.regular).foregroundStyle(ArcaTheme.mute)
@@ -81,6 +125,68 @@ struct ChatTaskCard: View {
                 Text(action).foregroundStyle(ArcaTheme.ink)
             }
         }
+    }
+}
+
+private enum ChatTaskDestination: String, Identifiable {
+    case detail, review
+    var id: String { rawValue }
+}
+
+private struct ChatTaskDestinationView: View {
+    let taskID: UUID
+    let route: ChatTaskDestination
+    @Query private var tasks: [TodoTask]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+
+    init(taskID: UUID, route: ChatTaskDestination) {
+        self.taskID = taskID
+        self.route = route
+        _tasks = Query(filter: #Predicate<TodoTask> { $0.uid == taskID })
+    }
+
+    var body: some View {
+        Group {
+            if let task = tasks.first {
+                #if os(iOS)
+                if route == .review {
+                    NavigationStack {
+                        ActionsReviewScreen(subject: .task(task)) { _ in dismiss() }
+                    }
+                } else {
+                    TaskDetailView(taskID: taskID)
+                }
+                #else
+                TaskDetailView(taskID: taskID)
+                #endif
+            } else {
+                ChatUnavailableView()
+            }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatDeleteTask"), let task = tasks.first {
+                context.delete(task)
+                try? context.save()
+            }
+        }
+        #endif
+    }
+}
+
+struct ChatUnavailableView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(L("더 이상 사용할 수 없는 항목이에요.", "This item is no longer available."))
+                .arcaTypography(size: 15, lineHeight: 20)
+                .foregroundStyle(ArcaTheme.mute)
+            Button(L("닫기", "Close")) { dismiss() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ArcaBackground())
     }
 }
 
@@ -392,16 +498,58 @@ struct ChatPetHeader: View {
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.
 struct ChatComposer: View {
+    #if os(iOS)
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var photoLoadFailed = false
+    #endif
     @Binding var text: String
     var listening = false
     var focus: FocusState<Bool>.Binding
     /// Static snapshots only (ImageRenderer can't draw a TextField).
     var snapshot = false
+    var attachment: Data? = nil
     var onMic: () -> Void = {}
     var onSend: () -> Void = {}
+    var onImage: (Data) -> Void = { _ in }
+    var onRemoveImage: () -> Void = {}
     var body: some View {
         ArcaComposerShell {
-            field
+            #if os(iOS)
+            PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(ArcaTheme.ink)
+                    .frame(width: 22, height: 22)
+                    .padding(11)
+                    .contentShape(Rectangle())
+                    .padding(-11)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("사진 첨부", "Attach photo"))
+            #endif
+            VStack(alignment: .leading, spacing: 8) {
+                #if os(iOS)
+                if let attachment, let image = UIImage(data: attachment) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .accessibilityLabel(L("첨부한 사진", "Attached photo"))
+                        Button(action: onRemoveImage) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(ArcaTheme.dim)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("첨부한 사진 삭제", "Remove attached photo"))
+                        Spacer(minLength: 0)
+                    }
+                }
+                #endif
+                field
+            }
             Button(action: onMic) {
                 Image(systemName: listening ? "waveform" : "mic")
                     .font(.system(size: 17, weight: .medium))
@@ -415,10 +563,34 @@ struct ChatComposer: View {
             .buttonStyle(.plain)
             .accessibilityLabel(L("말하기", "Talk"))
             ArcaPrimaryRoundButton(
-                symbol: text.isEmpty && !listening ? "waveform" : "arrow.up",
-                label: text.isEmpty && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
+                symbol: text.isEmpty && attachment == nil && !listening ? "waveform" : "arrow.up",
+                label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
                 action: listening ? onMic : onSend)
         }
+        #if os(iOS)
+        .task(id: selectedPhoto) {
+            guard let photo = selectedPhoto else { return }
+            do {
+                guard let data = try await photo.loadTransferable(type: Data.self),
+                      let jpeg = ChatPhotoAttachment.jpeg(from: data) else {
+                    photoLoadFailed = true
+                    return
+                }
+                try Task.checkCancellation()
+                onImage(jpeg)
+            } catch is CancellationError {
+                return
+            } catch {
+                photoLoadFailed = true
+            }
+            selectedPhoto = nil
+        }
+        .alert(L("사진을 열 수 없어요", "Couldn't open photo"), isPresented: $photoLoadFailed) {
+            Button(L("확인", "OK"), role: .cancel) { selectedPhoto = nil }
+        } message: {
+            Text(L("다른 사진을 선택해 주세요.", "Choose another photo."))
+        }
+        #endif
     }
 
     @ViewBuilder private var field: some View {
@@ -438,6 +610,35 @@ struct ChatComposer: View {
                 .focused(focus)
                 .onSubmit(onSend)
         }
+    }
+}
+
+#if os(iOS)
+enum ChatPhotoAttachment {
+    /// Decode directly to bounded pixels, independent of the device's screen scale.
+    static func jpeg(from data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1600,
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.7)
+    }
+}
+#endif
+
+enum ChatTimestamp {
+    static func label(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let locale = ArcaLanguageResolver.formatterLocale
+        let time = date.formatted(.dateTime.hour().minute().locale(locale))
+        if calendar.isDateInToday(date) { return L("오늘", "Today") + " " + time }
+        if calendar.isDateInYesterday(date) { return L("어제", "Yesterday") + " " + time }
+        if calendar.component(.year, from: date) != calendar.component(.year, from: Date()) {
+            return date.formatted(.dateTime.year().month().day().hour().minute().locale(locale))
+        }
+        return date.formatted(.dateTime.month().day().hour().minute().locale(locale))
     }
 }
 
@@ -491,8 +692,16 @@ enum ChatStarters {
     static var prompts: [String] { [
         L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
         L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
-        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?"),
+        recentMeetings,
     ] }
+
+    private static var recentMeetings: String {
+        #if os(iOS)
+        L("최근 회의에서 결정된 것들 알려줘", "What did we decide in recent meetings?")
+        #else
+        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?")
+        #endif
+    }
 }
 
 /// The pet in the chat's empty state: warm light behind a living pet.

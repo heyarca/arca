@@ -58,15 +58,25 @@ enum ChatTaskPreviews {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
         let mode = args[index + 1]
-        guard ["empty", "short", "long", "markdown"].contains(mode), chat.messages.isEmpty else { return }
+        guard ["empty", "short", "long", "markdown", "dated", "recording", "recording-missing"].contains(mode), chat.messages.isEmpty else { return }
         var entries: [ChatLogEntry] = []
         func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
             ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
         }
-        if mode == "long" {
+        if mode == "dated" {
+            let earlier = entry("user", "What did we decide yesterday?")
+            earlier.createdAt = Date().addingTimeInterval(-24 * 60 * 60)
+            entries.append(earlier)
+        }
+        if mode == "long" || mode == "dated" {
             for number in 1...12 {
-                entries.append(entry("user", "Question \(number): what did we decide?"))
-                entries.append(entry("assistant", "Decision \(number) is ready to review. No message has been sent."))
+                let question = entry("user", "Question \(number): what did we decide?")
+                let answer = entry("assistant", "Decision \(number) is ready to review. No message has been sent.")
+                if mode == "dated" {
+                    question.createdAt = Date().addingTimeInterval(-60 * 60)
+                    answer.createdAt = question.createdAt
+                }
+                entries.append(contentsOf: [question, answer])
             }
         }
         if mode == "markdown" {
@@ -75,16 +85,54 @@ enum ChatTaskPreviews {
             entries.append(entry("assistant", markdownFixture))
         } else if mode != "empty" {
             let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
-            task.state = .needsUser
+            task.state = ProcessInfo.processInfo.arguments.contains("-arcaChatCompletedTask") ? .done : .needsUser
+            task.resultMarkdown = "Please review the contract draft by Friday and send the recap."
+            if mode == "recording" || mode == "recording-missing" {
+                let session = RecordingSession(title: "Investor call", source: .voiceMemo,
+                                               directoryName: "chat-recording-preview")
+                session.state = .ready
+                session.duration = ProcessInfo.processInfo.arguments.contains("-arcaChatShortRecording") ? 42 : 18 * 60 + 42
+                if mode == "recording" {
+                    let note = SessionNote()
+                    note.decisionsJSON = try? JSONEncoder().encode(["Kim reviews the contract draft by Friday."])
+                    session.note = note
+                }
+                context.insert(session)
+                task.sourceRaw = "meeting:\(session.directoryName)"
+            }
             context.insert(task)
             entries.append(entry("user", "Draft the follow-up"))
             entries.append(entry("assistant", "Done. Nothing is sent until you review it.", tasks: [task.uid]))
+        }
+        if ProcessInfo.processInfo.arguments.contains("-arcaChatPastDates") {
+            entries = [0, -1, -400].map { days in
+                let item = entry("assistant", "A dated preview turn.")
+                item.createdAt = Calendar.current.date(byAdding: .day, value: days, to: Date())!
+                return item
+            }
         }
         chat.restore(from: entries)
         if args.contains("-arcaChatLongDraft") {
             chat.draftText = "Please include the decisions from our meeting and the next steps in the follow-up.\nAdd a clear deadline and leave the draft here for my review before sending anything.\nThis is a third line of a deliberately long draft."
         }
     }
+
+    #if os(iOS)
+    static func attachmentFixture() -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2400, height: 1800), format: format).image { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2400, height: 1800))
+            UIColor.white.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 700, y: 400, width: 1000, height: 1000))
+        }
+        let data = ChatPhotoAttachment.jpeg(from: image.pngData()!)!
+        let decoded = UIImage(data: data)!.cgImage!
+        assert(decoded.width == 1600 && decoded.height == 1200)
+        return data
+    }
+    #endif
 
     private static let markdownFixture = """
     ### Summary

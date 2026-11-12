@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import ArcaVoiceKit
 #if os(macOS)
 import AppKit
@@ -38,6 +39,9 @@ struct ChatBubbleView: View {
             }
             if !taskIDs.isEmpty {
                 VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                    #if os(iOS)
+                    if !isUser { ChatRecordingCards(taskIDs: taskIDs) }
+                    #endif
                     ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
                 }
                 .padding(.top, texts.isEmpty ? 0 : 4)
@@ -251,3 +255,137 @@ private struct ToolStepPill: View {
         .background(ArcaTheme.surface, in: Capsule())
     }
 }
+
+#if os(iOS)
+/// Meeting task sources are the persisted link from a chat turn to its recording.
+private struct ChatRecordingCards: View {
+    @Query private var tasks: [TodoTask]
+    let taskIDs: [UUID]
+
+    init(taskIDs: [UUID]) {
+        self.taskIDs = taskIDs
+        _tasks = Query(filter: #Predicate<TodoTask> { taskIDs.contains($0.uid) })
+    }
+
+    private struct Link: Identifiable {
+        let id: String
+        let nextStep: String?
+    }
+
+    private var links: [Link] {
+        var seen = Set<String>()
+        return taskIDs.compactMap { id in
+            guard let task = tasks.first(where: { $0.uid == id }),
+                  task.sourceRaw.hasPrefix("meeting:") else { return nil }
+            let directory = String(task.sourceRaw.dropFirst("meeting:".count))
+            guard !directory.isEmpty, !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  seen.insert(directory).inserted else { return nil }
+            return Link(id: directory, nextStep: [.done, .trashed].contains(task.state) ? nil : task.title)
+        }
+    }
+
+    var body: some View {
+        ForEach(links) { link in
+            ChatRecordingCard(directoryName: link.id, nextStep: link.nextStep)
+        }
+    }
+}
+
+private struct ChatRecordingCard: View {
+    @Query private var recordings: [RecordingSession]
+    let directoryName: String
+    let nextStep: String?
+    @State private var showRecording = false
+
+    init(directoryName: String, nextStep: String?) {
+        self.directoryName = directoryName
+        self.nextStep = nextStep
+        _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Color.clear.frame(width: 0, height: 0)
+            if let session = recordings.first,
+               !session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               session.duration > 0,
+               let data = session.note?.decisionsJSON,
+               let decisions = try? JSONDecoder().decode([String].self, from: data),
+               let decision = decisions.first,
+               !decision.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ArcaInfoCard {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label(session.title, systemImage: "waveform")
+                            .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.ink)
+                        Text(metadata(session))
+                            .arcaTypography(size: 13, lineHeight: 16)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                    ArcaInfoFields {
+                        ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision)
+                        if let nextStep {
+                            ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
+                        }
+                    }
+                    Button { showRecording = true } label: {
+                        Text(L("녹음 열기", "Open recording"))
+                            .underline()
+                            .arcaTypography(size: 15, lineHeight: 20)
+                            .foregroundStyle(ArcaTheme.link)
+                    }
+                    .buttonStyle(.plain)
+                }
+                #if DEBUG && targetEnvironment(simulator)
+                .onAppear {
+                    if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenRecording") {
+                        showRecording = true
+                    }
+                }
+                #endif
+            }
+        }
+        .sheet(isPresented: $showRecording) {
+            NavigationStack { ChatRecordingDestination(directoryName: directoryName) }
+        }
+    }
+
+    private func metadata(_ session: RecordingSession) -> String {
+        let locale = ArcaLanguageResolver.formatterLocale
+        let when = ChatTimestamp.label(session.createdAt)
+        let wholeSeconds = Int(session.duration)
+        let units: Set<Duration.UnitsFormatStyle.Unit> = wholeSeconds >= 60 ? [.minutes] : [.seconds]
+        let duration = Duration.seconds(wholeSeconds >= 60 ? wholeSeconds / 60 * 60 : wholeSeconds)
+            .formatted(.units(allowed: units, width: .abbreviated).locale(locale))
+        return "\(when) · \(duration)"
+    }
+}
+
+
+private struct ChatRecordingDestination: View {
+    @Query private var recordings: [RecordingSession]
+    @Environment(\.modelContext) private var context
+
+    init(directoryName: String) {
+        _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
+    }
+
+    var body: some View {
+        Group {
+            if let session = recordings.first {
+                SessionDetailView(session: session)
+            } else {
+                ChatUnavailableView()
+            }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatDeleteRecording"), let session = recordings.first {
+                context.delete(session)
+                try? context.save()
+            }
+        }
+        #endif
+    }
+}
+#endif
