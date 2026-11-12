@@ -714,7 +714,7 @@ struct SessionDetailView: View {
                 ArcaInfoCard {
                     Label(L("결정", "What you agreed"), systemImage: "checklist")
                         .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                    Text(L("결정 \(decisions.count)개", "\(decisions.count) decisions"))
+                    Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
                         .arcaTypography(size: 13, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.dim)
                     ArcaInfoFields {
