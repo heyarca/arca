@@ -199,8 +199,21 @@ import Testing
 
 @Suite struct PeopleVCardTests {
     private func fields(_ data: Data) throws -> [(key: String, value: String)] {
-        let text = try #require(String(data: data, encoding: .utf8))
-        let unfolded = text.replacingOccurrences(of: "\r\n ", with: "")
+        // RFC line unfolding is byte-based; a combining scalar after the space
+        // must not make the fold marker part of an extended grapheme cluster.
+        let bytes = Array(data)
+        var unfoldedBytes: [UInt8] = []
+        var index = 0
+        while index < bytes.count {
+            if index + 2 < bytes.count, bytes[index] == 13, bytes[index + 1] == 10,
+               bytes[index + 2] == 32 || bytes[index + 2] == 9 {
+                index += 3
+            } else {
+                unfoldedBytes.append(bytes[index])
+                index += 1
+            }
+        }
+        let unfolded = try #require(String(bytes: unfoldedBytes, encoding: .utf8))
         return unfolded.components(separatedBy: "\r\n").compactMap { line in
             guard let colon = line.firstIndex(of: ":") else { return nil }
             return (String(line[..<colon]), String(line[line.index(after: colon)...]))
