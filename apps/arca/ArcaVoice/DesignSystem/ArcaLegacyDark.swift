@@ -6,6 +6,7 @@ struct ArcaLegacyDark: ViewModifier {
         content.environment(\.colorScheme, .dark)
             #if os(iOS)
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             #endif
     }
 }
