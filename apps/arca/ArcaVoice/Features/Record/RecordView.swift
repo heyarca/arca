@@ -9,6 +9,7 @@ import UIKit
 struct RecordView: View {
     @State private var idlePulse = false
     #if os(iOS)
+    @State private var participantPrep = AppServices.shared.participantPrep
     @AppStorage("transcribeLocale") private var transcriptionLocale = "auto"
     @AppStorage("detectedSpeechLocale") private var detectedSpeechLocale = ""
     @State private var recentLevels = Array(repeating: Double.zero, count: 40)
@@ -137,6 +138,11 @@ struct RecordView: View {
                     ArcaPet(size: 176, mood: coordinator.phase == .stopping ? .thinking : .listening,
                             level: coordinator.micLevel)
                         .frame(width: 240, height: 196)
+                        .background {
+                            Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                .frame(width: 180, height: 180).blur(radius: 44)
+                                .accessibilityHidden(true)
+                        }
                     if let startedAt = coordinator.startedAt {
                         Group {
                             if isAudioFlowing {
@@ -155,6 +161,14 @@ struct RecordView: View {
                         }
                     }
                     .frame(height: 34)
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .white.opacity(0.25), location: 0),
+                            .init(color: .white, location: 0.15),
+                            .init(color: .white, location: 0.85),
+                            .init(color: .white.opacity(0.25), location: 1)
+                        ], startPoint: .leading, endPoint: .trailing)
+                    }
                     .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
                     .accessibilityValue("\(Int(coordinator.micLevel * 100))%")
                     .accessibilityElement(children: .ignore)
@@ -177,8 +191,10 @@ struct RecordView: View {
                         Label(L("실시간 받아쓰기", "Live transcript"), systemImage: "captions.bubble")
                             .arcaText(.headline)
                         Spacer(minLength: 8)
-                        Text(liveLanguageName)
-                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                        if let liveLanguageName {
+                            Text(liveLanguageName)
+                                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                        }
                     }
                     if coordinator.displaySegments.isEmpty {
                         Text(L("말씀하시면 여기에 받아 적어요", "Your words will appear here as you speak"))
@@ -192,7 +208,7 @@ struct RecordView: View {
                         }
                     }
                 }
-                ArcaActionCard(caption: L("녹음", "Recording"), symbol: "mic") {
+                ArcaActionCard(caption: participantPrep.detectedMeeting?.title ?? L("녹음", "Recording"), symbol: "mic") {
                     Button(action: stopRecording) {
                         Text(coordinator.phase == .stopping
                              ? L("마무리하는 중이에요", "Finishing up")
@@ -219,10 +235,8 @@ struct RecordView: View {
     }
 
     #if os(iOS)
-    private var liveLanguageName: String {
-        // Reading these values subscribes the view to preference and detection changes.
-        _ = transcriptionLocale
-        _ = detectedSpeechLocale
+    private var liveLanguageName: String? {
+        guard transcriptionLocale != "auto" || !detectedSpeechLocale.isEmpty else { return nil }
         let locale = TranscriptionPrefs.liveLocale
         let displayLocale = Locale(identifier: L("ko", "en"))
         let code = locale.language.languageCode?.identifier ?? locale.identifier
@@ -403,13 +417,6 @@ struct RecordView: View {
 
 private struct LiveSegmentRow: View {
     let segment: LiveSegment
-    #if os(iOS)
-    @AppStorage("ownerName") private var ownerName = "Me"
-    private var microphoneName: String {
-        let name = ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty || name == "Me" ? L("나", "Me") : name
-    }
-    #endif
 
     var body: some View {
         #if os(macOS)
@@ -433,7 +440,7 @@ private struct LiveSegmentRow: View {
                     .font(.system(size: 10))
                     .frame(width: 22, height: 22)
                     .background(ArcaTheme.surface2, in: Circle())
-                Text(segment.channel == .microphone ? microphoneName : L("상대", "Other"))
+                Text(segment.channel == .microphone ? L("마이크", "Microphone") : L("상대", "Other"))
                     .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
                 Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
                     .arcaTypography(size: 12, lineHeight: 16)

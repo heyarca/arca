@@ -29,7 +29,7 @@ final class RecordingCoordinator {
             LiveSegment(channel: .microphone,
                         text: L("통화 후 회의 요약과 수정한 자료를 보낼게요.", "I'll send the recap and revised deck after the call."),
                         start: 872, end: 878, isVolatile: false),
-            LiveSegment(channel: .microphone,
+            LiveSegment(channel: .systemAudio,
                         text: L("계약서 초안은 금요일까지 검토할게요.", "I'll review the contract draft by Friday."),
                         start: 884, end: 890, isVolatile: false)
         ]
