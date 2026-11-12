@@ -275,6 +275,7 @@ enum ChatTaskPreviews {
         ArcaCraftPreviews.render(to: dir)
         LibraryCraftPreviews.renderAll(into: dir)
         ProfileCraftPreviews.renderAll(into: dir)
+        ActionsCraftPreviews.renderAll(into: dir)
         let (container, ids) = seeded()
         let chatScenes: [(String, AnyView)] = [
             ("craft-chat", AnyView(craftChat(ids))),
