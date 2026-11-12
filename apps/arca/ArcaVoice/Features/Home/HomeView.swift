@@ -10,6 +10,12 @@ import ArcaVoiceKit
 /// listens (recording + live transcription), tap again to wrap up. Take a
 /// screenshot anywhere while the app is open and ARCA offers to read it.
 struct HomeView: View {
+    @Binding var selection: RecordingSession?
+    @State private var pane: LibraryRoot.Pane = .meetings
+
+    init(selection: Binding<RecordingSession?> = .constant(nil)) {
+        _selection = selection
+    }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
     @Environment(\.modelContext) private var context
@@ -132,53 +138,39 @@ struct HomeView: View {
     }
 
     var body: some View {
-        ZStack {
-            ArcaBackground()
-
-            // Scrolls now that the home carries the morning card and the section
-            // list. The hero still owns the first screenful; the cards peeking
-            // below are what tell you there's more down there.
-            GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: 22) {
-                    Spacer(minLength: 10)
-
-                // The pet is the button: tap records, hold talks. The only ring
-                // is the live mic level while recording — it shows ARCA hears you.
-                ArcaPet(size: 200, mood: petMood, level: services.coordinator.micLevel,
-                        onTap: tapFace, onLongPress: holdFace)
-                    .accessibilityElement()
-                    .accessibilityLabel(L("ARCA", "ARCA"))
-                    .accessibilityHint(phase == .recording
-                                       ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                                       : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { tapFace() }
-                    .frame(height: 236)
-
-                statusLine
-
-                Spacer(minLength: 10)
-
-                // One page, one job: tap to record. Below it, at most ONE
-                // next step — what ARCA is waiting to hear "네" on, else the
-                // way into 컨디션. Everything else lives on its own screen.
-                if phase == .idle {
-                    if !askingTasks.isEmpty {
-                        delegationCard
-                    } else {
-                        conditionCard
-                    }
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 12) {
+                    ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
+                            onTap: tapFace, onLongPress: holdFace)
+                        .frame(width: 240, height: 196)
+                        .accessibilityElement()
+                        .accessibilityLabel(L("ARCA", "ARCA"))
+                        .accessibilityHint(L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { tapFace() }
+                        .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
+                    LibraryProgressPill()
+                    statusLine
                 }
+                ArcaSegmented(selection: $pane, options: [
+                    (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                ])
+                if pane == .meetings {
+                    SessionListView(selection: $selection, embedded: true)
+                } else {
+                    WikiIndexView().arcaLegacyDark()
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 28)
-                // The first screenful is the hero, centred: ARCA sat in the
-                // top third with a void under it.
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                if !askingTasks.isEmpty { delegationCard }
+                conditionCard
             }
-            }
+            .frame(maxWidth: 408)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
         }
+        .background(ArcaTheme.bg)
         .overlay(alignment: .bottom) {
             ArcaToastStack(toasts: $toasts)
                 .padding(.horizontal, 16).padding(.bottom, 12)
@@ -186,6 +178,7 @@ struct HomeView: View {
         .sheet(item: $openSection) { section in
             NavigationStack {
                 sectionScreen(section)
+                    .arcaLegacyDark()
                     .navigationTitle(section.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -233,6 +226,7 @@ struct HomeView: View {
                     services.startRecording(participants: planned)
                 },
                 onCancel: { showingParticipantPrep = false })
+                .arcaLegacyDark()
                 .presentationDetents([.medium, .large])
         }
         .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: Binding(
@@ -305,14 +299,14 @@ struct HomeView: View {
                         .foregroundStyle(ArcaTheme.ink)
                 } else {
                     Text(moodLine)
-                        .arcaText(.sub)
+                        .arcaText(.caption)
                         .foregroundStyle(ArcaTheme.dim)
                     // Two plain sentences: what a tap does, what a hold does.
                     VStack(spacing: 2) {
                         Text(L("누르면 녹음해요", "Tap to record")).foregroundStyle(ArcaTheme.ink)
                         Text(L("길게 누르면 대화해요", "Hold to talk")).foregroundStyle(ArcaTheme.ember)
                     }
-                    .arcaText(.title1)
+                    .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                 }
             }
             .multilineTextAlignment(.center)
@@ -335,6 +329,9 @@ struct HomeView: View {
                     openSection = .condition
                 }
             }
+        } else {
+            nextStep(title: L("컨디션", "Condition"),
+                     sub: L("눌러서 자세히 보기", "Tap for details")) { openSection = .condition }
         }
     }
 
@@ -482,6 +479,31 @@ struct HomeView: View {
                 finish(nil)
             }
         }
+    }
+}
+
+struct LibraryProgressPill: View {
+    @State private var progress = CompanionProgress.shared
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(L("레벨 \(progress.level)", "Lv \(progress.level)"))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            GeometryReader { geometry in
+                Capsule().fill(ArcaTheme.selectedTab)
+                Capsule().fill(ArcaTheme.o1)
+                    .frame(width: geometry.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
+            }
+            .frame(width: 96, height: 4)
+            .accessibilityHidden(true)
+            Text("\(progress.xpIntoLevel) / \(progress.xpPerLevel) XP")
+                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.mute)
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .padding(.horizontal, 13).padding(.vertical, 7)
+        .arcaGlass(radius: 15)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

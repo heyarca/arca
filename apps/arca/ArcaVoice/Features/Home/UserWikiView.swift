@@ -47,6 +47,7 @@ struct UserWikiView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .arcaLegacyDark()
         .onAppear(perform: loadScopedWiki)
     }
 

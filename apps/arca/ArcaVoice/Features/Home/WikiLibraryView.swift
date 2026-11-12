@@ -24,7 +24,7 @@ struct LibraryRoot: View {
                 .padding(.bottom, ArcaSpacing.md)
             switch pane {
             case .meetings: SessionListView(selection: $selection)
-            case .wiki: WikiIndexView()
+            case .wiki: WikiIndexView().arcaLegacyDark()
             }
         }
         .background { ArcaBackground() }
@@ -92,6 +92,7 @@ struct WikiIndexView: View {
 
     var body: some View {
         Group { content }
+            .arcaLegacyDark()
             .onAppear(perform: load)
             // UserWikiScreen writes the same key when it generates.
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in load() }

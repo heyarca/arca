@@ -4,6 +4,7 @@ import ArcaVoiceKit
 
 struct SessionListView: View {
     @Binding var selection: RecordingSession?
+    var embedded = false
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecordingSession.createdAt, order: .reverse)
     private var sessions: [RecordingSession]
@@ -25,6 +26,57 @@ struct SessionListView: View {
     }
 
     var body: some View {
+        if embedded {
+            embeddedList
+        } else {
+            standardList
+        }
+    }
+
+    private var embeddedList: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            if !recoverable.isEmpty { recoveryBanner }
+            if !silent.isEmpty {
+                Text(FinalPassRunner.silentRecordingMessage)
+                    .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+            }
+            if sessions.isEmpty {
+                ArcaInfoCard {
+                    Text(L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"))
+                        .arcaText(.body).foregroundStyle(ArcaTheme.dim)
+                    Button(L("녹음하기", "Record")) { AppServices.shared.startRecording() }
+                        .foregroundStyle(ArcaTheme.o1)
+                }
+            }
+            ForEach(Self.days(sessions), id: \.day) { group in
+                HStack {
+                    Text(group.day, format: .dateTime.month().day().weekday(.wide))
+                    Spacer()
+                    Text(L("\(group.items.count)개", "\(group.items.count)"))
+                }
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                .foregroundStyle(Calendar.current.isDateInToday(group.day) ? ArcaTheme.o1 : ArcaTheme.mute)
+                .padding(.horizontal, 8)
+                ArcaListCard {
+                    ForEach(group.items) { session in
+                        Button { selection = session } label: {
+                            ArcaListRow(height: 58, showsSeparator: session.id != group.items.last?.id) {
+                                row(session).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) { delete(session) } label: {
+                                Label(L("삭제", "Delete"), systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var standardList: some View {
         List(selection: $selection) {
             if !recoverable.isEmpty {
                 recoveryBanner
@@ -117,9 +169,9 @@ struct SessionListView: View {
                 .lineLimit(1)
             if let excerpt = Self.excerpt(session) {
                 Text(excerpt)
-                    .font(.system(size: 13.5)).lineSpacing(3)
+                    .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.dim)
-                    .lineLimit(2)
+                    .lineLimit(1)
             }
             HStack(spacing: 6) {
                 if session.source == .macMeeting {
@@ -145,12 +197,12 @@ struct SessionListView: View {
                                 base: ArcaTheme.o1, highlight: ArcaTheme.ink)
                 }
             }
-            .font(.system(size: 12, weight: .medium))
+            .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(ArcaTheme.mute)
             .padding(.top, 5)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, embedded ? 13 : 6)
         // Copy without opening the record — the library is where you go
         // when you already know which note you want.
         .contextMenu {

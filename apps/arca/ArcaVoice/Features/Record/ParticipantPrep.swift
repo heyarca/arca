@@ -242,7 +242,9 @@ struct ParticipantPrepView: View {
             }
         }
         .padding(20)
+        #if os(macOS)
         .frame(minWidth: 420)
+        #endif
     }
 }
 
