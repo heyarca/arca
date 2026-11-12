@@ -121,6 +121,7 @@ struct RootView: View {
             services.pendingRoute = nil
             switch route {
             case "talk":
+                showHome = false
                 selectedTab = .chat
                 services.voiceTurnRequested = true
             case "record":
@@ -131,6 +132,7 @@ struct RootView: View {
                 // arca://stop — Shortcuts, and the verification harness.
                 services.stopRecording()
             case "chat":
+                showHome = false
                 selectedTab = .chat
             case "home":
                 selectedTab = .library
