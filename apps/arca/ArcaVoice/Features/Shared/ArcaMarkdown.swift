@@ -13,20 +13,26 @@ struct MarkdownText: View {
     let markdown: String
     var font: Font
     var tint: Color
+    private let usesLegacyNoteStyle: Bool
 
-    #if os(macOS)
-    init(_ markdown: String, font: Font = .system(.body, design: .rounded), tint: Color = ArcaFace.ember) {
+    /// Unstyled Mac notes retain their original typography and ember accents.
+    init(_ markdown: String) {
+        #if os(macOS)
+        self.markdown = markdown
+        self.font = .system(.body, design: .rounded)
+        self.tint = ArcaFace.ember
+        self.usesLegacyNoteStyle = true
+        #else
+        self.init(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
+        #endif
+    }
+
+    init(_ markdown: String, font: Font, tint: Color) {
         self.markdown = markdown
         self.font = font
         self.tint = tint
+        self.usesLegacyNoteStyle = false
     }
-    #else
-    init(_ markdown: String, font: Font = ArcaFont.font(16), tint: Color = ArcaTheme.link) {
-        self.markdown = markdown
-        self.font = font
-        self.tint = tint
-    }
-    #endif
 
     var body: some View {
         let blocks = MarkdownBlockParser.parse(markdown)
@@ -44,28 +50,31 @@ struct MarkdownText: View {
     private func render(_ block: MarkdownBlockParser.Block, isFirst: Bool) -> some View {
         switch block {
         case .heading(let level, let text):
-            inline(text)
-                #if os(macOS)
-                .font(level <= 1 ? .system(.title3, design: .rounded, weight: .bold)
-                      : level == 2 ? .system(.headline, design: .rounded, weight: .bold)
-                      : .system(.subheadline, design: .rounded, weight: .semibold))
-                #else
-                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
-                                lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
-                                weight: level <= 1 ? .bold : .semibold)
-                #endif
-                .padding(.top, isFirst ? 0 : 6)
+            Group {
+                if usesLegacyNoteStyle {
+                    inline(text)
+                        .font(level <= 1 ? .system(.title3, design: .rounded, weight: .bold)
+                              : level == 2 ? .system(.headline, design: .rounded, weight: .bold)
+                              : .system(.subheadline, design: .rounded, weight: .semibold))
+                } else {
+                    inline(text)
+                        .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
+                                        lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
+                                        weight: level <= 1 ? .bold : .semibold)
+                }
+            }
+            .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        #if os(macOS)
-                        Circle().fill(tint.opacity(0.85)).frame(width: 5, height: 5).offset(y: -2)
-                        #else
-                        Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
-                        #endif
+                        if usesLegacyNoteStyle {
+                            Circle().fill(tint.opacity(0.85)).frame(width: 5, height: 5).offset(y: -2)
+                        } else {
+                            Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
+                        }
                         inline(item)
                     }
                 }
@@ -74,26 +83,29 @@ struct MarkdownText: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(index + 1).")
-                            #if os(macOS)
-                            .font(.system(.callout, design: .rounded, weight: .semibold))
-                            .foregroundStyle(tint)
-                            #else
-                            .font(font.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            #endif
-                            .frame(minWidth: 18, alignment: .trailing)
+                        Group {
+                            if usesLegacyNoteStyle {
+                                Text("\(index + 1).")
+                                    .font(.system(.callout, design: .rounded, weight: .semibold))
+                                    .foregroundStyle(tint)
+                            } else {
+                                Text("\(index + 1).")
+                                    .font(font.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
                     }
                 }
             }
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
-                #if os(macOS)
-                RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.6)).frame(width: 3)
-                #else
-                RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
-                #endif
+                if usesLegacyNoteStyle {
+                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.6)).frame(width: 3)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
+                }
                 inline(text).foregroundStyle(.secondary)
             }
         case .code(let language, let code):
