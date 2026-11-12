@@ -192,12 +192,19 @@ struct ArcaInsetPill<Content: View>: View {
 struct ArcaActionCard<Action: View>: View {
     var caption: String
     var symbol: String
+    var trailingLabel: String? = nil
     @ViewBuilder var action: () -> Action
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 7.33) {
                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                 Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                if let trailingLabel {
+                    Spacer(minLength: 4)
+                    Text(trailingLabel)
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .multilineTextAlignment(.trailing)
+                }
             }
             .foregroundStyle(ArcaTheme.mute)
             .frame(maxWidth: .infinity, alignment: .leading)
