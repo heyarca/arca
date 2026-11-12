@@ -17,7 +17,10 @@ struct ActionsPageContent: View {
         #if DEBUG
         .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-arcaActionsScrollBottom") ? .bottom : nil)
         #endif
-        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header.frame(maxWidth: .infinity)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
+        }
         .background(ArcaBackground())
     }
 
