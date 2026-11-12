@@ -49,7 +49,6 @@ struct ActionsBoard {
 
     /// Meetings that still carry work, newest first. Shared with the receipt
     /// screen, which re-derives one project after a send.
-    @MainActor
     static func projects(sessions: [RecordingSession], tasks: [TodoTask]) -> [Project] {
         var projects: [Project] = []
         for session in sessions where session.note != nil {
@@ -70,7 +69,7 @@ struct ActionsBoard {
             let openTasks = meetingTasks
                 .filter { $0.uid != primary?.uid || [.open, .running, .tossed].contains($0.state) }
                 .filter { ![TaskState.done.rawValue, TaskState.trashed.rawValue].contains($0.stateRaw) }
-            if primary != nil || !openTasks.isEmpty {
+            if primary != nil || !openTasks.isEmpty || meetingTasks.contains(where: { $0.state == .done }) {
                 projects.append(Project(session: session, primary: primary,
                                         openTasks: openTasks, others: others))
             }
@@ -87,6 +86,7 @@ struct ActionsBoard {
     /// Replies that left the device in the last 12 hours.
     let doneProposals: [ReplyProposal]
     let doneTasks: [TodoTask]
+    let completedCount: Int
 
     var isEmpty: Bool {
         needsYou.isEmpty && workingTasks.isEmpty && sendingProposals.isEmpty
@@ -98,7 +98,12 @@ struct ActionsBoard {
         // MARK: projects — meetings that produced open work. Meeting tasks
         // live on their project card; everything else fills the sections.
         let projects = Self.projects(sessions: sessions, tasks: tasks + completedTasks)
-        self.projects = projects
+        self.projects = projects.filter { project in
+            if !project.openTasks.isEmpty { return true }
+            guard let primary = project.primary else { return false }
+            if primary.state != .done { return true }
+            return !project.others.isEmpty && primary.updatedAt > now.addingTimeInterval(-12 * 3600)
+        }
         let meetingSources = Set(projects.map(\.meetingSource))
 
         func isMeetingWork(_ task: TodoTask) -> Bool {
@@ -116,8 +121,7 @@ struct ActionsBoard {
             case "sending":
                 sending.append(proposal)
             case "sent":
-                // Fold for 12h so the loop visibly closes, then let it go.
-                if let sent = proposal.sentAt, sent > now.addingTimeInterval(-12 * 3600) {
+                if let sent = proposal.sentAt, Calendar.current.isDate(sent, inSameDayAs: now) {
                     doneProposals.append(proposal)
                 }
             default:
@@ -137,7 +141,7 @@ struct ActionsBoard {
                 needs.append(task.state == .needsUser ? .draftTask(task) : .failedTask(task))
             case .open:
                 if task.actionKind.isManual || TodoTriage.isHuman(task) {
-                    needs.append(.manualTask(task))
+                    if !isMeetingWork(task) { needs.append(.manualTask(task)) }
                 } else if !isMeetingWork(task) {
                     working.append(task)
                 }
@@ -179,7 +183,9 @@ struct ActionsBoard {
             default: return false
             }
         }
-        self.doneTasks = completedTasks.sorted { $0.updatedAt > $1.updatedAt }
+        self.doneTasks = completedTasks.filter { Calendar.current.isDate($0.updatedAt, inSameDayAs: now) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        self.completedCount = completedTasks.count + proposals.filter { $0.stateRaw == "sent" }.count
     }
 }
 

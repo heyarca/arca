@@ -13,6 +13,7 @@ enum ActionsRoute: Hashable {
     case reviewTask(UUID)
     case receiptProposal(UUID)
     case receiptTask(UUID)
+    case completedHistory
 }
 
 /// iPhone Actions tab — what needs the owner, what ARCA is doing, and the
@@ -98,6 +99,7 @@ struct TaskListView: View {
         case .openTask(let t): taskSheet = t
         case .result(let t): resultSheet = t
         case .addTask: showAdd = true
+        case .completedHistory: path.append(.completedHistory)
         }
     }
 
@@ -119,6 +121,9 @@ struct TaskListView: View {
             ActionsProposalResolver(id: id) { ActionsReceiptScreen(subject: .proposal($0)) }
         case .receiptTask(let id):
             ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0)) }
+        case .completedHistory:
+            ActionsCompletedList(tasks: completedTasks,
+                                 proposals: allProposals.filter { $0.stateRaw == "sent" }, onEvent: handle)
         }
     }
 }

@@ -20,6 +20,7 @@ enum ActionsEvent {
     case openTask(TodoTask)
     case result(TodoTask)
     case addTask
+    case completedHistory
 }
 
 // MARK: - Section header ("Needs you · 1")

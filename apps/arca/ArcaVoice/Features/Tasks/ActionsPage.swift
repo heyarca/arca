@@ -58,6 +58,7 @@ struct ActionsSections: View {
                 doneSection
                 projectsSection
             }
+            completedRow
         }
         .padding(.horizontal, 16)
         .padding(.top, 3)
@@ -82,7 +83,8 @@ struct ActionsSections: View {
         let rows = board.workingTasks
         if !rows.isEmpty || !board.sendingProposals.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                ActionsSectionHeader(title: L("ARCA가 하는 중", "ARCA is on it"),
+                ActionsSectionHeader(title: rows.contains { $0.state == .open }
+                    ? L("ARCA가 맡을 수 있어요", "ARCA can help") : L("ARCA가 하는 중", "ARCA is on it"),
                                      count: rows.count + board.sendingProposals.count)
                 ArcaListCard {
                     ForEach(Array(board.sendingProposals.enumerated()), id: \.element.uid) { index, p in
@@ -116,7 +118,7 @@ struct ActionsSections: View {
     private var doneSection: some View {
         if !board.doneProposals.isEmpty || !board.doneTasks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                ActionsSectionHeader(title: doneToday ? L("오늘 끝낸 일", "Done today") : L("끝낸 일", "Done"),
+                ActionsSectionHeader(title: L("오늘 끝낸 일", "Done today"),
                                      count: board.doneProposals.count + board.doneTasks.count)
                 ForEach(board.doneProposals) { proposal in
                     ActionsDoneCard(subject: .proposal(proposal), onEvent: onEvent)
@@ -129,20 +131,31 @@ struct ActionsSections: View {
         }
     }
 
-    private var doneToday: Bool {
-        board.doneProposals.allSatisfy { Calendar.current.isDateInToday($0.sentAt ?? $0.createdAt) }
-            && board.doneTasks.allSatisfy { Calendar.current.isDateInToday($0.updatedAt) }
+    private var completedRow: some View {
+        Button { onEvent(.completedHistory) } label: {
+            HStack {
+                Text(L("끝낸 일 모두 보기", "All completed work"))
+                Spacer()
+                Text("\(board.completedCount)")
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .arcaTypography(size: 15, lineHeight: 20)
+            .foregroundStyle(ArcaTheme.ink)
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 0) {
-            ArcaEmptyState(
-                title: L("회의를 녹음하면 할 일이 여기에 모여요",
-                         "Record a meeting and your to-dos show up here"),
-                message: L("확인할 답장과 초안도 이곳에 쌓여요.",
-                           "Replies and drafts waiting for you land here too."))
-                .padding(.top, 48)
-        }
+        ArcaEmptyState(
+            title: L("회의를 녹음하면 할 일이 여기에 모여요",
+                     "Record a meeting and your to-dos show up here"),
+            message: L("확인할 답장과 초안도 이곳에 쌓여요.",
+                       "Replies and drafts waiting for you land here too."))
+            .padding(.top, 48)
     }
 
     /// The meeting title behind a meeting-grown task ("Email to Kim · Seed round").
