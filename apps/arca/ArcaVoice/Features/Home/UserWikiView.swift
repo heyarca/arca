@@ -42,7 +42,7 @@ struct UserWikiView: View {
                     .foregroundStyle(.orange)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
+                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 10))
             }
         }
         .padding(24)
@@ -100,7 +100,7 @@ struct UserWikiView: View {
                     .font(.system(.callout, design: .rounded, weight: .bold))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
-                    .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 12))
+                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.arcaPress)
             .disabled(isGenerating)
