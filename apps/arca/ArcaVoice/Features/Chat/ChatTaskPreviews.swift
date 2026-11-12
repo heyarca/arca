@@ -82,7 +82,15 @@ enum ChatTaskPreviews {
         if mode == "markdown" {
             entries.append(entry("user", "Show the summary and next steps"))
             entries.append(entry("assistant", "Here is [the source](https://example.com)."))
-            entries.append(entry("assistant", markdownFixture))
+            let markdown: String
+            switch UserDefaults.standard.string(forKey: "arcaChatMarkdownBlock") {
+            case "heading": markdown = "### Summary"
+            case "list": markdown = "1. Check the recipient\n2. Approve when ready"
+            case "code": markdown = "```swift\nlet ready = true\n```"
+            case "link": markdown = "Here is [the source](https://example.com)."
+            default: markdown = markdownFixture
+            }
+            entries.append(entry("assistant", markdown))
         } else if mode != "empty" {
             let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
             task.state = ProcessInfo.processInfo.arguments.contains("-arcaChatCompletedTask") ? .done : .needsUser
