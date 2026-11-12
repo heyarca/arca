@@ -88,11 +88,8 @@ extension TaskChip {
     /// The action run for states whose only move is opening the detail.
     var pillAction: String? {
         switch task.state {
-        case .running: return nil
-        case .tossed: return nil
         case .needsUser: return L("검토하기", "Review")
         case .done: return L("결과 보기", "See result")
-        case .trashed: return nil
         default: return nil
         }
     }
@@ -532,6 +529,8 @@ struct ChatStarterChip: View {
 
 /// One masked material layer keeps scrolling content out of the status bar.
 struct ChatHeaderFade: View {
+    @Environment(\.colorScheme) private var scheme
+
     private var mask: LinearGradient {
         LinearGradient(stops: [
             .init(color: .white.opacity(0.98), location: 0),
@@ -544,7 +543,9 @@ struct ChatHeaderFade: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial).mask(mask)
+            Rectangle().fill(.ultraThinMaterial)
+                .opacity(scheme == .dark ? 0.35 : 1)
+                .mask(mask)
             ArcaTheme.bg.mask(mask)
         }
         .allowsHitTesting(false)

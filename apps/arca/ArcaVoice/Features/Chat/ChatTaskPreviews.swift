@@ -58,7 +58,7 @@ enum ChatTaskPreviews {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
         let mode = args[index + 1]
-        guard chat.messages.isEmpty else { return }
+        guard ["empty", "short", "long", "markdown"].contains(mode), chat.messages.isEmpty else { return }
         var entries: [ChatLogEntry] = []
         func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
             ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
@@ -273,17 +273,17 @@ enum ChatTaskPreviews {
                     .write(to: dir.appendingPathComponent("\(name)-\(scheme == .light ? "light" : "dark").png"))
             }
         }
-        let taskScenes: [(String, AnyView, CGFloat)] = [
-            ("chat-running", AnyView(chat(ids)), 956),
-            ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 760),
-            ("meeting-proposals", AnyView(meeting(ids)), 956),
-            ("pet-states", AnyView(pets), 860),
+        let taskScenes: [(String, AnyView, CGFloat, CGFloat)] = [
+            ("chat-running", AnyView(chat(ids)), 440, 956),
+            ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 393, 760),
+            ("meeting-proposals", AnyView(meeting(ids)), 440, 956),
+            ("pet-states", AnyView(pets), 393, 860),
         ]
-        for (name, view, height) in taskScenes {
+        for (name, view, width, height) in taskScenes {
             let renderer = ImageRenderer(content: view
                 .modelContainer(container)
                 .environment(\.colorScheme, .dark)
-                .frame(width: name == "chat-running" || name == "meeting-proposals" ? 440 : 393, height: height))
+                .frame(width: width, height: height))
             renderer.scale = 2
             guard let image = renderer.cgImage else { continue }
             let rep = NSBitmapImageRep(cgImage: image)
