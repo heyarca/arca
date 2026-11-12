@@ -410,6 +410,14 @@ struct ActionsAskRow: View {
 // MARK: - Task facts shared by the sheet and rows
 
 enum ActionsTaskInfo {
+    @MainActor
+    static func loggedSteps(_ task: TodoTask) -> [TaskStep] {
+        let uid = task.uid
+        let descriptor = FetchDescriptor<TaskStep>(predicate: #Predicate { $0.taskUID == uid },
+                                                   sortBy: [SortDescriptor(\.at)])
+        return (try? task.modelContext?.fetch(descriptor)) ?? []
+    }
+
     /// One plain line on what "네" will do — not the classifier's reasoning.
     static func planLine(_ task: TodoTask) -> String? {
         guard task.state == .open else { return nil }

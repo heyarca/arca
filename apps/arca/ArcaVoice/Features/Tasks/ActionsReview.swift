@@ -2,6 +2,11 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// The last look before something leaves the device — one info card with the
 /// draft (editable), what it will do, and the send. "아니요" stays one tap
@@ -61,6 +66,8 @@ struct ActionsReviewBody: View {
     @State private var direction = ""
     @State private var revising = false
     @State private var failure: String?
+    @State private var reviewedTaskDraft = false
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -72,6 +79,11 @@ struct ActionsReviewBody: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
+        .onAppear {
+            if case .task(let task) = subject, task.state == .needsUser {
+                reviewedTaskDraft = true
+            }
+        }
     }
 
     // MARK: Source line ("메일 · susan.song@hanmi.com · 2시간 전")
@@ -118,7 +130,9 @@ struct ActionsReviewBody: View {
                 if let target = sendTarget {
                     ArcaInfoField(label: targetLabel, value: target)
                 }
-                ArcaInfoField(label: L("제목", "Subject"), value: subjectLine)
+                if let subjectLine {
+                    ArcaInfoField(label: L("제목", "Subject"), value: subjectLine)
+                }
             }
             Rectangle().fill(ArcaTheme.line).frame(height: 1)
             bodyText
@@ -140,10 +154,17 @@ struct ActionsReviewBody: View {
                     .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(2)
             }
-            Text(L("초안 · 아직 안 보냈어요", "Draft · not sent"))
+            Text(draftStatus)
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.dim)
         }
+    }
+
+    private var draftStatus: String {
+        if case .task(let t) = subject, t.state == .failed, !hasTaskDraft {
+            return L("초안을 만들지 못했어요", "Draft unavailable")
+        }
+        return L("초안 · 아직 안 보냈어요", "Draft · not sent")
     }
 
     private var headerSymbol: String {
@@ -170,15 +191,16 @@ struct ActionsReviewBody: View {
 
     private var sendTarget: String? {
         switch subject {
-        case .proposal(let p): return p.channel.isEmpty ? nil : p.channel
+        case .proposal(let p):
+            return p.channel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : p.channel
         case .task(let t):
             return TaskEngine.firstEmail(in: t.title + "\n" + t.detail + "\n" + (t.resultMarkdown ?? ""))
         }
     }
 
-    private var subjectLine: String {
+    private var subjectLine: String? {
         switch subject {
-        case .proposal(let p): return p.subject ?? L("(제목 없음)", "(no subject)")
+        case .proposal(let p): return p.subject
         case .task(let t): return t.title
         }
     }
@@ -188,11 +210,31 @@ struct ActionsReviewBody: View {
         switch subject {
         case .proposal(let p):
             ActionsDraftText(proposal: p, editing: editing)
+                .disabled(sending || !canEdit)
         case .task(let t):
-            Text(ActionsTaskInfo.plainPreview(t.resultMarkdown ?? ""))
+            if editing, hasTaskDraft {
+                TextField(L("초안", "Draft"), text: Binding(
+                    get: { t.resultMarkdown ?? "" },
+                    set: { text in
+                        guard !sending, t.state == .needsUser || t.state == .failed else { return }
+                        t.resultMarkdown = text
+                        t.touch()
+                        try? context.save()
+                        copied = false
+                    }
+                ), axis: .vertical)
+                .textFieldStyle(.plain)
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.ink)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(4...14)
+                .disabled(sending || !canEdit)
+            } else {
+                Text(t.resultMarkdown ?? "")
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
     }
 
@@ -209,7 +251,7 @@ struct ActionsReviewBody: View {
     @ViewBuilder
     private var editLinks: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if case .proposal = subject {
+            if canEdit {
                 Button {
                     withAnimation(.spring(duration: 0.22)) { editing.toggle() }
                 } label: {
@@ -263,19 +305,24 @@ struct ActionsReviewBody: View {
 
     // MARK: Send
 
+    @ViewBuilder
     private var actionCard: some View {
-        ArcaActionCard(caption: sendCaption, symbol: "paperplane") {
-            Button(action: send) {
-                HStack(spacing: 6) {
-                    if sending {
-                        ProgressView().controlSize(.small)
+        if sendTarget != nil, !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           canSend || sending {
+            ArcaActionCard(caption: sendCaption, symbol: "paperplane") {
+                Button(action: send) {
+                    HStack(spacing: 6) {
+                        if sending {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(sendLabel)
                     }
-                    Text(sendLabel)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Capsule())
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
+                .disabled(sending || revising || !canSend)
             }
-            .buttonStyle(.plain)
-            .disabled(sending || revising || !canSend)
         }
     }
 
@@ -289,16 +336,46 @@ struct ActionsReviewBody: View {
             return p.sourceRaw == "gmail" ? L("메일을 보내요", "Sends the email")
                                           : L("메시지를 보내요", "Sends the message")
         }
-        return sendTarget != nil ? L("메일을 보내요", "Sends the email")
-                                 : L("준비된 결과를 보내요", "Sends the prepared draft")
+        return L("연결된 계정으로 보내기를 시도해요", "Tries sending through your connected account")
     }
 
-    private var sendLabel: String { L("보내기", "Send") }
+    private var sendLabel: String {
+        switch subject {
+        case .proposal(let p) where p.stateRaw == "failed": return L("다시 시도", "Retry")
+        case .task(let t) where t.state == .failed || failure != nil: return L("다시 시도", "Retry")
+        default: return L("보내기", "Send")
+        }
+    }
+
+    private var draftText: String {
+        switch subject {
+        case .proposal(let p): return p.draft
+        case .task(let t): return t.resultMarkdown ?? ""
+        }
+    }
+
+    private var hasTaskDraft: Bool {
+        guard case .task(let t) = subject else { return false }
+        if t.state == .needsUser || reviewedTaskDraft { return true }
+        let steps = ActionsTaskInfo.loggedSteps(t)
+        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
+        return steps[latestRun...].contains { $0.kind == .draft }
+    }
+
+    private var canEdit: Bool {
+        guard !sending, !revising else { return false }
+        switch subject {
+        case .proposal(let p): return p.stateRaw == "proposed" || p.stateRaw == "failed"
+        case .task(let t): return hasTaskDraft && (t.state == .needsUser || t.state == .failed)
+        }
+    }
 
     private var canSend: Bool {
+        guard sendTarget != nil,
+              !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         switch subject {
-        case .proposal(let p): return !p.draft.isEmpty
-        case .task(let t): return t.state == .needsUser
+        case .proposal(let p): return p.stateRaw == "proposed" || p.stateRaw == "failed"
+        case .task(let t): return t.state == .needsUser || (t.state == .failed && hasTaskDraft)
         }
     }
 
@@ -316,7 +393,7 @@ struct ActionsReviewBody: View {
                             .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
                             .foregroundStyle(showDirection ? ArcaTheme.ink : ArcaTheme.mute)
                             .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(ArcaTheme.surface2, in: Capsule())
+                            .background(ArcaTheme.surface, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(sending)
@@ -329,7 +406,7 @@ struct ActionsReviewBody: View {
                             .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
                             .foregroundStyle(ArcaTheme.mute)
                             .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(ArcaTheme.surface2, in: Capsule())
+                            .background(ArcaTheme.surface, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(sending)
@@ -362,6 +439,31 @@ struct ActionsReviewBody: View {
             }
             .padding(.horizontal, 8)
         }
+        if case .task = subject, hasTaskDraft {
+            HStack {
+                Button {
+                    copyDraft()
+                    copied = true
+                } label: {
+                    Label(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy"),
+                          systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                Spacer()
+                ShareLink(item: draftText) {
+                    Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
+                }
+            }
+            .arcaTypography(size: 15, lineHeight: 20)
+            .foregroundStyle(ArcaTheme.link)
+            .padding(.horizontal, 8)
+            if sendTarget == nil {
+                Text(L("받는 사람을 찾지 못했어요. 초안을 복사하거나 공유해서 직접 보내 주세요.",
+                       "No recipient found. Copy or share the draft to send it yourself."))
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .padding(.horizontal, 8)
+            }
+        }
         if let message = failure ?? previousFailure {
             Text(message)
                 .arcaTypography(size: 13, lineHeight: 18)
@@ -373,9 +475,33 @@ struct ActionsReviewBody: View {
     }
 
     private var previousFailure: String? {
-        guard case .proposal(let proposal) = subject, proposal.stateRaw == "failed" else { return nil }
-        return AmbientOps.shared.failureReasons[proposal.uid]
-            ?? L("보내지 못했어요. 다시 시도해 주세요.", "Couldn't send. Try again.")
+        switch subject {
+        case .proposal(let p) where p.stateRaw == "failed":
+            return AmbientOps.shared.failureReasons[p.uid]
+                ?? L("보내지 못했어요. 다시 시도해 주세요.", "Couldn't send. Try again.")
+        case .task(let t) where t.state == .failed:
+            return taskFailure(t)
+        default: return nil
+        }
+    }
+
+    private func taskFailure(_ task: TodoTask) -> String {
+        let error = ActionsTaskInfo.loggedSteps(task).last { $0.kind == .failed }?.text
+        if let error, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return error }
+        return hasTaskDraft
+            ? L("보내지 못했어요. 초안을 복사해서 직접 보내 주세요.",
+                "Couldn't send. Copy the draft and send it yourself.")
+            : L("초안을 만들지 못했어요. 뒤로 가서 작업을 다시 시도해 주세요.",
+                "Couldn't prepare the draft. Go back and retry the task.")
+    }
+
+    private func copyDraft() {
+        #if os(iOS)
+        UIPasteboard.general.string = draftText
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(draftText, forType: .string)
+        #endif
     }
 
     private func applyDirection() {
@@ -404,10 +530,11 @@ struct ActionsReviewBody: View {
         sending = true
         failure = nil
         Task { @MainActor in
+            defer { sending = false }
+            guard canSend else { return }
             switch subject {
             case .proposal(let p):
                 await AmbientOps.shared.approve(p, context: context)
-                sending = false
                 if p.stateRaw == "sent" {
                     onSent(.proposal(p))
                 } else {
@@ -416,13 +543,19 @@ struct ActionsReviewBody: View {
                         ?? L("보내지 못했어요.", "Couldn't send.")
                 }
             case .task(let t):
-                await TaskEngine.shared.desk?.approve(t)
-                sending = false
+                guard let desk = TaskEngine.shared.desk else {
+                    failure = L("보내지 못했어요. 초안을 복사해서 직접 보내 주세요.",
+                                "Couldn't send. Copy the draft and send it yourself.")
+                    return
+                }
+                reviewedTaskDraft = true
+                // Only an explicit Retry restores approval of the existing draft.
+                if t.state == .failed { t.state = .needsUser }
+                await desk.approve(t)
                 if t.state == .done {
                     onSent(.task(t))
                 } else {
-                    failure = t.resultMarkdown.map { ActionsTaskInfo.plainPreview($0) }
-                        ?? L("보내지 못했어요.", "Couldn't send.")
+                    failure = taskFailure(t)
                 }
             }
         }
@@ -458,10 +591,11 @@ enum ActionsLinks {
     }
 }
 
-/// The design's attachment row: file glyph on a soft tile, name, size, chevron.
+/// Attachment metadata, without implying that the file can be opened here.
 struct ActionsAttachmentRow: View {
     let name: String
     let path: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var fileSize: String? {
         guard let path,
@@ -489,13 +623,15 @@ struct ActionsAttachmentRow: View {
                 }
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.adaptive(light: 0xA3A7B0, dark: 0x6E7178))
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.leading, 9).padding(.trailing, 12).padding(.vertical, 9)
         .background(ArcaTheme.surface2,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.05 : 0), lineWidth: 1)
+        }
+        .shadow(color: ArcaTheme.ink.opacity(colorScheme == .light ? 0.04 : 0), radius: 2, x: 0, y: 1)
         .accessibilityElement(children: .combine)
     }
 }
