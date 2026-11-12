@@ -47,7 +47,6 @@ struct UserWikiView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .arcaLegacyDark()
         .onAppear(perform: loadScopedWiki)
     }
 
@@ -162,5 +161,6 @@ struct UserWikiScreen: View {
                      facts: facts,
                      sessions: sessions)
             .background(ArcaTheme.spiritNight.ignoresSafeArea())
+            .arcaLegacyDark()
     }
 }

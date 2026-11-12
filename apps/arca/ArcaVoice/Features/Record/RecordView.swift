@@ -8,6 +8,7 @@ import UIKit
 /// Live capture, transcript and rough notes. Volatile text settles when finalized.
 struct RecordView: View {
     @State private var idlePulse = false
+    @State private var recentLevels = Array(repeating: Double.zero, count: 40)
     @Environment(\.dismiss) private var dismiss
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
@@ -33,8 +34,17 @@ struct RecordView: View {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
             } center: {
-                ArcaHeaderTitlePill(title: coordinator.phase == .idle
-                    ? L("새 녹음", "New Recording") : L("녹음 중", "Recording"))
+                HStack(spacing: 8) {
+                    if coordinator.phase != .idle {
+                        Circle().fill(isAudioFlowing ? ArcaTheme.ember : Color.orange)
+                            .frame(width: 8, height: 8)
+                            .accessibilityLabel(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
+                    }
+                    Text(coordinator.phase == .idle ? L("새 녹음", "New Recording") : L("녹음 중", "Recording"))
+                        .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+                }
+                .padding(.horizontal, 16).frame(height: 42)
+                .arcaGlass(radius: 21)
             } trailing: { EmptyView() }
             .padding(.horizontal, 16).padding(.bottom, 4)
             .background(ArcaTheme.bg)
@@ -63,7 +73,7 @@ struct RecordView: View {
                     .arcaText(.title1)
                 Text(L("ARCA를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
                        "Tap ARCA to start listening. When you stop, you get the summary, decisions and to-dos."))
-                    .font(.callout)
+                    .arcaText(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
@@ -92,7 +102,20 @@ struct RecordView: View {
         .padding()
     }
 
-    private var recordingView: some View {
+    @ViewBuilder private var recordingView: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            header
+            captureHealthBanner
+            Divider()
+
+            HSplitView {
+                liveTranscript.frame(minWidth: 320)
+                notesEditor.frame(minWidth: 240)
+            }
+        }
+            #else
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(spacing: 10) {
@@ -110,10 +133,20 @@ struct RecordView: View {
                         .arcaTypography(size: 26, lineHeight: 32, weight: .semibold, tracking: -0.26)
                         .monospacedDigit()
                     }
-                    ProgressView(value: Double(coordinator.micLevel))
-                        .tint(ArcaTheme.o1)
-                        .frame(width: 240)
-                        .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
+                    HStack(spacing: 3) {
+                        ForEach(recentLevels.indices, id: \.self) { index in
+                            Capsule().fill(ArcaTheme.ember)
+                                .frame(width: 3, height: 5 + CGFloat(recentLevels[index]) * 29)
+                        }
+                    }
+                    .frame(height: 34)
+                    .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
+                    .accessibilityValue("\(Int(coordinator.micLevel * 100))%")
+                    .accessibilityElement(children: .ignore)
+                    .onChange(of: coordinator.micLevel) { _, level in
+                        recentLevels.removeFirst()
+                        recentLevels.append(min(1, max(0, level)))
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 captureHealthBanner
@@ -125,7 +158,11 @@ struct RecordView: View {
                             .arcaText(.body).foregroundStyle(ArcaTheme.mute)
                             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
                     } else {
-                        liveTranscript.frame(height: 180)
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(coordinator.displaySegments) { segment in
+                                LiveSegmentRow(segment: segment).id(segment.id)
+                            }
+                        }
                     }
                 }
                 ArcaActionCard(caption: L("녹음", "Recording"), symbol: "mic") {
@@ -145,6 +182,13 @@ struct RecordView: View {
             .padding(.horizontal, 16).padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
+        .onChange(of: coordinator.displaySegments.last?.text) {
+            if let id = coordinator.displaySegments.last?.id {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
+            }
+        }
+        }
+        #endif
     }
 
     private func stopRecording() {
@@ -189,6 +233,61 @@ struct RecordView: View {
         .padding(.bottom, 10)
     }
 
+    #if os(macOS)
+    private var header: some View {
+        HStack(spacing: 16) {
+            Circle()
+                .fill(isAudioFlowing ? Color.white.opacity(0.5) : Color.orange)
+                .frame(width: 6, height: 6)
+                .accessibilityLabel(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
+
+            if let startedAt = coordinator.startedAt {
+                // Frozen while audio is down: the elapsed number would otherwise
+                // keep climbing over silence that was never captured.
+                Group {
+                    if isAudioFlowing {
+                        Text(startedAt, style: .timer)
+                            .contentTransition(.numericText())
+                    } else {
+                        Text(L("일시정지", "Paused"))
+                    }
+                }
+                .font(.system(size: 34, weight: .light))
+                .monospacedDigit()
+                .foregroundStyle(isAudioFlowing ? .primary : .secondary)
+            }
+
+            Spacer()
+
+            Button {
+                #if os(iOS)
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                #endif
+                Task {
+                    if let saved = await coordinator.stop(modelContext: modelContext, ownerName: ownerName) {
+                        #if os(iOS)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        #endif
+                        onSaved(saved)
+                    }
+                }
+            } label: {
+                Label(coordinator.phase == .stopping
+                        ? L("마무리하는 중이에요", "Finishing up")
+                        : L("녹음 끝내기", "Stop recording"),
+                      systemImage: "stop.circle.fill")
+                    .font(.headline)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(ArcaTheme.recording)
+            .disabled(coordinator.phase == .stopping)
+        }
+        .padding()
+    }
+
+
+    #endif
+
     private var liveTranscript: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -214,11 +313,11 @@ struct RecordView: View {
         @Bindable var coordinator = coordinator
         return VStack(alignment: .leading, spacing: 8) {
             Label(L("메모", "Rough notes"), systemImage: "square.and.pencil")
-                .font(.caption)
+                .arcaText(.caption)
                 .foregroundStyle(.secondary)
                 .padding([.top, .horizontal])
             TextEditor(text: $coordinator.roughNotes)
-                .font(.body)
+                .font(ArcaFont.font(16))
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
         }
@@ -246,7 +345,11 @@ struct RecordView: View {
                 Circle()
                     .fill(ArcaSkins.current.mid.opacity(0.10))
                     .frame(width: 176, height: 176)
+                #if os(macOS)
+                ArcaMascot.full.image(width: 120)
+                #else
                 ArcaPet(size: 176, mood: .idle)
+                #endif
                 Label(L("녹음하기", "Record"), systemImage: "waveform")
                     .font(.system(.caption, design: .rounded, weight: .bold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -267,6 +370,7 @@ private struct LiveSegmentRow: View {
     let segment: LiveSegment
 
     var body: some View {
+        #if os(macOS)
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: segment.channel == .microphone ? "person.fill" : "person.2.fill")
                 .font(.caption)
@@ -275,11 +379,31 @@ private struct LiveSegmentRow: View {
                 .padding(.top, 3)
 
             Text(segment.text)
-                .arcaTypography(size: 15, lineHeight: 20)
-                .foregroundStyle(ArcaTheme.ink)
+                .font(.body)
                 .opacity(segment.isVolatile ? 0.45 : 1.0)
                 .animation(.easeOut(duration: 0.25), value: segment.isVolatile)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(systemName: segment.channel == .microphone ? "person.fill" : "person.2.fill")
+                    .font(.system(size: 10))
+                    .frame(width: 22, height: 22)
+                    .background(ArcaTheme.surface2, in: Circle())
+                Text(segment.channel == .microphone ? L("마이크", "Microphone") : L("시스템 오디오", "System audio"))
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
+                    .arcaTypography(size: 12, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.mute)
+            }
+            Text(segment.text)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .opacity(segment.isVolatile ? 0.45 : 1)
+                .animation(.easeOut(duration: 0.25), value: segment.isVolatile)
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
     }
 }

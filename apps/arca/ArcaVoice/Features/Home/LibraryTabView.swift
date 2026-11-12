@@ -6,7 +6,6 @@ import ArcaVoiceKit
 struct LibraryTabView: View {
     @State private var services = AppServices.shared
     @State private var selectedSession: RecordingSession?
-    @State private var showSettings = false
     @State private var showRecorder = false
     @State private var inbox = SharedInboxProcessor()
     @Environment(\.modelContext) private var modelContext
@@ -19,15 +18,7 @@ struct LibraryTabView: View {
             HomeView(selection: $selectedSession)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     ArcaFloatingHeader {
-                        Menu {
-                            Button(L("설정", "Settings"), systemImage: "gearshape") { showSettings = true }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 43, height: 43)
-                                .arcaGlass(radius: 22)
-                        }
-                        .foregroundStyle(ArcaTheme.ink)
-                        .accessibilityLabel(L("더 보기", "More"))
+                        EmptyView()
                     } center: {
                         ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
                     } trailing: {
@@ -63,11 +54,6 @@ struct LibraryTabView: View {
             if phase != .idle {
                 selectedSession = nil
                 showRecorder = true
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView().arcaLegacyDark()
             }
         }
         .onChange(of: services.sessionToOpen) { _, session in

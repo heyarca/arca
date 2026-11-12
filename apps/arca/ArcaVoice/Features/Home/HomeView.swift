@@ -10,9 +10,10 @@ import ArcaVoiceKit
 /// and screenshots can be turned into saved notes with explicit permission.
 struct HomeView: View {
     @Binding var selection: RecordingSession?
-    @State private var pane: LibraryRoot.Pane = .meetings
+    private enum Pane: Hashable { case meetings, wiki }
+    @State private var pane: Pane = .meetings
 
-    init(selection: Binding<RecordingSession?> = .constant(nil)) {
+    init(selection: Binding<RecordingSession?>) {
         _selection = selection
     }
     @State private var services = AppServices.shared
@@ -22,6 +23,7 @@ struct HomeView: View {
     /// Shown only when the calendar says this is a meeting — see `tapFace`.
     @State private var showingParticipantPrep = false
     @State private var readingShot = false
+    @State private var isVisible = false
     @State private var toasts: [ArcaToast] = []
     /// When the pet last saw you; coming back after hours earns a greeting.
     @AppStorage("petLastSeen") private var petLastSeen: Double = 0
@@ -138,30 +140,37 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
+            VStack(spacing: 18) {
                 VStack(spacing: 12) {
                     ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
                             onTap: tapFace, onLongPress: holdFace)
                         .frame(width: 240, height: 196)
+                        .background {
+                            Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                .frame(width: 180, height: 180).blur(radius: 44)
+                                .accessibilityHidden(true)
+                        }
                         .accessibilityElement()
                         .accessibilityLabel(L("ARCA", "ARCA"))
-                        .accessibilityHint(L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                        .accessibilityHint(phase == .recording
+                            ? L("누르면 녹음을 끝내요", "Tap to stop recording")
+                            : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { tapFace() }
                         .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
                     LibraryProgressPill()
                     statusLine
                 }
+                if !askingTasks.isEmpty { delegationCard }
+                conditionCard
                 ArcaSegmented(selection: $pane, options: [
                     (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
                 ])
                 if pane == .meetings {
                     SessionListView(selection: $selection, embedded: true)
                 } else {
-                    WikiIndexView().arcaLegacyDark()
+                    WikiIndexView()
                 }
-                if !askingTasks.isEmpty { delegationCard }
-                conditionCard
             }
             .frame(maxWidth: 408)
             .padding(.horizontal, 16)
@@ -177,6 +186,7 @@ struct HomeView: View {
         .sheet(item: $openSection) { section in
             NavigationStack {
                 sectionScreen(section)
+                    .background(ArcaTheme.spiritNight.ignoresSafeArea())
                     .arcaLegacyDark()
                     .navigationTitle(section.title)
                     .navigationBarTitleDisplayMode(.inline)
@@ -205,7 +215,15 @@ struct HomeView: View {
             if phase == .active { greetIfAway() }
             else if phase == .background { petLastSeen = Date.now.timeIntervalSince1970 }
         }
-        .onAppear { greetIfAway() }
+        .onAppear { isVisible = true; greetIfAway() }
+        .onDisappear { isVisible = false }
+        .onChange(of: services.pendingRoute) { _, route in
+            if route == "talk" || route == "chat" || route == "home" {
+                openSection = nil
+                showingParticipantPrep = false
+                showingTasks = false
+            }
+        }
         .onChange(of: phase) { old, new in
             if old == .stopping, new == .idle, services.coordinator.errorMessage == nil {
                 doneUntil = .now.addingTimeInterval(3)
@@ -225,11 +243,10 @@ struct HomeView: View {
                     services.startRecording(participants: planned)
                 },
                 onCancel: { showingParticipantPrep = false })
-                .arcaLegacyDark()
                 .presentationDetents([.medium, .large])
         }
         .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: Binding(
-            get: { services.coordinator.errorMessage != nil },
+            get: { isVisible && services.coordinator.errorMessage != nil },
             set: { if !$0 { services.coordinator.errorMessage = nil } }
         )) {
             Button(L("확인", "OK")) { services.coordinator.errorMessage = nil }
@@ -263,7 +280,7 @@ struct HomeView: View {
             VStack(spacing: 10) {
                 if let startedAt = services.coordinator.startedAt {
                     Text(startedAt, style: .timer)
-                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .arcaTypography(size: 26, lineHeight: 32, weight: .semibold, tracking: -0.26)
                         .monospacedDigit()
                         .foregroundStyle(ArcaTheme.ink)
                 }
@@ -275,10 +292,10 @@ struct HomeView: View {
                 // A plain, unmissable stop — tapping the pet also works.
                 Button { services.stopRecording() } label: {
                     Label(L("녹음 끝내기", "Stop recording"), systemImage: "stop.fill")
-                        .font(.system(.headline, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .arcaText(.headline)
+                        .foregroundStyle(ArcaTheme.ink)
                         .padding(.horizontal, 22).padding(.vertical, 12)
-                        .background(.white.opacity(0.12), in: Capsule())
+                        .background(ArcaTheme.surface, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -489,8 +506,8 @@ struct LibraryProgressPill: View {
             Text(L("레벨 \(progress.level)", "Lv \(progress.level)"))
                 .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
             GeometryReader { geometry in
-                Capsule().fill(ArcaTheme.selectedTab)
-                Capsule().fill(ArcaTheme.o1)
+                Capsule().fill(Color.adaptive(light: 0xDADCE2, dark: 0x353536))
+                Capsule().fill(ArcaTheme.ember)
                     .frame(width: geometry.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
             }
             .frame(width: 96, height: 4)

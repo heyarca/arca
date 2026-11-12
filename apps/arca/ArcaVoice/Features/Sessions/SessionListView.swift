@@ -37,8 +37,13 @@ struct SessionListView: View {
         LazyVStack(alignment: .leading, spacing: 12) {
             if !recoverable.isEmpty { recoveryBanner }
             if !silent.isEmpty {
-                Text(FinalPassRunner.silentRecordingMessage)
-                    .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
+                          systemImage: "speaker.slash")
+                        .arcaText(.headline)
+                    Text(FinalPassRunner.silentRecordingMessage)
+                        .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                }
             }
             if sessions.isEmpty {
                 ArcaInfoCard {
@@ -50,13 +55,18 @@ struct SessionListView: View {
             }
             ForEach(Self.days(sessions), id: \.day) { group in
                 HStack {
-                    Text(group.day, format: .dateTime.month().day().weekday(.wide))
+                    if Calendar.current.isDateInToday(group.day) {
+                        Text(L("오늘", "Today"))
+                    } else {
+                        Text(group.day, format: .dateTime.month().day().weekday(.wide))
+                    }
                     Spacer()
                     Text(L("\(group.items.count)개", "\(group.items.count)"))
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 .foregroundStyle(Calendar.current.isDateInToday(group.day) ? ArcaTheme.o1 : ArcaTheme.mute)
                 .padding(.horizontal, 8)
+                .accessibilityAddTraits(.isHeader)
                 ArcaListCard {
                     ForEach(group.items) { session in
                         Button { selection = session } label: {
@@ -164,9 +174,10 @@ struct SessionListView: View {
                 .lineLimit(1)
             if let excerpt = Self.excerpt(session) {
                 Text(excerpt)
-                    .arcaTypography(size: 13, lineHeight: 18)
+                    .font(embedded ? ArcaFont.font(13) : .system(size: 13.5))
+                    .lineSpacing(embedded ? 2 : 3)
                     .foregroundStyle(ArcaTheme.dim)
-                    .lineLimit(1)
+                    .lineLimit(embedded ? 1 : 2)
             }
             HStack(spacing: 6) {
                 if session.source == .macMeeting {
@@ -188,14 +199,14 @@ struct SessionListView: View {
                 }
                 if session.state == .processing {
                     Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
-                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: .system(size: 12, weight: .medium),
+                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: ArcaFont.font(12, weight: .medium),
                                 base: ArcaTheme.o1, highlight: ArcaTheme.ink)
                 }
             }
             .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(ArcaTheme.mute)
-            .padding(.top, 5)
+            .padding(.top, embedded ? 3 : 5)
         }
         .padding(.vertical, embedded ? 13 : 6)
         // Copy without opening the record — the library is where you go

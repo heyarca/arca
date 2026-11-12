@@ -134,7 +134,6 @@ struct CompanionHomeView: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .arcaLegacyDark()
         .frame(minWidth: Self.minWindowWidth)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
