@@ -176,6 +176,12 @@ struct ChatTabView: View {
             .onChange(of: chat.messages.last?.parts.count) {
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
             }
+            .onChange(of: inputFocused) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
+            .onChange(of: chat.draftText) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
         }
     }
 
