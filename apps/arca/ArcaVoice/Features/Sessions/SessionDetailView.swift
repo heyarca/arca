@@ -396,7 +396,7 @@ struct SessionDetailView: View {
                         }
                         ArcaActionCard(caption: task.title, symbol: "doc.text") {
                             Button { draftToReview = task } label: {
-                                Text(L("초안 · 검토하기", "Draft · Review draft"))
+                                Text(L("초안 · 검토하기", "Draft · Review"))
                                     .frame(maxWidth: .infinity, minHeight: 50)
                                     .contentShape(Capsule())
                             }
