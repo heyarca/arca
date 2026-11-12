@@ -101,22 +101,19 @@ struct SessionAudioBar: View {
     #if os(iOS)
     private var iosBody: some View {
         VStack(alignment: .leading, spacing: 10) {
+            playerRow
             if hasCheckedLocalFiles {
                 if session.audioAssets.isEmpty, session.duration > 0 {
-                    playerRow
                     ArcaInfoCard { purgedRow }
                 } else if localFiles.isEmpty {
-                    playerRow
                     ArcaInfoCard { downloadRow }
                 } else {
-                    playerRow
                     sendRow.padding(.horizontal, 8)
                 }
             }
             statusRow.padding(.horizontal, 8)
         }
         .task(id: waveformRequest) {
-            hasCheckedLocalFiles = false
             waveformPeaks = nil
             let files = await SessionWaveformCache.shared.localFiles(at: waveformRequest.urls)
             guard !Task.isCancelled else { return }
