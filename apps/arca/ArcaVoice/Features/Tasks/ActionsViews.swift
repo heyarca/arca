@@ -20,6 +20,7 @@ enum ActionsEvent {
     case result(TodoTask)
     case addTask
     case completedHistory
+    case recording(String)
 }
 
 // MARK: - Section header ("Needs you · 1")
@@ -69,15 +70,13 @@ struct ActionsNeedsYouCard: View {
     }
 
     private var caption: String {
-        let base: String
         switch item {
         case .proposal(let p):
             let who = p.author.isEmpty ? p.channel : p.author
-            base = "\(p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(who)"
+            return "\(p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(who)"
         case .draftTask(let t), .failedTask(let t), .manualTask(let t):
-            base = t.title
+            return t.title
         }
-        return base
     }
 
     private var symbol: String {
@@ -98,11 +97,11 @@ struct ActionsNeedsYouCard: View {
             } else {
                 pill(muted: L("초안 · ", "Draft · "),
                      emphasis: p.sourceRaw == "gmail" ? L("메일 검토", "Review email")
-                        : L("확인하고 보내기", "Review and send")) { onEvent(.reviewProposal(p)) }
+                        : L("검토하기", "Review")) { onEvent(.reviewProposal(p)) }
             }
         case .draftTask(let t):
             pill(muted: L("초안 · ", "Draft · "),
-                 emphasis: L("확인하고 보내기", "Review and send")) { onEvent(.reviewTask(t)) }
+                 emphasis: L("검토하기", "Review")) { onEvent(.reviewTask(t)) }
         case .failedTask(let t):
             pill(muted: nil, emphasis: L("다시 시도", "Try again")) { onEvent(.openTask(t)) }
         case .manualTask(let t):
@@ -204,15 +203,13 @@ struct ActionsDoneCard: View {
     }
 
     private var caption: String {
-        let base: String
         switch subject {
         case .proposal(let p):
             let who = p.author.isEmpty ? p.channel : p.author
-            base = "\(p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(who)"
+            return "\(p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(who)"
         case .task(let t):
-            base = sourcePrefix(t).map { "\($0) · \(t.title)" } ?? t.title
+            return context == nil ? sourcePrefix(t).map { "\($0) · \(t.title)" } ?? t.title : t.title
         }
-        return base
     }
 
     private var symbol: String {

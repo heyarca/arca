@@ -95,7 +95,7 @@ struct ActionsReceiptBody: View {
                 .frame(maxWidth: .infinity)
         case .task(let t):
             if t.sourceRaw.hasPrefix("meeting:") {
-                ActionsMeetingSourceLine(source: t.sourceRaw)
+                ActionsMeetingSourceLine(source: t.sourceRaw, onOpen: { onEvent(.recording($0)) })
             }
         }
     }
@@ -152,7 +152,7 @@ struct ActionsReceiptBody: View {
         let locale = Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")
         if Calendar.current.isDateInToday(date) {
             let time = date.formatted(.dateTime.hour().minute().locale(locale))
-            return L("오늘, \(time)", "Today, \(time)")
+            return L("오늘 \(time)", "Today, \(time)")
         }
         return date.formatted(.dateTime.month().day().hour().minute().locale(locale))
     }

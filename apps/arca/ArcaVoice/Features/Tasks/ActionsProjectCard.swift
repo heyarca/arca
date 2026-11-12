@@ -130,9 +130,9 @@ struct ActionsProjectCard: View {
         .fixedSize(horizontal: false, vertical: true)
         let stateLabel = step.state == .done ? L("완료", "Done")
             : step.state == .now ? L("진행 중", "Current") : L("다음", "Next")
-        if let session = step.recordingSession {
-            NavigationLink {
-                SessionDetailView(session: session)
+        if let directory = step.recordingDirectory {
+            Button {
+                onEvent(.recording(directory))
             } label: {
                 row.contentShape(Rectangle())
             }

@@ -20,12 +20,14 @@ struct ActionsReviewScreen: View {
     let subject: Subject
     /// Called after a successful send; the host swaps in the receipt.
     let onSent: (Subject) -> Void
+    var onOpenRecording: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
-            ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() })
+            ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() },
+                              onOpenRecording: onOpenRecording)
         }
         .scrollDismissesKeyboard(.interactively)
         #if DEBUG
@@ -61,6 +63,7 @@ struct ActionsReviewBody: View {
     let subject: ActionsReviewScreen.Subject
     let onSent: (ActionsReviewScreen.Subject) -> Void
     var onClose: () -> Void = {}
+    var onOpenRecording: ((String) -> Void)? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
@@ -110,7 +113,7 @@ struct ActionsReviewBody: View {
             }
         case .task(let t):
             if t.sourceRaw.hasPrefix("meeting:") {
-                ActionsMeetingSourceLine(source: t.sourceRaw)
+                ActionsMeetingSourceLine(source: t.sourceRaw, onOpen: onOpenRecording)
             }
         }
     }
@@ -174,6 +177,16 @@ struct ActionsReviewBody: View {
     }
 
     private var draftStatus: String {
+        switch subject {
+        case .proposal(let p) where p.stateRaw == "sent": return L("보냈어요", "Sent")
+        case .proposal(let p) where p.stateRaw == "sending": return L("보내는 중이에요", "Sending")
+        case .proposal(let p) where p.stateRaw == "skipped": return L("건너뛰었어요", "Skipped")
+        case .task(let t) where t.state == .done: return L("완료했어요", "Completed")
+        case .task(let t) where t.state == .running: return L("작업 진행 중", "In progress")
+        case .task(let t) where t.state == .tossed: return L("맥에서 처리 중", "With your Mac")
+        case .task(let t) where t.state == .trashed: return L("삭제된 작업", "Removed")
+        default: break
+        }
         if case .task(let t) = subject, t.state == .failed, !hasTaskDraft {
             return L("초안을 만들지 못했어요", "Draft unavailable")
         }
@@ -603,24 +616,27 @@ struct ActionsDraftText: View {
 /// Resolves the stored meeting source without changing the selected tab.
 struct ActionsMeetingSourceLine: View {
     @Query private var sessions: [RecordingSession]
+    let onOpen: ((String) -> Void)?
 
-    init(source: String) {
+    init(source: String, onOpen: ((String) -> Void)? = nil) {
         let directory = String(source.dropFirst("meeting:".count))
         _sessions = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directory })
+        self.onOpen = onOpen
     }
 
     var body: some View {
         Group {
             if let session = sessions.first {
-                NavigationLink {
-                    SessionDetailView(session: session)
-                } label: {
+                if let onOpen {
+                    Button { onOpen(session.directoryName) } label: {
+                        linkedTitle(session.title)
+                            .multilineTextAlignment(.center)
+                    }
+                    .buttonStyle(.plain)
+                } else {
                     Text(L("\(session.title)에서 나온 일", "From \(session.title)"))
-                        .underline()
-                        .foregroundStyle(ArcaTheme.link)
-                        .multilineTextAlignment(.center)
+                        .foregroundStyle(ArcaTheme.mute)
                 }
-                .buttonStyle(.plain)
             } else {
                 Text(L("회의에서 나온 일", "From a meeting"))
                     .foregroundStyle(ArcaTheme.mute)
@@ -628,6 +644,13 @@ struct ActionsMeetingSourceLine: View {
         }
         .arcaTypography(size: 12, lineHeight: 18)
         .frame(maxWidth: .infinity)
+    }
+
+    private func linkedTitle(_ title: String) -> Text {
+        let link = Text(title).underline().foregroundStyle(ArcaTheme.link)
+        return ArcaLanguageResolver.isKorean
+            ? link + Text("에서 나온 일").foregroundStyle(ArcaTheme.mute)
+            : Text("From ").foregroundStyle(ArcaTheme.mute) + link
     }
 }
 
