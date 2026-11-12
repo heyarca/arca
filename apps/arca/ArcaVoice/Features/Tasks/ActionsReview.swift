@@ -27,6 +27,9 @@ struct ActionsReviewScreen: View {
             ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() })
         }
         .scrollDismissesKeyboard(.interactively)
+        #if DEBUG
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-arcaActionsScrollBottom") ? .bottom : nil)
+        #endif
         .safeAreaInset(edge: .top, spacing: 0) {
             header.frame(maxWidth: .infinity)
                 .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))

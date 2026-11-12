@@ -145,6 +145,11 @@ extension MeetingDelegation {
             original: "Could you confirm our fictional project check-in?",
             draft: L("미라님, 가상 프로젝트 점검 일정을 확인했어요. 샘플 메모를 준비하겠습니다.",
                      "Hi Mira, the fictional project check-in works for me. I will bring the sample notes."))
+        if ProcessInfo.processInfo.arguments.contains("-arcaActionsScrollBottom") {
+            let paragraph = L("이 문단은 스크롤 화면을 확인하기 위한 가상 메모입니다.",
+                              "This fictional note exists only to inspect a long draft while scrolling.")
+            proposal.draft += "\n\n" + Array(repeating: paragraph, count: 12).joined(separator: "\n\n")
+        }
         proposal.subject = L("가상 프로젝트 점검", "Fictional project check-in")
         proposal.question = L("미라 예시에게 답장할까요?", "Reply to Mira Example?")
         proposal.createdAt = .now.addingTimeInterval(-7200)
