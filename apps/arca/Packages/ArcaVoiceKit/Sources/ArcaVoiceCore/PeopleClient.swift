@@ -49,8 +49,10 @@ public struct BrainPerson: Codable, Sendable, Equatable, Identifiable, Hashable 
 
     /// A vCard 3.0 export that does not access the system Contacts database.
     public var vCardData: Data {
-        // N is required by vCard 3.0, but the stored full name has no reliable components.
-        var lines = ["BEGIN:VCARD", "VERSION:3.0", "N:;;;;", "FN:\(Self.vCardEscape(name))"]
+        // Apple Quick Look needs a nonempty structured-name component to display the name.
+        // Keep the full display name in the given-name slot without inferring or splitting it.
+        let escapedName = Self.vCardEscape(name)
+        var lines = ["BEGIN:VCARD", "VERSION:3.0", "N:;\(escapedName);;;", "FN:\(escapedName)"]
         if let company, !company.isEmpty { lines.append("ORG:\(Self.vCardEscape(company))") }
         if let role, !role.isEmpty { lines.append("TITLE:\(Self.vCardEscape(role))") }
         lines += emails.map { "EMAIL:\(Self.vCardEscape($0))" }

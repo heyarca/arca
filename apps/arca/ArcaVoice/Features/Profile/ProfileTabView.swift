@@ -77,7 +77,7 @@ struct ProfileTabView: View {
                     NavigationLink { ProfilePeopleView() } label: {
                         HStack(spacing: 0) {
                             if let peopleCount {
-                                Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).foregroundStyle(ArcaTheme.mute)
+                                Text(L("\(peopleCount)명 · ", peopleCount == 1 ? "1 person · " : "\(peopleCount) people · ")).foregroundStyle(ArcaTheme.mute)
                             }
                             Text(L("모두 보기", "See everyone"))
                         }
@@ -658,7 +658,10 @@ struct ProfilePersonView: View {
 
     private func previewContact() {
         do {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("vcf")
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let filename = current.name.replacingOccurrences(of: "/", with: "-")
+            let url = directory.appendingPathComponent(filename.isEmpty ? "Contact" : filename).appendingPathExtension("vcf")
             try current.vCardData.write(to: url, options: .atomic)
             contactPreviewURL = url
         } catch { contactExportError = error.localizedDescription }
@@ -682,7 +685,7 @@ struct ProfilePersonView: View {
                 }
             }
             Button(action: previewContact) {
-                Text(L("연락처에 추가", "Add to Contacts")).underline()
+                Text(L("연락처 카드 공유", "Share contact card")).underline()
                     .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.link)
                     .frame(minHeight: 44)
             }.buttonStyle(.plain)

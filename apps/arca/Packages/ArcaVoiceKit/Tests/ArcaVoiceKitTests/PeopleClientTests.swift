@@ -238,7 +238,10 @@ import Testing
         #expect(decoded("TITLE") == [try #require(person.role).replacingOccurrences(of: "\r", with: "\n")])
         #expect(decoded("EMAIL") == person.emails)
         #expect(decoded("TEL") == person.phones)
-        #expect(values.filter { $0.key == "N" }.map(\.value) == [";;;;"])
+        let structuredName = try #require(values.first { $0.key == "N" }?.value)
+        #expect(structuredName.hasPrefix(";"))
+        #expect(structuredName.hasSuffix(";;;"))
+        #expect(unescape(String(structuredName.dropFirst().dropLast(3))) == decoded("FN").first)
         #expect(values.filter { $0.key == "END" }.count == 1)
         #expect(Set(values.map(\.key)) == ["BEGIN", "VERSION", "N", "FN", "ORG", "TITLE", "EMAIL", "TEL", "END"])
     }
@@ -258,6 +261,8 @@ import Testing
         let values = try fields(data)
         let name = try #require(values.first { $0.key == "FN" })
         #expect(unescape(name.value) == person.name)
+        let structuredName = try #require(values.first { $0.key == "N" }?.value)
+        #expect(unescape(String(structuredName.dropFirst().dropLast(3))) == person.name)
     }
 
     @Test func minimalPersonExportsOnlyKnownContactFields() throws {
