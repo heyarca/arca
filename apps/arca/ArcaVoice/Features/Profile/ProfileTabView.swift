@@ -203,7 +203,12 @@ struct ProfileTabView: View {
     private func refreshHandles() async {
         handlesLoading = true
         handlesFailed = false
-        if let result = await PeopleClient.connectHandles() { handles = result }
+        if let result = await PeopleClient.connectHandles() {
+            handles = result.sorted {
+                let order = $0.handle.localizedStandardCompare($1.handle)
+                return order == .orderedSame ? $0.relayOwnerId < $1.relayOwnerId : order == .orderedAscending
+            }
+        }
         else { handlesFailed = true }
         handlesLoading = false
     }
@@ -731,7 +736,7 @@ struct ProfilePersonView: View {
     }
 
     private var socialLinks: [(label: String, url: URL, icon: String?)] {
-        let names = ["linkedin": "LinkedIn", "x": "X", "instagram": "Instagram", "github": "GitHub", "youtube": "YouTube", "tiktok": "TikTok", "facebook": "Facebook", "threads": "Threads", "website": L("웹사이트", "Website")]
+        let names = ["linkedin": "LinkedIn", "x": "X", "instagram": "Instagram", "github": "GitHub", "youtube": "YouTube", "tiktok": "TikTok", "facebook": "Facebook", "threads": "Threads", "whatsapp": "WhatsApp", "website": L("웹사이트", "Website")]
         let socials = (current.socials ?? [:]).sorted { $0.key < $1.key }.map { (label: names[$0.key] ?? $0.key, value: $0.value, icon: $0.key == "github" ? "Brand-github" : nil) }
         let links = (current.links ?? []).map { (label: URL(string: $0)?.host ?? $0, value: $0, icon: nil as String?) }
         return (socials + links).compactMap { item in
@@ -760,9 +765,11 @@ struct ProfilePersonView: View {
                 ProfileCardTitle(title: L("\(firstName)님과의 만남", "With \(firstName)"), symbol: "clock")
                 if let detail {
                     let count = detail.encounters.filter { $0.via == "meeting" }.count
-                    Text(L("회의 \(count)회", count == 1 ? "1 meeting" : "\(count) meetings"))
-                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                        .fixedSize(horizontal: true, vertical: false)
+                    if count > 0 {
+                        Text(L("회의 \(count)회", count == 1 ? "1 meeting" : "\(count) meetings"))
+                            .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
             }
             if loading {
