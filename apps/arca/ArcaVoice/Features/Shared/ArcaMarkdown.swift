@@ -11,10 +11,10 @@ import ArcaVoiceKit
 /// `AttributedString(markdown:)`.
 struct MarkdownText: View {
     let markdown: String
-    var font: Font = .system(.body, design: .rounded)
-    var tint: Color = ArcaFace.ember
+    var font: Font = ArcaFont.font(16)
+    var tint: Color = ArcaTheme.link
 
-    init(_ markdown: String, font: Font = .system(.body, design: .rounded), tint: Color = ArcaFace.ember) {
+    init(_ markdown: String, font: Font = ArcaFont.font(16), tint: Color = ArcaTheme.link) {
         self.markdown = markdown
         self.font = font
         self.tint = tint
@@ -37,9 +37,9 @@ struct MarkdownText: View {
         switch block {
         case .heading(let level, let text):
             inline(text)
-                .font(level <= 1 ? .system(.title3, design: .rounded, weight: .bold)
-                      : level == 2 ? .system(.headline, design: .rounded, weight: .bold)
-                      : .system(.subheadline, design: .rounded, weight: .semibold))
+                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
+                                lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
+                                weight: level <= 1 ? .bold : .semibold)
                 .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
@@ -47,7 +47,7 @@ struct MarkdownText: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(tint.opacity(0.85)).frame(width: 5, height: 5).offset(y: -2)
+                        Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
                         inline(item)
                     }
                 }
@@ -57,8 +57,8 @@ struct MarkdownText: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(index + 1).")
-                            .font(.system(.callout, design: .rounded, weight: .semibold))
-                            .foregroundStyle(tint)
+                            .font(font.weight(.semibold))
+                            .foregroundStyle(.secondary)
                             .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
                     }
@@ -66,13 +66,13 @@ struct MarkdownText: View {
             }
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.6)).frame(width: 3)
+                RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
                 inline(text).foregroundStyle(.secondary)
             }
         case .code(let language, let code):
             CodeBlock(language: language, code: code)
         case .divider:
-            Divider().overlay(.white.opacity(0.12)).padding(.vertical, 4)
+            Rectangle().fill(ArcaTheme.line2).frame(height: 1).padding(.vertical, 4)
         }
     }
 
@@ -81,7 +81,7 @@ struct MarkdownText: View {
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         ) {
-            // Links in the ember accent, underlined — never the system blue.
+            // Links keep their accent; list markers follow the surrounding text.
             for run in attributed.runs where run.link != nil {
                 attributed[run.range].foregroundColor = tint
                 attributed[run.range].underlineStyle = .single
@@ -123,7 +123,7 @@ private struct CodeBlock: View {
                 .foregroundStyle(copied ? .green : .secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(.white.opacity(0.04))
+            .background(ArcaTheme.surface)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.system(.callout, design: .monospaced))
@@ -131,8 +131,8 @@ private struct CodeBlock: View {
                     .padding(10)
             }
         }
-        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08)))
+        .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ArcaTheme.line))
     }
 }
 

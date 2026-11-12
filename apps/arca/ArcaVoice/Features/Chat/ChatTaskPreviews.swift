@@ -72,7 +72,7 @@ enum ChatTaskPreviews {
         if mode == "markdown" {
             entries.append(entry("user", "Show the summary and next steps"))
             entries.append(entry("assistant", "Here is [the source](https://example.com)."))
-            entries.append(entry("assistant", "### Summary\nTwo decisions are ready to review.\n\n---\n**Next steps**\n- Review the draft\n- Confirm the timing"))
+            entries.append(entry("assistant", markdownFixture))
         } else if mode != "empty" {
             let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
             task.state = .needsUser
@@ -85,6 +85,23 @@ enum ChatTaskPreviews {
             chat.draftText = "Please include the decisions from our meeting and the next steps in the follow-up.\nAdd a clear deadline and leave the draft here for my review before sending anything.\nThis is a third line of a deliberately long draft."
         }
     }
+
+    private static let markdownFixture = """
+    ### Summary
+    Two decisions are ready to review. Read [the source](https://example.com).
+
+    ---
+    **Next steps**
+    - Review the draft
+    - Confirm the timing
+
+    1. Check the recipient
+    2. Approve when ready
+
+    ```swift
+    let ready = true
+    ```
+    """
 
     private static func user(_ text: String) -> ChatMessage {
         ChatMessage(role: .user, parts: [.text(text)])
@@ -262,6 +279,10 @@ enum ChatTaskPreviews {
         let chatScenes: [(String, AnyView)] = [
             ("craft-chat", AnyView(craftChat(ids))),
             ("craft-chat-empty", AnyView(craftChatEmpty)),
+            ("craft-markdown", AnyView(VStack {
+                ChatBubbleView(message: arca(markdownFixture), compact: true, showFace: false)
+                Spacer(minLength: 0)
+            }.padding(16).frame(width: 440, height: 700).background(ArcaTheme.bg))),
         ]
         for (name, view) in chatScenes {
             for scheme in [ColorScheme.light, .dark] {
