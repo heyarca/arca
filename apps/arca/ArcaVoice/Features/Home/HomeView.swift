@@ -14,7 +14,6 @@ struct HomeView: View {
     @State private var vitals = VitalsEngine.shared
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("onboarded") private var onboarded = false
     /// Shown only when the calendar says this is a meeting — see `tapFace`.
     @State private var showingParticipantPrep = false
     @State private var readingShot = false
@@ -134,7 +133,7 @@ struct HomeView: View {
 
     var body: some View {
         ZStack {
-            ArcaBackground(glow: .init(x: 0.5, y: 0.34), intensity: 0.55)
+            ArcaBackground()
 
             // Scrolls now that the home carries the morning card and the section
             // list. The hero still owns the first screenful; the cards peeking
@@ -184,10 +183,6 @@ struct HomeView: View {
             ArcaToastStack(toasts: $toasts)
                 .padding(.horizontal, 16).padding(.bottom, 12)
         }
-        .task { await vitals.refresh() }
-        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
-            OnboardingView { onboarded = true }
-        }
         .sheet(item: $openSection) { section in
             NavigationStack {
                 sectionScreen(section)
@@ -215,17 +210,10 @@ struct HomeView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                RecordingActivityController.shared.startCompanion()
-                greetIfAway()
-            } else if phase == .background {
-                petLastSeen = Date.now.timeIntervalSince1970
-            }
+            if phase == .active { greetIfAway() }
+            else if phase == .background { petLastSeen = Date.now.timeIntervalSince1970 }
         }
-        .onAppear {
-            RecordingActivityController.shared.startCompanion()
-            greetIfAway()
-        }
+        .onAppear { greetIfAway() }
         .onChange(of: phase) { old, new in
             if old == .stopping, new == .idle, services.coordinator.errorMessage == nil {
                 doneUntil = .now.addingTimeInterval(3)
@@ -234,9 +222,6 @@ struct HomeView: View {
         // Timed moods end by themselves.
         .task(id: greetUntil) { await expire(greetUntil) { greetUntil = nil } }
         .task(id: doneUntil) { await expire(doneUntil) { doneUntil = nil } }
-        // Looked up ahead of the tap, never during it: the phone's recording
-        // gesture has to stay instant.
-        .task { await services.participantPrep.refreshDetectedMeeting() }
         .sheet(isPresented: $showingParticipantPrep) {
             ParticipantPrepView(
                 prep: services.participantPrep,
