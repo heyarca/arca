@@ -208,7 +208,7 @@ struct RecordView: View {
                         }
                     }
                 }
-                ArcaActionCard(caption: participantPrep.detectedMeeting?.title ?? L("녹음", "Recording"), symbol: "mic") {
+                ArcaActionCard(caption: recordingCaption, symbol: "mic") {
                     Button(action: stopRecording) {
                         Text(coordinator.phase == .stopping
                              ? L("마무리하는 중이에요", "Finishing up")
@@ -235,6 +235,13 @@ struct RecordView: View {
     }
 
     #if os(iOS)
+    private var recordingCaption: String {
+        guard let meeting = participantPrep.detectedMeeting,
+              let startedAt = coordinator.startedAt,
+              meeting.start <= startedAt, startedAt < meeting.end else { return L("녹음", "Recording") }
+        return meeting.title
+    }
+
     private var liveLanguageName: String? {
         guard transcriptionLocale != "auto" || !detectedSpeechLocale.isEmpty else { return nil }
         let locale = TranscriptionPrefs.liveLocale

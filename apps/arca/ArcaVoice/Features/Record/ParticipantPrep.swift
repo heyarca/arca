@@ -31,7 +31,7 @@ final class ParticipantPrep {
     func prepareInertPreview() {
         lastDetection = .now
         detectedMeeting = CalendarEventInfo(title: "Juniper project review",
-            start: .now.addingTimeInterval(-600), end: .now.addingTimeInterval(600))
+            start: .now.addingTimeInterval(-1800), end: .now.addingTimeInterval(600))
     }
     #endif
 
