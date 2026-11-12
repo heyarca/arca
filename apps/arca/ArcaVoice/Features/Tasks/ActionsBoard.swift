@@ -68,7 +68,7 @@ struct ActionsBoard {
                 return !MeetingDelegation.isMine(name) && item.todoTaskUID == nil
             }
             let openTasks = meetingTasks
-                .filter { $0.uid != primary?.uid }
+                .filter { $0.uid != primary?.uid || [.open, .running, .tossed].contains($0.state) }
                 .filter { ![TaskState.done.rawValue, TaskState.trashed.rawValue].contains($0.stateRaw) }
             if primary != nil || !openTasks.isEmpty {
                 projects.append(Project(session: session, primary: primary,
