@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#endif
 import SwiftData
 import ArcaVoiceKit
 
@@ -392,6 +395,10 @@ struct ChatPetHeader: View {
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.
 struct ChatComposer: View {
+    #if os(iOS)
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var photoLoadFailed = false
+    #endif
     @Binding var text: String
     var listening = false
     var focus: FocusState<Bool>.Binding
@@ -401,6 +408,19 @@ struct ChatComposer: View {
     var onSend: () -> Void = {}
     var body: some View {
         ArcaComposerShell {
+            #if os(iOS)
+            PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(ArcaTheme.ink)
+                    .frame(width: 22, height: 22)
+                    .padding(11)
+                    .contentShape(Rectangle())
+                    .padding(-11)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("사진 첨부", "Attach photo"))
+            #endif
             field
             Button(action: onMic) {
                 Image(systemName: listening ? "waveform" : "mic")
@@ -419,6 +439,34 @@ struct ChatComposer: View {
                 label: text.isEmpty && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
                 action: listening ? onMic : onSend)
         }
+        #if os(iOS)
+        .task(id: selectedPhoto) {
+            guard let photo = selectedPhoto else { return }
+            do {
+                guard let data = try await photo.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data),
+                      let jpeg = image.jpegData(compressionQuality: 0.9) else {
+                    photoLoadFailed = true
+                    return
+                }
+                try Task.checkCancellation()
+                NotificationCenter.default.post(name: .arcaChatWithShare, object: nil, userInfo: [
+                    "conversationId": UUID().uuidString,
+                    "imageData": jpeg,
+                ])
+            } catch is CancellationError {
+                return
+            } catch {
+                photoLoadFailed = true
+            }
+            selectedPhoto = nil
+        }
+        .alert(L("사진을 열 수 없어요", "Couldn't open photo"), isPresented: $photoLoadFailed) {
+            Button(L("확인", "OK"), role: .cancel) { selectedPhoto = nil }
+        } message: {
+            Text(L("다른 사진을 선택해 주세요.", "Choose another photo."))
+        }
+        #endif
     }
 
     @ViewBuilder private var field: some View {
