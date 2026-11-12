@@ -341,7 +341,7 @@ struct SessionDetailView: View {
 
     #endif
 
-    private var iosBody: some View {
+    @ViewBuilder private var iosBody: some View {
         let model = makeTranscriptModel()
         ScrollViewReader { proxy in
             ScrollView {
