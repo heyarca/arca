@@ -124,7 +124,7 @@ struct ActionsReviewBody: View {
                 + Text(who).underline(ActionsLinks.gmailThread(p) != nil)
                     .foregroundStyle(ActionsLinks.gmailThread(p) != nil ? ArcaTheme.link : ArcaTheme.mute)
                 + Text(" · ").foregroundStyle(ArcaTheme.mute)
-                + Text(p.createdAt, style: .relative).foregroundStyle(ArcaTheme.mute))
+                + Text(p.createdAt, format: .relative(presentation: .numeric)).foregroundStyle(ArcaTheme.mute))
             .arcaTypography(size: 12, lineHeight: 18)
             .frame(maxWidth: .infinity)
     }
