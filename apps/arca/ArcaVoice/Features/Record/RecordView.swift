@@ -9,12 +9,18 @@ import UIKit
 struct RecordView: View {
     @State private var idlePulse = false
     #if os(iOS)
+    @State private var participantPrep = AppServices.shared.participantPrep
+    @AppStorage("transcribeLocale") private var transcriptionLocale = "auto"
+    @AppStorage("detectedSpeechLocale") private var detectedSpeechLocale = ""
     @State private var recentLevels = Array(repeating: Double.zero, count: 40)
     @Environment(\.dismiss) private var dismiss
     #endif
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
     @AppStorage("ownerName") private var ownerName = "Me"
+    #if os(iOS)
+    var onClose: (() -> Void)? = nil
+    #endif
     var onSaved: (RecordingSession) -> Void = { _ in }
 
     var body: some View {
@@ -34,7 +40,9 @@ struct RecordView: View {
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
             ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {
+                    if let onClose { onClose() } else { dismiss() }
+                }
             } center: {
                 HStack(spacing: 8) {
                     if coordinator.phase != .idle {
@@ -130,6 +138,11 @@ struct RecordView: View {
                     ArcaPet(size: 176, mood: coordinator.phase == .stopping ? .thinking : .listening,
                             level: coordinator.micLevel)
                         .frame(width: 240, height: 196)
+                        .background {
+                            Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                .frame(width: 180, height: 180).blur(radius: 44)
+                                .accessibilityHidden(true)
+                        }
                     if let startedAt = coordinator.startedAt {
                         Group {
                             if isAudioFlowing {
@@ -148,6 +161,14 @@ struct RecordView: View {
                         }
                     }
                     .frame(height: 34)
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .white.opacity(0.25), location: 0),
+                            .init(color: .white, location: 0.15),
+                            .init(color: .white, location: 0.85),
+                            .init(color: .white.opacity(0.25), location: 1)
+                        ], startPoint: .leading, endPoint: .trailing)
+                    }
                     .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
                     .accessibilityValue("\(Int(coordinator.micLevel * 100))%")
                     .accessibilityElement(children: .ignore)
@@ -166,8 +187,15 @@ struct RecordView: View {
                 .frame(maxWidth: .infinity)
                 captureHealthBanner
                 ArcaInfoCard {
-                    Label(L("실시간 받아쓰기", "Live transcript"), systemImage: "captions.bubble")
-                        .arcaText(.headline)
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(L("실시간 받아쓰기", "Live transcript"), systemImage: "captions.bubble")
+                            .arcaText(.headline)
+                        Spacer(minLength: 8)
+                        if let liveLanguageName {
+                            Text(liveLanguageName)
+                                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                        }
+                    }
                     if coordinator.displaySegments.isEmpty {
                         Text(L("말씀하시면 여기에 받아 적어요", "Your words will appear here as you speak"))
                             .arcaText(.body).foregroundStyle(ArcaTheme.mute)
@@ -180,7 +208,7 @@ struct RecordView: View {
                         }
                     }
                 }
-                ArcaActionCard(caption: L("녹음", "Recording"), symbol: "mic") {
+                ArcaActionCard(caption: recordingCaption, symbol: "mic") {
                     Button(action: stopRecording) {
                         Text(coordinator.phase == .stopping
                              ? L("마무리하는 중이에요", "Finishing up")
@@ -205,6 +233,23 @@ struct RecordView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private var recordingCaption: String {
+        guard let meeting = participantPrep.detectedMeeting,
+              let startedAt = coordinator.startedAt,
+              meeting.start <= startedAt, startedAt < meeting.end else { return L("녹음", "Recording") }
+        return meeting.title
+    }
+
+    private var liveLanguageName: String? {
+        guard transcriptionLocale != "auto" || !detectedSpeechLocale.isEmpty else { return nil }
+        let locale = TranscriptionPrefs.liveLocale
+        let displayLocale = Locale(identifier: L("ko", "en"))
+        let code = locale.language.languageCode?.identifier ?? locale.identifier
+        return displayLocale.localizedString(forLanguageCode: code) ?? code
+    }
+    #endif
 
     private func stopRecording() {
         #if os(iOS)
@@ -402,7 +447,7 @@ private struct LiveSegmentRow: View {
                     .font(.system(size: 10))
                     .frame(width: 22, height: 22)
                     .background(ArcaTheme.surface2, in: Circle())
-                Text(segment.channel == .microphone ? L("마이크", "Microphone") : L("시스템 오디오", "System audio"))
+                Text(segment.channel == .microphone ? L("마이크", "Microphone") : L("상대", "Other"))
                     .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
                 Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
                     .arcaTypography(size: 12, lineHeight: 16)

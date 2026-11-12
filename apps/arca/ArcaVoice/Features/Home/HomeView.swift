@@ -13,8 +13,13 @@ struct HomeView: View {
     private enum Pane: Hashable { case meetings, wiki }
     @State private var pane: Pane = .meetings
 
-    init(selection: Binding<RecordingSession?>) {
+    var searchText: String
+    var isSearching: Bool
+
+    init(selection: Binding<RecordingSession?>, searchText: String = "", isSearching: Bool = false) {
         _selection = selection
+        self.searchText = searchText
+        self.isSearching = isSearching
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -65,7 +70,7 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 ArcaAvatarView(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", "\(askingTasks.count) things I can handle for you"))
+                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", askingTasks.count == 1 ? "1 thing I can handle for you" : "\(askingTasks.count) things I can handle for you"))
                         .arcaText(.headline)
                         .foregroundStyle(ArcaTheme.ink)
                     Text(askingTasks.first?.title ?? "")
@@ -120,7 +125,7 @@ struct HomeView: View {
         }
         if tasksDoneToday > 0 { return L("오늘 할 일 \(tasksDoneToday)개를 대신 끝냈어요", "Finished \(tasksDoneToday) tasks for you today") }
         if todaysSessions == 0 { return L("오늘은 아직 들은 이야기가 없어요", "Nothing recorded yet today") }
-        return L("오늘 \(todaysSessions)번 같이 들었어요", "We've recorded \(todaysSessions) times today")
+        return L("오늘 \(todaysSessions)번 같이 들었어요", todaysSessions == 1 ? "We've recorded 1 time today" : "We've recorded \(todaysSessions) times today")
     }
 
     private func expire(_ until: Date?, _ clear: () -> Void) async {
@@ -141,33 +146,35 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                VStack(spacing: 12) {
-                    ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
-                            onTap: tapFace, onLongPress: holdFace)
-                        .frame(width: 240, height: 196)
-                        .background {
-                            Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
-                                .frame(width: 180, height: 180).blur(radius: 44)
-                                .accessibilityHidden(true)
-                        }
-                        .accessibilityElement()
-                        .accessibilityLabel(L("ARCA", "ARCA"))
-                        .accessibilityHint(phase == .recording
-                            ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                            : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { tapFace() }
-                        .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
-                    LibraryProgressPill()
-                    statusLine
+                if !isSearching {
+                    VStack(spacing: 12) {
+                        ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
+                                onTap: tapFace, onLongPress: holdFace)
+                            .frame(width: 240, height: 196)
+                            .background {
+                                Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                    .frame(width: 180, height: 180).blur(radius: 44)
+                                    .accessibilityHidden(true)
+                            }
+                            .accessibilityElement()
+                            .accessibilityLabel(L("ARCA", "ARCA"))
+                            .accessibilityHint(phase == .recording
+                                ? L("누르면 녹음을 끝내요", "Tap to stop recording")
+                                : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { tapFace() }
+                            .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
+                        LibraryProgressPill()
+                        statusLine
+                    }
+                    if !askingTasks.isEmpty { delegationCard }
+                    conditionCard
+                    ArcaSegmented(selection: $pane, options: [
+                        (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                    ])
                 }
-                if !askingTasks.isEmpty { delegationCard }
-                conditionCard
-                ArcaSegmented(selection: $pane, options: [
-                    (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
-                ])
-                if pane == .meetings {
-                    SessionListView(selection: $selection, embedded: true)
+                if isSearching || pane == .meetings {
+                    SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
                 } else {
                     WikiIndexView()
                 }
@@ -178,7 +185,11 @@ struct HomeView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(ArcaTheme.bg)
+        .onChange(of: searchText) { _, text in
+            if !text.isEmpty { pane = .meetings }
+        }
         .overlay(alignment: .bottom) {
             ArcaToastStack(toasts: $toasts)
                 .padding(.horizontal, 16).padding(.bottom, 12)

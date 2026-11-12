@@ -58,27 +58,22 @@ struct ParticipantsCard: View {
 
     @ViewBuilder
     private var cardContent: some View {
+        #if os(macOS)
         HStack(spacing: 10) {
             Label(L("참가자", "Participants"), systemImage: "person.2.fill")
-                #if os(macOS)
                 .font(.headline)
-                #else
-                .arcaText(.headline)
-                #endif
             Spacer()
-            Button {
-                fetchCalendarAttendees()
-            } label: {
-                if isFetching {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Label(L("캘린더에서 참석자 불러오기", "Pull attendees from your calendar"),
-                          systemImage: "calendar.badge.person.crop")
-                }
-            }
-            .disabled(isFetching)
+            calendarButton
         }
+        #else
+        VStack(alignment: .leading, spacing: 8) {
+            Label(L("참가자", "Participants"), systemImage: "person.2.fill")
+                .arcaText(.headline)
+            calendarButton
+                .arcaText(.caption)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        #endif
 
         if participants.isEmpty {
             Text(L("캘린더에서 불러오면 여기에 참가자가 보여요", "Pull from your calendar to see participants here"))
@@ -138,6 +133,20 @@ struct ParticipantsCard: View {
                 .font(.caption)
                 .foregroundStyle(.orange)
         }
+    }
+
+    private var calendarButton: some View {
+        Button {
+            fetchCalendarAttendees()
+        } label: {
+            if isFetching {
+                ProgressView().controlSize(.small)
+            } else {
+                Label(L("캘린더에서 참석자 불러오기", "Pull attendees from your calendar"),
+                      systemImage: "calendar.badge.person.crop")
+            }
+        }
+        .disabled(isFetching)
     }
 
     private func participantChip(_ participant: SessionParticipant) -> some View {

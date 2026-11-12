@@ -27,6 +27,14 @@ final class ParticipantPrep {
     /// reappear on the next tap.
     @ObservationIgnored private var offeredEventIDs: Set<String> = []
 
+    #if DEBUG && os(iOS)
+    func prepareInertPreview() {
+        lastDetection = .now
+        detectedMeeting = CalendarEventInfo(title: "Juniper project review",
+            start: .now.addingTimeInterval(-1800), end: .now.addingTimeInterval(600))
+    }
+    #endif
+
     /// Looks for a meeting around now. Cheap to call repeatedly: it hits the
     /// network at most once every few minutes, and never blocks a tap — callers
     /// read `detectedMeeting`, which is whatever the last look found.
