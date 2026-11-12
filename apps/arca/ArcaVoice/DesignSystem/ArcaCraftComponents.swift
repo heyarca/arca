@@ -35,11 +35,19 @@ struct ArcaFloatingHeader<Leading: View, Center: View, Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            leading().frame(width: 74, alignment: .leading)
+            ZStack(alignment: .topLeading) {
+                Color.clear.frame(width: 74, height: 0)
+                leading()
+            }
+            .frame(width: 74, alignment: .leading)
             Spacer(minLength: 0)
             center()
             Spacer(minLength: 0)
-            trailing().frame(width: 74, alignment: .trailing)
+            ZStack(alignment: .topTrailing) {
+                Color.clear.frame(width: 74, height: 0)
+                trailing()
+            }
+            .frame(width: 74, alignment: .trailing)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
         .frame(maxWidth: 408)
