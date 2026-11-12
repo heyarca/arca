@@ -144,7 +144,11 @@ extension MeetingDelegation {
     /// proposed Gmail reply with an attachment, and a folded sent reply — so
     /// the Actions tab can be exercised on a Simulator.
     static func seedActionsProjectIfRequested(context: ModelContext) {
-        guard ProcessInfo.processInfo.arguments.contains("-arcaSeedActionsProject") else { return }
+        let args = ProcessInfo.processInfo.arguments
+        // `-arcaSeedActionsSent`: the same scenes one send later — the reply is
+        // out, the follow-up task is done, the timeline has moved on.
+        let afterSend = args.contains("-arcaSeedActionsSent")
+        guard args.contains("-arcaSeedActionsProject") || afterSend else { return }
         let now = Date.now
 
         let seedMeeting = RecordingSession(
@@ -171,7 +175,8 @@ extension MeetingDelegation {
                                 autonomyRationale: "초안을 쓰고 승인을 받을게요",
                                 source: "meeting:seed-actions-seed-round")
         followUp.uid = followUpID
-        followUp.state = .needsUser
+        followUp.state = afterSend ? .done : .needsUser
+        followUp.updatedAt = now.addingTimeInterval(-45 * 60)
         followUp.resultMarkdown = """
         받는 사람: kim@example.com
 
@@ -181,6 +186,9 @@ extension MeetingDelegation {
 
         민성 드림
         """
+        if afterSend {
+            followUp.resultMarkdown? += "\n\n✓ " + L("보냈어요 — kim@example.com", "Sent — kim@example.com")
+        }
         context.insert(followUp)
 
         let betaMeeting = RecordingSession(
@@ -215,7 +223,7 @@ extension MeetingDelegation {
         proposal.subject = "투자 통화: 정리와 다음 단계"
         proposal.question = "김대표님께 후속 메일을 보낼까요?"
         proposal.createdAt = now.addingTimeInterval(-2 * 3600)
-        context.insert(proposal)
+        if !afterSend { context.insert(proposal) }
 
         let sent = ReplyProposal(
             source: "gmail", channel: "kim@example.com", threadTs: "",
@@ -224,7 +232,7 @@ extension MeetingDelegation {
         sent.stateRaw = "sent"
         sent.sentAt = now.addingTimeInterval(-45 * 60)
         sent.createdAt = now.addingTimeInterval(-3 * 3600)
-        context.insert(sent)
+        if afterSend { context.insert(sent) }
 
         try? context.save()
     }

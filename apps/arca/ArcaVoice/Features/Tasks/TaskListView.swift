@@ -54,7 +54,36 @@ struct TaskListView: View {
         .sheet(item: $taskSheet) { ActionsTaskSheet(task: $0) }
         .sheet(item: $resultSheet) { TaskResultSheet(task: $0) }
         .sheet(isPresented: $showAdd) { ActionsQuickAddSheet() }
+        #if DEBUG
+        .task { debugOpenRequestedScreen() }
+        #endif
     }
+
+    #if DEBUG
+    /// `-arcaOpenReview` / `-arcaOpenReceipt` (Debug builds only): push the
+    /// seeded screens directly — Simulator screenshots have no way to tap.
+    private func debugOpenRequestedScreen() {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-arcaOpenReview") || args.contains("-arcaOpenReceipt") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            if args.contains("-arcaOpenReview"), let first = board.needsYou.first {
+                switch first {
+                case .proposal(let p): path = [.reviewProposal(p.uid)]
+                case .draftTask(let t), .failedTask(let t), .manualTask(let t):
+                    path = [.reviewTask(t.uid)]
+                }
+            }
+            if args.contains("-arcaOpenReceipt") {
+                if let task = board.doneTasks.first(where: { $0.sourceRaw.hasPrefix("meeting:") }) {
+                    path = [.receiptTask(task.uid)]
+                } else if let proposal = board.doneProposals.first {
+                    path = [.receiptProposal(proposal.uid)]
+                }
+            }
+        }
+    }
+    #endif
 
     // MARK: Events
 
