@@ -17,7 +17,9 @@ struct RecordView: View {
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
     @AppStorage("ownerName") private var ownerName = "Me"
+    #if os(iOS)
     var onClose: (() -> Void)? = nil
+    #endif
     var onSaved: (RecordingSession) -> Void = { _ in }
 
     var body: some View {
