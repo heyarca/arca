@@ -35,7 +35,7 @@ struct ActionsProjectCard: View {
         }
     }
 
-    // MARK: Header — folder, title, "3/5", subtitle
+    // MARK: Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -48,7 +48,7 @@ struct ActionsProjectCard: View {
                     .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(timeline.doneCount)/\(timeline.steps.count)")
+                Text(L("\(timeline.steps.count)개 중 \(timeline.doneCount)개", "\(timeline.doneCount) of \(timeline.steps.count)"))
                     .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                     .foregroundStyle(ArcaTheme.dim)
             }
@@ -70,7 +70,7 @@ struct ActionsProjectCard: View {
         return L("마무리했어요", "All done")
     }
 
-    // MARK: Progress — 10×5 cells, gap 4
+    // MARK: Progress
 
     private var progress: some View {
         HStack(spacing: 4) {
@@ -79,7 +79,8 @@ struct ActionsProjectCard: View {
                     .fill(step.state == .done ? ArcaTheme.ink
                           : step.state == .now ? ArcaTheme.ember
                           : ActionsTimelineColors.empty)
-                    .frame(width: 10, height: 5)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 5)
             }
         }
         .padding(.bottom, 3)
@@ -105,20 +106,31 @@ struct ActionsProjectCard: View {
                     .arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.state == .now ? .medium : .regular, tracking: -0.15)
                     .foregroundStyle(step.state == .next ? ArcaTheme.dim : ArcaTheme.ink)
+                    .lineLimit(1)
                 Text(step.detail)
                     .arcaTypography(size: 13, lineHeight: 16,
                                     weight: step.accentDetail ? .medium : .regular)
                     .foregroundStyle(step.accentDetail ? ArcaTheme.o1 : ArcaTheme.dim)
+                    .lineLimit(1)
             }
             .padding(.bottom, showsConnector ? 12 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        let stateLabel = step.state == .done ? L("완료", "Done")
+            : step.state == .now ? L("진행 중", "Current") : L("다음", "Next")
         if let task = step.reviewTask {
             Button { onEvent(.reviewTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
                 .accessibilityHint(L("초안을 검토해요", "Opens the draft review"))
+        } else if let task = step.receiptTask {
+            Button { onEvent(.receiptTask(task)) } label: { row.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                .accessibilityHint(L("결과를 확인해요", "Opens the result"))
         } else {
-            row
+            row.accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
         }
     }
 
@@ -134,8 +146,9 @@ struct ActionsProjectCard: View {
                             .foregroundStyle(ArcaTheme.primaryGlyph)
                     }
             case .now:
-                Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
+                Circle().fill(ArcaTheme.userBubble.opacity(0.65))
                     .frame(width: 18, height: 18)
+                    .overlay { Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6) }
             case .next:
                 Circle().strokeBorder(ActionsTimelineColors.rail, lineWidth: 1.5)
                     .frame(width: 18, height: 18)
@@ -143,7 +156,7 @@ struct ActionsProjectCard: View {
             if showsConnector {
                 RoundedRectangle(cornerRadius: 1)
                     .fill(ActionsTimelineColors.empty)
-                    .frame(width: 1.5, height: 6)
+                    .frame(width: 1.5, height: 28)
             }
         }
         .frame(width: 18)

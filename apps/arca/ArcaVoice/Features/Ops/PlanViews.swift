@@ -24,7 +24,7 @@ struct PlanStepList: View {
             }
         }
         .sheet(isPresented: $showCalendarConnect, onDismiss: { retry() }) {
-            NavigationStack { CalendarConnectView() }
+            NavigationStack { CalendarConnectView() }.arcaLegacyDark()
         }
     }
 

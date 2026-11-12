@@ -25,6 +25,9 @@ struct ActionsReviewScreen: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
         .analyticsPrivate()
     }
 
@@ -59,7 +62,7 @@ struct ActionsReviewBody: View {
     @State private var failure: String?
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             sourceLine
             infoCard
             planSteps
@@ -97,7 +100,7 @@ struct ActionsReviewBody: View {
         let who = p.author.isEmpty ? p.channel : p.author
         let source = p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack"
         return (Text("\(source) · ").foregroundStyle(ArcaTheme.mute)
-                + Text(who).foregroundStyle(ArcaTheme.link)
+                + Text(who).underline(ActionsLinks.gmailThread(p) != nil).foregroundStyle(ArcaTheme.link)
                 + Text(" · ").foregroundStyle(ArcaTheme.mute)
                 + Text(p.createdAt, style: .relative).foregroundStyle(ArcaTheme.mute))
             .arcaTypography(size: 12, lineHeight: 18)
@@ -115,7 +118,7 @@ struct ActionsReviewBody: View {
                 }
                 ArcaInfoField(label: L("제목", "Subject"), value: subjectLine)
             }
-            Rectangle().fill(ArcaTheme.ink).frame(width: 10, height: 1)
+            Rectangle().fill(ArcaTheme.line).frame(height: 1)
             bodyText
             if let attachment = attachmentName {
                 ActionsAttachmentRow(name: attachment, path: attachmentPath)
@@ -209,6 +212,7 @@ struct ActionsReviewBody: View {
                     withAnimation(.spring(duration: 0.22)) { editing.toggle() }
                 } label: {
                     Text(editing ? L("고치기 끝내기", "Done editing") : L("초안 고치기", "Edit draft"))
+                        .underline()
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
@@ -219,6 +223,7 @@ struct ActionsReviewBody: View {
                 } label: {
                     Text(showingOriginal ? L("받은 내용 접기", "Hide original")
                                          : L("받은 내용 보기", "Show original"))
+                        .underline()
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
@@ -300,7 +305,7 @@ struct ActionsReviewBody: View {
     @ViewBuilder
     private var secondaryControls: some View {
         if case .proposal(let p) = subject {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
                         withAnimation(.spring(duration: 0.22)) { showDirection.toggle() }
@@ -355,14 +360,20 @@ struct ActionsReviewBody: View {
             }
             .padding(.horizontal, 8)
         }
-        if let failure {
-            Text(failure)
+        if let message = failure ?? previousFailure {
+            Text(message)
                 .arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.o1)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8)
         }
+    }
+
+    private var previousFailure: String? {
+        guard case .proposal(let proposal) = subject, proposal.stateRaw == "failed" else { return nil }
+        return AmbientOps.shared.failureReasons[proposal.uid]
+            ?? L("보내지 못했어요. 다시 시도해 주세요.", "Couldn't send. Try again.")
     }
 
     private func applyDirection() {
@@ -387,6 +398,7 @@ struct ActionsReviewBody: View {
     }
 
     private func send() {
+        guard !sending, !revising, canSend else { return }
         sending = true
         failure = nil
         Task { @MainActor in

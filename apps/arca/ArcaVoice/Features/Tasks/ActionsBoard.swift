@@ -97,7 +97,7 @@ struct ActionsBoard {
          sessions: [RecordingSession], now: Date = .now) {
         // MARK: projects — meetings that produced open work. Meeting tasks
         // live on their project card; everything else fills the sections.
-        let projects = Self.projects(sessions: sessions, tasks: tasks)
+        let projects = Self.projects(sessions: sessions, tasks: tasks + completedTasks)
         self.projects = projects
         let meetingSources = Set(projects.map(\.meetingSource))
 
@@ -199,6 +199,7 @@ struct ProjectTimeline {
         var accentDetail = false
         /// A step standing for a draft that waits for review opens it.
         var reviewTask: TodoTask?
+        var receiptTask: TodoTask?
     }
 
     let steps: [Step]
@@ -252,13 +253,9 @@ struct ProjectTimeline {
                                   title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
                 let when = primary.updatedAt.formatted(
                     .dateTime.hour().minute().locale(Locale(identifier: korean ? "ko_KR" : "en_US")))
-                if let to = TaskEngine.firstEmail(in: primary.title + "\n" + primary.detail
-                                                     + "\n" + (primary.resultMarkdown ?? "")) {
-                    steps.append(Step(id: "send", state: .done, title: L("보냈어요", "Sent"),
-                                      detail: "\(to) · \(when)"))
-                } else {
-                    steps.append(Step(id: "send", state: .done, title: L("보냈어요", "Sent"), detail: when))
-                }
+                steps.append(Step(id: "send", state: .done,
+                                  title: L("후속 작업 완료", "Follow-up completed"), detail: when,
+                                  receiptTask: primary))
             case .open:
                 steps.append(Step(id: "draft", state: .next, title: L("후속 초안", "Follow-up draft"),
                                   detail: primary.title))

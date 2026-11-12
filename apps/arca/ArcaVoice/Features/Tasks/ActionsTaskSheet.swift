@@ -16,6 +16,7 @@ struct ActionsTaskSheet: View {
     @Environment(\.modelContext) private var context
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
     @State private var showingResult = false
+    @State private var resultSheet = false
 
     private var isAsking: Bool { task.state == .open && !task.actionKind.isManual }
 
@@ -37,6 +38,7 @@ struct ActionsTaskSheet: View {
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
         .analyticsPrivate()
+        .sheet(isPresented: $resultSheet) { TaskResultSheet(task: task) }
     }
 
     private var header: some View {
@@ -138,6 +140,12 @@ struct ActionsTaskSheet: View {
 
     private var buttons: some View {
         VStack(spacing: 8) {
+            if task.resultMarkdown?.isEmpty == false {
+                capsule(L("결과 보기", "View result"), prominent: false) { resultSheet = true }
+            }
+            if task.state == .failed {
+                capsule(L("다시 시도", "Try again"), prominent: false) { TaskEngine.shared.start(task) }
+            }
             switch task.state {
             case .done, .trashed:
                 capsule(L("다시 열기", "Reopen"), prominent: true) {
@@ -215,8 +223,8 @@ struct TaskResultSheet: View {
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
         #if os(iOS)
-        .toolbar {
-            ToolbarItemGroup(placement: .bottomBar) {
+        .safeAreaInset(edge: .bottom) {
+            HStack {
                 Button {
                     copy()
                     copied = true
@@ -229,6 +237,8 @@ struct TaskResultSheet: View {
                     Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
                 }
             }
+            .padding(20)
+            .background(ArcaTheme.bg)
         }
         .presentationDetents([.medium, .large])
         #endif
@@ -280,7 +290,8 @@ struct ActionsQuickAddSheet: View {
                     .foregroundStyle(ArcaTheme.ink)
                     .onSubmit(add)
                 ArcaPrimaryRoundButton(symbol: "plus", label: L("추가", "Add"), action: add)
-                    .opacity(draftTitle.isEmpty ? 0.4 : 1)
+                    .opacity(draftTitleIsEmpty ? 0.4 : 1)
+                    .disabled(draftTitleIsEmpty)
             }
             Text(L("적으면 ARCA가 판단해요. 맡길 수 있는 일엔 바로 물어봐요.",
                    "ARCA judges it. Anything it can take, it offers to take."))

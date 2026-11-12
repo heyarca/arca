@@ -16,6 +16,7 @@ enum ActionsEvent {
     case reviewProposal(ReplyProposal)
     case reviewTask(TodoTask)
     case receipt(ReplyProposal)
+    case receiptTask(TodoTask)
     case openTask(TodoTask)
     case result(TodoTask)
     case addTask
@@ -38,6 +39,7 @@ struct ActionsSectionHeader: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -125,6 +127,9 @@ struct ActionsNeedsYouCard: View {
             Button { onEvent(.reviewTask(t)) } label: {
                 Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
             }
+            Button { onEvent(.openTask(t)) } label: {
+                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
+            }
         case .failedTask(let t), .manualTask(let t):
             Button { onEvent(.openTask(t)) } label: {
                 Label(L("자세히 보기", "Details"), systemImage: "info.circle")
@@ -181,6 +186,11 @@ struct ActionsDoneCard: View {
                 Button { onEvent(.openTask(t)) } label: {
                     Label(L("자세히 보기", "Details"), systemImage: "info.circle")
                 }
+                if t.resultMarkdown?.isEmpty == false {
+                    Button { onEvent(.result(t)) } label: {
+                        Label(L("결과 보기", "View result"), systemImage: "doc.text")
+                    }
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -211,7 +221,7 @@ struct ActionsDoneCard: View {
             let when = (p.sentAt ?? p.createdAt).formatted(
                 .dateTime.hour().minute()
                     .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")))
-            return Text("\(L("보냈어요", "Sent")) \(when)")
+            return Text("\(L("보냈어요", "Sent")) \(when) · ")
                 .foregroundStyle(ArcaTheme.mute).fontWeight(.regular)
                 + Text(L("자세히 보기", "View details"))
         case .task(let t):
@@ -226,7 +236,7 @@ struct ActionsDoneCard: View {
         switch subject {
         case .proposal(let p): onEvent(.receipt(p))
         case .task(let t):
-            if t.resultMarkdown?.isEmpty == false { onEvent(.result(t)) } else { onEvent(.openTask(t)) }
+            if t.resultMarkdown?.isEmpty == false { onEvent(.receiptTask(t)) } else { onEvent(.openTask(t)) }
         }
     }
 

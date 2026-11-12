@@ -49,6 +49,8 @@ struct TaskListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ActionsPageContent(board: board) { handle($0) }
+                .analyticsPrivate()
+                .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ActionsRoute.self) { destination($0) }
         }
         .sheet(item: $taskSheet) { ActionsTaskSheet(task: $0) }
@@ -92,6 +94,7 @@ struct TaskListView: View {
         case .reviewProposal(let p): path.append(.reviewProposal(p.uid))
         case .reviewTask(let t): path.append(.reviewTask(t.uid))
         case .receipt(let p): path = [.receiptProposal(p.uid)]
+        case .receiptTask(let t): path = [.receiptTask(t.uid)]
         case .openTask(let t): taskSheet = t
         case .result(let t): resultSheet = t
         case .addTask: showAdd = true

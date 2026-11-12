@@ -23,6 +23,9 @@ struct ActionsReceiptScreen: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
         .analyticsPrivate()
         .task { reloadProject() }
     }
@@ -31,11 +34,18 @@ struct ActionsReceiptScreen: View {
         ArcaFloatingHeader {
             ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
         } center: {
-            ArcaHeaderTitlePill(title: L("보냈어요", "Sent"))
+            ArcaHeaderTitlePill(title: headerTitle)
         } trailing: {
             EmptyView()
         }
         .padding(.top, 6).padding(.bottom, 10)
+    }
+
+    private var headerTitle: String {
+        switch subject {
+        case .proposal: return L("보냈어요", "Sent")
+        case .task: return L("완료", "Completed")
+        }
     }
 
     // MARK: Project card
@@ -63,7 +73,7 @@ struct ActionsReceiptBody: View {
     @State private var showingResult = false
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             contextLine
             receiptCard
             if let project {
@@ -128,7 +138,7 @@ struct ActionsReceiptBody: View {
         switch subject {
         case .proposal(let p): return p.sourceRaw == "gmail" ? L("메일을 보냈어요", "Email sent")
                                                              : L("메시지를 보냈어요", "Message sent")
-        case .task: return L("보냈어요", "Sent")
+        case .task: return L("완료했어요", "Completed")
         }
     }
 
