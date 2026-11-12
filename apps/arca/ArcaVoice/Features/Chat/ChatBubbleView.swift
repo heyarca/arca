@@ -353,8 +353,9 @@ private struct ChatRecordingCard: View {
         let locale = ArcaLanguageResolver.formatterLocale
         let when = ChatTimestamp.label(session.createdAt)
         let wholeSeconds = Int(session.duration)
+        let units: Set<Duration.UnitsFormatStyle.Unit> = wholeSeconds >= 60 ? [.minutes] : [.seconds]
         let duration = Duration.seconds(wholeSeconds >= 60 ? wholeSeconds / 60 * 60 : wholeSeconds)
-            .formatted(.units(allowed: wholeSeconds >= 60 ? [.minutes] : [.seconds], width: .abbreviated).locale(locale))
+            .formatted(.units(allowed: units, width: .abbreviated).locale(locale))
         return "\(when) · \(duration)"
     }
 }
