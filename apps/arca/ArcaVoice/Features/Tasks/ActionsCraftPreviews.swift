@@ -29,6 +29,7 @@ enum ActionsCraftPreviews {
         let container = try! ModelContainer(
             for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         let context = container.mainContext
+        context.autosaveEnabled = false
         let now = Date.now
 
         // The seed-round meeting and its follow-up work.
@@ -134,7 +135,8 @@ enum ActionsCraftPreviews {
         kimSent.createdAt = now.addingTimeInterval(-3 * 3600)
         if sent { context.insert(kimSent) }
 
-        try? context.save()
+        // Keep pending fixtures visible to @Query without saving this disposable store.
+        context.processPendingChanges()
         return (container, Seeds(kimProposal: kimProposal, kimSent: kimSent,
                                  seedMeeting: seedMeeting, betaMeeting: betaMeeting,
                                  followUp: followUp, followUpSent: followUpSent,
