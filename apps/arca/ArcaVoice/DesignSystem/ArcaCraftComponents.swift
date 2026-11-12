@@ -204,7 +204,7 @@ struct ArcaActionCard<Action: View>: View {
             ArcaInsetPill(content: action)
         }
         .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
-        .frame(maxWidth: 342).frame(height: 126)
+        .frame(maxWidth: 342, minHeight: 126)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 }
