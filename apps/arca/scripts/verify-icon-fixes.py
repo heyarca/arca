@@ -34,8 +34,12 @@ assert catalog['properties']['template-rendering-intent'] == 'original'
 widget_catalog=json.loads((ROOT/'ArcaVoiceWidgets/Assets.xcassets/WidgetPet.imageset/Contents.json').read_text())
 assert widget_catalog['properties']['template-rendering-intent'] == 'original'
 assert [(i['filename'],i['scale']) for i in catalog['images']]==[(f'TabHome-{s}x.png',f'{s}x') for s in (1,2,3)]
-assert 'Image("TabHome")\n                        .renderingMode(.original)' in root_view
-assert 'Image("TabChat")\n                        .renderingMode(.template)' in root_view
+tabs = re.findall(r'Tab\(value: ArcaPhoneTab\.(\w+)\)', root_view)
+assert tabs == ['chat', 'library', 'actions', 'profile'], tabs
+assert 'image: "TabProfile"' in root_view
+components = (ROOT/'ArcaVoice/DesignSystem/ArcaCraftComponents.swift').read_text()
+assert 'ArcaPetFrame(size: 30' in components
+assert '.renderingMode(.template)' in components
 assert 'Image("WidgetPet")\n            .renderingMode(.original)' in activity
 compact=activity.split('} compactTrailing: {',1)[1].split('} minimal: {',1)[0]
 assert 'Pose.symbol(' not in compact and 'Text(context.state.startedAt, style: .timer)' in compact
@@ -60,9 +64,10 @@ subprocess.run(['xcrun','swiftc','-parse-as-library','-swift-version','6',str(a.
 subprocess.run([str(a.out/'render-icons'),str(ROOT),str(a.out)],check=True)
 # Real iOS ARM64 compilation of unchanged extracted production glyph body + labels.
 def label(section):
-    return root_view.split(f'Tab(value: AppTab.{section})',1)[1].split('} label: {',1)[1].split('\n            }\n            Tab(value:',1)[0]
+    block = root_view.split(f'Tab(value: ArcaPhoneTab.{section})', 1)[1]
+    return block.split('} label: {', 1)[1].split(' }', 1)[0]
 ios='import SwiftUI\nfunc L(_ ko:String,_ en:String)->String { en }\n'+current
-for section in ('home','chat'):
+for section in ('chat', 'library', 'actions', 'profile'):
     ios += '\nstruct '+section.title()+'LabelProbe: View { var body: some View { '+label(section)+'\n} }\n'
 (a.out/'ios-icon-components.swift').write_text(ios)
 sdk=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'],text=True).strip()
