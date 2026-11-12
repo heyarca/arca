@@ -256,7 +256,7 @@ private struct ProfilePage<Header: View, Content: View>: View {
         .background(ArcaTheme.bg.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
             header().padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 1)
-                .frame(maxWidth: .infinity).background(ArcaTheme.bg.opacity(0.95))
+                .frame(maxWidth: .infinity).background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
         }
         .foregroundStyle(ArcaTheme.ink)
         #if os(iOS)
