@@ -80,12 +80,16 @@ struct LibraryTabView: View {
                 if UserDefaults.standard.string(forKey: "arcaLibraryPreview") != "draft-list" {
                     selectedSession = session
                 }
-            case "audio", "deleted":
+            case "audio", "deleted", "recoverable":
                 let session = LibraryCraftPreviews.seed(in: modelContext)
                 do {
                     try LibraryCraftPreviews.addAudio(to: session,
                         deleted: UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "deleted")
-                    selectedSession = session
+                    if UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "recoverable" {
+                        session.segments = []
+                    } else {
+                        selectedSession = session
+                    }
                 } catch { print("Library audio fixture failed: \(error)") }
             default: break
             }

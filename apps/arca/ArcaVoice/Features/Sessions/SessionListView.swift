@@ -62,7 +62,7 @@ struct SessionListView: View {
                 if !recoverable.isEmpty { recoveryBanner }
                 if !silent.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
+                        Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                               systemImage: "speaker.slash")
                             .arcaText(.headline)
                         Text(FinalPassRunner.silentRecordingMessage)
@@ -121,7 +121,7 @@ struct SessionListView: View {
             }
             if !silent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
+                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                           systemImage: "speaker.slash")
                         .font(.headline)
                     Text(FinalPassRunner.silentRecordingMessage)
@@ -290,7 +290,7 @@ struct SessionListView: View {
         let engine = EngineFactory.transcriptionEngine
         return VStack(alignment: .leading, spacing: 8) {
             Label(L("받아쓰기가 빠진 녹음 \(records.count)개가 있어요. 오디오는 남아 있어요",
-                    "\(records.count) recordings have no transcript. The audio is still here"),
+                    records.count == 1 ? "1 recording has no transcript. The audio is still here" : "\(records.count) recordings have no transcript. The audio is still here"),
                   systemImage: "arrow.trianglehead.2.clockwise")
                 .font(.headline)
 
