@@ -27,7 +27,10 @@ struct ActionsReviewScreen: View {
             ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() })
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header.frame(maxWidth: .infinity)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
+        }
         .background(ArcaBackground())
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)

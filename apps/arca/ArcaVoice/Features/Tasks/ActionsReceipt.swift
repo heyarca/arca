@@ -20,7 +20,10 @@ struct ActionsReceiptScreen: View {
         ScrollView {
             ActionsReceiptBody(subject: subject, project: project, onEvent: onEvent)
         }
-        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header.frame(maxWidth: .infinity)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
+        }
         .background(ArcaBackground())
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)

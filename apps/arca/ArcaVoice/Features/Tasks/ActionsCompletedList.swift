@@ -33,6 +33,8 @@ struct ActionsCompletedList: View {
                 EmptyView()
             }
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+            .frame(maxWidth: .infinity)
+            .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
         }
         .background(ArcaBackground())
         .analyticsPrivate()
