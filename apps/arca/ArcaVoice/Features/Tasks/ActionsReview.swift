@@ -94,7 +94,7 @@ struct ActionsReviewBody: View {
         }
     }
 
-    // MARK: Source line ("메일 · susan.song@hanmi.com · 2시간 전")
+    // MARK: Source line ("메일 · mira@example.com · 2시간 전")
 
     @ViewBuilder
     private var sourceLine: some View {
