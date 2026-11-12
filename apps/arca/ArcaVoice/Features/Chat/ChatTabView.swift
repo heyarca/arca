@@ -15,6 +15,7 @@ struct ChatTabView: View {
     @State private var voice = VoiceTalk()
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
+    @State private var composerHeight: CGFloat = 0
     private let headerClearance: CGFloat = 97
 
     var body: some View {
@@ -182,6 +183,9 @@ struct ChatTabView: View {
             .onChange(of: chat.draftText) {
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
             }
+            .onChange(of: composerHeight) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
         }
     }
 
@@ -257,6 +261,11 @@ struct ChatTabView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 10)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.height
+        } action: { height in
+            composerHeight = height
+        }
         .animation(.easeOut(duration: 0.2), value: voice.isListening)
     }
 
