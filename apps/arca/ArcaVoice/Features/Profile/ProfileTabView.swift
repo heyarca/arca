@@ -270,6 +270,7 @@ struct ProfilePeopleView: View {
     @State private var query = ""
     @State private var loading = false
     @State private var failed = false
+    @State private var failedReset = true
     @State private var nextOffset: Int?
     @State private var searching = false
     @State private var loadedQuery: String?
@@ -310,7 +311,7 @@ struct ProfilePeopleView: View {
             } else {
                 ProfilePeopleGroups(people: people)
                 if failed {
-                    Button(L("더 불러오지 못했어요. 다시 시도", "Couldn't load more. Try again")) { Task { await load(reset: false) } }
+                    Button(L("불러오지 못했어요. 다시 시도", "Couldn't load people. Try again")) { Task { await load(reset: failedReset) } }
                 } else if nextOffset != nil {
                     Button { Task { await load(reset: false) } } label: {
                         Text(loading ? L("불러오는 중", "Loading") : L("더 보기", "Load more"))
@@ -341,6 +342,7 @@ struct ProfilePeopleView: View {
         let offset = reset ? 0 : (nextOffset ?? 0)
         loading = true
         failed = false
+        failedReset = reset
         let page = await PeopleClient.page(query: requestedQuery, offset: offset)
         guard !Task.isCancelled, requestedQuery == query else { return }
         loading = false
