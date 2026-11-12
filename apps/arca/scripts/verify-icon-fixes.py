@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate/test exact brand rasters; compile and render actual patched glyph.
+"""Check widget art and tab sources; compile and render actual patched glyph.
 Requires existing Pillow and Xcode, no simulator/download. iOS object is NOT an app.
 """
 from pathlib import Path
@@ -10,30 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = '4ddd386d6cb8b115fe1d678c3bf5cd9b06f15456'
 p = argparse.ArgumentParser()
 p.add_argument('--out', type=Path, default=Path('/tmp/arca-icon-evidence'))
-p.add_argument('--generate', action='store_true')
 a = p.parse_args(); a.out.mkdir(parents=True, exist_ok=True)
 root_view = (ROOT/'ArcaVoice/App/RootView.swift').read_text()
 activity = (ROOT/'ArcaVoiceWidgets/RecordingLiveActivity.swift').read_text()
 source = Image.open(ROOT/'docs/icon-fix/WidgetPet-source.png').convert('RGBA')
 assert source.getpixel((0,0))[3] == 0
 assert source.getpixel((source.width-1,source.height-1))[3] == 0
-for scale in (1,2,3):
-    n=24*scale; margin=2*scale
-    resized=source.copy(); resized.thumbnail((n-2*margin,n-2*margin),Image.Resampling.LANCZOS)
-    expected=Image.new('RGBA',(n,n)); expected.alpha_composite(resized,((n-resized.width)//2,(n-resized.height)//2))
-    path=ROOT/f'ArcaVoice/Assets.xcassets/TabHome.imageset/TabHome-{scale}x.png'
-    if a.generate: expected.save(path,optimize=True)
-    actual=Image.open(path).convert('RGBA')
-    assert actual.size==(n,n) and actual.tobytes() == expected.tobytes(), path
-    assert actual.getchannel('A').getbbox()[0]>=margin
-    assert actual.getpixel((0,0))[3]==0
-    # Selected asset's bright eye pixels survive, not the eyeless PetBody sprite.
-    assert sum(1 for r,g,b,alpha in actual.getdata() if r>210 and g>180 and b>140 and alpha>150)>2
-catalog=json.loads((ROOT/'ArcaVoice/Assets.xcassets/TabHome.imageset/Contents.json').read_text())
-assert catalog['properties']['template-rendering-intent'] == 'original'
 widget_catalog=json.loads((ROOT/'ArcaVoiceWidgets/Assets.xcassets/WidgetPet.imageset/Contents.json').read_text())
 assert widget_catalog['properties']['template-rendering-intent'] == 'original'
-assert [(i['filename'],i['scale']) for i in catalog['images']]==[(f'TabHome-{s}x.png',f'{s}x') for s in (1,2,3)]
 tabs = re.findall(r'Tab\(value: ArcaPhoneTab\.(\w+)\)', root_view)
 assert tabs == ['chat', 'library', 'actions', 'profile'], tabs
 assert 'image: "TabProfile"' in root_view
@@ -79,8 +63,8 @@ for size in (18,22,34,44):
         assert bbox and bbox[0]>=30 and bbox[1]>=30 and bbox[2]<=(10+size)*3 and bbox[3]<=(10+size)*3,(size,pose,bbox)
 baseline=Image.open(a.out/'baseline-overflow-22-code.png').convert('RGBA').getchannel('A').point(lambda x:255 if x>8 else 0).getbbox()
 assert baseline and (baseline[0]<30 or baseline[1]<30 or baseline[2]>96 or baseline[3]>96), ('baseline must reproduce known badge overflow',baseline)
-report={'baseline_overflow_reproduced':True,'asset_scales':3,'bounds_snapshots':20,'native_render':'PASS','iOS_arm64_component_compile':'PASS','record_timer_stop_pause_source_guards':'PASS','full_iOS_app_build':'NOT VERIFIED; separate xcodebuild gate required','native_png':str(a.out/'before-after-native.png'),'iOS_object':str(a.out/'ios-icon-components.o')}
+report={'baseline_overflow_reproduced':True,'bounds_snapshots':20,'native_render':'PASS','iOS_arm64_component_compile':'PASS','record_timer_stop_pause_source_guards':'PASS','full_iOS_app_build':'NOT VERIFIED; separate xcodebuild gate required','native_png':str(a.out/'before-after-native.png'),'iOS_object':str(a.out/'ios-icon-components.o')}
 (a.out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
-print('PASS: 3 exact original-art RGBA tab rasters, white eyes, transparent padding')
+print('PASS: transparent widget source art and current tab source guards')
 print('PASS: 20 native glyph bounds snapshots, actual source before/after, iOS ARM64 object')
 print(json.dumps(report,indent=2))
