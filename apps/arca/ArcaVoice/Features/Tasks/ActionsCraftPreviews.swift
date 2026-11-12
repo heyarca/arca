@@ -152,6 +152,7 @@ enum ActionsCraftPreviews {
         } trailing: {
             EmptyView()
         }
+        .padding(.horizontal, 16)
         .padding(.top, 6).padding(.bottom, 10)
     }
 
@@ -189,7 +190,7 @@ enum ActionsCraftPreviews {
                                             tasks: [seeds.betaTask, seeds.followUpSent])
             .first { $0.meetingSource == seeds.followUpSent.sourceRaw }
         return VStack(spacing: 0) {
-            sceneHeader(L("보냈어요", "Sent"))
+            sceneHeader(L("완료", "Completed"))
             ActionsReceiptBody(subject: .task(seeds.followUpSent), project: project)
         }
         .background(ArcaBackground())

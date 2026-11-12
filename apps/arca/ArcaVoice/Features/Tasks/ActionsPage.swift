@@ -36,6 +36,7 @@ struct ActionsTabHeader: View {
         } trailing: {
             ArcaHeaderRoundButton(symbol: "plus", label: L("할 일 추가", "Add a task"), action: onAdd)
         }
+        .padding(.horizontal, 16)
         .padding(.top, 6).padding(.bottom, 10)
     }
 }
@@ -58,7 +59,7 @@ struct ActionsSections: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 3)
         .padding(.bottom, 16)
     }
 

@@ -49,6 +49,7 @@ struct ActionsTaskSheet: View {
         } trailing: {
             EmptyView()
         }
+        .padding(.horizontal, 16)
         .padding(.top, 6).padding(.bottom, 10)
     }
 
@@ -252,6 +253,7 @@ struct TaskResultSheet: View {
         } trailing: {
             EmptyView()
         }
+        .padding(.horizontal, 16)
         .padding(.top, 6).padding(.bottom, 10)
     }
 
@@ -281,6 +283,7 @@ struct ActionsQuickAddSheet: View {
             } trailing: {
                 EmptyView()
             }
+            .padding(.horizontal, 16)
             .padding(.top, 6)
             ArcaComposerShell {
                 TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)

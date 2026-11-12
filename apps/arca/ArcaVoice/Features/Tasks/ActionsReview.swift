@@ -39,6 +39,7 @@ struct ActionsReviewScreen: View {
         } trailing: {
             EmptyView()
         }
+        .padding(.horizontal, 16)
         .padding(.top, 6).padding(.bottom, 10)
     }
 }
@@ -100,7 +101,8 @@ struct ActionsReviewBody: View {
         let who = p.author.isEmpty ? p.channel : p.author
         let source = p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack"
         return (Text("\(source) · ").foregroundStyle(ArcaTheme.mute)
-                + Text(who).underline(ActionsLinks.gmailThread(p) != nil).foregroundStyle(ArcaTheme.link)
+                + Text(who).underline(ActionsLinks.gmailThread(p) != nil)
+                    .foregroundStyle(ActionsLinks.gmailThread(p) != nil ? ArcaTheme.link : ArcaTheme.mute)
                 + Text(" · ").foregroundStyle(ArcaTheme.mute)
                 + Text(p.createdAt, style: .relative).foregroundStyle(ArcaTheme.mute))
             .arcaTypography(size: 12, lineHeight: 18)
