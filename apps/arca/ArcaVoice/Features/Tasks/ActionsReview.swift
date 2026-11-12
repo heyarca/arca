@@ -677,6 +677,13 @@ struct ActionsAttachmentRow: View {
             }
         }
         .quickLookPreview($previewURL)
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaOpenActionsAttachment") {
+                previewURL = fileURL
+            }
+        }
+        #endif
     }
 
     private var row: some View {
