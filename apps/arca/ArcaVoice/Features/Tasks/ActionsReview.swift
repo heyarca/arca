@@ -1,0 +1,648 @@
+import SwiftUI
+import SwiftData
+import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+/// The last look before something leaves the device — one info card with the
+/// draft (editable), what it will do, and the send. "아니요" stays one tap
+/// away; a direction rewrites the draft in place.
+struct ActionsReviewScreen: View {
+    enum Subject {
+        case proposal(ReplyProposal)
+        case task(TodoTask)
+    }
+
+    let subject: Subject
+    /// Called after a successful send; the host swaps in the receipt.
+    let onSent: (Subject) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() })
+        }
+        .scrollDismissesKeyboard(.interactively)
+        #if DEBUG
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-arcaActionsScrollBottom") ? .bottom : nil)
+        #endif
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header.frame(maxWidth: .infinity)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
+        }
+        .background(ArcaBackground())
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+        .analyticsPrivate()
+    }
+
+    private var header: some View {
+        ArcaFloatingHeader {
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+        } center: {
+            ArcaHeaderTitlePill(title: L("검토", "Review"))
+        } trailing: {
+            EmptyView()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6).padding(.bottom, 10)
+    }
+}
+
+/// The review content, separated from its scroll so the render harness draws
+/// the same tree without a ScrollView.
+struct ActionsReviewBody: View {
+    let subject: ActionsReviewScreen.Subject
+    let onSent: (ActionsReviewScreen.Subject) -> Void
+    var onClose: () -> Void = {}
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
+    @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
+    @State private var sending = false
+    @State private var editing = false
+    @State private var showingOriginal = false
+    @State private var showDirection = false
+    @State private var direction = ""
+    @State private var revising = false
+    @State private var failure: String?
+    @State private var reviewedTaskDraft = false
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sourceLine
+            infoCard
+            planSteps
+            actionCard
+            secondaryControls
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+        .onAppear {
+            if case .task(let task) = subject, task.state == .needsUser {
+                reviewedTaskDraft = true
+            }
+        }
+        .onChange(of: taskState) { _, state in
+            if state == .running, !sending { reviewedTaskDraft = false }
+        }
+    }
+
+    // MARK: Source line ("메일 · susan.song@hanmi.com · 2시간 전")
+
+    @ViewBuilder
+    private var sourceLine: some View {
+        switch subject {
+        case .proposal(let p):
+            let text = sourceText(p)
+            if let url = ActionsLinks.gmailThread(p) {
+                Button { openURL(url) } label: { text }
+                    .buttonStyle(.plain)
+            } else {
+                text
+            }
+        case .task(let t):
+            if t.sourceRaw.hasPrefix("meeting:") {
+                Text(L("회의에서 나온 일", "From a meeting"))
+                    .arcaTypography(size: 12, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func sourceText(_ p: ReplyProposal) -> some View {
+        let who = p.author.isEmpty ? p.channel : p.author
+        let source = p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack"
+        return (Text("\(source) · ").foregroundStyle(ArcaTheme.mute)
+                + Text(who).underline(ActionsLinks.gmailThread(p) != nil)
+                    .foregroundStyle(ActionsLinks.gmailThread(p) != nil ? ArcaTheme.link : ArcaTheme.mute)
+                + Text(" · ").foregroundStyle(ArcaTheme.mute)
+                + Text(p.createdAt, style: .relative).foregroundStyle(ArcaTheme.mute))
+            .arcaTypography(size: 12, lineHeight: 18)
+            .frame(maxWidth: .infinity)
+    }
+
+    // MARK: The draft card
+
+    private var infoCard: some View {
+        ArcaInfoCard {
+            cardHeader
+            ArcaInfoFields {
+                if let target = sendTarget {
+                    ArcaInfoField(label: targetLabel, value: target)
+                }
+                if let subjectLine {
+                    ArcaInfoField(label: L("제목", "Subject"), value: subjectLine)
+                }
+            }
+            Rectangle().fill(ArcaTheme.line).frame(height: 1)
+            bodyText
+            if let attachment = attachmentName {
+                ActionsAttachmentRow(name: attachment, path: attachmentPath)
+            }
+            editLinks
+        }
+    }
+
+    private var cardHeader: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: headerSymbol)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(ArcaTheme.ink)
+                Text(title)
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .lineLimit(2)
+            }
+            Text(draftStatus)
+                .arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim)
+        }
+    }
+
+    private var draftStatus: String {
+        if case .task(let t) = subject, t.state == .failed, !hasTaskDraft {
+            return L("초안을 만들지 못했어요", "Draft unavailable")
+        }
+        return L("초안 · 아직 안 보냈어요", "Draft · not sent")
+    }
+
+    private var headerSymbol: String {
+        switch subject {
+        case .proposal(let p): return p.sourceRaw == "gmail" ? "envelope" : "bubble.left"
+        case .task: return "envelope.open"
+        }
+    }
+
+    private var title: String {
+        switch subject {
+        case .proposal(let p):
+            if let question = p.question, !question.isEmpty { return question }
+            let who = p.author.isEmpty ? p.channel : p.author
+            return L("\(who)에게 답장", "Reply to \(who)")
+        case .task(let t): return t.title
+        }
+    }
+
+    private var targetLabel: String {
+        if case .proposal(let p) = subject { return p.sourceRaw == "gmail" ? L("받는 사람", "To") : L("채널", "Channel") }
+        return L("받는 사람", "To")
+    }
+
+    private var sendTarget: String? {
+        switch subject {
+        case .proposal(let p):
+            return p.channel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : p.channel
+        case .task(let t):
+            return TaskEngine.firstEmail(in: t.title + "\n" + t.detail + "\n" + (t.resultMarkdown ?? ""))
+        }
+    }
+
+    private var subjectLine: String? {
+        switch subject {
+        case .proposal(let p): return p.subject
+        case .task(let t): return t.title
+        }
+    }
+
+    @ViewBuilder
+    private var bodyText: some View {
+        switch subject {
+        case .proposal(let p):
+            ActionsDraftText(proposal: p, editing: editing)
+                .disabled(sending || !canEdit)
+        case .task(let t):
+            if editing, hasTaskDraft {
+                TextField(L("초안", "Draft"), text: Binding(
+                    get: { t.resultMarkdown ?? "" },
+                    set: { text in
+                        guard !sending, t.state == .needsUser || t.state == .failed else { return }
+                        t.resultMarkdown = text
+                        t.touch()
+                        try? context.save()
+                        copied = false
+                    }
+                ), axis: .vertical)
+                .textFieldStyle(.plain)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.ink)
+                .lineLimit(4...14)
+                .disabled(sending || !canEdit)
+            } else {
+                Text(t.resultMarkdown ?? "")
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var attachmentName: String? {
+        if case .proposal(let p) = subject { return p.attachmentName }
+        return nil
+    }
+
+    private var attachmentPath: String? {
+        if case .proposal(let p) = subject { return p.attachmentPath }
+        return nil
+    }
+
+    @ViewBuilder
+    private var editLinks: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if canEdit {
+                Button {
+                    withAnimation(.spring(duration: 0.22)) { editing.toggle() }
+                } label: {
+                    Text(editing ? L("고치기 끝내기", "Done editing") : L("초안 고치기", "Edit draft"))
+                        .underline()
+                        .foregroundStyle(ArcaTheme.link)
+                }
+                .buttonStyle(.plain)
+            }
+            if originalText != nil {
+                Button {
+                    withAnimation(.spring(duration: 0.22)) { showingOriginal.toggle() }
+                } label: {
+                    Text(showingOriginal ? L("받은 내용 접기", "Hide original")
+                                         : L("받은 내용 보기", "Show original"))
+                        .underline()
+                        .foregroundStyle(ArcaTheme.link)
+                }
+                .buttonStyle(.plain)
+            }
+            if showingOriginal, let original = originalText {
+                Text(original)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .lineLimit(8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+    }
+
+    private var originalText: String? {
+        if case .proposal(let p) = subject, !p.original.isEmpty { return p.original }
+        return nil
+    }
+
+    // MARK: Plan steps (proposals from triage)
+
+    @ViewBuilder
+    private var planSteps: some View {
+        if case .proposal(let p) = subject {
+            let steps = ActionPlan.decode(p.planJSON)
+            if !steps.isEmpty {
+                PlanStepList(steps: steps) {
+                    await ActionPlanRunner.run(p, context: context)
+                }
+                .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    // MARK: Send
+
+    @ViewBuilder
+    private var actionCard: some View {
+        if sendTarget != nil, !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           canSend || sending {
+            ArcaActionCard(caption: sendCaption, symbol: "paperplane") {
+                Button(action: send) {
+                    HStack(spacing: 6) {
+                        if sending {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(sendLabel)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(sending || revising || !canSend)
+            }
+        }
+    }
+
+    private var sendCaption: String {
+        if case .proposal(let p) = subject {
+            if p.attachmentName != nil {
+                return p.sourceRaw == "gmail"
+                    ? L("첨부 1개와 함께 메일을 보내요", "Sends 1 email with 1 attachment")
+                    : L("첨부 1개와 함께 메시지를 보내요", "Sends 1 message with 1 attachment")
+            }
+            return p.sourceRaw == "gmail" ? L("메일을 보내요", "Sends the email")
+                                          : L("메시지를 보내요", "Sends the message")
+        }
+        return L("초안 보내기 시도", "Try sending the draft")
+    }
+
+    private var sendLabel: String {
+        switch subject {
+        case .proposal(let p) where p.stateRaw == "failed": return L("다시 시도", "Retry")
+        case .task(let t) where t.state == .failed || failure != nil: return L("다시 시도", "Retry")
+        default: return L("보내기", "Send")
+        }
+    }
+
+    private var draftText: String {
+        switch subject {
+        case .proposal(let p): return p.draft
+        case .task(let t): return t.resultMarkdown ?? ""
+        }
+    }
+
+    private var taskState: TaskState? {
+        if case .task(let task) = subject { return task.state }
+        return nil
+    }
+
+    private var hasTaskDraft: Bool {
+        guard case .task(let t) = subject else { return false }
+        if t.state == .needsUser || reviewedTaskDraft { return true }
+        return ActionsTaskInfo.hasDraftInLatestRun(t)
+    }
+
+    private var canEdit: Bool {
+        guard !sending, !revising else { return false }
+        switch subject {
+        case .proposal(let p): return p.stateRaw == "proposed" || p.stateRaw == "failed"
+        case .task(let t): return hasTaskDraft && (t.state == .needsUser || t.state == .failed)
+        }
+    }
+
+    private var canSend: Bool {
+        guard sendTarget != nil,
+              !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch subject {
+        case .proposal(let p): return p.stateRaw == "proposed" || p.stateRaw == "failed"
+        case .task(let t): return t.state == .needsUser || (t.state == .failed && hasTaskDraft)
+        }
+    }
+
+    // MARK: Secondary controls (proposals)
+
+    @ViewBuilder
+    private var secondaryControls: some View {
+        if case .proposal(let p) = subject {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.spring(duration: 0.22)) { showDirection.toggle() }
+                    } label: {
+                        Text(L("바꾸기", "Change"))
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                            .foregroundStyle(showDirection ? ArcaTheme.ink : ArcaTheme.mute)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(ArcaTheme.surface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending)
+                    Spacer()
+                    Button {
+                        AmbientOps.shared.skip(p, context: context)
+                        onClose()
+                    } label: {
+                        Text(L("아니요", "No"))
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.mute)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(ArcaTheme.surface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending)
+                }
+                if showDirection {
+                    HStack(spacing: 6) {
+                        TextField(L("바꿀 내용을 알려주세요", "Tell ARCA what to change"),
+                                  text: $direction, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                            .lineLimit(1...3)
+                            .padding(10)
+                            .background(ArcaTheme.surface2,
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .onSubmit(applyDirection)
+                        Button(action: applyDirection) {
+                            if revising {
+                                ProgressView().controlSize(.small).frame(width: 18, height: 18)
+                            } else {
+                                Image(systemName: "arrow.up.circle.fill")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(direction.isEmpty ? AnyShapeStyle(ArcaTheme.mute)
+                                                                       : AnyShapeStyle(ArcaTheme.ink))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(revising || sending || direction.isEmpty)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        if case .task = subject, hasTaskDraft {
+            HStack {
+                Button {
+                    copyDraft()
+                    copied = true
+                } label: {
+                    Label(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy"),
+                          systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                Spacer()
+                ShareLink(item: draftText) {
+                    Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
+                }
+            }
+            .arcaTypography(size: 15, lineHeight: 20)
+            .foregroundStyle(ArcaTheme.link)
+            .padding(.horizontal, 8)
+            if sendTarget == nil {
+                Text(L("받는 사람을 찾지 못했어요. 초안을 복사하거나 공유해서 직접 보내 주세요.",
+                       "No recipient found. Copy or share the draft to send it yourself."))
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .padding(.horizontal, 8)
+            }
+        }
+        if let message = failure ?? previousFailure {
+            Text(message)
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.o1)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 8)
+        }
+    }
+
+    private var previousFailure: String? {
+        switch subject {
+        case .proposal(let p) where p.stateRaw == "failed":
+            return AmbientOps.shared.failureReasons[p.uid]
+                ?? L("보내지 못했어요. 다시 시도해 주세요.", "Couldn't send. Try again.")
+        case .task(let t) where t.state == .failed:
+            return taskFailure(t)
+        default: return nil
+        }
+    }
+
+    private func taskFailure(_ task: TodoTask) -> String {
+        let error = ActionsTaskInfo.loggedSteps(task).last { $0.kind == .failed }?.text
+        if let error, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return error }
+        return hasTaskDraft
+            ? L("보내지 못했어요. 초안을 복사해서 직접 보내 주세요.",
+                "Couldn't send. Copy the draft and send it yourself.")
+            : L("초안을 만들지 못했어요. 뒤로 가서 작업을 다시 시도해 주세요.",
+                "Couldn't prepare the draft. Go back and retry the task.")
+    }
+
+    private func copyDraft() {
+        #if os(iOS)
+        UIPasteboard.general.string = draftText
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(draftText, forType: .string)
+        #endif
+    }
+
+    private func applyDirection() {
+        let text = direction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !revising, !sending else { return }
+        revising = true
+        Task { @MainActor in
+            guard case .proposal(let p) = subject else { return }
+            let applied = await AmbientOps.shared.revise(p, direction: text, context: context)
+            revising = false
+            guard applied else {
+                failure = AmbientOps.shared.lastError
+                    ?? L("고치지 못했어요. 다시 시도해 주세요.", "Couldn't revise. Try again.")
+                return
+            }
+            direction = ""
+            withAnimation(.spring(duration: 0.22)) {
+                showDirection = false
+                editing = true
+            }
+        }
+    }
+
+    private func send() {
+        guard !sending, !revising, canSend else { return }
+        sending = true
+        failure = nil
+        Task { @MainActor in
+            defer { sending = false }
+            guard canSend else { return }
+            switch subject {
+            case .proposal(let p):
+                await AmbientOps.shared.approve(p, context: context)
+                if p.stateRaw == "sent" {
+                    onSent(.proposal(p))
+                } else {
+                    failure = AmbientOps.shared.failureReasons[p.uid]
+                        ?? AmbientOps.shared.lastError
+                        ?? L("보내지 못했어요.", "Couldn't send.")
+                }
+            case .task(let t):
+                guard let desk = TaskEngine.shared.desk else {
+                    failure = L("보내지 못했어요. 초안을 복사해서 직접 보내 주세요.",
+                                "Couldn't send. Copy the draft and send it yourself.")
+                    return
+                }
+                reviewedTaskDraft = true
+                // Only an explicit Retry restores approval of the existing draft.
+                if t.state == .failed { t.state = .needsUser }
+                await desk.approve(t)
+                if t.state == .done {
+                    onSent(.task(t))
+                } else {
+                    failure = taskFailure(t)
+                }
+            }
+        }
+    }
+}
+
+/// The draft body, editable in place — `@Bindable` needs its own view.
+struct ActionsDraftText: View {
+    @Bindable var proposal: ReplyProposal
+    var editing: Bool
+
+    var body: some View {
+        if editing {
+            TextField(L("초안", "Draft"), text: $proposal.draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.ink)
+                .lineLimit(4...14)
+        } else {
+            Text(proposal.draft)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Where a gmail reply thread opens, when one is known.
+enum ActionsLinks {
+    static func gmailThread(_ proposal: ReplyProposal) -> URL? {
+        guard proposal.sourceRaw == "gmail", !proposal.threadTs.isEmpty else { return nil }
+        return URL(string: "https://mail.google.com/mail/u/0/#all/\(proposal.threadTs)")
+    }
+}
+
+/// Attachment metadata, without implying that the file can be opened here.
+struct ActionsAttachmentRow: View {
+    let name: String
+    let path: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var fileSize: String? {
+        guard let path,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let bytes = attributes[.size] as? Int, bytes > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(ArcaTheme.dim)
+                .frame(width: 34, height: 34)
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .lineLimit(1)
+                if let fileSize {
+                    Text(fileSize)
+                        .arcaTypography(size: 12, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.mute)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 9).padding(.trailing, 12).padding(.vertical, 9)
+        .background(ArcaTheme.surface2,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.05 : 0), lineWidth: 1)
+        }
+        .shadow(color: ArcaTheme.ink.opacity(colorScheme == .light ? 0.04 : 0), radius: 2, x: 0, y: 1)
+        .accessibilityElement(children: .combine)
+    }
+}

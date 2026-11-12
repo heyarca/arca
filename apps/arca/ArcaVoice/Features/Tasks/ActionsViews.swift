@@ -1,0 +1,447 @@
+import SwiftUI
+import SwiftData
+import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+
+private func arcaImpact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+    UIImpactFeedbackGenerator(style: style).impactOccurred()
+}
+#endif
+
+/// Everything the Actions tab can ask its host to do. The tab owns
+/// navigation and sheets; the cards stay stateless.
+enum ActionsEvent {
+    case reviewProposal(ReplyProposal)
+    case reviewTask(TodoTask)
+    case receipt(ReplyProposal)
+    case receiptTask(TodoTask)
+    case openTask(TodoTask)
+    case result(TodoTask)
+    case addTask
+    case completedHistory
+}
+
+// MARK: - Section header ("Needs you · 1")
+
+struct ActionsSectionHeader: View {
+    let title: String
+    let count: Int
+    var accent = false
+
+    var body: some View {
+        HStack {
+            Text(title).foregroundStyle(accent ? ArcaTheme.o1 : ArcaTheme.mute)
+            Spacer(minLength: 8)
+            Text("\(count)").foregroundStyle(accent ? ArcaTheme.o1 : ArcaTheme.mute)
+        }
+        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: - Needs-you card
+
+/// One thing that stops until the owner answers — the design's action card:
+/// a muted caption row naming the work, and an inset pill with the action.
+struct ActionsNeedsYouCard: View {
+    let item: ActionsBoard.NeedsYou
+    /// Meeting title when the task grew out of one ("Email to Kim · Seed round").
+    var context: String? = nil
+    let onEvent: (ActionsEvent) -> Void
+
+    var body: some View {
+        ArcaActionCard(caption: caption, symbol: symbol) {
+            actionButton
+        }
+        .contextMenu { contextActions }
+        .onTapGesture {
+            switch item {
+            case .proposal(let proposal): onEvent(.reviewProposal(proposal))
+            case .draftTask(let task), .failedTask(let task), .manualTask(let task): onEvent(.openTask(task))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(caption)
+    }
+
+    private var caption: String {
+        let base: String
+        switch item {
+        case .proposal(let p):
+            let who = p.author.isEmpty ? p.channel : p.author
+            base = "\(p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(who)"
+        case .draftTask(let t), .failedTask(let t), .manualTask(let t):
+            base = t.title
+        }
+        return context.map { "\(base) · \($0)" } ?? base
+    }
+
+    private var symbol: String {
+        switch item {
+        case .proposal(let p): return p.sourceRaw == "gmail" ? "envelope" : "bubble.left"
+        case .draftTask: return "envelope.open"
+        case .failedTask: return "exclamationmark.circle"
+        case .manualTask: return "circle"
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        switch item {
+        case .proposal(let p):
+            if p.stateRaw == "failed" {
+                pill(muted: nil, emphasis: L("다시 보내기", "Send again")) { onEvent(.reviewProposal(p)) }
+            } else {
+                pill(muted: L("초안 · ", "Draft · "),
+                     emphasis: L("확인하고 보내기", "Review and send")) { onEvent(.reviewProposal(p)) }
+            }
+        case .draftTask(let t):
+            pill(muted: L("초안 · ", "Draft · "),
+                 emphasis: L("확인하고 보내기", "Review and send")) { onEvent(.reviewTask(t)) }
+        case .failedTask(let t):
+            pill(muted: nil, emphasis: L("다시 시도", "Try again")) { onEvent(.openTask(t)) }
+        case .manualTask(let t):
+            pill(emphasis: L("완료", "Done")) { complete(t) }
+        }
+    }
+
+    private func pill(muted: String? = nil, emphasis: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                if let muted {
+                    Text(muted).foregroundStyle(ArcaTheme.mute).fontWeight(.regular)
+                }
+                Text(emphasis)
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var contextActions: some View {
+        switch item {
+        case .proposal(let p):
+            Button { onEvent(.reviewProposal(p)) } label: {
+                Label(L("검토하기", "Review"), systemImage: "envelope.open")
+            }
+        case .draftTask(let t):
+            Button { onEvent(.reviewTask(t)) } label: {
+                Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
+            }
+            Button { onEvent(.openTask(t)) } label: {
+                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
+            }
+        case .failedTask(let t), .manualTask(let t):
+            Button { onEvent(.openTask(t)) } label: {
+                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
+            }
+            Button(role: .destructive, action: { delete(t) }) {
+                Label(L("삭제", "Delete"), systemImage: "trash")
+            }
+        }
+    }
+
+    private func complete(_ task: TodoTask) {
+        #if os(iOS)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        task.state = .done
+        task.touch()
+        try? task.modelContext?.save()
+        RelaySync.shared.scheduleSync()
+    }
+
+    /// Tombstone, not a hard delete — a hard delete resurrects on the next
+    /// relay pull because the other side still has the task.
+    private func delete(_ task: TodoTask) {
+        task.state = .trashed
+        task.touch()
+        try? task.modelContext?.save()
+        RelaySync.shared.scheduleSync()
+    }
+
+}
+
+// MARK: - Done card ("Sent 2:24 PM · View details")
+
+struct ActionsDoneCard: View {
+    enum Subject {
+        case proposal(ReplyProposal)
+        case task(TodoTask)
+    }
+    let subject: Subject
+    var context: String? = nil
+    let onEvent: (ActionsEvent) -> Void
+
+    var body: some View {
+        ArcaActionCard(caption: caption, symbol: symbol) {
+            Button(action: primary) {
+                actionText.frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
+            }
+                .buttonStyle(.plain)
+        }
+        .onTapGesture { onTap() }
+        .contextMenu {
+            if case .task(let t) = subject {
+                Button { onEvent(.openTask(t)) } label: {
+                    Label(L("자세히 보기", "Details"), systemImage: "info.circle")
+                }
+                if t.resultMarkdown?.isEmpty == false {
+                    Button { onEvent(.result(t)) } label: {
+                        Label(L("결과 보기", "View result"), systemImage: "doc.text")
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var caption: String {
+        let base: String
+        switch subject {
+        case .proposal(let p):
+            let who = p.author.isEmpty ? p.channel : p.author
+            base = "\(p.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(who)"
+        case .task(let t):
+            base = sourcePrefix(t).map { "\($0) · \(t.title)" } ?? t.title
+        }
+        return context.map { "\(base) · \($0)" } ?? base
+    }
+
+    private var symbol: String {
+        switch subject {
+        case .proposal: return "checkmark.circle"
+        case .task(let t): return t.resultMarkdown?.isEmpty == false ? "checkmark.circle" : "checkmark"
+        }
+    }
+
+    private var actionText: some View {
+        switch subject {
+        case .proposal(let p):
+            let when = (p.sentAt ?? p.createdAt).formatted(
+                .dateTime.hour().minute()
+                    .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")))
+            return Text("\(L("보냈어요", "Sent")) \(when) · ")
+                .foregroundStyle(ArcaTheme.mute).fontWeight(.regular)
+                + Text(L("자세히 보기", "View details"))
+        case .task(let t):
+            if t.resultMarkdown?.isEmpty == false {
+                return Text(L("결과 보기", "View result"))
+            }
+            return Text(L("자세히 보기", "Details"))
+        }
+    }
+
+    private func primary() {
+        switch subject {
+        case .proposal(let p): onEvent(.receipt(p))
+        case .task(let t):
+            if t.sourceRaw.hasPrefix("meeting:") { onEvent(.receiptTask(t)) }
+            else if t.resultMarkdown?.isEmpty == false { onEvent(.result(t)) }
+            else { onEvent(.openTask(t)) }
+        }
+    }
+
+    private func onTap() {
+        switch subject {
+        case .proposal(let p): onEvent(.receipt(p))
+        case .task(let t): onEvent(.openTask(t))
+        }
+    }
+
+    private func sourcePrefix(_ task: TodoTask) -> String? {
+        if task.sourceRaw.hasPrefix("meeting:") { return L("회의", "Meeting") }
+        return nil
+    }
+}
+
+// MARK: - ARCA-at-work row
+
+/// Delegated work in flight, or a suggestion still asking to be tossed.
+/// Compact grouped rows — the design gives this no card of its own.
+struct ActionsWorkingRow: View {
+    @Bindable var task: TodoTask
+    let onEvent: (ActionsEvent) -> Void
+
+    /// ARCA judged it can do this itself and the user hasn't answered yet.
+    private var isAsking: Bool { task.state == .open && !task.actionKind.isManual }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                statusIcon.frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title).lineLimit(2)
+                        .foregroundStyle(ArcaTheme.ink)
+                    statusLine
+                }
+                Spacer(minLength: 0)
+            }
+            if isAsking { ActionsAskRow(task: task) }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { onEvent(.openTask(task)) }
+        .contextMenu {
+            Button { onEvent(.openTask(task)) } label: {
+                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
+            }
+            Button(role: .destructive, action: delete) {
+                Label(L("삭제", "Delete"), systemImage: "trash")
+            }
+        }
+        .analyticsPrivate()
+        .onAppear { if isAsking { ActionsAskRow.markAsked(task) } }
+        .onChange(of: isAsking) { _, asking in if asking { ActionsAskRow.markAsked(task) } }
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        switch task.state {
+        case .running, .tossed:
+            DotLoader(size: 14)
+        default:
+            Image(systemName: "sparkles")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(ArcaTheme.mute)
+        }
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        switch task.state {
+        case .running:
+            Text(L("ARCA가 처리하는 중이에요", "ARCA is working on it"))
+                .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+        case .tossed:
+            Text(L("맥으로 보냈어요. 맥의 ARCA가 처리해요.", "Sent to your Mac. ARCA will run it there."))
+                .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+        default:
+            if let plan = ActionsTaskInfo.planLine(task) {
+                Text(plan).arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.mute).lineLimit(2)
+            }
+        }
+    }
+
+    private func delete() {
+        #if os(iOS)
+        arcaImpact(.rigid)
+        #endif
+        task.state = .trashed
+        task.touch()
+        try? task.modelContext?.save()
+        RelaySync.shared.scheduleSync()
+    }
+}
+
+/// "대신 처리할까요?" — the user's yes is the permission to act.
+struct ActionsAskRow: View {
+    @Bindable var task: TodoTask
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(L("대신 처리할까요?", "Want me to handle it?"))
+                .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                .foregroundStyle(ArcaTheme.ink)
+            Spacer(minLength: 4)
+            Button {
+                #if os(iOS)
+                arcaImpact(.rigid)
+                #endif
+                BrainClient.track("proposal_rejected")
+                Self.report("rejected", task)
+                task.actionKind = .manual
+                task.autonomyRationale = L("직접 하기로 했어요.", "You're handling this one.")
+                task.touch()
+                try? task.modelContext?.save()
+                RelaySync.shared.scheduleSync()
+            } label: {
+                Text(L("직접 할게요", "I'll do it"))
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(ArcaTheme.surface2, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Button {
+                #if os(iOS)
+                arcaImpact(.medium)
+                #endif
+                BrainClient.track("proposal_approved")
+                Self.report("approved", task)
+                TaskEngine.shared.toss(task, approved: true)
+            } label: {
+                Text(L("맡길게요", "Go ahead"))
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.primaryGlyph)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(ArcaTheme.primaryButton, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 2)
+    }
+
+    /// Counts each question once for the funnel, however often the row redraws.
+    static func markAsked(_ task: TodoTask) {
+        let key = "askedTaskUIDs"
+        var asked = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        guard asked.insert(task.uid.uuidString).inserted else { return }
+        UserDefaults.standard.set(Array(asked.suffix(500)), forKey: key)
+        BrainClient.track("proposal_shown")
+        report("shown", task)
+    }
+
+    static func report(_ phase: String, _ task: TodoTask) {
+        Analytics.proposal(phase, id: task.uid, kind: task.actionKindRaw, title: task.title,
+                           source: task.sourceRaw, since: task.createdAt)
+    }
+}
+
+// MARK: - Task facts shared by the sheet and rows
+
+enum ActionsTaskInfo {
+    @MainActor
+    static func loggedSteps(_ task: TodoTask) -> [TaskStep] {
+        let uid = task.uid
+        let descriptor = FetchDescriptor<TaskStep>(predicate: #Predicate { $0.taskUID == uid },
+                                                   sortBy: [SortDescriptor(\.at)])
+        return (try? task.modelContext?.fetch(descriptor)) ?? []
+    }
+
+    @MainActor
+    static func hasDraftInLatestRun(_ task: TodoTask) -> Bool {
+        let steps = loggedSteps(task)
+        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
+        return steps[latestRun...].contains { $0.kind == .draft }
+    }
+
+    /// One plain line on what "네" will do — not the classifier's reasoning.
+    static func planLine(_ task: TodoTask) -> String? {
+        guard task.state == .open else { return nil }
+        switch task.actionKind {
+        case .research: return L("찾아보고 출처와 함께 정리할게요.", "I'll look it up and summarize it with sources.")
+        case .draft, .send: return L("바로 보낼 수 있게 초안을 써둘게요.", "I'll write a draft you can send as is.")
+        case .broad: return L("할 수 있는 만큼 준비해둘게요.", "I'll get it as far as I can.")
+        case .manual:
+            return task.autonomyRationale.isEmpty || task.autonomyRationale.hasPrefix(L("직접", "You"))
+                ? nil : L("직접 해야 하는 일이에요.", "This one needs you.")
+        }
+    }
+
+    /// Result text for a two-line preview: markdown marks and links stripped.
+    static func plainPreview(_ markdown: String) -> String {
+        var out = markdown.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+        out = out.replacingOccurrences(of: #"(\*\*|__|`|^#+\s*)"#, with: "", options: [.regularExpression])
+        out = out.replacingOccurrences(of: #"(?m)^#+\s*"#, with: "", options: .regularExpression)
+        return out.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
+    }
+}
