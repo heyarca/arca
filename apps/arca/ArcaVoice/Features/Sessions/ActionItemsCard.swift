@@ -54,13 +54,14 @@ struct ActionItemsCard: View {
     }
 
     var body: some View {
-        ArcaInfoCard {
-            Label(L("할 일", "Action items"), systemImage: "flag.fill")
-                .font(.headline)
-
-            ForEach(groupedItems) { group in
-                groupView(group)
-            }
+        Group {
+            #if os(macOS)
+            VStack(alignment: .leading, spacing: 12) { cardContent }
+                .padding(14)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+            #else
+            ArcaInfoCard { cardContent }
+            #endif
         }
         .popover(item: $editing) { draft in
             ActionItemEditor(
@@ -71,7 +72,20 @@ struct ActionItemsCard: View {
             .frame(minWidth: 300)
             .padding()
             .presentationCompactAdaptation(.sheet)
-            .arcaLegacyDark()
+        }
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        Label(L("할 일", "Action items"), systemImage: "flag.fill")
+            #if os(macOS)
+            .font(.headline)
+            #else
+            .arcaText(.headline)
+            #endif
+
+        ForEach(groupedItems) { group in
+            groupView(group)
         }
     }
 

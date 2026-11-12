@@ -18,6 +18,62 @@ struct SessionAudioBar: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
+        iosBody
+        #endif
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if session.audioAssets.isEmpty, session.duration > 0 {
+                purgedRow
+            } else if localFiles.isEmpty {
+                downloadRow
+            } else {
+                macPlayerRow
+                sendRow
+            }
+            statusRow
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        .onDisappear { playback.stop() }
+    }
+
+    private var macPlayerRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                playback.toggle(files: localFiles)
+            } label: {
+                Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.tint)
+            }
+            .buttonStyle(.arcaPress)
+
+            VStack(spacing: 3) {
+                Slider(
+                    value: Binding(
+                        get: { playback.progress },
+                        set: { playback.seek(to: $0, files: localFiles) }),
+                    in: 0...1)
+                HStack {
+                    Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond)))
+                    Spacer()
+                    Text(Duration.seconds(playback.duration).formatted(.time(pattern: .minuteSecond)))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    #endif
+
+    private var iosBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if session.audioAssets.isEmpty, session.duration > 0 {
                 ArcaInfoCard { purgedRow }
