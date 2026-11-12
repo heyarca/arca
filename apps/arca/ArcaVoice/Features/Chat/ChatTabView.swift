@@ -183,6 +183,11 @@ struct ChatTabView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, contentTop)
                     .padding(.bottom, 12)
+                    // The conversation hugs the composer, like the reference;
+                    // older messages scroll under the header.
+                    .frame(maxWidth: .infinity,
+                           minHeight: max(0, availableHeight - 74),
+                           alignment: .bottomLeading)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -225,6 +230,8 @@ struct ChatTabView: View {
                         chat.send()
                     } label: {
                         ArcaTextBubble { Text(prompt) }
+                            .fixedSize()
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .buttonStyle(.arcaPress)
                 }
