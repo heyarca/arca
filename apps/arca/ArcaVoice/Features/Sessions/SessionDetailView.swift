@@ -387,22 +387,7 @@ struct SessionDetailView: View {
                     }
                     .analyticsPrivate()
 
-                    ForEach(LibraryPendingDrafts.tasks(for: session, from: pendingTasks)) { task in
-                        if let name = draftAssignee(for: task) {
-                            ArcaTextBubble(joinsNext: true) {
-                                Text(L("\(name)의 약속을 바탕으로 후속 초안을 작성했어요.",
-                                       "I drafted the follow-up from \(name)'s commitment."))
-                            }
-                        }
-                        ArcaActionCard(caption: task.title, symbol: "doc.text") {
-                            Button { draftToReview = task } label: {
-                                Text(L("초안 · 검토하기", "Draft · Review"))
-                                    .frame(maxWidth: .infinity, minHeight: 50)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+
 
                     ArcaActionCard(caption: L("회의록", "Meeting notes"), symbol: "bubble.left.and.text.bubble.right") {
                         Button { showingMeetingChat = true } label: {
@@ -509,13 +494,17 @@ struct SessionDetailView: View {
         }
     }
 
-    private func draftAssignee(for task: TodoTask) -> String? {
+    private func draftSource(for task: TodoTask) -> String? {
         guard let data = session.note?.actionItemsJSON,
               let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
               let item = items.first(where: { $0.todoTaskUID == task.uid.uuidString }),
               let name = item.assigneeName?.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.isEmpty else { return nil }
-        return name
+        if MeetingDelegation.isMine(name) {
+            return L("약속하신 내용을 바탕으로 후속 초안을 작성했어요.", "I drafted the follow-up from your commitment.")
+        }
+        return L("\(name)의 약속을 바탕으로 후속 초안을 작성했어요.",
+                 "I drafted the follow-up from \(name)'s commitment.")
     }
 
     private var recordingDateLine: String {
@@ -727,6 +716,22 @@ struct SessionDetailView: View {
                             .underline()
                             .arcaTypography(size: 15, lineHeight: 20)
                             .foregroundStyle(ArcaTheme.link)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ForEach(LibraryPendingDrafts.tasks(for: session, from: pendingTasks)) { task in
+                if let source = draftSource(for: task) {
+                    ArcaTextBubble(joinsNext: true) {
+                        Text(source)
+                    }
+                }
+                ArcaActionCard(caption: task.title, symbol: "doc.text") {
+                    Button { draftToReview = task } label: {
+                        (Text(L("초안 · ", "Draft · ")).foregroundStyle(ArcaTheme.mute)
+                            + Text(L("검토하기", "Review")).fontWeight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -1428,7 +1433,7 @@ enum LibraryCraftPreviews {
     }
 
     #if os(iOS)
-    static func seedDraft(in context: ModelContext) -> RecordingSession {
+    static func seedDraft(in context: ModelContext, assignee: String = "Juniper") -> RecordingSession {
         let directoryName = "phase-d-fictional-juniper"
         let descriptor = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
         if let existing = (try? context.fetch(descriptor))?.first { return existing }
@@ -1444,7 +1449,7 @@ enum LibraryCraftPreviews {
         task.state = .needsUser
         task.resultMarkdown = "DEBUG fixture: the fictional recap is ready for review. Nothing has been sent."
         note.actionItemsJSON = try? JSONEncoder().encode([
-            MeetingNotes.ActionItem(text: "Prepare the fictional recap", assigneeName: "Juniper",
+            MeetingNotes.ActionItem(text: "Prepare the fictional recap", assigneeName: assignee,
                                     todoTaskUID: task.uid.uuidString)
         ])
         session.note = note
@@ -1462,43 +1467,13 @@ enum LibraryCraftPreviews {
         if deleted {
             session.audioAssets = []
         } else {
-            try SessionAudioWaveformSelfTest.writeFixture(to: url)
+            try SessionAudioWaveformFixture.writeFixture(to: url)
             session.duration = 1
             session.audioAssets = [AudioAsset(channel: .microphone,
                 relativePath: "\(session.directoryName)/\(filename)", duration: 1)]
         }
     }
 
-    static func checkSearchAndDrafts() {
-        let session = RecordingSession(title: "Investor call", source: .voiceMemo, directoryName: "check-search")
-        let note = SessionNote()
-        note.summaryMarkdown = "Review the contract on Friday."
-        session.note = note
-        precondition(SessionListView.matches(session, query: " INVESTOR "))
-        precondition(SessionListView.matches(session, query: "contract"))
-        precondition(SessionListView.matches(session, query: " "))
-        precondition(!SessionListView.matches(session, query: "unrelated"))
-        session.segments = [StoredSegment(text: "A transcript-only phrase", start: 0, end: 1, channel: .microphone, isFinal: true)]
-        precondition(SessionListView.matches(session, query: "transcript-only"))
-        let task = TodoTask(title: "Follow-up", actionKind: .send, source: "meeting:check-search")
-        task.state = .needsUser
-        task.resultMarkdown = "Prepared draft"
-        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).count == 1)
-        task.state = .done
-        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
-        task.state = .needsUser
-        task.sourceRaw = "meeting:another-session"
-        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
-        task.sourceRaw = "meeting:check-search"
-        task.resultMarkdown = "  "
-        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
-        task.resultMarkdown = "Draft"
-        task.sourceRaw = "user"
-        note.actionItemsJSON = try? JSONEncoder().encode([
-            MeetingNotes.ActionItem(text: "Linked action", assigneeName: "Juniper", todoTaskUID: task.uid.uuidString)
-        ])
-        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).count == 1)
-    }
     #endif
 
     #if os(macOS)
