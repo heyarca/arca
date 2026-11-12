@@ -53,6 +53,39 @@ enum ChatTaskPreviews {
         return (container, ids)
     }
 
+    /// Inert simulator fixtures: restore messages without sending a turn or running a task.
+    static func seedSimulator(_ chat: ChatSession, context: ModelContext) {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
+        let mode = args[index + 1]
+        guard chat.messages.isEmpty else { return }
+        var entries: [ChatLogEntry] = []
+        func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
+            ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
+        }
+        if mode == "long" {
+            for number in 1...12 {
+                entries.append(entry("user", "Question \(number): what did we decide?"))
+                entries.append(entry("assistant", "Decision \(number) is ready to review. No message has been sent."))
+            }
+        }
+        if mode == "markdown" {
+            entries.append(entry("user", "Show the summary and next steps"))
+            entries.append(entry("assistant", "Here is [the source](https://example.com)."))
+            entries.append(entry("assistant", "### Summary\nTwo decisions are ready to review.\n\n---\n**Next steps**\n- Review the draft\n- Confirm the timing"))
+        } else if mode != "empty" {
+            let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
+            task.state = .needsUser
+            context.insert(task)
+            entries.append(entry("user", "Draft the follow-up"))
+            entries.append(entry("assistant", "Done. Nothing is sent until you review it.", tasks: [task.uid]))
+        }
+        chat.restore(from: entries)
+        if args.contains("-arcaChatLongDraft") {
+            chat.draftText = "Please include the decisions from our meeting and the next steps in the follow-up.\nAdd a clear deadline and leave the draft here for my review before sending anything.\nThis is a third line of a deliberately long draft."
+        }
+    }
+
     private static func user(_ text: String) -> ChatMessage {
         ChatMessage(role: .user, parts: [.text(text)])
     }
@@ -86,8 +119,7 @@ enum ChatTaskPreviews {
                     .foregroundStyle(ArcaTheme.ink)
                 VStack(spacing: 8) {
                     ForEach(ChatStarters.prompts, id: \.self) { prompt in
-                        ArcaTextBubble { Text(prompt) }
-                            .fixedSize()
+                        ChatStarterChip(prompt: prompt)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
@@ -126,10 +158,11 @@ enum ChatTaskPreviews {
             ZStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 12) { messages }
                     .padding(.horizontal, 16)
-                    .padding(.top, 108)
-                    .padding(.bottom, 12)
+                    .padding(.top, 159)
+                    .padding(.bottom, 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: bottomAnchored ? .bottomLeading : .topLeading)
+                ChatHeaderFade().frame(height: 176)
                 header
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -137,10 +170,10 @@ enum ChatTaskPreviews {
                 VStack(spacing: 10) {
                     ChatComposer(text: $draft, focus: $focused, snapshot: true, onMic: {}, onSend: {})
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 24)
                     ArcaFloatingTabBar(selection: $tab)
-                        .padding(.horizontal, 21)
+                        .padding(.horizontal, 20.5)
                 }
-                .padding(.horizontal, 16)
                 .padding(.bottom, 21)
             }
             .background(ArcaTheme.bg)
@@ -157,13 +190,7 @@ enum ChatTaskPreviews {
                 ArcaHeaderCapsuleButton(title: "New", action: {})
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .background(alignment: .top) {
-                LinearGradient(colors: [ArcaTheme.bg, ArcaTheme.bg.opacity(0.92), ArcaTheme.bg.opacity(0)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 176)
-                    .allowsHitTesting(false)
-            }
+            .padding(.top, 68)
         }
     }
 
@@ -183,7 +210,7 @@ enum ChatTaskPreviews {
     static func meeting(_ ids: IDs) -> some View {
         CraftChatStage {
             ChatBubbleView(message: ChatMessage(role: .assistant, parts:
-                [.text("'테스트 회의' 회의에서 나온 일 4개 — 맡길까요?")] + ids.meeting.map { .task($0) }),
+                [.text("‘테스트 회의’ 회의에서 나온 일 4개 — 맡길까요?")] + ids.meeting.map { .task($0) }),
                 compact: true, showFace: false)
         }
     }
@@ -244,16 +271,16 @@ enum ChatTaskPreviews {
             }
         }
         let taskScenes: [(String, AnyView, CGFloat)] = [
-            ("chat-running", AnyView(chat(ids)), 720),
+            ("chat-running", AnyView(chat(ids)), 956),
             ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 760),
-            ("meeting-proposals", AnyView(meeting(ids)), 560),
+            ("meeting-proposals", AnyView(meeting(ids)), 956),
             ("pet-states", AnyView(pets), 860),
         ]
         for (name, view, height) in taskScenes {
             let renderer = ImageRenderer(content: view
                 .modelContainer(container)
                 .environment(\.colorScheme, .dark)
-                .frame(width: 393, height: height))
+                .frame(width: name == "chat-running" || name == "meeting-proposals" ? 440 : 393, height: height))
             renderer.scale = 2
             guard let image = renderer.cgImage else { continue }
             let rep = NSBitmapImageRep(cgImage: image)
@@ -277,7 +304,7 @@ enum ChatTaskPreviews {
 
 #Preview("chat · 2 running + 1 done") {
     let (container, ids) = ChatTaskPreviews.seeded()
-    return ChatTaskPreviews.chat(ids).modelContainer(container).frame(width: 393, height: 720)
+    return ChatTaskPreviews.chat(ids).modelContainer(container)
 }
 
 #Preview("task detail") {
@@ -287,7 +314,7 @@ enum ChatTaskPreviews {
 
 #Preview("meeting → proposals") {
     let (container, ids) = ChatTaskPreviews.seeded()
-    return ChatTaskPreviews.meeting(ids).modelContainer(container).frame(width: 393, height: 560)
+    return ChatTaskPreviews.meeting(ids).modelContainer(container)
 }
 
 #Preview("pet states") {

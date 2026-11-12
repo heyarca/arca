@@ -16,31 +16,18 @@ struct ChatTabView: View {
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
 
-    /// Height of the floating header block below the top safe area.
-    private static let headerBlockHeight: CGFloat = 108
-
     var body: some View {
-        GeometryReader { geometry in
-            let contentTop = geometry.safeAreaInsets.top + Self.headerBlockHeight
-            ZStack(alignment: .top) {
-                messages(contentTop: contentTop, availableHeight: geometry.size.height)
-                header
+        ZStack(alignment: .top) {
+            messages
+            VStack(spacing: 0) {
+                ChatHeaderFade().frame(height: 176)
+                Spacer(minLength: 0)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
-            // Swipe in from the left edge = back, like every other iOS screen:
-            // the keyboard goes away and you land on the home.
-            .overlay(alignment: .leading) {
-                Color.clear
-                    .frame(width: 22)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 16).onEnded { value in
-                        guard value.translation.width > 70,
-                              abs(value.translation.height) < value.translation.width else { return }
-                        inputFocused = false
-                        AppServices.shared.pendingRoute = "home"
-                    })
-            }
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+            header
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
         .background(ArcaBackground())
         .onDisappear {
             voice.stopSpeaking()
@@ -107,6 +94,9 @@ struct ChatTabView: View {
             voice.notice = nil
         }
         .onAppear {
+            #if DEBUG
+            ChatTaskPreviews.seedSimulator(chat, context: context)
+            #endif
             voice.onAutoFinish = { text in
                 chat.draftText = text
                 chat.send()
@@ -132,43 +122,23 @@ struct ChatTabView: View {
                 .allowsHitTesting(false)
         } trailing: {
             ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: startNewChat)
+                .accessibilityLabel(L("새 대화", "New chat"))
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .background(alignment: .top) {
-            LinearGradient(colors: [ArcaTheme.bg, ArcaTheme.bg.opacity(0.92), ArcaTheme.bg.opacity(0)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 176)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-        }
+        .padding(.top, 6)
     }
 
     // MARK: - Messages
 
-    private var activeLog: [ChatLogEntry] {
-        log.filter { $0.conversationId == chat.conversationId }
-    }
-
-    private func messages(contentTop: CGFloat, availableHeight: CGFloat) -> some View {
+    private var messages: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if chat.messages.isEmpty && activeLog.isEmpty {
-                    Color.clear.frame(minHeight: contentTop)
-                } else {
+                VStack(spacing: 0) {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if chat.messages.isEmpty {
-                            if let last = activeLog.last {
-                                timestamp(last.createdAt)
-                            }
-                            ForEach(activeLog.suffix(30)) { entry in
-                                HistoryBubble(entry: entry)
-                            }
-                        }
                         ForEach(chat.messages) { message in
-                            LiveBubble(message: message).id(message.id)
+                            ChatBubbleView(message: message, compact: true, showFace: false)
                         }
-                        if chat.isThinking {
+                        if chat.isThinking && chat.messages.last?.isPending != true {
                             HStack(spacing: 8) {
                                 DotLoader(size: 14, color: ArcaTheme.ember)
                                 Text(L("생각 중…", "Thinking…"))
@@ -179,36 +149,23 @@ struct ChatTabView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, contentTop)
-                    .padding(.bottom, 12)
-                    // The conversation hugs the composer, like the reference;
-                    // older messages scroll under the header.
-                    .frame(maxWidth: .infinity,
-                           minHeight: max(0, availableHeight - 74),
-                           alignment: .bottomLeading)
+                    .padding(.top, 97)
+                    Color.clear.frame(height: 10).id("chat-bottom")
                 }
             }
+            .defaultScrollAnchor(.bottom)
             .overlay {
-                if chat.messages.isEmpty && activeLog.isEmpty {
-                    emptyState
-                }
+                if chat.messages.isEmpty { emptyState }
             }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
-            .onChange(of: chat.messages.last?.parts.last?.text) {
-                if let id = chat.messages.last?.id {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
-                }
+            .onChange(of: chat.messages.last?.displayText) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
+            .onChange(of: chat.messages.last?.parts.count) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
             }
         }
-    }
-
-    private func timestamp(_ date: Date) -> some View {
-        Text(date, format: .dateTime.month().day())
-            .arcaTypography(size: 12, lineHeight: 18)
-            .foregroundStyle(ArcaTheme.faint)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.bottom, -3)
     }
 
     // MARK: - Empty state
@@ -216,12 +173,7 @@ struct ChatTabView: View {
     /// Centered by the scroll view's overlay, clear of the composer inset.
     private var emptyState: some View {
         VStack(spacing: 14) {
-            Button {
-                Task { await beginVoiceTurn() }
-            } label: {
-                ChatEmptyPet()
-            }
-            .buttonStyle(.arcaPress)
+            ChatEmptyPet(onTap: { Task { await beginVoiceTurn() } })
             .accessibilityLabel(L("아카에게 말하기", "Talk to ARCA"))
             Text(L("무엇이든 물어보세요", "Ask anything"))
                 .arcaText(.title2)
@@ -232,8 +184,7 @@ struct ChatTabView: View {
                         chat.draftText = prompt
                         chat.send()
                     } label: {
-                        ArcaTextBubble { Text(prompt) }
-                            .fixedSize()
+                        ChatStarterChip(prompt: prompt)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .buttonStyle(.arcaPress)
@@ -278,22 +229,13 @@ struct ChatTabView: View {
                         voice.voiceRepliesOn = false
                         chat.send()
                     }
-                },
-                onImage: startImageChat
+                }
             )
             .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 24)
         .padding(.bottom, 10)
         .animation(.easeOut(duration: 0.2), value: voice.isListening)
-    }
-
-    /// A photo picked in the composer starts a fresh image conversation —
-    /// the same path the share extension uses.
-    private func startImageChat(_ data: Data) {
-        chat.endConversation()
-        chat = ChatSession()
-        chat.begin(withImage: data)
     }
 
     // MARK: - Voice turn
@@ -336,7 +278,7 @@ struct ChatTabView: View {
                 ?? last.text
             return ConversationSummary(
                 id: id,
-                title: title.isEmpty ? L("제목 없는 대화", "Untitled chat") : String(title.prefix(48)),
+                title: title.isEmpty ? L("제목 없는 대화", "Untitled chat") : title,
                 lastAt: last.createdAt,
                 count: entries.count
             )
@@ -361,9 +303,15 @@ struct ChatTabView: View {
                             } label: {
                                 ArcaListRow(height: 58, showsSeparator: index < conversations.count - 1) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(conversation.title).lineLimit(1)
+                                        HStack {
+                                            Text(conversation.title).lineLimit(1)
+                                            if conversation.id == chat.conversationId {
+                                                Image(systemName: "checkmark")
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
                                         HStack(spacing: 4) {
-                                            Text(L("대화 \(conversation.count)번", "\(conversation.count) turns"))
+                                            Text(L("대화 \(conversation.count)번", "\(conversation.count) \(conversation.count == 1 ? "turn" : "turns")"))
                                             Text(conversation.lastAt, style: .relative)
                                         }
                                         .arcaTypography(size: 13, lineHeight: 16)
@@ -372,7 +320,8 @@ struct ChatTabView: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(conversation.title)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(conversation.id == chat.conversationId ? .isSelected : [])
                         }
                     }
                 }
@@ -407,39 +356,6 @@ struct ChatTabView: View {
     }
 }
 
-private struct HistoryBubble: View {
-    let entry: ChatLogEntry
-    private var isUser: Bool { entry.roleRaw == "user" }
-
-    var body: some View {
-        VStack(alignment: isUser ? .trailing : .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                if isUser { Spacer(minLength: 46) }
-                VStack(alignment: isUser ? .trailing : .leading, spacing: 2) {
-                    if let data = entry.imageData, let ui = UIImage(data: data) {
-                        Image(uiImage: ui)
-                            .resizable().scaledToFit()
-                            .frame(maxWidth: 260, maxHeight: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    if !entry.text.isEmpty {
-                        ArcaTextBubble(isUser: isUser) {
-                            Text(entry.text).textSelection(.enabled)
-                        }
-                    }
-                }
-                if !isUser { Spacer(minLength: 46) }
-            }
-            if !entry.taskIDs.isEmpty {
-                VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
-                    ForEach(entry.taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
-                }
-                .padding(.top, entry.text.isEmpty ? 0 : 4)
-            }
-        }
-    }
-}
-
 private struct ConversationSummary: Identifiable {
     let id: String
     let title: String
@@ -447,12 +363,4 @@ private struct ConversationSummary: Identifiable {
     let count: Int
 }
 
-private struct LiveBubble: View {
-    let message: ChatMessage
-    private var isUser: Bool { message.role == .user }
-
-    var body: some View {
-        ChatBubbleView(message: message, compact: true, showFace: false)
-    }
-}
 #endif

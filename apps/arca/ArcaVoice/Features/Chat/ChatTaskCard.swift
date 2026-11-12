@@ -1,12 +1,6 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#endif
-#if os(iOS)
-import PhotosUI
-#endif
 
 /// A task ARCA took on from the chat, drawn as the action card: caption row
 /// (glyph + title) and one inset pill that carries the state and the action.
@@ -95,7 +89,7 @@ extension TaskChip {
     var pillAction: String? {
         switch task.state {
         case .running: return nil
-        case .tossed: return L("진행 중", "working")
+        case .tossed: return nil
         case .needsUser: return L("검토하기", "Review")
         case .done: return L("결과 보기", "See result")
         case .trashed: return nil
@@ -282,6 +276,7 @@ struct TaskDetailView: View {
     private func primary(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                 .frame(maxWidth: .infinity).padding(.vertical, 15)
                 .background(ArcaTheme.ink, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .foregroundStyle(ArcaTheme.bg)
@@ -292,6 +287,7 @@ struct TaskDetailView: View {
     private func secondary(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                 .frame(maxWidth: .infinity).padding(.vertical, 15)
                 .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .foregroundStyle(ArcaTheme.ink)
@@ -395,7 +391,7 @@ struct ChatPetHeader: View {
     }
 }
 
-/// The chat composer in the Crafted shape: a 392x52 glass capsule — plus,
+/// The chat composer in the Crafted shape: a 392x52 glass capsule with
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.
 struct ChatComposer: View {
@@ -406,15 +402,8 @@ struct ChatComposer: View {
     var snapshot = false
     var onMic: () -> Void = {}
     var onSend: () -> Void = {}
-    /// Picking an image starts an image conversation (the plus button).
-    var onImage: ((Data) -> Void)? = nil
-    #if os(iOS)
-    @State private var photoItem: PhotosPickerItem?
-    #endif
-
     var body: some View {
         ArcaComposerShell {
-            plus
             field
             Button(action: onMic) {
                 Image(systemName: listening ? "waveform" : "mic")
@@ -422,43 +411,17 @@ struct ChatComposer: View {
                     .foregroundStyle(listening ? ArcaTheme.o1 : ArcaTheme.ink)
                     .symbolEffect(.pulse, isActive: listening)
                     .frame(width: 22, height: 22)
+                    .padding(11)
+                    .contentShape(Rectangle())
+                    .padding(-11)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("말하기", "Talk"))
             ArcaPrimaryRoundButton(
-                symbol: text.isEmpty ? "waveform" : "arrow.up",
-                label: text.isEmpty ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
-                action: onSend)
+                symbol: text.isEmpty && !listening ? "waveform" : "arrow.up",
+                label: text.isEmpty && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
+                action: listening ? onMic : onSend)
         }
-    }
-
-    @ViewBuilder private var plus: some View {
-        #if os(iOS)
-        if snapshot {
-            Image(systemName: "plus").font(.system(size: 18, weight: .medium))
-                .foregroundStyle(ArcaTheme.ink).frame(width: 24, height: 24)
-        } else {
-            PhotosPicker(selection: $photoItem, matching: .images) {
-                Image(systemName: "plus").font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(ArcaTheme.ink).frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("사진 보내기", "Send a photo"))
-            .onChange(of: photoItem) { _, item in
-                guard let item else { return }
-                photoItem = nil
-                Task {
-                    guard let data = try? await item.loadTransferable(type: Data.self),
-                          let ui = UIImage(data: data),
-                          let jpeg = ui.jpegData(compressionQuality: 0.85) else { return }
-                    onImage?(jpeg)
-                }
-            }
-        }
-        #else
-        Image(systemName: "plus").font(.system(size: 18, weight: .medium))
-            .foregroundStyle(ArcaTheme.ink).frame(width: 24, height: 24)
-        #endif
     }
 
     @ViewBuilder private var field: some View {
@@ -474,7 +437,7 @@ struct ChatComposer: View {
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 16, lineHeight: 20)
                 .foregroundStyle(ArcaTheme.ink)
-                .lineLimit(1...4)
+                .lineLimit(1...2)
                 .focused(focus)
                 .onSubmit(onSend)
         }
@@ -528,34 +491,70 @@ struct ArcaChatBackdrop: View {
 
 /// The three starter prompts in the chat's empty state.
 enum ChatStarters {
-    static let prompts = [
+    static var prompts: [String] { [
         L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
         L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
         L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?"),
-    ]
+    ] }
 }
 
-/// The pet in the chat's empty state: a warm glow, a ground shadow, and the
-/// living pet — tap it to talk.
+/// The pet in the chat's empty state: warm light behind a living pet.
 struct ChatEmptyPet: View {
     @Environment(\.colorScheme) private var scheme
+    var onTap: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
             Ellipse()
-                .fill(RadialGradient(colors: scheme == .light
-                    ? [Color(hex: 0xFFDDC2), Color(hex: 0xFFF6EE).opacity(0), .clear]
-                    : [ArcaTheme.ember.opacity(0.22), Color.clear],
-                    center: .center, startRadius: 0, endRadius: 90))
+                .fill(Color(hex: 0xFF8A3D).opacity(0.22))
                 .frame(width: 180, height: 180)
-            ArcaPetFrame(size: 176, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+                .blur(radius: 44)
+                .allowsHitTesting(false)
             Ellipse()
-                .fill(RadialGradient(colors: [.black.opacity(scheme == .light ? 0.14 : 0.4), .clear],
-                                     center: .center, startRadius: 0, endRadius: 54))
+                .fill(Color.black.opacity(scheme == .light ? 0.22 : 0.4))
                 .frame(width: 108, height: 13)
-                .offset(y: 84)
+                .blur(radius: 6)
+                .offset(y: 78)
+                .allowsHitTesting(false)
+            ArcaPet(size: 176, mood: .idle, onTap: onTap)
         }
         .frame(width: 240, height: 196)
+    }
+}
+
+/// Prompt chips hug short text and wrap at larger accessibility sizes.
+struct ChatStarterChip: View {
+    let prompt: String
+
+    var body: some View {
+        Text(prompt)
+            .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+            .foregroundStyle(ArcaTheme.ink)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
+/// One masked material layer keeps scrolling content out of the status bar.
+struct ChatHeaderFade: View {
+    private var mask: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: .white.opacity(0.98), location: 0),
+            .init(color: .white.opacity(0.95), location: 0.45),
+            .init(color: .white.opacity(0.82), location: 0.70),
+            .init(color: .white.opacity(0.40), location: 0.88),
+            .init(color: .clear, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial).mask(mask)
+            ArcaTheme.bg.mask(mask)
+        }
+        .allowsHitTesting(false)
     }
 }
 
