@@ -35,82 +35,15 @@ struct ParticipantsCard: View {
     @State private var suggestedEvent: CalendarEventInfo?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Label(L("참가자", "Participants"), systemImage: "person.2.fill")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    fetchCalendarAttendees()
-                } label: {
-                    if isFetching {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label(L("캘린더에서 참석자 불러오기", "Pull attendees from your calendar"),
-                              systemImage: "calendar.badge.person.crop")
-                    }
-                }
-                .disabled(isFetching)
-            }
-
-            if participants.isEmpty {
-                Text(L("캘린더에서 불러오면 여기에 참가자가 보여요", "Pull from your calendar to see participants here"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(participants) { participant in
-                            Button {
-                                editRequest = SpeakerEditRequest(
-                                    mode: .existing(oldName: participant.name),
-                                    name: participant.name,
-                                    email: participant.email ?? "",
-                                    selectedSpeakerName: participant.name
-                                )
-                            } label: {
-                                participantChip(participant)
-                            }
-                            .buttonStyle(.arcaPress)
-                        }
-                    }
-                }
-            }
-
-            if let suggestedEvent {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(suggestedEvent.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(suggestedEvent.attendees, id: \.self) { attendee in
-                                Button {
-                                    editRequest = SpeakerEditRequest(
-                                        mode: .suggestion(attendee: attendee),
-                                        name: attendee.displayName ?? attendee.email,
-                                        email: attendee.email,
-                                        selectedSpeakerName: speakerNames.first
-                                    )
-                                } label: {
-                                    suggestionChip(attendee)
-                                }
-                                .buttonStyle(.arcaPress)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let calendarError {
-                Text(calendarError)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
+        Group {
+            #if os(macOS)
+            VStack(alignment: .leading, spacing: 12) { cardContent }
+                .padding(14)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+            #else
+            ArcaInfoCard { cardContent }
+            #endif
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
         .popover(item: $editRequest) { request in
             SpeakerAssignmentPopover(
                 request: request,
@@ -120,6 +53,90 @@ struct ParticipantsCard: View {
             )
             .frame(minWidth: 320)
             .padding()
+        }
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        HStack(spacing: 10) {
+            Label(L("참가자", "Participants"), systemImage: "person.2.fill")
+                #if os(macOS)
+                .font(.headline)
+                #else
+                .arcaText(.headline)
+                #endif
+            Spacer()
+            Button {
+                fetchCalendarAttendees()
+            } label: {
+                if isFetching {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Label(L("캘린더에서 참석자 불러오기", "Pull attendees from your calendar"),
+                          systemImage: "calendar.badge.person.crop")
+                }
+            }
+            .disabled(isFetching)
+        }
+
+        if participants.isEmpty {
+            Text(L("캘린더에서 불러오면 여기에 참가자가 보여요", "Pull from your calendar to see participants here"))
+                #if os(macOS)
+                .font(.callout)
+                #else
+                .arcaText(.body)
+                #endif
+                .foregroundStyle(.secondary)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(participants) { participant in
+                        Button {
+                            editRequest = SpeakerEditRequest(
+                                mode: .existing(oldName: participant.name),
+                                name: participant.name,
+                                email: participant.email ?? "",
+                                selectedSpeakerName: participant.name
+                            )
+                        } label: {
+                            participantChip(participant)
+                        }
+                        .buttonStyle(.arcaPress)
+                    }
+                }
+            }
+        }
+
+        if let suggestedEvent {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(suggestedEvent.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(suggestedEvent.attendees, id: \.self) { attendee in
+                            Button {
+                                editRequest = SpeakerEditRequest(
+                                    mode: .suggestion(attendee: attendee),
+                                    name: attendee.displayName ?? attendee.email,
+                                    email: attendee.email,
+                                    selectedSpeakerName: speakerNames.first
+                                )
+                            } label: {
+                                suggestionChip(attendee)
+                            }
+                            .buttonStyle(.arcaPress)
+                        }
+                    }
+                }
+            }
+        }
+
+        if let calendarError {
+            Text(calendarError)
+                .font(.caption)
+                .foregroundStyle(.orange)
         }
     }
 

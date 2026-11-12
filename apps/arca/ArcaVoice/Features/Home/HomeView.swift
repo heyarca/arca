@@ -6,10 +6,16 @@ import UIKit
 import os
 import ArcaVoiceKit
 
-/// iPhone home: ARCA itself. The spirit floats mid-screen — tap it and it
-/// listens (recording + live transcription), tap again to wrap up. Take a
-/// screenshot anywhere while the app is open and ARCA offers to read it.
+/// Library's companion hero and recording index. A tap records, a hold talks,
+/// and screenshots can be turned into saved notes with explicit permission.
 struct HomeView: View {
+    @Binding var selection: RecordingSession?
+    private enum Pane: Hashable { case meetings, wiki }
+    @State private var pane: Pane = .meetings
+
+    init(selection: Binding<RecordingSession?>) {
+        _selection = selection
+    }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
     @Environment(\.modelContext) private var context
@@ -17,6 +23,7 @@ struct HomeView: View {
     /// Shown only when the calendar says this is a meeting — see `tapFace`.
     @State private var showingParticipantPrep = false
     @State private var readingShot = false
+    @State private var isVisible = false
     @State private var toasts: [ArcaToast] = []
     /// When the pet last saw you; coming back after hours earns a greeting.
     @AppStorage("petLastSeen") private var petLastSeen: Double = 0
@@ -132,53 +139,46 @@ struct HomeView: View {
     }
 
     var body: some View {
-        ZStack {
-            ArcaBackground()
-
-            // Scrolls now that the home carries the morning card and the section
-            // list. The hero still owns the first screenful; the cards peeking
-            // below are what tell you there's more down there.
-            GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: 22) {
-                    Spacer(minLength: 10)
-
-                // The pet is the button: tap records, hold talks. The only ring
-                // is the live mic level while recording — it shows ARCA hears you.
-                ArcaPet(size: 200, mood: petMood, level: services.coordinator.micLevel,
-                        onTap: tapFace, onLongPress: holdFace)
-                    .accessibilityElement()
-                    .accessibilityLabel(L("ARCA", "ARCA"))
-                    .accessibilityHint(phase == .recording
-                                       ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                                       : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { tapFace() }
-                    .frame(height: 236)
-
-                statusLine
-
-                Spacer(minLength: 10)
-
-                // One page, one job: tap to record. Below it, at most ONE
-                // next step — what ARCA is waiting to hear "네" on, else the
-                // way into 컨디션. Everything else lives on its own screen.
-                if phase == .idle {
-                    if !askingTasks.isEmpty {
-                        delegationCard
-                    } else {
-                        conditionCard
-                    }
+        ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 12) {
+                    ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
+                            onTap: tapFace, onLongPress: holdFace)
+                        .frame(width: 240, height: 196)
+                        .background {
+                            Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                .frame(width: 180, height: 180).blur(radius: 44)
+                                .accessibilityHidden(true)
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel(L("ARCA", "ARCA"))
+                        .accessibilityHint(phase == .recording
+                            ? L("누르면 녹음을 끝내요", "Tap to stop recording")
+                            : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { tapFace() }
+                        .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
+                    LibraryProgressPill()
+                    statusLine
                 }
+                if !askingTasks.isEmpty { delegationCard }
+                conditionCard
+                ArcaSegmented(selection: $pane, options: [
+                    (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                ])
+                if pane == .meetings {
+                    SessionListView(selection: $selection, embedded: true)
+                } else {
+                    WikiIndexView()
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 28)
-                // The first screenful is the hero, centred: ARCA sat in the
-                // top third with a void under it.
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            }
+            .frame(maxWidth: 408)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
         }
+        .background(ArcaTheme.bg)
         .overlay(alignment: .bottom) {
             ArcaToastStack(toasts: $toasts)
                 .padding(.horizontal, 16).padding(.bottom, 12)
@@ -186,6 +186,8 @@ struct HomeView: View {
         .sheet(item: $openSection) { section in
             NavigationStack {
                 sectionScreen(section)
+                    .background(ArcaTheme.spiritNight.ignoresSafeArea())
+                    .arcaLegacyDark()
                     .navigationTitle(section.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -213,7 +215,15 @@ struct HomeView: View {
             if phase == .active { greetIfAway() }
             else if phase == .background { petLastSeen = Date.now.timeIntervalSince1970 }
         }
-        .onAppear { greetIfAway() }
+        .onAppear { isVisible = true; greetIfAway() }
+        .onDisappear { isVisible = false }
+        .onChange(of: services.pendingRoute) { _, route in
+            if route == "talk" || route == "chat" || route == "home" {
+                openSection = nil
+                showingParticipantPrep = false
+                showingTasks = false
+            }
+        }
         .onChange(of: phase) { old, new in
             if old == .stopping, new == .idle, services.coordinator.errorMessage == nil {
                 doneUntil = .now.addingTimeInterval(3)
@@ -236,7 +246,7 @@ struct HomeView: View {
                 .presentationDetents([.medium, .large])
         }
         .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: Binding(
-            get: { services.coordinator.errorMessage != nil },
+            get: { isVisible && services.coordinator.errorMessage != nil },
             set: { if !$0 { services.coordinator.errorMessage = nil } }
         )) {
             Button(L("확인", "OK")) { services.coordinator.errorMessage = nil }
@@ -270,7 +280,7 @@ struct HomeView: View {
             VStack(spacing: 10) {
                 if let startedAt = services.coordinator.startedAt {
                     Text(startedAt, style: .timer)
-                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .arcaTypography(size: 26, lineHeight: 32, weight: .semibold, tracking: -0.26)
                         .monospacedDigit()
                         .foregroundStyle(ArcaTheme.ink)
                 }
@@ -282,10 +292,10 @@ struct HomeView: View {
                 // A plain, unmissable stop — tapping the pet also works.
                 Button { services.stopRecording() } label: {
                     Label(L("녹음 끝내기", "Stop recording"), systemImage: "stop.fill")
-                        .font(.system(.headline, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .arcaText(.headline)
+                        .foregroundStyle(ArcaTheme.ink)
                         .padding(.horizontal, 22).padding(.vertical, 12)
-                        .background(.white.opacity(0.12), in: Capsule())
+                        .background(ArcaTheme.surface, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -305,14 +315,14 @@ struct HomeView: View {
                         .foregroundStyle(ArcaTheme.ink)
                 } else {
                     Text(moodLine)
-                        .arcaText(.sub)
+                        .arcaText(.caption)
                         .foregroundStyle(ArcaTheme.dim)
                     // Two plain sentences: what a tap does, what a hold does.
                     VStack(spacing: 2) {
                         Text(L("누르면 녹음해요", "Tap to record")).foregroundStyle(ArcaTheme.ink)
                         Text(L("길게 누르면 대화해요", "Hold to talk")).foregroundStyle(ArcaTheme.ember)
                     }
-                    .arcaText(.title1)
+                    .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                 }
             }
             .multilineTextAlignment(.center)
@@ -335,6 +345,9 @@ struct HomeView: View {
                     openSection = .condition
                 }
             }
+        } else {
+            nextStep(title: L("컨디션", "Condition"),
+                     sub: L("눌러서 자세히 보기", "Tap for details")) { openSection = .condition }
         }
     }
 
@@ -482,6 +495,31 @@ struct HomeView: View {
                 finish(nil)
             }
         }
+    }
+}
+
+struct LibraryProgressPill: View {
+    @State private var progress = CompanionProgress.shared
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(L("레벨 \(progress.level)", "Lv \(progress.level)"))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            GeometryReader { geometry in
+                Capsule().fill(Color.adaptive(light: 0xDADCE2, dark: 0x353536))
+                Capsule().fill(ArcaTheme.ember)
+                    .frame(width: geometry.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
+            }
+            .frame(width: 96, height: 4)
+            .accessibilityHidden(true)
+            Text("\(progress.xpIntoLevel) / \(progress.xpPerLevel) XP")
+                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.mute)
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .padding(.horizontal, 13).padding(.vertical, 7)
+        .arcaGlass(radius: 15)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

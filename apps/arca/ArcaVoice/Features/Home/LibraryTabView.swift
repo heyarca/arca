@@ -6,9 +6,7 @@ import ArcaVoiceKit
 struct LibraryTabView: View {
     @State private var services = AppServices.shared
     @State private var selectedSession: RecordingSession?
-    @State private var showSettings = false
     @State private var showRecorder = false
-    @State private var showHome = false
     @State private var inbox = SharedInboxProcessor()
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
@@ -16,71 +14,48 @@ struct LibraryTabView: View {
     private var coordinator: RecordingCoordinator { services.coordinator }
 
     var body: some View {
-        NavigationSplitView {
-            LibraryRoot(selection: $selectedSession)
+        NavigationStack {
+            HomeView(selection: $selectedSession)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    Button { showHome = true } label: {
-                        HStack(spacing: 14) {
-                            ArcaPet(size: 64, mood: .idle)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(L("ARCA와 녹음하기", "Record with ARCA")).arcaText(.headline)
-                                Text(L("말하거나 녹음을 시작하세요", "Talk or start a recording"))
-                                    .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                        }
-                        .foregroundStyle(ArcaTheme.ink).padding(.horizontal, 18)
-                        .background(ArcaTheme.bg)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .navigationTitle(L("라이브러리", "Library"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Label(L("설정", "Settings"), systemImage: "gearshape")
-                        }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
+                    ArcaFloatingHeader {
+                        EmptyView()
+                    } center: {
+                        ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
+                    } trailing: {
+                        ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
                             selectedSession = nil
                             showRecorder = true
-                        } label: {
-                            Label(L("새 녹음", "New Recording"), systemImage: "mic.badge.plus")
                         }
                         .keyboardShortcut("n", modifiers: .command)
                     }
+                    .padding(.horizontal, 16).padding(.bottom, 4)
+                    .background(ArcaTheme.bg)
                 }
-        } detail: {
-            if showRecorder || coordinator.phase != .idle {
-                RecordView { saved in
-                    showRecorder = false
-                    selectedSession = saved
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $showRecorder) {
+                    RecordView { saved in
+                        showRecorder = false
+                        selectedSession = saved
+                    }
                 }
-            } else if let selectedSession {
-                SessionDetailView(session: selectedSession)
-            } else {
-                ContentUnavailableView(
-                    L("녹음을 고르거나 새로 시작하세요", "Pick a recording or start a new one"),
-                    systemImage: "waveform.badge.mic",
-                    description: Text(L("⌘N을 누르면 바로 녹음이 시작돼요.", "Press ⌘N to start recording right away."))
-                )
-            }
+                .navigationDestination(item: $selectedSession) { session in
+                    SessionDetailView(session: session)
+                }
         }
         .environment(coordinator)
-        .sheet(isPresented: $showHome) {
-            HomeView().analyticsScreen("홈").arcaLegacyDark()
+        #if DEBUG
+        .task {
+            switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
+            case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
+            case "recording": coordinator.prepareInertRecordingPreview()
+            default: break
+            }
         }
-        .onChange(of: services.pendingRoute) { _, route in
-            if route == "talk" || route == "chat" || route == "home" { showHome = false }
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView()
+        #endif
+        .onChange(of: coordinator.phase, initial: true) { _, phase in
+            if phase != .idle {
+                selectedSession = nil
+                showRecorder = true
             }
         }
         .onChange(of: services.sessionToOpen) { _, session in

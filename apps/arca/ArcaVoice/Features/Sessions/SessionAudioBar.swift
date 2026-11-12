@@ -18,13 +18,22 @@ struct SessionAudioBar: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
+        iosBody
+        #endif
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if session.audioAssets.isEmpty, session.duration > 0 {
                 purgedRow
             } else if localFiles.isEmpty {
                 downloadRow
             } else {
-                playerRow
+                macPlayerRow
                 sendRow
             }
             statusRow
@@ -34,7 +43,7 @@ struct SessionAudioBar: View {
         .onDisappear { playback.stop() }
     }
 
-    private var playerRow: some View {
+    private var macPlayerRow: some View {
         HStack(spacing: 12) {
             Button {
                 playback.toggle(files: localFiles)
@@ -49,7 +58,7 @@ struct SessionAudioBar: View {
                 Slider(
                     value: Binding(
                         get: { playback.progress },
-                        set: { playback.seek(to: $0) }),
+                        set: { playback.seek(to: $0, files: localFiles) }),
                     in: 0...1)
                 HStack {
                     Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond)))
@@ -61,6 +70,57 @@ struct SessionAudioBar: View {
             }
         }
     }
+
+    #endif
+
+    #if os(iOS)
+    private var iosBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if session.audioAssets.isEmpty, session.duration > 0 {
+                ArcaInfoCard { purgedRow }
+            } else if localFiles.isEmpty {
+                ArcaInfoCard { downloadRow }
+            } else {
+                playerRow
+                sendRow.padding(.horizontal, 8)
+            }
+            statusRow.padding(.horizontal, 8)
+        }
+        .onDisappear { playback.stop() }
+    }
+
+    private var playerRow: some View {
+        HStack(spacing: 12) {
+            ArcaPrimaryRoundButton(
+                symbol: playback.isPlaying ? "pause.fill" : "play.fill",
+                label: playback.isPlaying ? L("일시 정지", "Pause") : L("재생", "Play")
+            ) {
+                playback.toggle(files: localFiles)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { playback.progress },
+                    set: { playback.seek(to: $0, files: localFiles) }),
+                in: 0...1)
+                .tint(ArcaTheme.ink)
+                .accessibilityLabel(L("재생 위치", "Playback position"))
+
+            Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond))
+                 + " / " + Duration.seconds(playback.isLoaded ? playback.duration : session.duration)
+                    .formatted(.time(pattern: .minuteSecond)))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .monospacedDigit()
+                .foregroundStyle(ArcaTheme.mute)
+                .fixedSize()
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 16)
+        .frame(height: 52)
+        .arcaGlass(radius: 26)
+    }
+
+    #endif
 
     private var sendRow: some View {
         Button {
@@ -151,6 +211,7 @@ final class SessionPlayback: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
     var progress: Double { duration > 0 ? min(1, currentTime / duration) : 0 }
+    var isLoaded: Bool { !players.isEmpty }
 
     func toggle(files: [URL]) {
         if players.isEmpty {
@@ -180,7 +241,8 @@ final class SessionPlayback: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func seek(to fraction: Double) {
+    func seek(to fraction: Double, files: [URL]) {
+        if players.isEmpty { load(files: files) }
         guard duration > 0 else { return }
         let target = fraction * duration
         players.forEach { $0.currentTime = target }
