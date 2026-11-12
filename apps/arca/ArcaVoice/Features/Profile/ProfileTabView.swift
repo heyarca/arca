@@ -229,7 +229,7 @@ private struct ProfilePage<Header: View, Content: View>: View {
                 VStack(spacing: 0) { pageContent; Spacer(minLength: 0) }
             } else {
                 ScrollView { pageContent }
-                    .defaultScrollAnchor(UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-bottom" ? .bottom : .top)
+                    .defaultScrollAnchor(["person-bottom", "person-declined", "person-unknown"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? "") ? .bottom : .top)
             }
             #else
             ScrollView { pageContent }
@@ -694,7 +694,7 @@ struct ProfilePersonView: View {
             .task {
                 await load()
                 #if DEBUG
-                if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-bottom" {
+                if ["person-bottom", "person-declined", "person-unknown"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? "") {
                     scroll.scrollTo("person-bottom", anchor: .bottom)
                 }
                 #endif
