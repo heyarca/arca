@@ -6,9 +6,8 @@ import UIKit
 import os
 import ArcaVoiceKit
 
-/// iPhone home: ARCA itself. The spirit floats mid-screen — tap it and it
-/// listens (recording + live transcription), tap again to wrap up. Take a
-/// screenshot anywhere while the app is open and ARCA offers to read it.
+/// Library's companion hero and recording index. A tap records, a hold talks,
+/// and screenshots can be turned into saved notes with explicit permission.
 struct HomeView: View {
     @Binding var selection: RecordingSession?
     @State private var pane: LibraryRoot.Pane = .meetings

@@ -5,9 +5,7 @@ import ArcaVoiceKit
 import UIKit
 #endif
 
-/// The recording surface: live transcript on the left, the user's rough notes
-/// on the right (stacked on iPhone). Volatile text breathes at lower opacity
-/// and settles when finalized.
+/// Live capture, transcript and rough notes. Volatile text settles when finalized.
 struct RecordView: View {
     @State private var idlePulse = false
     @Environment(\.dismiss) private var dismiss

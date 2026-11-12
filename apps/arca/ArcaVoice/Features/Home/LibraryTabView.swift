@@ -27,6 +27,7 @@ struct LibraryTabView: View {
                                 .arcaGlass(radius: 22)
                         }
                         .foregroundStyle(ArcaTheme.ink)
+                        .accessibilityLabel(L("더 보기", "More"))
                     } center: {
                         ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
                     } trailing: {
@@ -51,6 +52,13 @@ struct LibraryTabView: View {
                 }
         }
         .environment(coordinator)
+        #if DEBUG
+        .task {
+            if UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "notes" {
+                selectedSession = LibraryCraftPreviews.seed(in: modelContext)
+            }
+        }
+        #endif
         .onChange(of: coordinator.phase, initial: true) { _, phase in
             if phase != .idle {
                 selectedSession = nil

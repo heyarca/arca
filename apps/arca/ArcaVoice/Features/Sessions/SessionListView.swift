@@ -65,11 +65,6 @@ struct SessionListView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .contextMenu {
-                            Button(role: .destructive) { delete(session) } label: {
-                                Label(L("삭제", "Delete"), systemImage: "trash")
-                            }
-                        }
                     }
                 }
             }
@@ -217,6 +212,11 @@ struct SessionListView: View {
                 Label(L("받아쓰기 복사", "Copy transcript"), systemImage: "text.alignleft")
             }
             .disabled(session.segments.isEmpty)
+            if embedded {
+                Button(role: .destructive) { delete(session) } label: {
+                    Label(L("삭제", "Delete"), systemImage: "trash")
+                }
+            }
         }
     }
 
