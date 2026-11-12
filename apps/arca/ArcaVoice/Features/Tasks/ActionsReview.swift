@@ -83,6 +83,9 @@ struct ActionsReviewBody: View {
                 reviewedTaskDraft = true
             }
         }
+        .onChange(of: taskState) { _, state in
+            if state == .running, !sending { reviewedTaskDraft = false }
+        }
     }
 
     // MARK: Source line ("메일 · susan.song@hanmi.com · 2시간 전")
@@ -335,7 +338,7 @@ struct ActionsReviewBody: View {
             return p.sourceRaw == "gmail" ? L("메일을 보내요", "Sends the email")
                                           : L("메시지를 보내요", "Sends the message")
         }
-        return L("연결된 계정으로 보내기를 시도해요", "Tries sending through your connected account")
+        return L("초안 보내기 시도", "Try sending the draft")
     }
 
     private var sendLabel: String {
@@ -351,6 +354,11 @@ struct ActionsReviewBody: View {
         case .proposal(let p): return p.draft
         case .task(let t): return t.resultMarkdown ?? ""
         }
+    }
+
+    private var taskState: TaskState? {
+        if case .task(let task) = subject { return task.state }
+        return nil
     }
 
     private var hasTaskDraft: Bool {
