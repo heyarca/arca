@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+import QuickLook
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -109,10 +110,7 @@ struct ActionsReviewBody: View {
             }
         case .task(let t):
             if t.sourceRaw.hasPrefix("meeting:") {
-                Text(L("회의에서 나온 일", "From a meeting"))
-                    .arcaTypography(size: 12, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.mute)
-                    .frame(maxWidth: .infinity)
+                ActionsMeetingSourceLine(source: t.sourceRaw)
             }
         }
     }
@@ -124,9 +122,16 @@ struct ActionsReviewBody: View {
                 + Text(who).underline(ActionsLinks.gmailThread(p) != nil)
                     .foregroundStyle(ActionsLinks.gmailThread(p) != nil ? ArcaTheme.link : ArcaTheme.mute)
                 + Text(" · ").foregroundStyle(ArcaTheme.mute)
-                + Text(p.createdAt, format: .relative(presentation: .numeric)).foregroundStyle(ArcaTheme.mute))
+                + Text(replyAge(p.createdAt)).foregroundStyle(ArcaTheme.mute))
             .arcaTypography(size: 12, lineHeight: 18)
             .frame(maxWidth: .infinity)
+    }
+
+    private func replyAge(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: .now)
     }
 
     // MARK: The draft card
@@ -172,7 +177,7 @@ struct ActionsReviewBody: View {
         if case .task(let t) = subject, t.state == .failed, !hasTaskDraft {
             return L("초안을 만들지 못했어요", "Draft unavailable")
         }
-        return L("초안 · 아직 안 보냈어요", "Draft · not sent")
+        return L("초안 · 아직 안 보냈어요", "Draft · Not sent")
     }
 
     private var headerSymbol: String {
@@ -351,6 +356,7 @@ struct ActionsReviewBody: View {
         switch subject {
         case .proposal(let p) where p.stateRaw == "failed": return L("다시 시도", "Retry")
         case .task(let t) where t.state == .failed || failure != nil: return L("다시 시도", "Retry")
+        case .proposal(let p) where p.sourceRaw == "gmail": return L("메일 보내기", "Send email")
         default: return L("보내기", "Send")
         }
     }
@@ -594,6 +600,37 @@ struct ActionsDraftText: View {
     }
 }
 
+/// Resolves the stored meeting source without changing the selected tab.
+struct ActionsMeetingSourceLine: View {
+    @Query private var sessions: [RecordingSession]
+
+    init(source: String) {
+        let directory = String(source.dropFirst("meeting:".count))
+        _sessions = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directory })
+    }
+
+    var body: some View {
+        Group {
+            if let session = sessions.first {
+                NavigationLink {
+                    SessionDetailView(session: session)
+                } label: {
+                    Text(L("\(session.title)에서 나온 일", "From \(session.title)"))
+                        .underline()
+                        .foregroundStyle(ArcaTheme.link)
+                        .multilineTextAlignment(.center)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(L("회의에서 나온 일", "From a meeting"))
+                    .foregroundStyle(ArcaTheme.mute)
+            }
+        }
+        .arcaTypography(size: 12, lineHeight: 18)
+        .frame(maxWidth: .infinity)
+    }
+}
+
 /// Where a gmail reply thread opens, when one is known.
 enum ActionsLinks {
     static func gmailThread(_ proposal: ReplyProposal) -> URL? {
@@ -602,11 +639,25 @@ enum ActionsLinks {
     }
 }
 
-/// Attachment metadata, without implying that the file can be opened here.
+/// Local attachment metadata and a preview only while the file exists.
 struct ActionsAttachmentRow: View {
     let name: String
     let path: String?
     @Environment(\.colorScheme) private var colorScheme
+    @State private var previewURL: URL?
+
+    private var fileURL: URL? {
+        guard let path else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    private var metadata: String {
+        let ext = URL(fileURLWithPath: path ?? name).pathExtension.uppercased()
+        return [ext.isEmpty ? nil : ext, fileSize].compactMap { $0 }.joined(separator: " · ")
+    }
 
     private var fileSize: String? {
         guard let path,
@@ -616,6 +667,19 @@ struct ActionsAttachmentRow: View {
     }
 
     var body: some View {
+        Group {
+            if let url = fileURL {
+                Button { previewURL = url } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(L("첨부 파일 미리보기", "Previews the attachment"))
+            } else {
+                row
+            }
+        }
+        .quickLookPreview($previewURL)
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
             Image(systemName: "doc.text")
                 .font(.system(size: 18, weight: .medium))
@@ -627,14 +691,21 @@ struct ActionsAttachmentRow: View {
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(1)
-                if let fileSize {
-                    Text(fileSize)
+                if !metadata.isEmpty {
+                    Text(metadata)
                         .arcaTypography(size: 12, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.mute)
                 }
             }
             Spacer(minLength: 0)
+            if fileURL != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(ArcaTheme.mute)
+                    .accessibilityHidden(true)
+            }
         }
+        .contentShape(Rectangle())
         .padding(.leading, 9).padding(.trailing, 12).padding(.vertical, 9)
         .background(ArcaTheme.surface2,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))

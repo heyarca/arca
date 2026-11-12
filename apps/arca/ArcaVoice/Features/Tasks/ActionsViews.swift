@@ -54,7 +54,7 @@ struct ActionsNeedsYouCard: View {
     let onEvent: (ActionsEvent) -> Void
 
     var body: some View {
-        ArcaActionCard(caption: caption, symbol: symbol) {
+        ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: context) {
             actionButton
         }
         .contextMenu { contextActions }
@@ -77,7 +77,7 @@ struct ActionsNeedsYouCard: View {
         case .draftTask(let t), .failedTask(let t), .manualTask(let t):
             base = t.title
         }
-        return context.map { "\(base) · \($0)" } ?? base
+        return base
     }
 
     private var symbol: String {
@@ -97,7 +97,8 @@ struct ActionsNeedsYouCard: View {
                 pill(muted: nil, emphasis: L("다시 보내기", "Send again")) { onEvent(.reviewProposal(p)) }
             } else {
                 pill(muted: L("초안 · ", "Draft · "),
-                     emphasis: L("확인하고 보내기", "Review and send")) { onEvent(.reviewProposal(p)) }
+                     emphasis: p.sourceRaw == "gmail" ? L("메일 검토", "Review email")
+                        : L("확인하고 보내기", "Review and send")) { onEvent(.reviewProposal(p)) }
             }
         case .draftTask(let t):
             pill(muted: L("초안 · ", "Draft · "),
@@ -180,7 +181,7 @@ struct ActionsDoneCard: View {
     let onEvent: (ActionsEvent) -> Void
 
     var body: some View {
-        ArcaActionCard(caption: caption, symbol: symbol) {
+        ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: context) {
             Button(action: primary) {
                 actionText.frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
             }
@@ -211,7 +212,7 @@ struct ActionsDoneCard: View {
         case .task(let t):
             base = sourcePrefix(t).map { "\($0) · \(t.title)" } ?? t.title
         }
-        return context.map { "\(base) · \($0)" } ?? base
+        return base
     }
 
     private var symbol: String {
