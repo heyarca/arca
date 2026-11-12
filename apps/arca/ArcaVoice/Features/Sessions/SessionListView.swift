@@ -6,6 +6,7 @@ struct SessionListView: View {
     @Binding var selection: RecordingSession?
     var embedded = false
     var searchText = ""
+    var isSearching = false
     #if os(iOS)
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
@@ -20,10 +21,14 @@ struct SessionListView: View {
 
     static func matches(_ session: RecordingSession, query: String) -> Bool {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty
-            || SessionTitle.display(session.title, createdAt: session.createdAt).localizedStandardContains(query)
-            || (session.note?.summaryMarkdown?.localizedStandardContains(query) ?? false)
-            || session.segments.contains { $0.text.localizedStandardContains(query) }
+        if query.isEmpty || SessionTitle.display(session.title, createdAt: session.createdAt).localizedStandardContains(query) {
+            return true
+        }
+        guard let summary = session.note?.summaryMarkdown else { return false }
+        let text = (try? AttributedString(markdown: summary,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            .map { String($0.characters) } ?? summary
+        return text.localizedStandardContains(query)
     }
 
     /// Recordings whose transcript is missing while their audio is still here.
@@ -51,15 +56,18 @@ struct SessionListView: View {
     }
 
     private var embeddedList: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
-            if !recoverable.isEmpty { recoveryBanner }
-            if !silent.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
-                          systemImage: "speaker.slash")
-                        .arcaText(.headline)
-                    Text(FinalPassRunner.silentRecordingMessage)
-                        .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+        let filteredSessions = filteredSessions
+        return LazyVStack(alignment: .leading, spacing: 12) {
+            if !isSearching {
+                if !recoverable.isEmpty { recoveryBanner }
+                if !silent.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
+                              systemImage: "speaker.slash")
+                            .arcaText(.headline)
+                        Text(FinalPassRunner.silentRecordingMessage)
+                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                    }
                 }
             }
             if sessions.isEmpty {
@@ -180,6 +188,7 @@ struct SessionListView: View {
     }
 
     private func delete(_ session: RecordingSession) {
+        if selection?.persistentModelID == session.persistentModelID { selection = nil }
         try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
         modelContext.delete(session)
     }
@@ -327,6 +336,7 @@ struct SessionListView: View {
 @MainActor
 enum LibraryPendingDrafts {
     static func tasks(for session: RecordingSession, from tasks: [TodoTask]) -> [TodoTask] {
+        guard !tasks.isEmpty else { return [] }
         let items = session.note?.actionItemsJSON.flatMap {
             try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: $0)
         } ?? []

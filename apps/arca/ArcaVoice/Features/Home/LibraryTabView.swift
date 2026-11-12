@@ -9,6 +9,7 @@ struct LibraryTabView: View {
     @State private var showRecorder = false
     @State private var searchText = ""
     @State private var isSearching = false
+    @FocusState private var searchFocused: Bool
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var inbox = SharedInboxProcessor()
     @Environment(\.modelContext) private var modelContext
@@ -27,12 +28,20 @@ struct LibraryTabView: View {
                         recorder
                     } else if let selectedSession {
                         SessionDetailView(session: selectedSession, onClose: { self.selectedSession = nil })
+                            .id(selectedSession.persistentModelID)
                     } else {
-                        ContentUnavailableView(
-                            L("녹음을 선택해 주세요", "Select a recording"),
-                            systemImage: "waveform",
-                            description: Text(L("회의록을 읽거나 새 녹음을 시작하세요.",
-                                                "Read your notes or start a new recording.")))
+                        VStack(spacing: 12) {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 40))
+                                .foregroundStyle(ArcaTheme.mute)
+                                .accessibilityHidden(true)
+                            Text(L("녹음을 선택해 주세요", "Select a recording"))
+                                .arcaText(.title2)
+                            Text(L("회의록을 읽거나 새 녹음을 시작하세요.", "Read your notes or start a new recording."))
+                                .arcaText(.body)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(24)
                             .foregroundStyle(ArcaTheme.ink)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(ArcaTheme.bg)
@@ -65,9 +74,10 @@ struct LibraryTabView: View {
                     searchText = query
                     isSearching = true
                 }
-            case "draft", "draft-list":
-                let session = LibraryCraftPreviews.seedDraft(in: modelContext)
-                if UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "draft" {
+            case "draft", "draft-list", "draft-owner":
+                let session = LibraryCraftPreviews.seedDraft(in: modelContext,
+                    assignee: UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "draft-owner" ? "Me" : "Juniper")
+                if UserDefaults.standard.string(forKey: "arcaLibraryPreview") != "draft-list" {
                     selectedSession = session
                 }
             case "audio", "deleted":
@@ -79,18 +89,6 @@ struct LibraryTabView: View {
                 } catch { print("Library audio fixture failed: \(error)") }
             default: break
             }
-            #if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("-arcaLibrarySelfTest") {
-                let output = URL.documentsDirectory.appendingPathComponent("library-self-test.txt")
-                do {
-                    LibraryCraftPreviews.checkSearchAndDrafts()
-                    let result = try await SessionAudioWaveformSelfTest.run()
-                    try ("Search and draft checks passed.\n" + result).write(to: output, atomically: true, encoding: .utf8)
-                } catch {
-                    try? "Library self-test FAILED: \(error)".write(to: output, atomically: true, encoding: .utf8)
-                }
-            }
-            #endif
         }
         #endif
         .onChange(of: coordinator.phase, initial: true) { _, phase in
@@ -134,13 +132,13 @@ struct LibraryTabView: View {
     private var libraryList: some View {
         HomeView(selection: Binding(
             get: { selectedSession },
-            set: { selectedSession = $0; showRecorder = false }), searchText: searchText)
+            set: { selectedSession = $0; showRecorder = false }), searchText: searchText, isSearching: isSearching)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 8) {
                     ArcaFloatingHeader {
                         ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("녹음 검색", "Search recordings")) {
                             isSearching.toggle()
-                            if !isSearching { searchText = "" }
+                            if !isSearching { searchText = ""; searchFocused = false }
                         }
                     } center: {
                         ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
@@ -154,7 +152,9 @@ struct LibraryTabView: View {
                     if isSearching {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(ArcaTheme.mute)
-                            TextField(L("녹음 검색", "Search recordings"), text: $searchText)
+                            TextField(L("제목과 요약 검색", "Search titles and summaries"), text: $searchText)
+                                .focused($searchFocused)
+                                .task { searchFocused = true }
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .submitLabel(.search)

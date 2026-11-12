@@ -14,10 +14,12 @@ struct HomeView: View {
     @State private var pane: Pane = .meetings
 
     var searchText: String
+    var isSearching: Bool
 
-    init(selection: Binding<RecordingSession?>, searchText: String = "") {
+    init(selection: Binding<RecordingSession?>, searchText: String = "", isSearching: Bool = false) {
         _selection = selection
         self.searchText = searchText
+        self.isSearching = isSearching
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -144,33 +146,35 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                VStack(spacing: 12) {
-                    ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
-                            onTap: tapFace, onLongPress: holdFace)
-                        .frame(width: 240, height: 196)
-                        .background {
-                            Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
-                                .frame(width: 180, height: 180).blur(radius: 44)
-                                .accessibilityHidden(true)
-                        }
-                        .accessibilityElement()
-                        .accessibilityLabel(L("ARCA", "ARCA"))
-                        .accessibilityHint(phase == .recording
-                            ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                            : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { tapFace() }
-                        .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
-                    LibraryProgressPill()
-                    statusLine
+                if !isSearching {
+                    VStack(spacing: 12) {
+                        ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
+                                onTap: tapFace, onLongPress: holdFace)
+                            .frame(width: 240, height: 196)
+                            .background {
+                                Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                    .frame(width: 180, height: 180).blur(radius: 44)
+                                    .accessibilityHidden(true)
+                            }
+                            .accessibilityElement()
+                            .accessibilityLabel(L("ARCA", "ARCA"))
+                            .accessibilityHint(phase == .recording
+                                ? L("누르면 녹음을 끝내요", "Tap to stop recording")
+                                : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { tapFace() }
+                            .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
+                        LibraryProgressPill()
+                        statusLine
+                    }
+                    if !askingTasks.isEmpty { delegationCard }
+                    conditionCard
+                    ArcaSegmented(selection: $pane, options: [
+                        (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                    ])
                 }
-                if !askingTasks.isEmpty { delegationCard }
-                conditionCard
-                ArcaSegmented(selection: $pane, options: [
-                    (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
-                ])
-                if pane == .meetings {
-                    SessionListView(selection: $selection, embedded: true, searchText: searchText)
+                if isSearching || pane == .meetings {
+                    SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
                 } else {
                     WikiIndexView()
                 }
@@ -181,6 +185,7 @@ struct HomeView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(ArcaTheme.bg)
         .onChange(of: searchText) { _, text in
             if !text.isEmpty { pane = .meetings }
