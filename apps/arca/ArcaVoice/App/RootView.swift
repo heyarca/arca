@@ -24,30 +24,22 @@ struct RootView: View {
                 Tab(value: ArcaPhoneTab.chat) {
                     ChatTabView().analyticsScreen("채팅")
                         .toolbar(.hidden, for: .tabBar)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
-                        }
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
                 Tab(value: ArcaPhoneTab.library) {
                     LibraryTabView().analyticsScreen("라이브러리")
                         .toolbar(.hidden, for: .tabBar)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
-                        }
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }
                 Tab(value: ArcaPhoneTab.actions) {
                     TaskListView().analyticsScreen("할 일")
                         .toolbar(.hidden, for: .tabBar)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
-                        }
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("액션", "Actions"), image: "TabTasks") }
                 Tab(value: ArcaPhoneTab.profile) {
                     ProfileTabView().analyticsScreen("프로필")
                         .toolbar(.hidden, for: .tabBar)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
-                        }
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("프로필", "Profile"), image: "TabProfile") }
             }
             .overlay(alignment: .bottom) {
