@@ -45,8 +45,10 @@ struct LibraryTabView: View {
         .environment(coordinator)
         #if DEBUG
         .task {
-            if UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "notes" {
-                selectedSession = LibraryCraftPreviews.seed(in: modelContext)
+            switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
+            case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
+            case "recording": services.pendingRoute = "record"
+            default: break
             }
         }
         #endif
