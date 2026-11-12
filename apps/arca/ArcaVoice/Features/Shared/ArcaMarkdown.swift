@@ -76,6 +76,7 @@ struct MarkdownText: View {
                             Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
                         }
                         inline(item)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -96,6 +97,7 @@ struct MarkdownText: View {
                         }
                         .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
