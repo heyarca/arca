@@ -61,7 +61,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             #if os(iOS)
-            simpleSections
+            simpleSections.listRowBackground(ArcaTheme.surface)
             #else
             fullSections
             #endif
@@ -717,7 +717,7 @@ struct SettingsView: View {
         }
         Section {
             NavigationLink(L("고급 설정", "Advanced")) {
-                Form { fullSections }
+                Form { fullSections.listRowBackground(ArcaTheme.surface) }
                     #if os(iOS)
                     .scrollContentBackground(.hidden)
                     .background(ArcaTheme.bg)

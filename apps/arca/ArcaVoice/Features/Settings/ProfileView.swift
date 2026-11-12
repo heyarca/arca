@@ -34,6 +34,9 @@ struct ProfileView: View {
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
 
             Section {
                 TextField(L("이름", "Name"), text: $profile.displayName)
@@ -44,6 +47,9 @@ struct ProfileView: View {
             } footer: {
                 Text(L("이름은 녹음 기록에서 내 말에 붙어요.", "Your name labels what you say in transcripts."))
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
 
             Section {
                 Button {
@@ -60,6 +66,9 @@ struct ProfileView: View {
                     Text(notice).font(.footnote).foregroundStyle(ArcaTheme.mute)
                 }
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
         }
         .formStyle(.grouped)
         #if os(iOS)

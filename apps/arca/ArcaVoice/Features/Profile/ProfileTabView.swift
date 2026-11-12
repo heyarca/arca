@@ -68,7 +68,12 @@ struct ProfileTabView: View {
                     ProfileCardTitle(title: L("설정", "Settings"), symbol: "gearshape")
                         .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
                     NavigationLink {
-                        Form { ArcaCloudSection() }.formStyle(.grouped)
+                        Form {
+                            ArcaCloudSection()
+                                #if os(iOS)
+                                .listRowBackground(ArcaTheme.surface)
+                                #endif
+                        }.formStyle(.grouped)
                             #if os(iOS)
                             .scrollContentBackground(.hidden)
                             .background(ArcaTheme.bg)
@@ -618,6 +623,9 @@ private struct ProfileVoiceSettingsView: View {
                 }.onChange(of: engine) { _, value in EngineFactory.transcriptionEngine = value }
                 Text(engine.detail).font(.caption).foregroundStyle(.secondary)
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
         }
         .formStyle(.grouped).navigationTitle(L("내 목소리", "Your voice"))
         #if os(iOS)

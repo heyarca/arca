@@ -20,6 +20,9 @@ struct StorageSettingsView: View {
             } header: {
                 Text(L("사용 중인 공간", "In use"))
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
 
             Section {
                 Picker(L("녹음 오디오 보관 기간", "Keep recording audio"), selection: $retention) {
@@ -53,6 +56,9 @@ struct StorageSettingsView: View {
                 Text(L("기간이 지나면 오디오 파일만 지워요. 받아쓰기, 요약, 결정, 할 일은 그대로 남아요.",
                        "After this period only the audio is removed. Transcripts, summaries, decisions and to-dos stay."))
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
         }
         .formStyle(.grouped)
         #if os(iOS)
