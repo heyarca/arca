@@ -7,6 +7,14 @@ struct ActionsCompletedList: View {
     let onEvent: (ActionsEvent) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    private func completedWhen(_ date: Date) -> some View {
+        Text(date.formatted(.dateTime.month().day().hour().minute()
+            .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US"))))
+            .arcaTypography(size: 13, lineHeight: 16)
+            .foregroundStyle(ArcaTheme.mute)
+            .padding(.horizontal, 8)
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -15,10 +23,16 @@ struct ActionsCompletedList: View {
                                    message: L("끝낸 일이 여기에 모여요.", "Completed work appears here."))
                 }
                 ForEach(proposals) { proposal in
-                    ActionsDoneCard(subject: .proposal(proposal), onEvent: onEvent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        completedWhen(proposal.sentAt ?? proposal.createdAt)
+                        ActionsDoneCard(subject: .proposal(proposal), onEvent: onEvent)
+                    }
                 }
                 ForEach(tasks) { task in
-                    ActionsDoneCard(subject: .task(task), onEvent: onEvent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        completedWhen(task.updatedAt)
+                        ActionsDoneCard(subject: .task(task), onEvent: onEvent)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

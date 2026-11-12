@@ -34,7 +34,8 @@ struct ActionsProjectCard: View {
             progress
             if timeline.hasNow {
                 steps
-            } else if timeline.nextStep != nil || !project.openTasks.isEmpty {
+            } else if (timeline.nextStep != nil || !project.openTasks.isEmpty)
+                        && !project.openTasks.contains(where: { $0.uid == project.primary?.uid }) {
                 nextRow
             }
             if !project.openTasks.isEmpty {
@@ -234,11 +235,10 @@ struct ActionsProjectTaskRow: View {
                         .foregroundStyle(ArcaTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
-                        Group {
-                            Text(task.urgency.label)
-                                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                                .foregroundStyle(ArcaTheme.o1)
-                        }
+                        Text(task.urgency.label)
+                            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                            .foregroundStyle(task.urgency == .now || task.urgency == .today
+                                             ? ArcaTheme.o1 : ArcaTheme.mute)
                         if let due = task.dueAt {
                             let chip = TodoTriage.dueLabel(for: due)
                             Text(chip.text)
