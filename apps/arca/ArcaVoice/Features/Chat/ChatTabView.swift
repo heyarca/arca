@@ -154,9 +154,7 @@ struct ChatTabView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 if chat.messages.isEmpty && activeLog.isEmpty {
-                    emptyState(availableHeight: availableHeight)
-                        .padding(.top, contentTop)
-                        .padding(.bottom, 12)
+                    Color.clear.frame(minHeight: contentTop)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if chat.messages.isEmpty {
@@ -190,6 +188,11 @@ struct ChatTabView: View {
                            alignment: .bottomLeading)
                 }
             }
+            .overlay {
+                if chat.messages.isEmpty && activeLog.isEmpty {
+                    emptyState
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
             .onChange(of: chat.messages.last?.parts.last?.text) {
@@ -210,9 +213,9 @@ struct ChatTabView: View {
 
     // MARK: - Empty state
 
-    private func emptyState(availableHeight: CGFloat) -> some View {
+    /// Centered by the scroll view's overlay, clear of the composer inset.
+    private var emptyState: some View {
         VStack(spacing: 14) {
-            Spacer(minLength: 0)
             Button {
                 Task { await beginVoiceTurn() }
             } label: {
@@ -236,10 +239,8 @@ struct ChatTabView: View {
                     .buttonStyle(.arcaPress)
                 }
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: max(0, availableHeight - Self.headerBlockHeight - 70))
     }
 
 
