@@ -16,6 +16,7 @@ struct ChatBubbleView: View {
     var onSaveNote: ((String) -> Void)? = nil
 
     @State private var thoughtsExpanded = false
+    @State private var cardDestination: ChatCardDestination?
 
     private var isUser: Bool { message.role == .user }
     private var thoughts: [String] { message.parts.filter { $0.kind == .thought }.compactMap(\.text) }
@@ -25,7 +26,22 @@ struct ChatBubbleView: View {
     private var taskIDs: [UUID] { message.parts.compactMap(\.taskID) }
     private var stillThinking: Bool { message.isPending && texts.isEmpty }
 
-    var body: some View { bubble.analyticsPrivate() }
+    var body: some View {
+        bubble.analyticsPrivate()
+            .sheet(item: $cardDestination) { destination in
+                switch destination {
+                case .task(let id, let route):
+                    ChatTaskDestinationView(taskID: id, route: route)
+                        #if os(macOS)
+                        .frame(minWidth: 460, minHeight: 560)
+                        #endif
+                #if os(iOS)
+                case .recording(let directory):
+                    NavigationStack { ChatRecordingDestination(directoryName: directory) }
+                #endif
+                }
+            }
+    }
 
     @ViewBuilder private var bubble: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 0) {
@@ -38,13 +54,9 @@ struct ChatBubbleView: View {
                 if !isUser { Spacer(minLength: 6) }
             }
             if !taskIDs.isEmpty {
-                VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
-                    #if os(iOS)
-                    if !isUser { ChatRecordingCards(taskIDs: taskIDs) }
-                    #endif
-                    ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
+                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4) {
+                    cardDestination = $0
                 }
-                .padding(.top, texts.isEmpty ? 0 : 4)
             }
         }
         .padding(.horizontal, compact ? 0 : 28)
@@ -256,14 +268,19 @@ private struct ToolStepPill: View {
     }
 }
 
-#if os(iOS)
-/// Meeting task sources are the persisted link from a chat turn to its recording.
-private struct ChatRecordingCards: View {
+/// Only live task models take space; the message owns their sheet presentation.
+private struct ChatLinkedCards: View {
     @Query private var tasks: [TodoTask]
     let taskIDs: [UUID]
+    let isUser: Bool
+    let topPadding: CGFloat
+    let onOpen: (ChatCardDestination) -> Void
 
-    init(taskIDs: [UUID]) {
+    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, onOpen: @escaping (ChatCardDestination) -> Void) {
         self.taskIDs = taskIDs
+        self.isUser = isUser
+        self.topPadding = topPadding
+        self.onOpen = onOpen
         _tasks = Query(filter: #Predicate<TodoTask> { taskIDs.contains($0.uid) })
     }
 
@@ -284,28 +301,41 @@ private struct ChatRecordingCards: View {
         }
     }
 
-    var body: some View {
-        ForEach(links) { link in
-            ChatRecordingCard(directoryName: link.id, nextStep: link.nextStep)
+    @ViewBuilder var body: some View {
+        if !tasks.isEmpty {
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                #if os(iOS)
+                if !isUser {
+                    ForEach(links) { link in
+                        ChatRecordingCard(directoryName: link.id, nextStep: link.nextStep) {
+                            onOpen(.recording(link.id))
+                        }
+                    }
+                }
+                #endif
+                ForEach(taskIDs.filter { id in tasks.contains { $0.uid == id } }, id: \.self) { id in
+                    ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                }
+            }
+            .padding(.top, topPadding)
         }
     }
 }
 
+#if os(iOS)
 private struct ChatRecordingCard: View {
     @Query private var recordings: [RecordingSession]
-    let directoryName: String
     let nextStep: String?
-    @State private var showRecording = false
+    let onOpen: () -> Void
 
-    init(directoryName: String, nextStep: String?) {
-        self.directoryName = directoryName
+    init(directoryName: String, nextStep: String?, onOpen: @escaping () -> Void) {
         self.nextStep = nextStep
+        self.onOpen = onOpen
         _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Color.clear.frame(width: 0, height: 0)
+        Group {
             if let session = recordings.first,
                !session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                session.duration > 0,
@@ -328,7 +358,7 @@ private struct ChatRecordingCard: View {
                             ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
                         }
                     }
-                    Button { showRecording = true } label: {
+                    Button(action: onOpen) {
                         Text(L("녹음 열기", "Open recording"))
                             .underline()
                             .arcaTypography(size: 15, lineHeight: 20)
@@ -339,14 +369,11 @@ private struct ChatRecordingCard: View {
                 #if DEBUG && targetEnvironment(simulator)
                 .onAppear {
                     if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenRecording") {
-                        showRecording = true
+                        onOpen()
                     }
                 }
                 #endif
             }
-        }
-        .sheet(isPresented: $showRecording) {
-            NavigationStack { ChatRecordingDestination(directoryName: directoryName) }
         }
     }
 

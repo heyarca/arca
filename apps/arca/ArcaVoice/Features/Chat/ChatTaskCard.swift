@@ -13,51 +13,45 @@ struct ChatTaskCard: View {
     let taskID: UUID
     @Query private var tasks: [TodoTask]
     @Query private var steps: [TaskStep]
-    @State private var destination: ChatTaskDestination?
+    let onOpen: (ChatTaskDestination) -> Void
 
-    init(taskID: UUID) {
+    init(taskID: UUID, onOpen: @escaping (ChatTaskDestination) -> Void) {
         self.taskID = taskID
+        self.onOpen = onOpen
         _tasks = Query(filter: #Predicate<TodoTask> { $0.uid == taskID })
         _steps = Query(filter: #Predicate<TaskStep> { $0.taskUID == taskID }, sort: \TaskStep.at)
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Color.clear.frame(width: 0, height: 0)
+        Group {
             if let task = tasks.first {
                 let chip = TaskChip(task: task, steps: steps)
                 #if os(iOS)
                 if task.state == .needsUser {
                     card(task, chip)
                         .contentShape(RoundedRectangle(cornerRadius: 26))
-                        .onTapGesture { destination = .detail }
+                        .onTapGesture { onOpen(.detail) }
                         .accessibilityRepresentation {
-                            Button(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)")) { destination = .detail }
-                            Button(L("초안 검토: \(task.title)", "Review draft: \(task.title)")) { destination = .review }
+                            Button(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)")) { onOpen(.detail) }
+                            Button(L("초안 검토: \(task.title)", "Review draft: \(task.title)")) { onOpen(.review) }
                         }
                 } else {
-                    Button { destination = .detail } label: { card(task, chip) }
+                    Button { onOpen(.detail) } label: { card(task, chip) }
                         .buttonStyle(.arcaPress)
                         .accessibilityLabel(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)"))
                 }
                 #else
-                Button { destination = .detail } label: { card(task, chip) }
+                Button { onOpen(.detail) } label: { card(task, chip) }
                     .buttonStyle(.arcaPress)
                 #endif
             }
         }
-        .sheet(item: $destination) { route in
-            ChatTaskDestinationView(taskID: taskID, route: route)
-                #if os(macOS)
-                .frame(minWidth: 460, minHeight: 560)
-                #endif
-        }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenReview") {
-                destination = .review
+                onOpen(.review)
             } else if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenDetail") {
-                destination = .detail
+                onOpen(.detail)
             }
         }
         #endif
@@ -90,7 +84,7 @@ struct ChatTaskCard: View {
             pillButton(chip.text, action: L("다시 실행", "Run again")) { TaskEngine.shared.start(task) }
         case .needsUser:
             #if os(iOS)
-            Button { destination = .review } label: {
+            Button { onOpen(.review) } label: {
                 pillRuns(L("초안", "Draft"), L("검토하기", "Review"))
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .contentShape(Capsule())
@@ -128,12 +122,27 @@ struct ChatTaskCard: View {
     }
 }
 
-private enum ChatTaskDestination: String, Identifiable {
+enum ChatTaskDestination: String {
     case detail, review
-    var id: String { rawValue }
 }
 
-private struct ChatTaskDestinationView: View {
+enum ChatCardDestination: Identifiable {
+    case task(UUID, ChatTaskDestination)
+    #if os(iOS)
+    case recording(String)
+    #endif
+
+    var id: String {
+        switch self {
+        case .task(let id, let route): return "task-\(id)-\(route.rawValue)"
+        #if os(iOS)
+        case .recording(let directory): return "recording-\(directory)"
+        #endif
+        }
+    }
+}
+
+struct ChatTaskDestinationView: View {
     let taskID: UUID
     let route: ChatTaskDestination
     @Query private var tasks: [TodoTask]
