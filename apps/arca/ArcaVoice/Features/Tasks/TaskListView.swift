@@ -94,8 +94,10 @@ struct TaskListView: View {
         switch event {
         case .reviewProposal(let p): path.append(.reviewProposal(p.uid))
         case .reviewTask(let t): path.append(.reviewTask(t.uid))
-        case .receipt(let p): path = [.receiptProposal(p.uid)]
-        case .receiptTask(let t): path = [.receiptTask(t.uid)]
+        case .receipt(let p): path.append(.receiptProposal(p.uid))
+        case .receiptTask(let t):
+            if path.last == .receiptTask(t.uid) { resultSheet = t }
+            else { path.append(.receiptTask(t.uid)) }
         case .openTask(let t): taskSheet = t
         case .result(let t): resultSheet = t
         case .addTask: showAdd = true

@@ -229,7 +229,6 @@ struct TaskResultSheet: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
-        .arcaLegacyDark()
         #if os(iOS)
         .safeAreaInset(edge: .bottom) {
             HStack {
@@ -250,6 +249,7 @@ struct TaskResultSheet: View {
         }
         .presentationDetents([.medium, .large])
         #endif
+        .arcaLegacyDark()
     }
 
     private var header: some View {
