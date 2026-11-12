@@ -199,16 +199,21 @@ struct ArcaActionCard<Action: View>: View {
             HStack(spacing: 7.33) {
                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                 Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .lineLimit(trailingLabel == nil ? nil : 1)
+                    .layoutPriority(trailingLabel == nil ? 0 : 1)
                 if let trailingLabel {
                     Spacer(minLength: 4)
                     Text(trailingLabel)
                         .arcaTypography(size: 13, lineHeight: 16)
+                        .lineLimit(1)
                         .multilineTextAlignment(.trailing)
                 }
             }
             .foregroundStyle(ArcaTheme.mute)
             .frame(maxWidth: .infinity, alignment: .leading)
             ArcaInsetPill(content: action)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
         }
         .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
         .frame(maxWidth: 342, minHeight: 126)
