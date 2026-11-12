@@ -219,8 +219,10 @@ struct ProjectTimeline {
         let korean = ArcaLanguageResolver.isKorean
 
         // 1 · the source recording
+        let dateStyle: Date.FormatStyle = Calendar.current.isDateInToday(project.session.createdAt)
+            ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute()
         let recorded = project.session.createdAt.formatted(
-            .dateTime.hour().minute().locale(Locale(identifier: korean ? "ko_KR" : "en_US")))
+            dateStyle.locale(Locale(identifier: korean ? "ko_KR" : "en_US")))
         let minutes = Int(project.session.duration / 60)
         let length = minutes >= 1
             ? L("\(minutes)분", "\(minutes) min")
@@ -241,22 +243,28 @@ struct ProjectTimeline {
 
         // 3 + 4 · the follow-up draft and its send
         if let primary = project.primary {
+            let hasDraft = TaskEngine.shared.desk?.steps(for: primary.uid).contains { $0.kind == .draft } ?? false
             switch primary.state {
             case .needsUser:
-                steps.append(Step(id: "draft", state: .done,
-                                  title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
+                if primary.resultMarkdown?.isEmpty == false {
+                    steps.append(Step(id: "draft", state: .done,
+                                      title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
+                }
                 steps.append(Step(id: "send", state: .now,
                                   title: L("초안 보내기", "Send the follow-up"),
                                   detail: L("확인을 기다려요", "Waiting for your review"),
                                   accentDetail: true, reviewTask: primary))
-            case .running, .tossed:
-                steps.append(Step(id: "draft", state: .now, title: L("초안 쓰는 중", "Drafting"),
-                                  detail: primary.title))
-                steps.append(Step(id: "send", state: .next, title: L("보내기", "Send"),
-                                  detail: L("초안이 준비되면 알려드려요", "I'll tell you when the draft is ready")))
+            case .running:
+                steps.append(Step(id: "followup", state: .now,
+                                  title: L("후속 작업 진행 중", "Follow-up in progress"), detail: primary.title))
+            case .tossed:
+                steps.append(Step(id: "followup", state: .now,
+                                  title: L("맥에서 처리 중", "With your Mac"), detail: primary.title))
             case .done:
-                steps.append(Step(id: "draft", state: .done,
-                                  title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
+                if hasDraft {
+                    steps.append(Step(id: "draft", state: .done,
+                                      title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
+                }
                 let when = primary.updatedAt.formatted(
                     .dateTime.hour().minute().locale(Locale(identifier: korean ? "ko_KR" : "en_US")))
                 steps.append(Step(id: "send", state: .done,
@@ -268,10 +276,12 @@ struct ProjectTimeline {
                 steps.append(Step(id: "send", state: .next, title: L("보내기", "Send"),
                                   detail: L("초안이 준비되면 알려드려요", "I'll tell you when the draft is ready")))
             case .failed:
-                steps.append(Step(id: "draft", state: .done,
-                                  title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
-                steps.append(Step(id: "send", state: .now, title: L("보내기", "Send"),
-                                  detail: L("다시 보내야 해요", "Needs another try"), accentDetail: true))
+                if hasDraft {
+                    steps.append(Step(id: "draft", state: .done,
+                                      title: L("후속 초안 준비됨", "Follow-up drafted"), detail: primary.title))
+                }
+                steps.append(Step(id: "followup", state: .now, title: L("후속 작업", "Follow-up"),
+                                  detail: L("다시 시도해야 해요", "Needs another try"), accentDetail: true))
             case .trashed:
                 break
             }
