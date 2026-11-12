@@ -42,7 +42,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            ArcaBackground(glow: .init(x: 0.5, y: 0.3), intensity: 0.78, grain: 0.34)
+            ArcaBackground()
 
             TabView(selection: $page) {
                 MeetPage(action: advance).tag(0)

@@ -28,48 +28,83 @@ extension View {
     }
 }
 
-struct ArcaFloatingHeader<Avatar: View>: View {
-    var name = "ARCA"
-    var leadingSymbol: String? = nil
-    var leadingLabel: String
-    var trailingTitle: String
-    var onLeading: () -> Void
-    var onTrailing: () -> Void
-    @ViewBuilder var avatar: () -> Avatar
+struct ArcaFloatingHeader<Leading: View, Center: View, Trailing: View>: View {
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var center: () -> Center
+    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Button(action: onLeading) {
-                Group {
-                    if let leadingSymbol {
-                        Image(systemName: leadingSymbol).font(.system(size: 20, weight: .medium))
-                    } else {
-                        VStack(spacing: 4) {
-                            Capsule().frame(width: 13, height: 2.1)
-                            Capsule().frame(width: 13, height: 2.1)
-                        }
-                    }
-                }
-                .frame(width: 43, height: 43).arcaGlass(radius: 21.5)
-            }
-            .accessibilityLabel(leadingLabel)
-            .frame(width: 74, alignment: .leading)
+            leading().frame(width: 74, alignment: .leading)
             Spacer(minLength: 0)
-            VStack(spacing: -6) {
-                avatar().frame(width: 58, height: 58).clipShape(Circle()).zIndex(1)
-                Text(name).font(ArcaFont.font(16.5, weight: .medium)).tracking(-0.165)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 66, height: 33).arcaGlass(radius: 16.5)
-            }
+            center()
             Spacer(minLength: 0)
-            Button(action: onTrailing) {
-                Text(trailingTitle).font(ArcaFont.font(17, weight: .medium))
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 74, height: 42).arcaGlass(radius: 21)
-            }
+            trailing().frame(width: 74, alignment: .trailing)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
         .frame(maxWidth: 408)
+    }
+}
+
+struct ArcaHeaderTitlePill: View {
+    var title: String
+
+    var body: some View {
+        Text(title).arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 16).frame(height: 42)
+            .arcaGlass(radius: 21)
+    }
+}
+
+struct ArcaHeaderRoundButton: View {
+    var symbol: String? = nil
+    var label: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+                } else {
+                    VStack(spacing: 4) {
+                        Capsule().frame(width: 13, height: 2.1)
+                        Capsule().frame(width: 13, height: 2.1)
+                    }
+                }
+            }
+            .frame(width: 43, height: 43).arcaGlass(radius: 21.5)
+        }
+        .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
+    }
+}
+
+struct ArcaHeaderCapsuleButton: View {
+    var title: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(width: 74, height: 42).arcaGlass(radius: 21)
+        }
+        .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+    }
+}
+
+struct ArcaHeaderIdentity<Avatar: View>: View {
+    var name: String
+    @ViewBuilder var avatar: () -> Avatar
+
+    var body: some View {
+        VStack(spacing: -6) {
+            avatar().frame(width: 58, height: 58).zIndex(1)
+            Text(name).arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(width: 66, height: 33).arcaGlass(radius: 16.5)
+        }
     }
 }
 
@@ -81,7 +116,7 @@ struct ArcaTextBubble<Content: View>: View {
 
     var body: some View {
         content()
-            .font(ArcaFont.font(16)).tracking(-0.16).lineSpacing(0)
+            .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
             .foregroundStyle(isUser ? ArcaTheme.userInk : ArcaTheme.ink)
             .tint(ArcaTheme.link)
             .padding(.horizontal, 14).padding(.vertical, 11)
@@ -91,17 +126,17 @@ struct ArcaTextBubble<Content: View>: View {
 
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
-            topLeadingRadius: !isUser && joinsPrevious ? 6 : 22,
-            bottomLeadingRadius: !isUser && joinsNext ? 6 : 22,
-            bottomTrailingRadius: isUser && joinsNext ? 6 : 22,
-            topTrailingRadius: isUser && joinsPrevious ? 6 : 22, style: .continuous)
+            topLeadingRadius: !isUser && joinsPrevious ? ArcaRadius.joined : ArcaRadius.bubble,
+            bottomLeadingRadius: !isUser && joinsNext ? ArcaRadius.joined : ArcaRadius.bubble,
+            bottomTrailingRadius: isUser && joinsNext ? ArcaRadius.joined : ArcaRadius.bubble,
+            topTrailingRadius: isUser && joinsPrevious ? ArcaRadius.joined : ArcaRadius.bubble, style: .continuous)
     }
 }
 
 struct ArcaInfoCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 16, content: content)
+        VStack(alignment: .leading, spacing: 12, content: content)
             .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 18)
             .frame(maxWidth: 394, alignment: .leading)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -113,21 +148,33 @@ struct ArcaInfoField: View {
     var label: String
     var value: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
-            Text(value).font(ArcaFont.font(15)).tracking(-0.15).foregroundStyle(ArcaTheme.ink)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+            Text(value).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).foregroundStyle(ArcaTheme.ink)
         }
-        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ArcaInfoFields<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9, content: content)
     }
 }
 
 struct ArcaInsetPill<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
     @ViewBuilder var content: () -> Content
     var body: some View {
-        content().font(ArcaFont.font(15, weight: .medium)).tracking(-0.15)
+        content().arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
             .foregroundStyle(ArcaTheme.ink)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(ArcaTheme.surface2, in: Capsule())
+            .background {
+                Capsule().fill(ArcaTheme.surface2)
+                    .overlay(Capsule().strokeBorder(Color(hex: 0x101113).opacity(scheme == .light ? 0.05 : 0), lineWidth: 1))
+                    .shadow(color: .black.opacity(scheme == .light ? 0.04 : 0), radius: 2, y: 1)
+            }
     }
 }
 
@@ -136,13 +183,16 @@ struct ArcaActionCard<Action: View>: View {
     var symbol: String
     @ViewBuilder var action: () -> Action
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Label(caption, systemImage: symbol)
-                .font(ArcaFont.font(15)).foregroundStyle(ArcaTheme.mute)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 7.33) {
+                Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+            }
+            .foregroundStyle(ArcaTheme.mute)
+            .frame(maxWidth: .infinity, alignment: .leading)
             ArcaInsetPill(content: action)
         }
-        .padding(.horizontal, 16).padding(.bottom, 16)
+        .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
         .frame(maxWidth: 342).frame(height: 126)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
@@ -158,11 +208,12 @@ struct ArcaListCard<Content: View>: View {
 }
 
 struct ArcaListRow<Content: View>: View {
+    var height: CGFloat = 58
     var showsSeparator = true
     @ViewBuilder var content: () -> Content
     var body: some View {
-        content().font(ArcaFont.font(15)).foregroundStyle(ArcaTheme.ink)
-            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+        content().arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).foregroundStyle(ArcaTheme.ink)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .padding(.horizontal, 18)
             .overlay(alignment: .bottom) {
                 if showsSeparator { Rectangle().fill(ArcaTheme.line).frame(height: 1).padding(.horizontal, 18) }
@@ -205,13 +256,13 @@ struct ArcaFloatingTabBar: View {
                         Group {
                             if tab == .chat {
                                 ArcaPetFrame(size: 30, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
-                            } else {
-                                Image(tab.asset).resizable().renderingMode(.template).scaledToFit()
+                            } else if let asset = tab.asset {
+                                Image(asset).resizable().renderingMode(.template).scaledToFit()
                                     .frame(width: 24, height: 24)
                             }
                         }
                         .frame(maxWidth: .infinity).frame(height: 54)
-                        .foregroundStyle(selection == tab ? ArcaTheme.ink : ArcaTheme.mute)
+                        .foregroundStyle(ArcaTheme.ink)
                         .background {
                             if selection == tab { Capsule().fill(ArcaTheme.selectedTab) }
                         }
@@ -225,5 +276,7 @@ struct ArcaFloatingTabBar: View {
         }
         .frame(maxWidth: 399).frame(height: 62)
         .arcaGlass(radius: 31, floating: true, fill: ArcaTheme.tabBar)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
     }
 }

@@ -29,8 +29,7 @@ struct RecordView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Keep the same quiet backdrop across recording states.
         .background {
-            ArcaBackground(glow: .init(x: 0.5, y: 0.2),
-                           intensity: 0.5, grain: 0.34)
+            ArcaBackground()
         }
         .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: .constant(coordinator.errorMessage != nil)) {
             Button(L("확인", "OK")) { coordinator.errorMessage = nil }

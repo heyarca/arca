@@ -113,10 +113,6 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Reachable from the iPhone home instead of a tab — but present, named
-    /// identically, and showing the same data as on the Mac.
-    static let phoneSecondary: [ArcaSection] = [.day, .wiki]
-
     /// The Mac keeps its broader sidebar; iPhone navigation uses ArcaPhoneTab.
     static var macSidebar: [ArcaSection] {
         ArcaEdition.isBeta
@@ -137,9 +133,9 @@ enum ArcaPhoneTab: String, CaseIterable, Identifiable {
         case .profile: L("프로필", "Profile")
         }
     }
-    var asset: String {
+    var asset: String? {
         switch self {
-        case .chat: "TabHome"
+        case .chat: nil
         case .library: "TabLibrary"
         case .actions: "TabTasks"
         case .profile: "TabProfile"

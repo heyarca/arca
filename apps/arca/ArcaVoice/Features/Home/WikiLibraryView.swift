@@ -27,7 +27,7 @@ struct LibraryRoot: View {
             case .wiki: WikiIndexView()
             }
         }
-        .background { ArcaBackground(glow: .init(x: 0.85, y: 0.02), intensity: 0.4) }
+        .background { ArcaBackground() }
     }
 }
 
@@ -216,7 +216,7 @@ struct WikiChapterPage: View {
             .padding(.top, 8)
         }
         .scrollContentBackground(.hidden)
-        .background { ArcaBackground(glow: .init(x: 0.8, y: 0), intensity: 0.45) }
+        .background { ArcaBackground() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -341,7 +341,7 @@ struct TodayDigestPage: View {
             .padding(24)
         }
         .scrollContentBackground(.hidden)
-        .background { ArcaBackground(glow: .init(x: 0.85, y: 0.02), intensity: 0.4) }
+        .background { ArcaBackground() }
         .navigationTitle(L("오늘 정리", "Today"))
     }
 

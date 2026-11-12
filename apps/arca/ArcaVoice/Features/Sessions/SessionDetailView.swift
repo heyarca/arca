@@ -182,7 +182,7 @@ struct SessionDetailView: View {
             .padding(.top, 8)
         }
         .scrollContentBackground(.hidden)
-        .background { ArcaBackground(glow: .init(x: 0.15, y: 0), intensity: 0.45) }
+        .background { ArcaBackground() }
         .navigationTitle(displayTitle)
         .toolbar {
             // Re-runs only the summarizer over the transcript already on disk —

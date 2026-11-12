@@ -54,7 +54,7 @@ struct TaskListView: View {
                 list
             }
             // Same night as every other tab — no blue.
-            .background { ArcaBackground(glow: .init(x: 0.25, y: 0.1), intensity: 0.4) }
+            .background { ArcaBackground() }
             .navigationTitle(L("할 일", "Tasks"))
             .navigationBarTitleDisplayMode(.inline)
         }

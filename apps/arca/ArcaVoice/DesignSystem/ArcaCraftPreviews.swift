@@ -21,9 +21,12 @@ enum ArcaCraftPreviews {
         @State private var segment = 0
         var body: some View {
             VStack(spacing: 12) {
-                ArcaFloatingHeader(leadingLabel: "Conversations", trailingTitle: "New", onLeading: {}, onTrailing: {}) {
-                    ArcaPetFrame(size: 58, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
-                        .background(Color(hex: 0xFFE6D5), in: Circle())
+                ArcaFloatingHeader {
+                    ArcaHeaderRoundButton(label: "Conversations", action: {})
+                } center: {
+                    ArcaHeaderIdentity(name: "ARCA") { ArcaPetAvatar(size: 58) }
+                } trailing: {
+                    ArcaHeaderCapsuleButton(title: "New", action: {})
                 }
                 .padding(.top, 68)
                 Text("Today · 오늘").font(ArcaFont.font(12)).foregroundStyle(ArcaTheme.faint)
@@ -33,7 +36,9 @@ enum ArcaCraftPreviews {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ArcaInfoCard {
                     Text("Recording summary").arcaText(.headline)
-                    ArcaInfoField(label: "Source", value: "Design review · 디자인 리뷰")
+                    ArcaInfoFields {
+                        ArcaInfoField(label: "Source", value: "Design review · 디자인 리뷰")
+                    }
                 }
                 ArcaActionCard(caption: "Review before sending", symbol: "envelope") {
                     Button("Review draft · 초안 검토") {}
@@ -41,7 +46,7 @@ enum ArcaCraftPreviews {
                 }
                 ArcaSegmented(selection: $segment, options: [(0, "Recordings"), (1, "Notes")])
                 ArcaListCard {
-                    ArcaListRow(showsSeparator: false) {
+                    ArcaListRow(height: 44, showsSeparator: false) {
                         HStack { Text("Settings · 설정"); Spacer(); Image(systemName: "chevron.right") }
                     }
                 }

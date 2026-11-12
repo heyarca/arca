@@ -11,14 +11,14 @@ enum ArcaTheme {
     static let surface = Color.adaptive(light: 0xF1F2F5, dark: 0x25272D)
     static let surface2 = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1D21)
     static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
-    static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60).opacity(0.10)
+    static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
     static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
     static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
     static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
     static let mute = Color.adaptive(light: 0x5F636C, dark: 0x8D8E92)
     static let faint = Color.adaptive(light: 0x5F636C, dark: 0x9195A1)
     static let link = Color.adaptive(light: 0x2A5FC4, dark: 0x82A8F8)
-    static let userBubble = Color.adaptive(light: 0xFDB487, dark: 0x9DE68D)
+    static let userBubble = Color(hex: 0xFDB487)
     static let userInk = Color(hex: 0x101113)
     static let control = Color.adaptive(light: 0xFFFFFF, dark: 0x131414)
     static let tabBar = Color.adaptive(light: 0xFFFFFF, dark: 0x141415)
@@ -57,20 +57,22 @@ enum ArcaTheme {
 }
 
 extension Color {
-    static func adaptive(light: UInt32, dark: UInt32) -> Color {
+    static func adaptive(light: UInt32, dark: UInt32, lightOpacity: Double = 1) -> Color {
         #if os(iOS)
         Color(uiColor: UIColor { traits in
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: Double((value >> 16) & 255) / 255,
                            green: Double((value >> 8) & 255) / 255,
-                           blue: Double(value & 255) / 255, alpha: 1)
+                           blue: Double(value & 255) / 255,
+                           alpha: traits.userInterfaceStyle == .dark ? 1 : lightOpacity)
         })
         #else
         Color(nsColor: NSColor(name: nil) { appearance in
             let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: Double((value >> 16) & 255) / 255,
                            green: Double((value >> 8) & 255) / 255,
-                           blue: Double(value & 255) / 255, alpha: 1)
+                           blue: Double(value & 255) / 255,
+                           alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : lightOpacity)
         })
         #endif
     }
@@ -132,56 +134,41 @@ enum ArcaType: CaseIterable {
         default: .regular
         }
     }
-    var tracking: CGFloat { size <= 13 ? 0 : size >= 26 ? -size * 0.024 : -size * 0.01 }
-    var lineSpacing: CGFloat { 0 }
+    var tracking: CGFloat {
+        switch self {
+        case .title2: -size * 0.016
+        case .title1, .display: -size * 0.024
+        case .caption, .eyebrow: 0
+        default: -size * 0.01
+        }
+    }
+    var lineHeight: CGFloat {
+        switch self {
+        case .display: 40
+        case .title1: 32
+        case .title2: 26
+        case .headline, .body, .sub: 20
+        case .caption, .eyebrow: 16
+        case .document: 28
+        }
+    }
     var font: Font { ArcaFont.font(size, weight: weight) }
 }
 
 extension View {
     /// `.arcaText(.display)` — font, tracking and line spacing in one go.
     func arcaText(_ style: ArcaType) -> some View {
-        font(style.font).tracking(style.tracking).lineSpacing(style.lineSpacing)
+        arcaTypography(size: style.size, lineHeight: style.lineHeight,
+                       weight: style.weight, tracking: style.tracking)
     }
 }
 
 // MARK: - Background
 
-/// Neutral adaptive screen background. Existing glow arguments remain source-compatible.
+/// Neutral adaptive screen background.
 struct ArcaBackground: View {
-    var glow: UnitPoint = .init(x: 0.5, y: 0.3)
-    var intensity: Double = 0.5
-    var grain: Double = 0.3
-
     var body: some View {
         ArcaTheme.bg.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-/// Film grain, tiled from the 512px "ArcaGrain" asset (the deck's grain.png).
-/// Only ever used inside `ArcaBackground` — never over a readable surface.
-/// `drift` (seconds) slides the tile diagonally, ~10 pt/s, wrapping every tile.
-struct GrainOverlay: View {
-    var opacity: Double = 0.3
-    var drift: Double = 0
-    var body: some View {
-        let tile: CGFloat = 512
-        let dx = CGFloat((drift * 9).truncatingRemainder(dividingBy: Double(tile)))
-        let dy = CGFloat((drift * 6).truncatingRemainder(dividingBy: Double(tile)))
-        GeometryReader { geo in
-            Image("ArcaGrain")
-                .resizable(resizingMode: .tile)
-                .frame(width: geo.size.width + tile, height: geo.size.height + tile)
-                .offset(x: -dx, y: -dy)
-        }
-        .clipped()
-        .opacity(opacity)
-        .allowsHitTesting(false)
-    }
-}
-
-extension View {
-    func arcaBackground(glow: UnitPoint = .init(x: 0.5, y: 0.3), intensity: Double = 0.5, grain: Double = 0.3) -> some View {
-        background { ArcaBackground(glow: glow, intensity: intensity, grain: grain) }
     }
 }
 
@@ -278,8 +265,8 @@ struct ArcaSegmented<T: Hashable>: View {
         HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { i in
                 let (value, title) = options[i]
-                Button { selection = value } label: {
-                    Text(title).font(ArcaFont.font(14, weight: .medium))
+                Button { withAnimation(.easeOut(duration: 0.16)) { selection = value } } label: {
+                    Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         .foregroundStyle(selection == value ? ArcaTheme.ink : ArcaTheme.mute)
                         .frame(maxWidth: .infinity).frame(height: 36)
                         .background(selection == value ? ArcaTheme.selectedTab : .clear, in: Capsule())
