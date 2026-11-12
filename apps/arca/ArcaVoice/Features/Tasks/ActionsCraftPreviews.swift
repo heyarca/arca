@@ -166,7 +166,7 @@ enum ActionsCraftPreviews {
     }
 
     static func actionsSentScene(_ seeds: Seeds) -> some View {
-        let board = ActionsBoard(proposals: [seeds.kimSent], tasks: [seeds.betaTask],
+        let board = ActionsBoard(proposals: [], tasks: [seeds.betaTask],
                                  completedTasks: [seeds.followUpSent],
                                  sessions: [seeds.seedMeeting, seeds.betaMeeting])
         return VStack(spacing: 0) {

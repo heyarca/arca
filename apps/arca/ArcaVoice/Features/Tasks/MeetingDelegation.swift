@@ -189,7 +189,7 @@ extension MeetingDelegation {
         if afterSend {
             followUp.resultMarkdown? += "\n\n✓ " + L("보냈어요 — kim@example.com", "Sent — kim@example.com")
         }
-        context.insert(followUp)
+        if !args.contains("-arcaOpenReview") { context.insert(followUp) }
 
         let betaMeeting = RecordingSession(
             title: "Beta 10 launch", source: .macMeeting,
@@ -223,16 +223,7 @@ extension MeetingDelegation {
         proposal.subject = "투자 통화: 정리와 다음 단계"
         proposal.question = "김대표님께 후속 메일을 보낼까요?"
         proposal.createdAt = now.addingTimeInterval(-2 * 3600)
-        if !afterSend { context.insert(proposal) }
-
-        let sent = ReplyProposal(
-            source: "gmail", channel: "kim@example.com", threadTs: "",
-            author: "김대표", original: "감사합니다.", draft: "감사합니다.")
-        sent.subject = "투자 통화: 정리와 다음 단계"
-        sent.stateRaw = "sent"
-        sent.sentAt = now.addingTimeInterval(-45 * 60)
-        sent.createdAt = now.addingTimeInterval(-3 * 3600)
-        if afterSend { context.insert(sent) }
+        if args.contains("-arcaOpenReview") { context.insert(proposal) }
 
         try? context.save()
     }
