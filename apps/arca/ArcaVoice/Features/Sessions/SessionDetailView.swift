@@ -1429,3 +1429,52 @@ enum LibraryCraftPreviews {
     #endif
 }
 #endif
+
+#if DEBUG && os(macOS)
+@MainActor
+enum MacRegressionPreviews {
+    static func render(to directory: URL) {
+        let markdown = """
+        # Meeting notes
+        The team reviewed the draft and agreed on the next step.
+
+        ## Decisions
+        - Keep the existing workflow
+        - Review [the source](https://example.com)
+
+        ### Follow-up
+        1. Prepare the sample notes
+        2. Confirm the timing
+
+        > Nothing has been sent.
+        """
+        var calendar = PlanStep(kind: .calendar, title: "Fictional check-in")
+        calendar.needConnection()
+        var todo = PlanStep(kind: .todo, title: "Prepare sample notes")
+        todo.begin()
+        todo.finish(ref: "preview-note")
+        let steps = [calendar, todo, PlanStep(kind: .reply)]
+        let scenes: [(String, AnyView)] = [
+            ("mac-note-card", AnyView(MacNoteCard(title: "My notes", icon: "note.text", markdown: markdown))),
+            ("mac-plan-steps", AnyView(VStack(alignment: .leading, spacing: 8) {
+                Text("Task plan").font(.headline)
+                PlanStepList(steps: steps) {}
+            }.padding(14)))
+        ]
+        for (name, view) in scenes {
+            let renderer = ImageRenderer(content: VStack {
+                view
+                Spacer(minLength: 0)
+            }
+                .padding(16).frame(width: 420, height: 440)
+                .background(Color(red: 16 / 255, green: 17 / 255, blue: 19 / 255))
+                .environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { continue }
+            let representation = NSBitmapImageRep(cgImage: image)
+            try? representation.representation(using: .png, properties: [:])?
+                .write(to: directory.appendingPathComponent("\(name).png"))
+        }
+    }
+}
+#endif
