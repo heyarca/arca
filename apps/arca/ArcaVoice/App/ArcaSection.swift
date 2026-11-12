@@ -113,19 +113,36 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The sections that get a tab of their own on the iPhone. Five, because a
-    /// sixth would push the rest behind a system "More" tab and bury them.
-    static let phoneTabs: [ArcaSection] = [.home, .condition, .tasks, .memory, .library]
-
     /// Reachable from the iPhone home instead of a tab — but present, named
     /// identically, and showing the same data as on the Mac.
     static let phoneSecondary: [ArcaSection] = [.day, .wiki]
 
-    /// The Mac sidebar: the iPhone's five tabs first, in the same order, then
-    /// the Mac-only places. Same names, same order, same app.
+    /// The Mac keeps its broader sidebar; iPhone navigation uses ArcaPhoneTab.
     static var macSidebar: [ArcaSection] {
         ArcaEdition.isBeta
             ? [.home, .chat, .tasks, .memory, .library, .day, .wiki]
             : [.home, .chat, .tasks, .memory, .library, .day, .wiki, .condition, .skills, .shop]
+    }
+}
+
+/// The iPhone navigation bar. Desktop sections retain their existing destinations.
+enum ArcaPhoneTab: String, CaseIterable, Identifiable {
+    case chat, library, actions, profile
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .chat: L("채팅", "Chat")
+        case .library: L("라이브러리", "Library")
+        case .actions: L("액션", "Actions")
+        case .profile: L("프로필", "Profile")
+        }
+    }
+    var asset: String {
+        switch self {
+        case .chat: "TabHome"
+        case .library: "TabLibrary"
+        case .actions: "TabTasks"
+        case .profile: "TabProfile"
+        }
     }
 }
