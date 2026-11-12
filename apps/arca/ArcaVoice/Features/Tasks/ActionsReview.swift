@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+import QuickLook
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -19,12 +20,14 @@ struct ActionsReviewScreen: View {
     let subject: Subject
     /// Called after a successful send; the host swaps in the receipt.
     let onSent: (Subject) -> Void
+    var onOpenRecording: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
-            ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() })
+            ActionsReviewBody(subject: subject, onSent: onSent, onClose: { dismiss() },
+                              onOpenRecording: onOpenRecording)
         }
         .scrollDismissesKeyboard(.interactively)
         #if DEBUG
@@ -60,6 +63,7 @@ struct ActionsReviewBody: View {
     let subject: ActionsReviewScreen.Subject
     let onSent: (ActionsReviewScreen.Subject) -> Void
     var onClose: () -> Void = {}
+    var onOpenRecording: ((String) -> Void)? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
@@ -109,10 +113,7 @@ struct ActionsReviewBody: View {
             }
         case .task(let t):
             if t.sourceRaw.hasPrefix("meeting:") {
-                Text(L("회의에서 나온 일", "From a meeting"))
-                    .arcaTypography(size: 12, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.mute)
-                    .frame(maxWidth: .infinity)
+                ActionsMeetingSourceLine(source: t.sourceRaw, onOpen: onOpenRecording)
             }
         }
     }
@@ -124,9 +125,16 @@ struct ActionsReviewBody: View {
                 + Text(who).underline(ActionsLinks.gmailThread(p) != nil)
                     .foregroundStyle(ActionsLinks.gmailThread(p) != nil ? ArcaTheme.link : ArcaTheme.mute)
                 + Text(" · ").foregroundStyle(ArcaTheme.mute)
-                + Text(p.createdAt, format: .relative(presentation: .numeric)).foregroundStyle(ArcaTheme.mute))
+                + Text(replyAge(p.createdAt)).foregroundStyle(ArcaTheme.mute))
             .arcaTypography(size: 12, lineHeight: 18)
             .frame(maxWidth: .infinity)
+    }
+
+    private func replyAge(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: .now)
     }
 
     // MARK: The draft card
@@ -169,10 +177,20 @@ struct ActionsReviewBody: View {
     }
 
     private var draftStatus: String {
+        switch subject {
+        case .proposal(let p) where p.stateRaw == "sent": return L("보냈어요", "Sent")
+        case .proposal(let p) where p.stateRaw == "sending": return L("보내는 중이에요", "Sending")
+        case .proposal(let p) where p.stateRaw == "skipped": return L("건너뛰었어요", "Skipped")
+        case .task(let t) where t.state == .done: return L("완료했어요", "Completed")
+        case .task(let t) where t.state == .running: return L("작업 진행 중", "In progress")
+        case .task(let t) where t.state == .tossed: return L("맥에서 처리 중", "With your Mac")
+        case .task(let t) where t.state == .trashed: return L("삭제된 작업", "Removed")
+        default: break
+        }
         if case .task(let t) = subject, t.state == .failed, !hasTaskDraft {
             return L("초안을 만들지 못했어요", "Draft unavailable")
         }
-        return L("초안 · 아직 안 보냈어요", "Draft · not sent")
+        return L("초안 · 아직 안 보냈어요", "Draft · Not sent")
     }
 
     private var headerSymbol: String {
@@ -351,6 +369,7 @@ struct ActionsReviewBody: View {
         switch subject {
         case .proposal(let p) where p.stateRaw == "failed": return L("다시 시도", "Retry")
         case .task(let t) where t.state == .failed || failure != nil: return L("다시 시도", "Retry")
+        case .proposal(let p) where p.sourceRaw == "gmail": return L("메일 보내기", "Send email")
         default: return L("보내기", "Send")
         }
     }
@@ -394,7 +413,7 @@ struct ActionsReviewBody: View {
 
     @ViewBuilder
     private var secondaryControls: some View {
-        if case .proposal(let p) = subject {
+        if case .proposal(let p) = subject, p.stateRaw == "proposed" || p.stateRaw == "failed" {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
@@ -594,6 +613,47 @@ struct ActionsDraftText: View {
     }
 }
 
+/// Resolves the stored meeting source without changing the selected tab.
+struct ActionsMeetingSourceLine: View {
+    @Query private var sessions: [RecordingSession]
+    let onOpen: ((String) -> Void)?
+
+    init(source: String, onOpen: ((String) -> Void)? = nil) {
+        let directory = String(source.dropFirst("meeting:".count))
+        _sessions = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directory })
+        self.onOpen = onOpen
+    }
+
+    var body: some View {
+        Group {
+            if let session = sessions.first {
+                if let onOpen {
+                    Button { onOpen(session.directoryName) } label: {
+                        linkedTitle(session.title)
+                            .multilineTextAlignment(.center)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(L("\(session.title)에서 나온 일", "From \(session.title)"))
+                        .foregroundStyle(ArcaTheme.mute)
+                }
+            } else {
+                Text(L("회의에서 나온 일", "From a meeting"))
+                    .foregroundStyle(ArcaTheme.mute)
+            }
+        }
+        .arcaTypography(size: 12, lineHeight: 18)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func linkedTitle(_ title: String) -> Text {
+        let link = Text(title).underline().foregroundStyle(ArcaTheme.link)
+        return ArcaLanguageResolver.isKorean
+            ? Text("\(link)에서 나온 일").foregroundStyle(ArcaTheme.mute)
+            : Text("From \(link)").foregroundStyle(ArcaTheme.mute)
+    }
+}
+
 /// Where a gmail reply thread opens, when one is known.
 enum ActionsLinks {
     static func gmailThread(_ proposal: ReplyProposal) -> URL? {
@@ -602,11 +662,26 @@ enum ActionsLinks {
     }
 }
 
-/// Attachment metadata, without implying that the file can be opened here.
+/// Local attachment metadata and a preview only while the file exists.
 struct ActionsAttachmentRow: View {
     let name: String
     let path: String?
     @Environment(\.colorScheme) private var colorScheme
+    @State private var previewURL: URL?
+
+    private var fileURL: URL? {
+        guard let path else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    private var metadata: String {
+        if path != nil, fileURL == nil { return L("파일을 찾을 수 없어요", "File not found") }
+        let ext = URL(fileURLWithPath: name).pathExtension.uppercased()
+        return [ext.isEmpty ? nil : ext, fileSize].compactMap { $0 }.joined(separator: " · ")
+    }
 
     private var fileSize: String? {
         guard let path,
@@ -616,6 +691,26 @@ struct ActionsAttachmentRow: View {
     }
 
     var body: some View {
+        Group {
+            if let url = fileURL {
+                Button { previewURL = url } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(L("첨부 파일 미리보기", "Previews the attachment"))
+            } else {
+                row
+            }
+        }
+        .quickLookPreview($previewURL)
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaOpenActionsAttachment") {
+                previewURL = fileURL
+            }
+        }
+        #endif
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
             Image(systemName: "doc.text")
                 .font(.system(size: 18, weight: .medium))
@@ -627,14 +722,21 @@ struct ActionsAttachmentRow: View {
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(1)
-                if let fileSize {
-                    Text(fileSize)
+                if !metadata.isEmpty {
+                    Text(metadata)
                         .arcaTypography(size: 12, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.mute)
                 }
             }
             Spacer(minLength: 0)
+            if fileURL != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(ArcaTheme.mute)
+                    .accessibilityHidden(true)
+            }
         }
+        .contentShape(Rectangle())
         .padding(.leading, 9).padding(.trailing, 12).padding(.vertical, 9)
         .background(ArcaTheme.surface2,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))

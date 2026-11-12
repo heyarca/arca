@@ -14,6 +14,7 @@ enum ActionsRoute: Hashable {
     case receiptProposal(UUID)
     case receiptTask(UUID)
     case completedHistory
+    case recording(String)
 }
 
 /// iPhone Actions tab — what needs the owner, what ARCA is doing, and the
@@ -68,12 +69,20 @@ struct TaskListView: View {
     private func debugOpenRequestedScreen() {
         let args = ProcessInfo.processInfo.arguments
         guard args.contains("-arcaOpenReview") || args.contains("-arcaOpenReceipt")
-            || args.contains("-arcaOpenTaskReview") || args.contains("-arcaOpenHistory") else { return }
+            || args.contains("-arcaOpenTaskReview") || args.contains("-arcaOpenHistory")
+            || args.contains("-arcaOpenActionsRecording") || args.contains("-arcaOpenActionsGone") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             if args.contains("-arcaOpenHistory") { path = [.completedHistory] }
+            if args.contains("-arcaOpenActionsRecording"), let session = sessions.first {
+                path = [.recording(session.directoryName)]
+            }
+            if args.contains("-arcaOpenActionsGone") { path = [.recording("debug-missing-recording")] }
             if args.contains("-arcaOpenTaskReview"), let task = tasks.first(where: { $0.state == .needsUser || $0.state == .failed }) {
                 path = [.reviewTask(task.uid)]
+            }
+            if args.contains("-arcaOpenReview"), let proposal = board.doneProposals.first {
+                path = [.reviewProposal(proposal.uid)]
             }
             if args.contains("-arcaOpenReview"), let first = board.needsYou.first {
                 switch first {
@@ -107,6 +116,7 @@ struct TaskListView: View {
         case .result(let t): resultSheet = t
         case .addTask: showAdd = true
         case .completedHistory: path.append(.completedHistory)
+        case .recording(let directory): path.append(.recording(directory))
         }
     }
 
@@ -121,13 +131,17 @@ struct TaskListView: View {
     private func destination(_ route: ActionsRoute) -> some View {
         switch route {
         case .reviewProposal(let id):
-            ActionsProposalResolver(id: id) { ActionsReviewScreen(subject: .proposal($0), onSent: sent) }
+            ActionsProposalResolver(id: id) { ActionsReviewScreen(subject: .proposal($0), onSent: sent,
+                onOpenRecording: { handle(.recording($0)) }) }
         case .reviewTask(let id):
-            ActionsTaskResolver(id: id) { ActionsReviewScreen(subject: .task($0), onSent: sent) }
+            ActionsTaskResolver(id: id) { ActionsReviewScreen(subject: .task($0), onSent: sent,
+                onOpenRecording: { handle(.recording($0)) }) }
         case .receiptProposal(let id):
             ActionsProposalResolver(id: id) { ActionsReceiptScreen(subject: .proposal($0), onEvent: handle) }
         case .receiptTask(let id):
             ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0), onEvent: handle) }
+        case .recording(let directory):
+            ActionsRecordingResolver(directory: directory)
         case .completedHistory:
             ActionsCompletedList(tasks: completedTasks,
                                  proposals: allProposals.filter { $0.stateRaw == "sent" }, onEvent: handle)
@@ -177,14 +191,45 @@ private struct ActionsTaskResolver<Content: View>: View {
     }
 }
 
+private struct ActionsRecordingResolver: View {
+    @Query private var sessions: [RecordingSession]
+
+    init(directory: String) {
+        _sessions = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directory })
+    }
+
+    var body: some View {
+        if let session = sessions.first {
+            SessionDetailView(session: session)
+        } else {
+            ActionsGoneView()
+        }
+    }
+}
+
 /// The honest answer when the thing behind a pushed screen is gone.
 struct ActionsGoneView: View {
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         Text(L("사라진 항목이에요.", "This one is gone."))
             .arcaTypography(size: 15, lineHeight: 20)
             .foregroundStyle(ArcaTheme.mute)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ArcaBackground())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ArcaFloatingHeader {
+                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                } center: {
+                    ArcaHeaderTitlePill(title: L("액션", "Actions"))
+                } trailing: {
+                    EmptyView()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6).padding(.bottom, 10)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
+            }
+            .toolbar(.hidden, for: .navigationBar)
     }
 }
 #endif

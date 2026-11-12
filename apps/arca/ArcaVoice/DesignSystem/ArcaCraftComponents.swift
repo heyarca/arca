@@ -190,18 +190,48 @@ struct ArcaInsetPill<Content: View>: View {
 }
 
 struct ArcaActionCard<Action: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var caption: String
     var symbol: String
+    var trailingLabel: String? = nil
     @ViewBuilder var action: () -> Action
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 7.33) {
-                Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize, let trailingLabel {
+                    HStack(alignment: .top, spacing: 7.33) {
+                        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(caption)
+                                .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(trailingLabel)
+                                .arcaTypography(size: 13, lineHeight: 16)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } else {
+                    HStack(spacing: 7.33) {
+                        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                        Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                            .lineLimit(trailingLabel == nil ? nil : 1)
+                            .layoutPriority(trailingLabel == nil ? 0 : 1)
+                        if let trailingLabel {
+                            Spacer(minLength: 4)
+                            Text(trailingLabel)
+                                .arcaTypography(size: 13, lineHeight: 16)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
             }
             .foregroundStyle(ArcaTheme.mute)
             .frame(maxWidth: .infinity, alignment: .leading)
             ArcaInsetPill(content: action)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
         }
         .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
         .frame(maxWidth: 342, minHeight: 126)

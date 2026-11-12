@@ -130,7 +130,16 @@ struct ActionsProjectCard: View {
         .fixedSize(horizontal: false, vertical: true)
         let stateLabel = step.state == .done ? L("완료", "Done")
             : step.state == .now ? L("진행 중", "Current") : L("다음", "Next")
-        if let task = step.reviewTask {
+        if let directory = step.recordingDirectory {
+            Button {
+                onEvent(.recording(directory))
+            } label: {
+                row.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+            .accessibilityHint(L("녹음을 열어요", "Opens the recording"))
+        } else if let task = step.reviewTask {
             Button { onEvent(.reviewTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")

@@ -177,6 +177,29 @@ extension MeetingDelegation {
             seedFictionalActionsPlan(context: context)
             return
         }
+        if args.contains("-arcaSeedActionsAttachment") || args.contains("-arcaSeedActionsProposalSent") {
+            let proposal = ReplyProposal(
+                source: "gmail", channel: "mira@example.com", threadTs: "",
+                author: "Mira Example", original: "Please share the fictional project notes.",
+                draft: L("미라님, 가상 프로젝트 메모를 첨부했어요.",
+                         "Hi Mira, the fictional project notes are attached."))
+            proposal.subject = L("가상 프로젝트 메모", "Fictional project notes")
+            proposal.question = L("미라 예시에게 답장할까요?", "Reply to Mira Example?")
+            proposal.createdAt = .now.addingTimeInterval(-7200)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("Fictional-notes.txt")
+            try? "Fictional project notes. This is a DEBUG preview fixture, not a real attachment."
+                .write(to: file, atomically: true, encoding: .utf8)
+            proposal.attachmentName = file.lastPathComponent
+            proposal.attachmentPath = args.contains("-arcaSeedActionsMissingAttachment")
+                ? file.appendingPathExtension("missing").path : file.path
+            if args.contains("-arcaSeedActionsProposalSent") {
+                proposal.stateRaw = "sent"
+                proposal.sentAt = .now.addingTimeInterval(-60)
+            }
+            context.insert(proposal)
+            try? context.save()
+            return
+        }
         // `-arcaSeedActionsSent`: the same scenes one send later — the reply is
         // out, the follow-up task is done, the timeline has moved on.
         let afterSend = args.contains("-arcaSeedActionsSent")
@@ -207,6 +230,10 @@ extension MeetingDelegation {
                                 autonomyRationale: "초안을 쓰고 승인을 받을게요",
                                 source: "meeting:seed-actions-seed-round")
         followUp.uid = followUpID
+        if args.contains("-arcaSeedActionsLongTitles") {
+            seedMeeting.title = "Fictional Juniper project planning and release review"
+            followUp.title = "Prepare the fictional Juniper project follow-up for the next review"
+        }
         followUp.state = afterSend ? .done : args.contains("-arcaSeedActionsFailure") ? .failed : .needsUser
         followUp.updatedAt = now.addingTimeInterval(-45 * 60)
         followUp.resultMarkdown = """

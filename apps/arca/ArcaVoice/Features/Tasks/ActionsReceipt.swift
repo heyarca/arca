@@ -95,10 +95,7 @@ struct ActionsReceiptBody: View {
                 .frame(maxWidth: .infinity)
         case .task(let t):
             if t.sourceRaw.hasPrefix("meeting:") {
-                Text(L("회의에서 나온 일", "From a meeting"))
-                    .arcaTypography(size: 12, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.mute)
-                    .frame(maxWidth: .infinity)
+                ActionsMeetingSourceLine(source: t.sourceRaw, onOpen: { onEvent(.recording($0)) })
             }
         }
     }
@@ -152,9 +149,12 @@ struct ActionsReceiptBody: View {
         case .proposal(let p): date = p.sentAt ?? p.createdAt
         case .task(let t): date = t.updatedAt
         }
-        return date.formatted(
-            .dateTime.month().day().hour().minute()
-                .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")))
+        let locale = Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")
+        if Calendar.current.isDateInToday(date) {
+            let time = date.formatted(.dateTime.hour().minute().locale(locale))
+            return L("오늘 \(time)", "Today, \(time)")
+        }
+        return date.formatted(.dateTime.month().day().hour().minute().locale(locale))
     }
 
     private var sendTarget: String? {

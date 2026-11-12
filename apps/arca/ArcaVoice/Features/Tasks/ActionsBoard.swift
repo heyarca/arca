@@ -206,6 +206,7 @@ struct ProjectTimeline {
         /// A step standing for a draft that waits for review opens it.
         var reviewTask: TodoTask?
         var receiptTask: TodoTask?
+        var recordingDirectory: String?
     }
 
     let steps: [Step]
@@ -229,7 +230,7 @@ struct ProjectTimeline {
             : L("\(Int(project.session.duration))초", "\(Int(project.session.duration)) s")
         steps.append(Step(id: "recording", state: .done,
                           title: L("회의 녹음 완료", "Meeting recorded"),
-                          detail: "\(recorded) · \(length)"))
+                          detail: "\(recorded) · \(length)", recordingDirectory: project.session.directoryName))
 
         // 2 · decisions the note captured
         let decisions = project.decisions
@@ -238,7 +239,7 @@ struct ProjectTimeline {
                               title: L("결정 \(decisions.count)개 기록",
                                        decisions.count == 1 ? "1 decision captured"
                                                             : "\(decisions.count) decisions captured"),
-                              detail: String(decisions[0].prefix(60))))
+                              detail: String(decisions[0].prefix(60)), recordingDirectory: project.session.directoryName))
         }
 
         // 3 + 4 · the follow-up draft and its send
