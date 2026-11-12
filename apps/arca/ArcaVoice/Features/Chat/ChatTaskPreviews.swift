@@ -136,6 +136,8 @@ enum ChatTaskPreviews {
     static func render(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         ArcaCraftPreviews.render(to: dir)
+        LibraryCraftPreviews.renderAll(into: dir)
+        ProfileCraftPreviews.renderAll(into: dir)
         let (container, ids) = seeded()
         let scenes: [(String, AnyView, CGFloat)] = [
             ("chat-running", AnyView(chat(ids)), 720),
