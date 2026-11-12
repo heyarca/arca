@@ -1,0 +1,246 @@
+
+import SwiftUI
+import SwiftData
+import ArcaVoiceKit
+
+/// Timeline stroke/cell colors that the frozen palette doesn't carry.
+enum ActionsTimelineColors {
+    /// Empty progress cells and rail connectors (#DADCE2 in the light pass).
+    static let empty = Color.adaptive(light: 0xDADCE2, dark: 0x3A3B40)
+    /// The hollow "next" circle on the rail (#B4B8C1).
+    static let rail = Color.adaptive(light: 0xB4B8C1, dark: 0x5E5E60)
+}
+
+/// A meeting and its follow-up timeline: title, progress, the five steps
+/// (source recording, decisions, draft, send, external feedback), and the
+/// meeting's open to-dos underneath.
+struct ActionsProjectCard: View {
+    let project: ActionsBoard.Project
+    let onEvent: (ActionsEvent) -> Void
+
+    private var timeline: ProjectTimeline { ProjectTimeline(project: project) }
+
+    var body: some View {
+        ArcaInfoCard {
+            header
+            progress
+            if timeline.hasNow {
+                steps
+            } else if timeline.nextStep != nil || !project.openTasks.isEmpty {
+                nextRow
+            }
+            if !project.openTasks.isEmpty {
+                taskRows
+            }
+        }
+    }
+
+    // MARK: Header — folder, title, "3/5", subtitle
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(ArcaTheme.ink)
+                Text(project.session.title)
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(timeline.doneCount)/\(timeline.steps.count)")
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                    .foregroundStyle(ArcaTheme.dim)
+            }
+            Text(subtitle)
+                .arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim)
+                .lineLimit(1)
+        }
+    }
+
+    private var subtitle: String {
+        let open = project.openTasks.count + (project.primary.map { $0.state == .done ? 0 : 1 } ?? 0)
+        if open > 0 {
+            return L("남은 일 \(open)개", open == 1 ? "1 item open" : "\(open) items open")
+        }
+        if !project.others.isEmpty {
+            return L("상대방 확인 기다리는 중", "Waiting on someone else")
+        }
+        return L("마무리했어요", "All done")
+    }
+
+    // MARK: Progress — 10×5 cells, gap 4
+
+    private var progress: some View {
+        HStack(spacing: 4) {
+            ForEach(timeline.steps) { step in
+                Capsule()
+                    .fill(step.state == .done ? ArcaTheme.ink
+                          : step.state == .now ? ArcaTheme.ember
+                          : ActionsTimelineColors.empty)
+                    .frame(width: 10, height: 5)
+            }
+        }
+        .padding(.bottom, 3)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Timeline steps
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(timeline.steps.enumerated()), id: \.element.id) { index, step in
+                stepRow(step, showsConnector: index < timeline.steps.count - 1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stepRow(_ step: ProjectTimeline.Step, showsConnector: Bool) -> some View {
+        let row = HStack(alignment: .top, spacing: 12) {
+            rail(step, showsConnector: showsConnector)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(step.title)
+                    .arcaTypography(size: 15, lineHeight: 20,
+                                    weight: step.state == .now ? .medium : .regular, tracking: -0.15)
+                    .foregroundStyle(step.state == .next ? ArcaTheme.dim : ArcaTheme.ink)
+                Text(step.detail)
+                    .arcaTypography(size: 13, lineHeight: 16,
+                                    weight: step.accentDetail ? .medium : .regular)
+                    .foregroundStyle(step.accentDetail ? ArcaTheme.o1 : ArcaTheme.dim)
+            }
+            .padding(.bottom, showsConnector ? 12 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let task = step.reviewTask {
+            Button { onEvent(.reviewTask(task)) } label: { row.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint(L("초안을 검토해요", "Opens the draft review"))
+        } else {
+            row
+        }
+    }
+
+    @ViewBuilder
+    private func rail(_ step: ProjectTimeline.Step, showsConnector: Bool) -> some View {
+        VStack(spacing: 3) {
+            switch step.state {
+            case .done:
+                Circle().fill(ArcaTheme.ink).frame(width: 18, height: 18)
+                    .overlay {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(ArcaTheme.primaryGlyph)
+                    }
+            case .now:
+                Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
+                    .frame(width: 18, height: 18)
+            case .next:
+                Circle().strokeBorder(ActionsTimelineColors.rail, lineWidth: 1.5)
+                    .frame(width: 18, height: 18)
+            }
+            if showsConnector {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(ActionsTimelineColors.empty)
+                    .frame(width: 1.5, height: 6)
+            }
+        }
+        .frame(width: 18)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: "Next" one-liner (no step is in flight)
+
+    private var nextRow: some View {
+        let text = timeline.nextStep.flatMap { step in
+            step.id == "draft" && !step.detail.isEmpty ? step.detail : nil
+        } ?? timeline.nextStep?.title
+        ?? project.openTasks.first?.title
+        ?? ""
+        return HStack(spacing: 8) {
+            Text(L("다음", "Next"))
+                .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.dim)
+            Text(text)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.ink)
+                .lineLimit(1)
+        }
+        .padding(.bottom, 1)
+    }
+
+    // MARK: Open to-dos from this meeting
+
+    private var taskRows: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(ArcaTheme.line).frame(height: 1)
+                .padding(.bottom, 10)
+            ForEach(project.openTasks) { task in
+                ActionsProjectTaskRow(task: task, onEvent: onEvent)
+            }
+        }
+    }
+}
+
+/// One open meeting to-do under the timeline: complete circle, title, due
+/// chip, and the toss question when ARCA judged it can take the task.
+struct ActionsProjectTaskRow: View {
+    @Bindable var task: TodoTask
+    let onEvent: (ActionsEvent) -> Void
+
+    private var isAsking: Bool { task.state == .open && !task.actionKind.isManual }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                Button(action: complete) {
+                    Circle()
+                        .strokeBorder(ArcaTheme.mute, lineWidth: 1.5)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("완료", "Complete"))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(task.title)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        if task.urgency == .now || task.urgency == .today {
+                            Text(task.urgency.label)
+                                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                                .foregroundStyle(ArcaTheme.o1)
+                        }
+                        if let due = task.dueAt {
+                            let chip = TodoTriage.dueLabel(for: due)
+                            Text(chip.text)
+                                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                                .foregroundStyle(ArcaTheme.mute)
+                        }
+                        if let plan = ActionsTaskInfo.planLine(task) {
+                            Text(plan)
+                                .arcaTypography(size: 12, lineHeight: 16)
+                                .foregroundStyle(ArcaTheme.mute)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if isAsking { ActionsAskRow(task: task) }
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { onEvent(.openTask(task)) }
+        .onAppear { if isAsking { ActionsAskRow.markAsked(task) } }
+        .onChange(of: isAsking) { _, asking in if asking { ActionsAskRow.markAsked(task) } }
+    }
+
+    private func complete() {
+        task.state = .done
+        task.touch()
+        try? task.modelContext?.save()
+        RelaySync.shared.scheduleSync()
+    }
+}
