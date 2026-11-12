@@ -190,7 +190,8 @@ extension MeetingDelegation {
             try? "Fictional project notes. This is a DEBUG preview fixture, not a real attachment."
                 .write(to: file, atomically: true, encoding: .utf8)
             proposal.attachmentName = file.lastPathComponent
-            proposal.attachmentPath = file.path
+            proposal.attachmentPath = args.contains("-arcaSeedActionsMissingAttachment")
+                ? file.appendingPathExtension("missing").path : file.path
             if args.contains("-arcaSeedActionsProposalSent") {
                 proposal.stateRaw = "sent"
                 proposal.sentAt = .now.addingTimeInterval(-60)
@@ -229,6 +230,10 @@ extension MeetingDelegation {
                                 autonomyRationale: "초안을 쓰고 승인을 받을게요",
                                 source: "meeting:seed-actions-seed-round")
         followUp.uid = followUpID
+        if args.contains("-arcaSeedActionsLongTitles") {
+            seedMeeting.title = "Fictional Juniper project planning and release review"
+            followUp.title = "Prepare the fictional Juniper project follow-up for the next review"
+        }
         followUp.state = afterSend ? .done : args.contains("-arcaSeedActionsFailure") ? .failed : .needsUser
         followUp.updatedAt = now.addingTimeInterval(-45 * 60)
         followUp.resultMarkdown = """
