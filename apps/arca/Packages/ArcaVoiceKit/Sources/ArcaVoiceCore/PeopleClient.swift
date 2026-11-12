@@ -15,10 +15,18 @@ public struct BrainPerson: Codable, Sendable, Equatable, Identifiable, Hashable 
     public var encounterCount: Int
     public var lastPlace: String?
     public var verified: Bool
+    public var bio: String?
+    public var links: [String]?
+    public var socials: [String: String]?
+    public var photoUrl: String?
+    public var avatar: Int?
+    public var firstMetAt: Date?
 
     public init(id: String, slug: String, name: String, company: String? = nil, role: String? = nil,
                 emails: [String] = [], phones: [String] = [], recordingConsent: Bool? = nil,
-                lastMetAt: Date? = nil, encounterCount: Int = 0, lastPlace: String? = nil, verified: Bool = false) {
+                lastMetAt: Date? = nil, encounterCount: Int = 0, lastPlace: String? = nil, verified: Bool = false,
+                bio: String? = nil, links: [String]? = nil, socials: [String: String]? = nil,
+                photoUrl: String? = nil, avatar: Int? = nil, firstMetAt: Date? = nil) {
         self.id = id
         self.slug = slug
         self.name = name
@@ -31,9 +39,222 @@ public struct BrainPerson: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.encounterCount = encounterCount
         self.lastPlace = lastPlace
         self.verified = verified
+        self.bio = bio
+        self.links = links
+        self.socials = socials
+        self.photoUrl = photoUrl
+        self.avatar = avatar
+        self.firstMetAt = firstMetAt
+    }
+
+    /// A vCard 3.0 export that does not access the system Contacts database.
+    public var vCardData: Data {
+        // Apple Quick Look needs a nonempty structured-name component to display the name.
+        // Keep the full display name in the given-name slot without inferring or splitting it.
+        let escapedName = Self.vCardEscape(name)
+        var lines = ["BEGIN:VCARD", "VERSION:3.0", "N:;\(escapedName);;;", "FN:\(escapedName)"]
+        if let company, !company.isEmpty { lines.append("ORG:\(Self.vCardEscape(company))") }
+        if let role, !role.isEmpty { lines.append("TITLE:\(Self.vCardEscape(role))") }
+        lines += emails.map { "EMAIL:\(Self.vCardEscape($0))" }
+        lines += phones.map { "TEL:\(Self.vCardEscape($0))" }
+        lines.append("END:VCARD")
+        return Data((lines.map(Self.vCardFold).joined(separator: "\r\n") + "\r\n").utf8)
+    }
+
+    private static func vCardEscape(_ value: String) -> String {
+        value.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: ";", with: "\\;")
+            .replacingOccurrences(of: ",", with: "\\,")
+            .replacingOccurrences(of: "\n", with: "\\n")
+    }
+
+    private static func vCardFold(_ line: String) -> String {
+        var folded = ""
+        var octets = 0
+        for scalar in line.unicodeScalars {
+            let text = String(scalar)
+            let count = text.utf8.count
+            if octets + count > 75 {
+                folded += "\r\n "
+                octets = 1
+            }
+            folded += text
+            octets += count
+        }
+        return folded
     }
 
     public var subtitle: String { [role, company].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+/// Read-only response from `/api/brain/people/:id`; no profile mutations are exposed.
+public struct BrainPersonDetail: Decodable, Sendable, Equatable {
+    public var person: BrainPerson
+    public var identities: [BrainPersonIdentity]
+    public var encounters: [BrainPersonEncounter]
+    public var page: BrainPersonPage?
+    public var entries: [BrainPersonEntry]
+    public var commitments: BrainPersonCommitments
+    public var suggestions: [BrainPersonSuggestion]
+
+    public init(person: BrainPerson, identities: [BrainPersonIdentity] = [], encounters: [BrainPersonEncounter] = [],
+                page: BrainPersonPage? = nil, entries: [BrainPersonEntry] = [],
+                commitments: BrainPersonCommitments = .init(), suggestions: [BrainPersonSuggestion] = []) {
+        self.person = person
+        self.identities = identities
+        self.encounters = encounters
+        self.page = page
+        self.entries = entries
+        self.commitments = commitments
+        self.suggestions = suggestions
+    }
+}
+
+public struct BrainPersonIdentity: Decodable, Sendable, Equatable, Hashable {
+    public var kind: String
+    public var value: String
+
+    public init(kind: String, value: String) {
+        self.kind = kind
+        self.value = value
+    }
+}
+
+public struct BrainPersonEncounter: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var at: Date
+    public var place: String?
+    public var placeLabel: String?
+    public var lat: Double?
+    public var lng: Double?
+    public var via: String
+    public var source: String
+    public var sourceRef: String?
+    public var recordingConsent: Bool?
+    public var note: String?
+
+    public init(id: String, at: Date, place: String? = nil, placeLabel: String? = nil,
+                lat: Double? = nil, lng: Double? = nil, via: String, source: String,
+                sourceRef: String? = nil, recordingConsent: Bool? = nil, note: String? = nil) {
+        self.id = id
+        self.at = at
+        self.place = place
+        self.placeLabel = placeLabel
+        self.lat = lat
+        self.lng = lng
+        self.via = via
+        self.source = source
+        self.sourceRef = sourceRef
+        self.recordingConsent = recordingConsent
+        self.note = note
+    }
+}
+
+public struct BrainPersonPage: Decodable, Sendable, Equatable {
+    public var slug: String
+    public var title: String
+    public var summary: String
+    public var body: String
+    public var edges: [String]
+    public var updatedAt: Date
+
+    public init(slug: String, title: String, summary: String, body: String, edges: [String] = [], updatedAt: Date) {
+        self.slug = slug
+        self.title = title
+        self.summary = summary
+        self.body = body
+        self.edges = edges
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct BrainPersonEntry: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var text: String
+    public var kind: String
+    public var source: String
+    public var createdAt: Date
+
+    public init(id: String, text: String, kind: String, source: String, createdAt: Date) {
+        self.id = id
+        self.text = text
+        self.kind = kind
+        self.source = source
+        self.createdAt = createdAt
+    }
+}
+
+public struct BrainPersonCommitment: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var status: String
+    /// Server-owned text, such as "next Friday"; not necessarily an ISO date.
+    public var due: String?
+    public var counterpart: String?
+    public var createdAt: Date
+
+    public init(id: String, title: String, status: String, due: String? = nil,
+                counterpart: String? = nil, createdAt: Date) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.due = due
+        self.counterpart = counterpart
+        self.createdAt = createdAt
+    }
+}
+
+public struct BrainPersonCommitments: Decodable, Sendable, Equatable {
+    public var open: [BrainPersonCommitment]
+    public var proposed: [BrainPersonCommitment]
+    public var closed: [BrainPersonCommitment]
+
+    public init(open: [BrainPersonCommitment] = [], proposed: [BrainPersonCommitment] = [], closed: [BrainPersonCommitment] = []) {
+        self.open = open
+        self.proposed = proposed
+        self.closed = closed
+    }
+}
+
+public struct BrainPersonSuggestion: Decodable, Sendable, Equatable, Identifiable {
+    public var personId: String
+    public var name: String
+    public var slug: String
+    public var company: String?
+    public var reason: String
+    public var id: String { personId }
+
+    public init(personId: String, name: String, slug: String, company: String? = nil, reason: String) {
+        self.personId = personId
+        self.name = name
+        self.slug = slug
+        self.company = company
+        self.reason = reason
+    }
+}
+
+/// A pairing already established by ARCA Connect, not proof of relay ownership.
+public struct ConnectHandle: Decodable, Sendable, Equatable, Identifiable {
+    public var handle: String
+    public var relayOwnerId: String
+    public var linkedAt: Date
+    public var id: String { relayOwnerId }
+
+    public init(handle: String, relayOwnerId: String, linkedAt: Date) {
+        self.handle = handle
+        self.relayOwnerId = relayOwnerId
+        self.linkedAt = linkedAt
+    }
+
+    public var ringURL: URL? { URL(string: "https://hi.heyarca.app")?.appendingPathComponent(handle) }
+    public var shareURL: URL? {
+        guard let url = URL(string: "https://ring.heyarca.app/c")?.appendingPathComponent(handle),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.queryItems = [URLQueryItem(name: "via", value: "link")]
+        return parts.url
+    }
 }
 
 /// What the server answers when a speaker is linked to a person.
@@ -46,6 +267,25 @@ public struct PersonLinkResult: Sendable, Equatable {
 /// to nil" contract as `BrainClient`: nothing here may block a meeting.
 public enum PeopleClient {
     public static var isAvailable: Bool { BrainClient.isAvailable }
+
+    /// Profile, encounters, memory and commitment buckets for a live or merged person ID.
+    public static func detail(id: String) async -> BrainPersonDetail? {
+        guard UUID(uuidString: id) != nil,
+              let request = BrainClient.request("people/\(id)"),
+              let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? decoder.decode(BrainPersonDetail.self, from: data)
+    }
+
+    /// Existing pairings only. An empty list means this account has not linked Connect.
+    public static func connectHandles() async -> [ConnectHandle]? {
+        guard let request = BrainClient.request("people/connect-handle"),
+              let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return (try? decoder.decode(ConnectHandlesReply.self, from: data))?.handles
+    }
+
+    struct ConnectHandlesReply: Decodable { let handles: [ConnectHandle] }
 
     /// One page of the people this owner has met, most recent first, and the
     /// offset of the next page (nil on the last).
