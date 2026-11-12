@@ -58,10 +58,15 @@ enum ChatTaskPreviews {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
         let mode = args[index + 1]
-        guard ["empty", "short", "long", "markdown"].contains(mode), chat.messages.isEmpty else { return }
+        guard ["empty", "short", "long", "markdown", "dated"].contains(mode), chat.messages.isEmpty else { return }
         var entries: [ChatLogEntry] = []
         func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
             ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
+        }
+        if mode == "dated" {
+            let earlier = entry("user", "What did we decide yesterday?")
+            earlier.createdAt = Date().addingTimeInterval(-24 * 60 * 60)
+            entries.append(earlier)
         }
         if mode == "long" {
             for number in 1...12 {

@@ -15,22 +15,29 @@ struct ChatTabView: View {
     @State private var voice = VoiceTalk()
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
+    @State private var scrollPosition = ScrollPosition(y: 0)
+    @State private var isAwayFromLatest = false
     private let headerClearance: CGFloat = 97
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var previewMutationApplied = false
+    #endif
 
     var body: some View {
-        ZStack(alignment: .top) {
-            messages
-            if !chat.messages.isEmpty {
-                VStack(spacing: 0) {
-                    ChatHeaderFade().frame(height: 176)
-                    Spacer(minLength: 0)
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                messages
+                if !chat.messages.isEmpty {
+                    VStack(spacing: 0) {
+                        ChatHeaderFade().frame(height: 176)
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
                 }
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
+                header
             }
-            header
+            composerArea.padding(.top, 10)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
         .background(ArcaBackground())
         .onDisappear {
             voice.stopSpeaking()
@@ -142,41 +149,93 @@ struct ChatTabView: View {
     // MARK: - Messages
 
     private var messages: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(chat.messages) { message in
-                            ChatBubbleView(message: message, compact: true, showFace: false)
-                        }
-                        if chat.isThinking && chat.messages.last?.isPending != true {
-                            HStack(spacing: 8) {
-                                DotLoader(size: 14, color: ArcaTheme.ember)
-                                Text(L("생각 중…", "Thinking…"))
-                                    .arcaTypography(size: 13, lineHeight: 16)
-                                    .foregroundStyle(ArcaTheme.mute)
-                            }
-                            .padding(.leading, 4)
-                        }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if chat.isThinking && chat.messages.last?.isPending != true {
+                    HStack(spacing: 8) {
+                        DotLoader(size: 14, color: ArcaTheme.ember)
+                        Text(L("생각 중…", "Thinking…"))
+                            .arcaTypography(size: 13, lineHeight: 16)
+                            .foregroundStyle(ArcaTheme.mute)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, headerClearance)
-                    Color.clear.frame(height: 10).id("chat-bottom")
+                    .scaleEffect(x: 1, y: -1)
+                }
+                ForEach(Array(chat.messages.enumerated().reversed()), id: \.element.id) { index, message in
+                    VStack(spacing: 9) {
+                        if let date = sectionDate(at: index) {
+                            Text(date, format: .dateTime.month().day().hour().minute())
+                                .arcaTypography(size: 12, lineHeight: 18)
+                                .foregroundStyle(ArcaTheme.faint)
+                                .frame(maxWidth: .infinity)
+                        }
+                        ChatBubbleView(message: message, compact: true, showFace: false)
+                    }
+                    .scaleEffect(x: 1, y: -1)
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(Double(chat.messages.count - index))
                 }
             }
-            .defaultScrollAnchor(.bottom)
-            .overlay {
-                if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
-            .onChange(of: chat.messages.last?.displayText) {
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-            }
-            .onChange(of: chat.messages.last?.parts.count) {
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            .padding(.horizontal, 16)
+            .padding(.bottom, headerClearance)
+        }
+        // Offset zero is the latest turn, even before older rows are measured.
+        .defaultScrollAnchor(.top)
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 44
+        } action: { _, away in
+            isAwayFromLatest = away
+        }
+        .scaleEffect(x: 1, y: -1)
+        .overlay {
+            if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if isAwayFromLatest && !chat.messages.isEmpty {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(y: 0) }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(ArcaTheme.ink)
+                        .frame(width: 33, height: 33)
+                        .arcaGlass(radius: 16.5, floating: true)
+                        .padding(5.5)
+                        .contentShape(Rectangle())
+                        .padding(-5.5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("최근 메시지로 이동", "Scroll to latest message"))
+                .padding(.trailing, 13)
+                .padding(.bottom, 1)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
+        .id(chat.conversationId)
+        .onChange(of: chat.conversationId) {
+            scrollPosition.scrollTo(y: 0)
+            isAwayFromLatest = false
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
+            let offset = UserDefaults.standard.double(forKey: "arcaChatScrollOffset")
+            guard !previewMutationApplied, !chat.messages.isEmpty,
+                  height > max(headerClearance, offset) else { return }
+            previewMutationApplied = true
+            if offset > 0 { scrollPosition.scrollTo(y: offset) }
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatAppendPreview") {
+                chat.appendPreviewMessage()
+            }
+        }
+        #endif
+    }
+
+    private func sectionDate(at index: Int) -> Date? {
+        guard let date = chat.messageDates[chat.messages[index].id] else { return nil }
+        guard index > 0, let previous = chat.messageDates[chat.messages[index - 1].id] else { return date }
+        return !Calendar.current.isDate(date, inSameDayAs: previous)
+            || date.timeIntervalSince(previous) >= 30 * 60 ? date : nil
     }
 
     // MARK: - Empty state
