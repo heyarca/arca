@@ -2,7 +2,6 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-import UIKit
 
 struct LibraryTabView: View {
     @State private var services = AppServices.shared
@@ -81,10 +80,6 @@ struct LibraryTabView: View {
             default: break
             }
             #if targetEnvironment(simulator)
-            if let orientation = UserDefaults.standard.string(forKey: "arcaLibraryOrientation"),
-               let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation == "landscape" ? .landscapeLeft : .portrait))
-            }
             if ProcessInfo.processInfo.arguments.contains("-arcaLibrarySelfTest") {
                 do {
                     LibraryCraftPreviews.checkSearchAndDrafts()
