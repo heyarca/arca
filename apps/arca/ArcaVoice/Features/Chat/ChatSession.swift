@@ -93,7 +93,13 @@ final class ChatSession {
 
     #if DEBUG
     func appendPreviewMessage() {
-        messages.append(ChatMessage(role: .assistant, parts: [.text("New preview reply. No request was sent.")]))
+        messages.append(ChatMessage(role: .assistant, parts: [.text("New preview reply. No request was sent.")], isPending: true))
+    }
+
+    func expandPreviewMessage() {
+        guard let index = messages.indices.last, messages[index].isPending else { return }
+        messages[index].parts = [.text("New preview reply. No request was sent.\n\nThis reply grew after the first layout. The latest turn stays above the composer while older turns remain in chronological order.\n\nThe preview is complete.")]
+        messages[index].isPending = false
     }
     #endif
 

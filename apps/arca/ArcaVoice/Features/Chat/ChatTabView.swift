@@ -20,6 +20,7 @@ struct ChatTabView: View {
     private let headerClearance: CGFloat = 97
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
+    @State private var previewReplyExpanded = false
     #endif
 
     var body: some View {
@@ -220,11 +221,18 @@ struct ChatTabView: View {
         #if DEBUG && targetEnvironment(simulator)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
             let offset = UserDefaults.standard.double(forKey: "arcaChatScrollOffset")
-            guard !previewMutationApplied, !chat.messages.isEmpty,
-                  height > max(headerClearance, offset) else { return }
+            let expandsReply = ProcessInfo.processInfo.arguments.contains("-arcaChatExpandPreview")
+            if previewMutationApplied {
+                if expandsReply && !previewReplyExpanded {
+                    previewReplyExpanded = true
+                    chat.expandPreviewMessage()
+                }
+                return
+            }
+            guard !chat.messages.isEmpty, height > max(headerClearance, offset) else { return }
             previewMutationApplied = true
             if offset > 0 { scrollPosition.scrollTo(y: offset) }
-            if ProcessInfo.processInfo.arguments.contains("-arcaChatAppendPreview") {
+            if expandsReply || ProcessInfo.processInfo.arguments.contains("-arcaChatAppendPreview") {
                 chat.appendPreviewMessage()
             }
         }

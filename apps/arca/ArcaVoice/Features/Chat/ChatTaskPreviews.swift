@@ -68,10 +68,15 @@ enum ChatTaskPreviews {
             earlier.createdAt = Date().addingTimeInterval(-24 * 60 * 60)
             entries.append(earlier)
         }
-        if mode == "long" {
+        if mode == "long" || mode == "dated" {
             for number in 1...12 {
-                entries.append(entry("user", "Question \(number): what did we decide?"))
-                entries.append(entry("assistant", "Decision \(number) is ready to review. No message has been sent."))
+                let question = entry("user", "Question \(number): what did we decide?")
+                let answer = entry("assistant", "Decision \(number) is ready to review. No message has been sent.")
+                if mode == "dated" {
+                    question.createdAt = Date().addingTimeInterval(-60 * 60)
+                    answer.createdAt = question.createdAt
+                }
+                entries.append(contentsOf: [question, answer])
             }
         }
         if mode == "markdown" {
