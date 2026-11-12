@@ -1,10 +1,8 @@
-
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// What actually left the device: the send, what it carried, where to read
-/// it, and the project the work belongs to — with the timeline moved on.
+/// A sent reply or completed task, its result, and the project it belongs to.
 struct ActionsReceiptScreen: View {
     enum Subject {
         case proposal(ReplyProposal)
@@ -12,14 +10,15 @@ struct ActionsReceiptScreen: View {
     }
 
     let subject: Subject
+    let onEvent: (ActionsEvent) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    // The project card under a task receipt, when the task grew from a meeting.
-    @State private var project: ActionsBoard.Project?
+    @Query private var tasks: [TodoTask]
+    @Query private var sessions: [RecordingSession]
 
     var body: some View {
         ScrollView {
-            ActionsReceiptBody(subject: subject, project: project)
+            ActionsReceiptBody(subject: subject, project: project, onEvent: onEvent)
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
@@ -27,7 +26,6 @@ struct ActionsReceiptScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .analyticsPrivate()
-        .task { reloadProject() }
     }
 
     private var header: some View {
@@ -51,15 +49,11 @@ struct ActionsReceiptScreen: View {
 
     // MARK: Project card
 
-    /// The receipt of a meeting follow-up sits on the meeting it came from,
-    /// with the timeline already moved past the send.
-    private func reloadProject() {
+    /// Keep the source project visible even after it leaves the active board.
+    private var project: ActionsBoard.Project? {
         guard case .task(let task) = subject,
-              task.sourceRaw.hasPrefix("meeting:") else { return }
-        guard let context = task.modelContext else { return }
-        let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
-        let allTasks = (try? context.fetch(FetchDescriptor<TodoTask>())) ?? []
-        project = ActionsBoard.projects(sessions: sessions, tasks: allTasks)
+              task.sourceRaw.hasPrefix("meeting:") else { return nil }
+        return ActionsBoard.projects(sessions: sessions, tasks: tasks)
             .first { $0.meetingSource == task.sourceRaw }
     }
 }
@@ -68,17 +62,17 @@ struct ActionsReceiptScreen: View {
 struct ActionsReceiptBody: View {
     let subject: ActionsReceiptScreen.Subject
     var project: ActionsBoard.Project?
+    var onEvent: (ActionsEvent) -> Void = { _ in }
 
     @Environment(\.openURL) private var openURL
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
-    @State private var showingResult = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             contextLine
             receiptCard
             if let project {
-                ActionsProjectCard(project: project, onEvent: { _ in })
+                ActionsProjectCard(project: project, onEvent: onEvent)
             }
         }
         .padding(.horizontal, 16)
@@ -123,6 +117,12 @@ struct ActionsReceiptBody: View {
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.dim)
             }
+            if case .proposal(let proposal) = subject, proposal.stateRaw == "sent" {
+                Text(ActionPlan.sentSummary(ActionPlan.decode(proposal.planJSON),
+                                            korean: ArcaLanguageResolver.isKorean))
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+            }
             ArcaInfoFields {
                 if let target = sendTarget {
                     ArcaInfoField(label: L("받는 사람", "To"), value: target)
@@ -146,7 +146,7 @@ struct ActionsReceiptBody: View {
     private var sentWhen: String {
         let date: Date
         switch subject {
-        case .proposal(let p): date = p.sentAt ?? p.updatedAtLabel
+        case .proposal(let p): date = p.sentAt ?? p.createdAt
         case .task(let t): date = t.updatedAt
         }
         return date.formatted(
@@ -157,8 +157,7 @@ struct ActionsReceiptBody: View {
     private var sendTarget: String? {
         switch subject {
         case .proposal(let p): return p.channel.isEmpty ? nil : p.channel
-        case .task(let t):
-            return TaskEngine.firstEmail(in: t.title + "\n" + t.detail + "\n" + (t.resultMarkdown ?? ""))
+        case .task: return nil
         }
     }
 
@@ -173,32 +172,21 @@ struct ActionsReceiptBody: View {
             if case .proposal(let p) = subject, let url = ActionsLinks.gmailThread(p) {
                 Button { openURL(url) } label: {
                     Text(L("메일 보기", "View the email"))
+                        .underline()
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
             }
             if case .task(let t) = subject, let result = t.resultMarkdown, !result.isEmpty {
-                Button {
-                    withAnimation(.spring(duration: 0.22)) { showingResult.toggle() }
-                } label: {
-                    Text(showingResult ? L("결과 접기", "Hide result") : L("전체 결과 보기", "View the full result"))
+                Button { onEvent(.result(t)) } label: {
+                    Text(L("전체 결과 보기", "View the full result"))
+                        .underline()
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
-                if showingResult {
-                    Text(ActionsTaskInfo.plainPreview(result))
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        .foregroundStyle(ArcaTheme.mute)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         }
         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
     }
 
-}
-
-private extension ReplyProposal {
-    /// Receipts render a send time; a folded card without `sentAt` falls back.
-    var updatedAtLabel: Date { sentAt ?? createdAt }
 }

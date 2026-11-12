@@ -118,9 +118,9 @@ struct TaskListView: View {
         case .reviewTask(let id):
             ActionsTaskResolver(id: id) { ActionsReviewScreen(subject: .task($0), onSent: sent) }
         case .receiptProposal(let id):
-            ActionsProposalResolver(id: id) { ActionsReceiptScreen(subject: .proposal($0)) }
+            ActionsProposalResolver(id: id) { ActionsReceiptScreen(subject: .proposal($0), onEvent: handle) }
         case .receiptTask(let id):
-            ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0)) }
+            ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0), onEvent: handle) }
         case .completedHistory:
             ActionsCompletedList(tasks: completedTasks,
                                  proposals: allProposals.filter { $0.stateRaw == "sent" }, onEvent: handle)
