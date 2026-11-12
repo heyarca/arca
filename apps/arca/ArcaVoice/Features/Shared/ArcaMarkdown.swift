@@ -11,14 +11,22 @@ import ArcaVoiceKit
 /// `AttributedString(markdown:)`.
 struct MarkdownText: View {
     let markdown: String
-    var font: Font = ArcaFont.font(16)
-    var tint: Color = ArcaTheme.link
+    var font: Font
+    var tint: Color
 
+    #if os(macOS)
+    init(_ markdown: String, font: Font = .system(.body, design: .rounded), tint: Color = ArcaFace.ember) {
+        self.markdown = markdown
+        self.font = font
+        self.tint = tint
+    }
+    #else
     init(_ markdown: String, font: Font = ArcaFont.font(16), tint: Color = ArcaTheme.link) {
         self.markdown = markdown
         self.font = font
         self.tint = tint
     }
+    #endif
 
     var body: some View {
         let blocks = MarkdownBlockParser.parse(markdown)
@@ -37,9 +45,15 @@ struct MarkdownText: View {
         switch block {
         case .heading(let level, let text):
             inline(text)
+                #if os(macOS)
+                .font(level <= 1 ? .system(.title3, design: .rounded, weight: .bold)
+                      : level == 2 ? .system(.headline, design: .rounded, weight: .bold)
+                      : .system(.subheadline, design: .rounded, weight: .semibold))
+                #else
                 .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
                                 lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
                                 weight: level <= 1 ? .bold : .semibold)
+                #endif
                 .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
@@ -47,7 +61,11 @@ struct MarkdownText: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        #if os(macOS)
+                        Circle().fill(tint.opacity(0.85)).frame(width: 5, height: 5).offset(y: -2)
+                        #else
                         Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
+                        #endif
                         inline(item)
                     }
                 }
@@ -57,8 +75,13 @@ struct MarkdownText: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(index + 1).")
+                            #if os(macOS)
+                            .font(.system(.callout, design: .rounded, weight: .semibold))
+                            .foregroundStyle(tint)
+                            #else
                             .font(font.weight(.semibold))
                             .foregroundStyle(.secondary)
+                            #endif
                             .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
                     }
@@ -66,7 +89,11 @@ struct MarkdownText: View {
             }
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
+                #if os(macOS)
+                RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.6)).frame(width: 3)
+                #else
                 RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
+                #endif
                 inline(text).foregroundStyle(.secondary)
             }
         case .code(let language, let code):
@@ -81,7 +108,7 @@ struct MarkdownText: View {
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         ) {
-            // Links keep their accent; list markers follow the surrounding text.
+            // Links use the caller's tint and stay underlined.
             for run in attributed.runs where run.link != nil {
                 attributed[run.range].foregroundColor = tint
                 attributed[run.range].underlineStyle = .single
