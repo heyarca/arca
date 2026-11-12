@@ -197,6 +197,80 @@ import Testing
     }
 }
 
+@Suite struct PeopleVCardTests {
+    private func fields(_ data: Data) throws -> [(key: String, value: String)] {
+        let text = try #require(String(data: data, encoding: .utf8))
+        let unfolded = text.replacingOccurrences(of: "\r\n ", with: "")
+        return unfolded.components(separatedBy: "\r\n").compactMap { line in
+            guard let colon = line.firstIndex(of: ":") else { return nil }
+            return (String(line[..<colon]), String(line[line.index(after: colon)...]))
+        }
+    }
+
+    private func unescape(_ value: String) -> String {
+        var result = ""
+        var escaped = false
+        for character in value {
+            if escaped {
+                result.append(character == "n" || character == "N" ? "\n" : character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else {
+                result.append(character)
+            }
+        }
+        return result
+    }
+
+    @Test func exportsContactValuesWithoutSplittingNamesOrInjectingProperties() throws {
+        let person = BrainPerson(
+            id: "test", slug: "people/test", name: "김 테스트, Jr.; \\nickname\r\nSecond line",
+            company: "Example; Labs, Inc.\\Research", role: "Engineer\rLead\nBuilder",
+            emails: ["test@example.com", "comma,name@example.com\nEND:VCARD"],
+            phones: ["+1 (415) 555-0100", "555;123,456\\extension"])
+        let values = try fields(person.vCardData)
+        func decoded(_ key: String) -> [String] {
+            values.filter { $0.key == key }.map { unescape($0.value) }
+        }
+        #expect(decoded("FN") == [person.name.replacingOccurrences(of: "\r\n", with: "\n")])
+        #expect(decoded("ORG") == [try #require(person.company)])
+        #expect(decoded("TITLE") == [try #require(person.role).replacingOccurrences(of: "\r", with: "\n")])
+        #expect(decoded("EMAIL") == person.emails)
+        #expect(decoded("TEL") == person.phones)
+        #expect(values.filter { $0.key == "N" }.map(\.value) == [";;;;"])
+        #expect(values.filter { $0.key == "END" }.count == 1)
+        #expect(Set(values.map(\.key)) == ["BEGIN", "VERSION", "N", "FN", "ORG", "TITLE", "EMAIL", "TEL", "END"])
+    }
+
+    @Test func foldsUnicodeByUTF8OctetsWithCRLFAndRoundTrips() throws {
+        let person = BrainPerson(id: "test", slug: "people/test", name: String(repeating: "김🧑🏽‍💻e\u{301},;\\", count: 20))
+        let data = person.vCardData
+        let text = try #require(String(data: data, encoding: .utf8))
+        let lines = text.components(separatedBy: "\r\n")
+        #expect(lines.last == "")
+        #expect(lines.contains { $0.hasPrefix(" ") })
+        for line in lines {
+            #expect(line.utf8.count <= 75)
+            #expect(!line.contains("\r"))
+            #expect(!line.contains("\n"))
+        }
+        let values = try fields(data)
+        let name = try #require(values.first { $0.key == "FN" })
+        #expect(unescape(name.value) == person.name)
+    }
+
+    @Test func minimalPersonExportsOnlyKnownContactFields() throws {
+        let person = BrainPerson(id: "test", slug: "people/test", name: "Single Name", company: "", role: nil)
+        let values = try fields(person.vCardData)
+        #expect(values.map(\.key) == ["BEGIN", "VERSION", "N", "FN", "END"])
+        #expect(values.first?.value == "VCARD")
+        #expect(values.last?.value == "VCARD")
+        #expect(values.first { $0.key == "VERSION" }?.value == "3.0")
+        #expect(values.first { $0.key == "FN" }?.value == person.name)
+    }
+}
+
 @Suite struct PeopleFactRefsTests {
     let speakers = [
         NamedSpeaker(name: "Sora Lee", email: "Sora@Voyager.vc"),

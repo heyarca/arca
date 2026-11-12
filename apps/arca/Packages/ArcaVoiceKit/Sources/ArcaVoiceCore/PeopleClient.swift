@@ -47,6 +47,43 @@ public struct BrainPerson: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.firstMetAt = firstMetAt
     }
 
+    /// A vCard 3.0 export that does not access the system Contacts database.
+    public var vCardData: Data {
+        // N is required by vCard 3.0, but the stored full name has no reliable components.
+        var lines = ["BEGIN:VCARD", "VERSION:3.0", "N:;;;;", "FN:\(Self.vCardEscape(name))"]
+        if let company, !company.isEmpty { lines.append("ORG:\(Self.vCardEscape(company))") }
+        if let role, !role.isEmpty { lines.append("TITLE:\(Self.vCardEscape(role))") }
+        lines += emails.map { "EMAIL:\(Self.vCardEscape($0))" }
+        lines += phones.map { "TEL:\(Self.vCardEscape($0))" }
+        lines.append("END:VCARD")
+        return Data((lines.map(Self.vCardFold).joined(separator: "\r\n") + "\r\n").utf8)
+    }
+
+    private static func vCardEscape(_ value: String) -> String {
+        value.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: ";", with: "\\;")
+            .replacingOccurrences(of: ",", with: "\\,")
+            .replacingOccurrences(of: "\n", with: "\\n")
+    }
+
+    private static func vCardFold(_ line: String) -> String {
+        var folded = ""
+        var octets = 0
+        for scalar in line.unicodeScalars {
+            let text = String(scalar)
+            let count = text.utf8.count
+            if octets + count > 75 {
+                folded += "\r\n "
+                octets = 1
+            }
+            folded += text
+            octets += count
+        }
+        return folded
+    }
+
     public var subtitle: String { [role, company].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
 }
 
