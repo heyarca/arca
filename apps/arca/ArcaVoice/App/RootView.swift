@@ -64,20 +64,20 @@ struct RootView: View {
             #endif
             RecordingActivityController.shared.startCompanion()
             presentPendingContextIfNeeded()
-            await VitalsEngine.shared.refresh()
-            await services.participantPrep.refreshDetectedMeeting()
             await RelaySync.shared.syncNow()
             await AmbientOps.shared.harvest(context: modelContext)
+            await VitalsEngine.shared.refresh()
+            await services.participantPrep.refreshDetectedMeeting()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 RecordingActivityController.shared.startCompanion()
                 presentPendingContextIfNeeded()
                 Task {
-                    await VitalsEngine.shared.refresh()
-                    await services.participantPrep.refreshDetectedMeeting()
                     await RelaySync.shared.syncNow()
                     await AmbientOps.shared.harvest(context: modelContext)
+                    await VitalsEngine.shared.refresh()
+                    await services.participantPrep.refreshDetectedMeeting()
                 }
             }
             #if os(iOS)
