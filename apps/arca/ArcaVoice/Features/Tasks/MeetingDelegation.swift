@@ -154,7 +154,8 @@ extension MeetingDelegation {
         todo.begin()
         todo.finish(ref: "fictional-todo")
         proposal.planJSON = ActionPlan.encode([
-            calendar, todo, PlanStep(kind: .reply), PlanStep(kind: .followup, title: "Fictional follow-up")
+            calendar, todo, PlanStep(kind: .reply),
+            PlanStep(kind: .followup, title: "Fictional follow-up", due: "2026-11-20")
         ])
         context.insert(proposal)
         try? context.save()
