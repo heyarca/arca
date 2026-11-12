@@ -11,6 +11,15 @@ struct SessionAudioBar: View {
     @State private var playback = SessionPlayback()
     @State private var relay = AudioRelay.shared
 
+    #if os(iOS)
+    @State private var waveformPeaks: [Float]?
+    @State private var waveformSourceFiles: [SessionWaveformFile] = []
+
+    private var waveformFiles: [SessionWaveformFile] {
+        localFiles.map(SessionWaveformFile.init)
+    }
+    #endif
+
     private var localFiles: [URL] {
         session.audioAssets
             .map { SessionPaths.resolve(relativePath: $0.relativePath) }
@@ -77,14 +86,24 @@ struct SessionAudioBar: View {
     private var iosBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if session.audioAssets.isEmpty, session.duration > 0 {
+                playerRow
                 ArcaInfoCard { purgedRow }
             } else if localFiles.isEmpty {
+                playerRow
                 ArcaInfoCard { downloadRow }
             } else {
                 playerRow
                 sendRow.padding(.horizontal, 8)
             }
             statusRow.padding(.horizontal, 8)
+        }
+        .task(id: waveformFiles) {
+            waveformPeaks = nil
+            let files = waveformFiles
+            let peaks = await SessionWaveformCache.shared.peaks(for: files)
+            guard !Task.isCancelled else { return }
+            waveformSourceFiles = files
+            waveformPeaks = peaks
         }
         .onDisappear { playback.stop() }
     }
@@ -98,13 +117,22 @@ struct SessionAudioBar: View {
                 playback.toggle(files: localFiles)
             }
 
-            Slider(
-                value: Binding(
-                    get: { playback.progress },
-                    set: { playback.seek(to: $0, files: localFiles) }),
-                in: 0...1)
-                .tint(ArcaTheme.ink)
-                .accessibilityLabel(L("재생 위치", "Playback position"))
+            if let waveformPeaks, !localFiles.isEmpty, waveformSourceFiles == waveformFiles {
+                SessionWaveformSeekBar(
+                    peaks: waveformPeaks,
+                    progress: playback.progress,
+                    duration: playback.isLoaded ? playback.duration : session.duration,
+                    seek: { playback.seek(to: $0, files: localFiles) }
+                )
+            } else {
+                Slider(
+                    value: Binding(
+                        get: { playback.progress },
+                        set: { playback.seek(to: $0, files: localFiles) }),
+                    in: 0...1)
+                    .tint(ArcaTheme.ink)
+                    .accessibilityLabel(L("재생 위치", "Playback position"))
+            }
 
             Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond))
                  + " / " + Duration.seconds(playback.isLoaded ? playback.duration : session.duration)
@@ -118,6 +146,7 @@ struct SessionAudioBar: View {
         .padding(.trailing, 16)
         .frame(height: 52)
         .arcaGlass(radius: 26)
+        .disabled(localFiles.isEmpty)
     }
 
     #endif
@@ -198,6 +227,199 @@ struct SessionAudioBar: View {
         return false
     }
 }
+
+#if os(iOS)
+private struct SessionWaveformSeekBar: View {
+    let peaks: [Float]
+    let progress: Double
+    let duration: Double
+    let seek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            Canvas { context, size in
+                let count = min(peaks.count, max(1, Int(size.width / 3)))
+                let spacing = size.width / Double(count)
+                for index in 0..<count {
+                    let start = index * peaks.count / count
+                    let end = (index + 1) * peaks.count / count
+                    let peak = peaks[start..<end].max() ?? 0
+                    let height = max(2, CGFloat(peak) * (size.height - 8))
+                    let rect = CGRect(
+                        x: Double(index) * spacing,
+                        y: (size.height - height) / 2,
+                        width: max(1, spacing - 1.5),
+                        height: height
+                    )
+                    context.fill(
+                        Path(roundedRect: rect, cornerRadius: 1),
+                        with: .color(Double(index) / Double(count) < progress
+                            ? ArcaTheme.ink : ArcaTheme.mute.opacity(0.4))
+                    )
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                guard geometry.size.width > 0 else { return }
+                seek(min(1, max(0, value.location.x / geometry.size.width)))
+            })
+        }
+        .frame(minWidth: 44, minHeight: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("재생 위치", "Playback position"))
+        .accessibilityValue(
+            Duration.seconds(progress * duration).formatted(.time(pattern: .minuteSecond))
+                + " / " + Duration.seconds(duration).formatted(.time(pattern: .minuteSecond))
+        )
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: seek(min(1, progress + 0.05))
+            case .decrement: seek(max(0, progress - 0.05))
+            @unknown default: break
+            }
+        }
+    }
+}
+
+private struct SessionWaveformFile: Hashable, Sendable {
+    let url: URL
+    let byteCount: Int?
+    let modified: Date?
+
+    init(_ url: URL) {
+        self.url = url
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        byteCount = values?.fileSize
+        modified = values?.contentModificationDate
+    }
+}
+
+/// Decodes on its own executor, not on the main actor. Cache entries include file
+/// metadata so replacing or downloading an asset invalidates an earlier result.
+private actor SessionWaveformCache {
+    static let shared = SessionWaveformCache()
+    private struct Entry {
+        let files: [SessionWaveformFile]
+        let peaks: [Float]?
+    }
+    private var entries: [Entry] = []
+    #if DEBUG
+    private(set) var decodeCount = 0
+    #endif
+
+    func peaks(for files: [SessionWaveformFile]) -> [Float]? {
+        guard !files.isEmpty else { return nil }
+        if let entry = entries.first(where: { $0.files == files }) {
+            return entry.peaks
+        }
+        let peaks: [Float]?
+        do {
+            #if DEBUG
+            decodeCount += 1
+            #endif
+            peaks = try decode(files: files)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            peaks = nil
+        }
+        entries.append(Entry(files: files, peaks: peaks))
+        if entries.count > 24 { entries.removeFirst() }
+        return peaks
+    }
+
+    private func decode(files: [SessionWaveformFile]) throws -> [Float]? {
+        let audioFiles = try files.map {
+            try AVAudioFile(forReading: $0.url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        }
+        let duration = audioFiles.map {
+            Double($0.length) / $0.processingFormat.sampleRate
+        }.max() ?? 0
+        guard duration.isFinite, duration > 0 else { return nil }
+        var peaks = [Float](repeating: 0, count: 96)
+        for file in audioFiles {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192) else {
+                return nil
+            }
+            var offset: AVAudioFramePosition = 0
+            while offset < file.length {
+                try Task.checkCancellation()
+                try file.read(into: buffer)
+                guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { return nil }
+                for frame in 0..<Int(buffer.frameLength) {
+                    let time = Double(offset + AVAudioFramePosition(frame)) / file.processingFormat.sampleRate
+                    let bin = min(peaks.count - 1, Int(time / duration * Double(peaks.count)))
+                    for channel in 0..<Int(buffer.format.channelCount) {
+                        let amplitude = abs(channels[channel][frame])
+                        if amplitude.isFinite {
+                            peaks[bin] = max(peaks[bin], min(1, amplitude))
+                        }
+                    }
+                }
+                offset += AVAudioFramePosition(buffer.frameLength)
+            }
+        }
+        return peaks
+    }
+}
+
+#if DEBUG
+/// Generated PCM only: these checks never create a player or touch AVAudioSession.
+enum SessionAudioWaveformSelfTest {
+    enum Failure: Error {
+        case fixtureAllocation
+        case unexpectedPeaks
+        case cacheMismatch
+        case unreadableFallback
+        case replacementNotInvalidated
+    }
+
+    /// A one-second, four-step amplitude envelope for DEBUG recording seeds.
+    static func writeFixture(to url: URL) throws {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000),
+              let samples = buffer.floatChannelData?[0] else { throw Failure.fixtureAllocation }
+        buffer.frameLength = 48_000
+        let amplitudes: [Float] = [0, 0.25, 0.5, 1]
+        for frame in 0..<48_000 {
+            samples[frame] = amplitudes[frame / 12_000] * (frame.isMultiple(of: 2) ? 1 : -1)
+        }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: buffer)
+    }
+
+    static func run() async throws -> String {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arca-waveform-self-test-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("generated.caf")
+        try writeFixture(to: url)
+        let cache = SessionWaveformCache()
+        let files = [SessionWaveformFile(url)]
+        guard let peaks = await cache.peaks(for: files), peaks.count == 96,
+              peaks[10] == 0, peaks[30] == 0.25, peaks[60] == 0.5, peaks[85] == 1 else {
+            throw Failure.unexpectedPeaks
+        }
+        guard await cache.peaks(for: files) == peaks,
+              await cache.decodeCount == 1 else { throw Failure.cacheMismatch }
+        let unreadable = folder.appendingPathComponent("invalid.caf")
+        try Data("Not audio".utf8).write(to: unreadable)
+        guard await cache.peaks(for: [SessionWaveformFile(unreadable)]) == nil else {
+            throw Failure.unreadableFallback
+        }
+        try Data("Replaced with invalid audio".utf8).write(to: url)
+        guard await cache.peaks(for: [SessionWaveformFile(url)]) == nil else {
+            throw Failure.replacementNotInvalidated
+        }
+        try FileManager.default.removeItem(at: url)
+        guard await cache.peaks(for: [SessionWaveformFile(url)]) == nil,
+              await cache.peaks(for: []) == nil else { throw Failure.unreadableFallback }
+        return "Waveform PASS: generated PCM peaks, single-decode cache, invalid replacement, unreadable/missing/empty fallback; no playback or microphone"
+    }
+}
+#endif
+#endif
 
 /// Plays 1..n audio files of one session in sync (mic + system channels).
 @MainActor
