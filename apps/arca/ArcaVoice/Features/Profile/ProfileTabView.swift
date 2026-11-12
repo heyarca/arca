@@ -67,7 +67,9 @@ struct ProfileTabView: View {
                                  ? L("Connect 연결 정보를 불러오지 못했어요.", "Couldn't load your Connect link.")
                                  : L("새로 불러오지 못했어요. 이전에 불러온 링크를 표시해요.", "Couldn't refresh your Connect link. Showing the link loaded earlier."))
                                 .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                            Button(L("다시 시도", "Try again")) { Task { await refreshHandles() } }
+                            Button { Task { await refreshHandles() } } label: {
+                                Text(L("다시 시도", "Try again")).foregroundStyle(ArcaTheme.link).frame(minHeight: 44)
+                            }.buttonStyle(.plain)
                         }
                     }
                 }
@@ -88,14 +90,14 @@ struct ProfileTabView: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if !dynamicTypeSize.isAccessibilitySize {
-                    HStack(spacing: -6) {
-                        ForEach(recentPeople.prefix(3)) { person in
-                            ProfileIdentityAvatar(name: person.name, personID: person.id, size: 22)
-                                .overlay(Circle().stroke(ArcaTheme.surface, lineWidth: 2))
+                        HStack(spacing: -6) {
+                            ForEach(recentPeople.prefix(3)) { person in
+                                ProfileIdentityAvatar(name: person.name, personID: person.id, size: 22)
+                                    .overlay(Circle().stroke(ArcaTheme.surface, lineWidth: 2))
+                            }
                         }
-                    }
-                    .padding(.top, 19).padding(.trailing, 18)
-                    .accessibilityHidden(true)
+                        .padding(.top, 19).padding(.trailing, 18)
+                        .accessibilityHidden(true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -548,6 +550,7 @@ private struct ProfilePeopleGroups: View {
 #if os(iOS)
 private struct ProfilePairedLink: View {
     let handle: ConnectHandle
+    @State private var copied = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ProfileCardTitle(title: "ARCA Connect", symbol: "person.crop.rectangle")
@@ -563,13 +566,21 @@ private struct ProfilePairedLink: View {
                 }
             }
         }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) }
+            catch { return }
+            copied = false
+        }
     }
     @ViewBuilder private func actions(_ url: URL) -> some View {
         ShareLink(item: url) { ArcaInsetPill { Text(L("링크 공유", "Share link")) } }
             .buttonStyle(.plain)
         Button {
             UIPasteboard.general.url = url
-        } label: { ArcaInsetPill { Text(L("링크 복사", "Copy link")) } }
+            copied = true
+            UIAccessibility.post(notification: .announcement, argument: L("복사했어요", "Copied"))
+        } label: { ArcaInsetPill { Text(copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) } }
             .buttonStyle(.plain)
     }
 }
@@ -590,10 +601,12 @@ struct ProfilePersonView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var detail: BrainPersonDetail?
+    @State private var meetingSessions: [String: RecordingSession] = [:]
     @State private var loading = true
     @State private var failed = false
     @State private var showRecorder = false
     @State private var contactPreviewURL: URL?
+    @State private var contactPreviewDirectory: URL?
     @State private var contactExportError: String?
     @State private var services = AppServices.shared
     private var current: BrainPerson { detail?.person ?? person }
@@ -629,16 +642,24 @@ struct ProfilePersonView: View {
             }
             contact
             timeline
-            ArcaActionCard(caption: consent, symbol: "mic") {
-                Button {
-                    showRecorder = true
-                    if services.coordinator.phase == .idle {
-                        services.startRecording(participants: [MeetingParticipant(name: current.name, email: current.emails.first)])
-                    }
-                } label: {
-                    Text(services.coordinator.phase == .idle ? L("대화 시작", "Start conversation") : L("녹음 열기", "Open recording"))
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                }.buttonStyle(.plain)
+            if current.recordingConsent == false {
+                ArcaInfoCard {
+                    Label(consent, systemImage: "mic")
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                        .foregroundStyle(ArcaTheme.mute)
+                }
+            } else {
+                ArcaActionCard(caption: consent, symbol: "mic") {
+                    Button {
+                        showRecorder = true
+                        if services.coordinator.phase == .idle {
+                            services.startRecording(participants: [MeetingParticipant(name: current.name, email: current.emails.first)])
+                        }
+                    } label: {
+                        Text(services.coordinator.phase == .idle ? L("대화 시작", "Start conversation") : L("녹음 열기", "Open recording"))
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                    }.buttonStyle(.plain)
+                }
             }
         }
         .task {
@@ -652,6 +673,9 @@ struct ProfilePersonView: View {
                 .environment(AppServices.shared.coordinator)
         }
         .quickLookPreview($contactPreviewURL)
+        .onChange(of: contactPreviewURL) { _, url in
+            if url == nil { removeContactPreview() }
+        }
         .alert(L("연락처를 열지 못했어요", "Couldn't open contact card"), isPresented: Binding(
             get: { contactExportError != nil }, set: { if !$0 { contactExportError = nil } }
         )) { Button(L("확인", "OK")) { contactExportError = nil } }
@@ -659,15 +683,26 @@ struct ProfilePersonView: View {
         .analyticsPrivate()
     }
 
+    private func removeContactPreview() {
+        guard let directory = contactPreviewDirectory else { return }
+        try? FileManager.default.removeItem(at: directory)
+        contactPreviewDirectory = nil
+    }
+
     private func previewContact() {
+        removeContactPreview()
         do {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            contactPreviewDirectory = directory
             let filename = current.name.replacingOccurrences(of: "/", with: "-")
             let url = directory.appendingPathComponent(filename.isEmpty ? "Contact" : filename).appendingPathExtension("vcf")
             try current.vCardData.write(to: url, options: .atomic)
             contactPreviewURL = url
-        } catch { contactExportError = error.localizedDescription }
+        } catch {
+            removeContactPreview()
+            contactExportError = error.localizedDescription
+        }
     }
 
     private var contact: some View {
@@ -739,7 +774,9 @@ struct ProfilePersonView: View {
                      : L("새로 불러오지 못했어요. 이전에 불러온 만남을 표시해요.", "Couldn't refresh history. Showing history loaded earlier."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
                 if detail == nil { summary }
-                Button(L("다시 시도", "Try again")) { Task { await load() } }
+                Button { Task { await load() } } label: {
+                    Text(L("다시 시도", "Try again")).foregroundStyle(ArcaTheme.link).frame(minHeight: 44)
+                }.buttonStyle(.plain)
             }
             if let detail {
                 if detail.encounters.isEmpty && detail.commitments.open.isEmpty {
@@ -793,10 +830,18 @@ struct ProfilePersonView: View {
 
     private func session(for encounter: BrainPersonEncounter) -> RecordingSession? {
         guard let ref = encounter.sourceRef, ref.hasPrefix("meeting:") else { return nil }
-        let directory = String(ref.dropFirst("meeting:".count))
-        var query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directory })
-        query.fetchLimit = 1
-        return try? modelContext.fetch(query).first
+        return meetingSessions[String(ref.dropFirst("meeting:".count))]
+    }
+
+    private func resolveMeetingSessions() {
+        let directories = Array(Set((detail?.encounters ?? []).compactMap { encounter -> String? in
+            guard let ref = encounter.sourceRef, ref.hasPrefix("meeting:") else { return nil }
+            return String(ref.dropFirst("meeting:".count))
+        }))
+        guard !directories.isEmpty else { meetingSessions = [:]; return }
+        let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { directories.contains($0.directoryName) })
+        let sessions = (try? modelContext.fetch(query)) ?? []
+        meetingSessions = sessions.reduce(into: [:]) { $0[$1.directoryName] = $1 }
     }
 
     private func encounterTitle(_ encounter: BrainPersonEncounter) -> String {
@@ -812,7 +857,7 @@ struct ProfilePersonView: View {
     }
 
     private func encounterCaption(_ encounter: BrainPersonEncounter, session: RecordingSession? = nil) -> String {
-        var parts = [ProfilePersonDate.shortDate(encounter.at)]
+        var parts = [Calendar.current.isDateInToday(encounter.at) ? L("오늘", "Today") : ProfilePersonDate.shortDate(encounter.at)]
         if encounter.via == "meeting" {
             parts[0] += ", " + encounter.at.formatted(.dateTime.hour().minute().locale(ArcaLanguageResolver.formatterLocale))
         }
@@ -845,6 +890,7 @@ struct ProfilePersonView: View {
         if UserDefaults.standard.bool(forKey: "arcaProfileSeed") {
             detail = ProfileCraftFixtures.detail(for: person)
             ProfileCraftFixtures.seedSession(in: modelContext)
+            resolveMeetingSessions()
             loading = false
             return
         }
@@ -852,6 +898,7 @@ struct ProfilePersonView: View {
         let result = await PeopleClient.detail(id: person.id)
         guard !Task.isCancelled else { return }
         if let result { detail = result }
+        resolveMeetingSessions()
         failed = result == nil
         loading = false
     }
