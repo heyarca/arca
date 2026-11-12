@@ -36,6 +36,16 @@ struct PlanStepList: View {
                 .font(.caption)
                 .frame(width: 14)
                 .accessibilityHidden(true)
+            #if os(macOS)
+            (Text(step.label(korean: korean))
+                .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
+             + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
+                .foregroundStyle(ArcaSkins.current.mid)
+                .fontWeight(.bold))
+                .font(.caption)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            #else
             (Text(step.label(korean: korean))
                 .foregroundStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
              + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
@@ -44,6 +54,7 @@ struct PlanStepList: View {
                 .arcaTypography(size: 13, lineHeight: 16)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+            #endif
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
