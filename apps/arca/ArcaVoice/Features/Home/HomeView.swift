@@ -68,7 +68,7 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 ArcaAvatarView(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", "\(askingTasks.count) things I can handle for you"))
+                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", askingTasks.count == 1 ? "1 thing I can handle for you" : "\(askingTasks.count) things I can handle for you"))
                         .arcaText(.headline)
                         .foregroundStyle(ArcaTheme.ink)
                     Text(askingTasks.first?.title ?? "")
@@ -123,7 +123,7 @@ struct HomeView: View {
         }
         if tasksDoneToday > 0 { return L("오늘 할 일 \(tasksDoneToday)개를 대신 끝냈어요", "Finished \(tasksDoneToday) tasks for you today") }
         if todaysSessions == 0 { return L("오늘은 아직 들은 이야기가 없어요", "Nothing recorded yet today") }
-        return L("오늘 \(todaysSessions)번 같이 들었어요", "We've recorded \(todaysSessions) times today")
+        return L("오늘 \(todaysSessions)번 같이 들었어요", todaysSessions == 1 ? "We've recorded 1 time today" : "We've recorded \(todaysSessions) times today")
     }
 
     private func expire(_ until: Date?, _ clear: () -> Void) async {
