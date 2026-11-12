@@ -24,29 +24,41 @@ struct RootView: View {
                 Tab(value: ArcaPhoneTab.chat) {
                     ChatTabView().analyticsScreen("채팅")
                         .toolbar(.hidden, for: .tabBar)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
+                        }
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
                 Tab(value: ArcaPhoneTab.library) {
                     LibraryTabView().analyticsScreen("라이브러리")
                         .toolbar(.hidden, for: .tabBar)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
+                        }
                 } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }
                 Tab(value: ArcaPhoneTab.actions) {
                     TaskListView().analyticsScreen("할 일")
                         .toolbar(.hidden, for: .tabBar)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
+                        }
                 } label: { Label(L("액션", "Actions"), image: "TabTasks") }
                 Tab(value: ArcaPhoneTab.profile) {
                     ProfileTabView().analyticsScreen("프로필")
                         .toolbar(.hidden, for: .tabBar)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
+                        }
                 } label: { Label(L("프로필", "Profile"), image: "TabProfile") }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: max(0, 83 - geometry.safeAreaInsets.bottom))
-            }
             .overlay(alignment: .bottom) {
-                ArcaFloatingTabBar(selection: $selectedTab)
-                    .padding(.horizontal, 21).padding(.bottom, 21)
-                    .frame(maxWidth: .infinity)
-                    .background(ArcaTheme.bg)
-                    .ignoresSafeArea(edges: .bottom)
+                GeometryReader { _ in
+                    ArcaFloatingTabBar(selection: $selectedTab)
+                        .padding(.horizontal, 21).padding(.bottom, 21)
+                        .frame(maxWidth: .infinity)
+                        .background(ArcaTheme.bg)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .ignoresSafeArea(.all, edges: .bottom)
             }
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
