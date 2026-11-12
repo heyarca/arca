@@ -15,16 +15,19 @@ struct ChatTabView: View {
     @State private var voice = VoiceTalk()
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
+    private let headerClearance: CGFloat = 97
 
     var body: some View {
         ZStack(alignment: .top) {
             messages
-            VStack(spacing: 0) {
-                ChatHeaderFade().frame(height: 176)
-                Spacer(minLength: 0)
+            if !chat.messages.isEmpty {
+                VStack(spacing: 0) {
+                    ChatHeaderFade().frame(height: 176)
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
             }
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
             header
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
@@ -94,7 +97,7 @@ struct ChatTabView: View {
             voice.notice = nil
         }
         .onAppear {
-            #if DEBUG
+            #if DEBUG && targetEnvironment(simulator)
             ChatTaskPreviews.seedSimulator(chat, context: context)
             #endif
             voice.onAutoFinish = { text in
@@ -105,6 +108,14 @@ struct ChatTabView: View {
         .sheet(isPresented: $showConversations) {
             conversationsSheet
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatFocus") {
+                await Task.yield()
+                inputFocused = true
+            }
+        }
+        #endif
     }
 
     // MARK: - Header
@@ -149,14 +160,13 @@ struct ChatTabView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 97)
-                    Color.clear.frame(height: 1).id("chat-bottom")
+                    .padding(.top, headerClearance)
+                    Color.clear.frame(height: 10).id("chat-bottom")
                 }
             }
             .defaultScrollAnchor(.bottom)
-            .padding(.bottom, 9)
             .overlay {
-                if chat.messages.isEmpty { emptyState.padding(.top, 97) }
+                if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
             }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
@@ -174,8 +184,13 @@ struct ChatTabView: View {
     /// Centered by the scroll view's overlay, clear of the composer inset.
     private var emptyState: some View {
         VStack(spacing: 14) {
-            ChatEmptyPet(onTap: { Task { await beginVoiceTurn() } })
-            .accessibilityLabel(L("아카에게 말하기", "Talk to ARCA"))
+            if !inputFocused {
+                ChatEmptyPet(onTap: { Task { await beginVoiceTurn() } })
+                    .accessibilityElement()
+                    .accessibilityLabel(L("아카에게 말하기", "Talk to ARCA"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { Task { await beginVoiceTurn() } }
+            }
             Text(L("무엇이든 물어보세요", "Ask anything"))
                 .arcaText(.title2)
                 .foregroundStyle(ArcaTheme.ink)
