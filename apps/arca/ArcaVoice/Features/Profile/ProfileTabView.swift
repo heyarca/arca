@@ -130,13 +130,26 @@ struct ProfileTabView: View {
 private struct ProfilePage<Header: View, Content: View>: View {
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
+    #if DEBUG
+    @Environment(\.profileSnapshot) private var snapshot
+    #endif
+
+    private var pageContent: some View {
+        VStack(alignment: .leading, spacing: 12, content: content)
+            .frame(maxWidth: 408, alignment: .leading)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12, content: content)
-                .frame(maxWidth: 408, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
+        Group {
+            #if DEBUG
+            if snapshot {
+                VStack(spacing: 0) { pageContent; Spacer(minLength: 0) }
+            } else { ScrollView { pageContent } }
+            #else
+            ScrollView { pageContent }
+            #endif
         }
         .background(ArcaTheme.bg.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -504,6 +517,16 @@ private struct ProfileVoiceSettingsView: View {
 }
 
 #if DEBUG
+private struct ProfileSnapshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+private extension EnvironmentValues {
+    var profileSnapshot: Bool {
+        get { self[ProfileSnapshotKey.self] }
+        set { self[ProfileSnapshotKey.self] = newValue }
+    }
+}
+
 @MainActor
 enum ProfileCraftFixtures {
     static let person = BrainPerson(
@@ -535,6 +558,7 @@ enum ProfileCraftPreviews {
         for scheme in [ColorScheme.light, .dark] {
             for (name, view) in scenes {
                 let renderer = ImageRenderer(content: view
+                    .environment(\.profileSnapshot, true)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         ArcaFloatingTabBar(selection: .constant(.profile)).padding(.bottom, 21)
                             .frame(maxWidth: .infinity).background(ArcaTheme.bg)
