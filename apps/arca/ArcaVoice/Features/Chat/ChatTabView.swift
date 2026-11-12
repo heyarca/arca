@@ -30,6 +30,7 @@ struct ChatTabView: View {
             }
             header
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
         .background(ArcaBackground())
         .onDisappear {
             voice.stopSpeaking()
@@ -160,14 +161,13 @@ struct ChatTabView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, headerClearance)
-                    Color.clear.frame(height: 0).id("chat-bottom")
+                    Color.clear.frame(height: 10).id("chat-bottom")
                 }
             }
             .defaultScrollAnchor(.bottom)
             .overlay {
                 if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
             }
-            .safeAreaInset(edge: .bottom, spacing: chat.messages.isEmpty ? 0 : 10) { composerArea }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
             .onChange(of: chat.messages.last?.displayText) {
