@@ -59,8 +59,14 @@ struct ActionsNeedsYouCard: View {
             actionButton
         }
         .contextMenu { contextActions }
+        .onTapGesture {
+            switch item {
+            case .proposal(let proposal): onEvent(.reviewProposal(proposal))
+            case .draftTask(let task), .failedTask(let task), .manualTask(let task): onEvent(.openTask(task))
+            }
+        }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(accessibilitySummary)
+        .accessibilityLabel(caption)
     }
 
     private var caption: String {
@@ -112,7 +118,8 @@ struct ActionsNeedsYouCard: View {
                 }
                 Text(emphasis)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -160,9 +167,6 @@ struct ActionsNeedsYouCard: View {
         RelaySync.shared.scheduleSync()
     }
 
-    private var accessibilitySummary: String {
-        caption
-    }
 }
 
 // MARK: - Done card ("Sent 2:24 PM · View details")
@@ -178,7 +182,9 @@ struct ActionsDoneCard: View {
 
     var body: some View {
         ArcaActionCard(caption: caption, symbol: symbol) {
-            Button(action: primary) { actionText.frame(maxWidth: .infinity) }
+            Button(action: primary) {
+                actionText.frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
+            }
                 .buttonStyle(.plain)
         }
         .onTapGesture { onTap() }
@@ -229,7 +235,7 @@ struct ActionsDoneCard: View {
             if t.resultMarkdown?.isEmpty == false {
                 return Text(L("결과 보기", "View result"))
             }
-            return Text(L("다시 열기", "Reopen"))
+            return Text(L("자세히 보기", "Details"))
         }
     }
 
@@ -237,7 +243,9 @@ struct ActionsDoneCard: View {
         switch subject {
         case .proposal(let p): onEvent(.receipt(p))
         case .task(let t):
-            if t.resultMarkdown?.isEmpty == false { onEvent(.receiptTask(t)) } else { onEvent(.openTask(t)) }
+            if t.sourceRaw.hasPrefix("meeting:") { onEvent(.receiptTask(t)) }
+            else if t.resultMarkdown?.isEmpty == false { onEvent(.result(t)) }
+            else { onEvent(.openTask(t)) }
         }
     }
 
