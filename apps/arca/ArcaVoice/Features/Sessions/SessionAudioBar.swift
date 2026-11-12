@@ -73,6 +73,7 @@ struct SessionAudioBar: View {
 
     #endif
 
+    #if os(iOS)
     private var iosBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if session.audioAssets.isEmpty, session.duration > 0 {
@@ -118,6 +119,8 @@ struct SessionAudioBar: View {
         .frame(height: 52)
         .arcaGlass(radius: 26)
     }
+
+    #endif
 
     private var sendRow: some View {
         Button {

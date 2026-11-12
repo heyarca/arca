@@ -341,6 +341,7 @@ struct SessionDetailView: View {
 
     #endif
 
+    #if os(iOS)
     @ViewBuilder private var iosBody: some View {
         let model = makeTranscriptModel()
         ScrollViewReader { proxy in
@@ -413,7 +414,6 @@ struct SessionDetailView: View {
         .background { ArcaBackground() }
         .foregroundStyle(ArcaTheme.ink)
         .tint(ArcaTheme.link)
-        #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -453,7 +453,6 @@ struct SessionDetailView: View {
             .frame(maxWidth: .infinity)
             .background(ArcaTheme.bg)
         }
-        #endif
         .navigationTitle(displayTitle)
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
@@ -484,12 +483,6 @@ struct SessionDetailView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            #if os(macOS)
-            Text(displayTitle)
-                .arcaText(.title2)
-                .textSelection(.enabled)
-                .accessibilityAddTraits(.isHeader)
-            #endif
             Text(session.createdAt.formatted(date: .abbreviated, time: .shortened)
                  + " · " + Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
                 .arcaTypography(size: 12, lineHeight: 18)
@@ -503,6 +496,8 @@ struct SessionDetailView: View {
         }
         .frame(maxWidth: .infinity)
     }
+
+    #endif
 
     /// Everything you do with a finished note, inside the note — copy it, copy
     /// the words, send it in one tap, share it anywhere, or talk about it.
@@ -524,6 +519,7 @@ struct SessionDetailView: View {
         #endif
     }
 
+    #if os(iOS)
     @ViewBuilder private var actionChips: some View {
             CopyButton(text: { SessionClipboardText.markdown(for: session) },
                        title: L("회의록 복사", "Copy notes"))
@@ -533,44 +529,15 @@ struct SessionDetailView: View {
                 .actionChip()
                 .disabled(session.segments.isEmpty)
 
-            #if os(macOS)
-            Button(action: sendNow) {
-                HStack(spacing: 6) {
-                    switch quickSend {
-                    case .sending: ProgressView().controlSize(.mini)
-                    case .sent: Image(systemName: "checkmark")
-                    case .failed: Image(systemName: "exclamationmark.triangle")
-                    case .idle: Image(systemName: "paperplane.fill")
-                    }
-                    Text(quickSendLabel)
-                }
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .foregroundStyle(quickSendInk)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(quickSendTint, in: Capsule())
-                .fixedSize()
-            }
-            .buttonStyle(.arcaPress)
-            .disabled(meetingNotes == nil || quickSend == .sending)
-            .help(L("요약, 결정, 할 일을 내 메일로 바로 보내요", "Email the summary, decisions, and to-dos to yourself"))
-
-            Button { showingEmailSheet = true } label: {
-                Label(L("받는 사람 고르기", "Choose recipients"), systemImage: "envelope")
-            }
-            .actionChip()
-            .disabled(meetingNotes == nil)
-
-            ShareChip(text: { SessionClipboardText.markdown(for: session) })
-            #else
             ShareLink(item: SessionClipboardText.markdown(for: session)) {
                 Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
             }
             .actionChip()
             .disabled(meetingNotes == nil)
-            #endif
 
     }
+
+    #endif
 
     #if os(macOS)
     @ViewBuilder private var macActionChips: some View {
@@ -688,6 +655,7 @@ struct SessionDetailView: View {
         return (first, String(markdown[range.upperBound...]))
     }
 
+    #if os(iOS)
     @ViewBuilder
     private func notesSection(onReadTranscript: @escaping () -> Void) -> some View {
         if let note = session.note {
@@ -745,6 +713,8 @@ struct SessionDetailView: View {
         }
     }
 
+    #endif
+
     /// "받아쓰는 중" until words exist, then "정리하는 중" while the notes are written.
     private var processingLine: String {
         if session.state == .recording {
@@ -755,34 +725,17 @@ struct SessionDetailView: View {
             : L("회의록을 정리하는 중이에요. 끝나면 알림을 보내요.", "Writing up the notes. I'll notify you when it's done.")
     }
 
-    /// Rows are emitted straight into the screen's single `LazyVStack` — no
-    /// container of their own.
-    ///
-    /// They used to sit in a second, nested `LazyVStack`, which is not lazy:
-    /// the outer stack has to size its child, so the inner one builds every
-    /// row at once. A long meeting whose quality pass failed falls back to the
-    /// raw live segments — thousands of them — and building all of those on the
-    /// main thread while opening the session is what the watchdog was killing.
-    /// Flat, only the visible rows are built.
+    /// iOS emits rows into the page's lazy stack; macOS keeps its document spacing.
     @ViewBuilder
     private func transcriptSection(model: TranscriptModel) -> some View {
         if !model.segments.isEmpty {
-            Label(L("원문 받아쓰기", "Transcript"), systemImage: "waveform")
-                #if os(macOS)
-                .font(.headline)
-                #else
-                .arcaText(.headline)
-                #endif
-
-            ForEach(model.segments, id: \.persistentModelID) { segment in
-                TranscriptRow(
-                    segment: segment,
-                    color: model.colorsByKey[segment.speakerKey ?? segment.channelRaw] ?? .secondary,
-                    email: model.emailsByName[displayName(for: segment).lowercased()],
-                    speakerNames: model.speakerNames,
-                    onSaveSpeaker: saveSpeaker(oldName:newName:email:)
-                )
+            #if os(macOS)
+            LazyVStack(alignment: .leading, spacing: 14) {
+                transcriptRows(model: model)
             }
+            #else
+            transcriptRows(model: model)
+            #endif
         } else if session.state == .ready {
             // An empty transcript has two very different causes and the user
             // deserves to know which one they're looking at: the recording had
@@ -811,6 +764,26 @@ struct SessionDetailView: View {
                 ContentUnavailableView(L("받아 적은 말이 없어요", "Nothing was transcribed"),
                                        systemImage: "waveform.slash")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func transcriptRows(model: TranscriptModel) -> some View {
+        Label(L("원문 받아쓰기", "Transcript"), systemImage: "waveform")
+            #if os(macOS)
+            .font(.headline)
+            #else
+            .arcaText(.headline)
+            #endif
+
+        ForEach(model.segments, id: \.persistentModelID) { segment in
+            TranscriptRow(
+                segment: segment,
+                color: model.colorsByKey[segment.speakerKey ?? segment.channelRaw] ?? .secondary,
+                email: model.emailsByName[displayName(for: segment).lowercased()],
+                speakerNames: model.speakerNames,
+                onSaveSpeaker: saveSpeaker(oldName:newName:email:)
+            )
         }
     }
 
@@ -1002,6 +975,7 @@ private struct MacNoteCard: View {
 
 #endif
 
+#if os(iOS)
 private struct NoteCard: View {
     let title: String
     let icon: String
@@ -1016,6 +990,8 @@ private struct NoteCard: View {
         }
     }
 }
+
+#endif
 
 private struct TranscriptRow: View {
     let segment: StoredSegment
@@ -1357,9 +1333,16 @@ private struct ChipFlow: Layout {
 enum LibraryCraftPreviews {
     /// Explicit DEBUG launch fixtures; never used by normal recording flows.
     static func seed(in context: ModelContext) -> RecordingSession {
+        let directoryName = "crafted-notes-preview"
+        var descriptor = FetchDescriptor<RecordingSession>(
+            predicate: #Predicate { $0.directoryName == directoryName })
+        descriptor.fetchLimit = 1
+        if let existing = (try? context.fetch(descriptor))?.first {
+            return existing
+        }
         let session = RecordingSession(
             title: L("투자사 미팅", "Investor call"), source: .voiceMemo,
-            directoryName: "crafted-notes-preview",
+            directoryName: directoryName,
             createdAt: Date(timeIntervalSince1970: 1_794_441_600))
         session.state = .ready
         session.duration = 18 * 60 + 42
