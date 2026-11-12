@@ -62,6 +62,7 @@ struct ArcaHeaderTitlePill: View {
             .lineLimit(1).minimumScaleFactor(0.7)
             .padding(.horizontal, 16).frame(height: 42)
             .arcaGlass(radius: 21)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 }
 
@@ -97,6 +98,7 @@ struct ArcaHeaderCapsuleButton: View {
             Text(title).arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(width: 74, height: 42).arcaGlass(radius: 21)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
     }
@@ -112,6 +114,7 @@ struct ArcaHeaderIdentity<Avatar: View>: View {
             Text(name).arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(width: 66, height: 33).arcaGlass(radius: 16.5)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
     }
 }
