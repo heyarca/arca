@@ -39,7 +39,9 @@ struct ChatBubbleView: View {
             }
             if !taskIDs.isEmpty {
                 VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                    #if os(iOS)
                     if !isUser { ChatRecordingCards(taskIDs: taskIDs) }
+                    #endif
                     ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
                 }
                 .padding(.top, texts.isEmpty ? 0 : 4)
@@ -254,6 +256,7 @@ private struct ToolStepPill: View {
     }
 }
 
+#if os(iOS)
 /// Meeting task sources are the persisted link from a chat turn to its recording.
 private struct ChatRecordingCards: View {
     @Query private var tasks: [TodoTask]
@@ -266,7 +269,7 @@ private struct ChatRecordingCards: View {
 
     private struct Link: Identifiable {
         let id: String
-        let nextStep: String
+        let nextStep: String?
     }
 
     private var links: [Link] {
@@ -277,7 +280,7 @@ private struct ChatRecordingCards: View {
             let directory = String(task.sourceRaw.dropFirst("meeting:".count))
             guard !directory.isEmpty, !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   seen.insert(directory).inserted else { return nil }
-            return Link(id: directory, nextStep: task.title)
+            return Link(id: directory, nextStep: [.done, .trashed].contains(task.state) ? nil : task.title)
         }
     }
 
@@ -290,63 +293,97 @@ private struct ChatRecordingCards: View {
 
 private struct ChatRecordingCard: View {
     @Query private var recordings: [RecordingSession]
-    let nextStep: String
+    let directoryName: String
+    let nextStep: String?
     @State private var showRecording = false
 
-    init(directoryName: String, nextStep: String) {
+    init(directoryName: String, nextStep: String?) {
+        self.directoryName = directoryName
         self.nextStep = nextStep
         _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
     }
 
     var body: some View {
-        if let session = recordings.first,
-           !session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           session.duration > 0,
-           let data = session.note?.decisionsJSON,
-           let decisions = try? JSONDecoder().decode([String].self, from: data),
-           let decision = decisions.first,
-           !decision.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ArcaInfoCard {
-                VStack(alignment: .leading, spacing: 5) {
-                    Label(session.title, systemImage: "waveform")
-                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
-                        .foregroundStyle(ArcaTheme.ink)
-                    Text(metadata(session))
-                        .arcaTypography(size: 13, lineHeight: 16)
-                        .foregroundStyle(ArcaTheme.dim)
+        Group {
+            if let session = recordings.first,
+               !session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               session.duration > 0,
+               let data = session.note?.decisionsJSON,
+               let decisions = try? JSONDecoder().decode([String].self, from: data),
+               let decision = decisions.first,
+               !decision.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ArcaInfoCard {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label(session.title, systemImage: "waveform")
+                            .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.ink)
+                        Text(metadata(session))
+                            .arcaTypography(size: 13, lineHeight: 16)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                    ArcaInfoFields {
+                        ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision)
+                        if let nextStep {
+                            ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
+                        }
+                    }
+                    Button { showRecording = true } label: {
+                        Text(L("녹음 열기", "Open recording"))
+                            .underline()
+                            .arcaTypography(size: 15, lineHeight: 20)
+                            .foregroundStyle(ArcaTheme.link)
+                    }
+                    .buttonStyle(.plain)
                 }
-                ArcaInfoFields {
-                    ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision)
-                    ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
+                #if DEBUG && targetEnvironment(simulator)
+                .onAppear {
+                    if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenRecording") {
+                        showRecording = true
+                    }
                 }
-                Button { showRecording = true } label: {
-                    Text(L("녹음 열기", "Open recording"))
-                        .underline()
-                        .arcaTypography(size: 15, lineHeight: 20)
-                        .foregroundStyle(ArcaTheme.link)
-                }
-                .buttonStyle(.plain)
-            }
-            .sheet(isPresented: $showRecording) {
-                NavigationStack { SessionDetailView(session: session) }
-                #if os(macOS)
-                    .frame(minWidth: 600, minHeight: 620)
                 #endif
             }
-            #if DEBUG && targetEnvironment(simulator)
-            .onAppear {
-                if ProcessInfo.processInfo.arguments.contains("-arcaChatOpenRecording") {
-                    showRecording = true
-                }
-            }
-            #endif
+        }
+        .sheet(isPresented: $showRecording) {
+            NavigationStack { ChatRecordingDestination(directoryName: directoryName) }
         }
     }
 
     private func metadata(_ session: RecordingSession) -> String {
         let locale = ArcaLanguageResolver.formatterLocale
         let when = ChatTimestamp.label(session.createdAt)
-        let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated).locale(locale))
+        let wholeSeconds = Int(session.duration)
+        let duration = Duration.seconds(wholeSeconds >= 60 ? wholeSeconds / 60 * 60 : wholeSeconds)
+            .formatted(.units(allowed: wholeSeconds >= 60 ? [.minutes] : [.seconds], width: .abbreviated).locale(locale))
         return "\(when) · \(duration)"
     }
 }
+
+
+private struct ChatRecordingDestination: View {
+    @Query private var recordings: [RecordingSession]
+    @Environment(\.modelContext) private var context
+
+    init(directoryName: String) {
+        _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
+    }
+
+    var body: some View {
+        Group {
+            if let session = recordings.first {
+                SessionDetailView(session: session)
+            } else {
+                ChatUnavailableView()
+            }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatDeleteRecording"), let session = recordings.first {
+                context.delete(session)
+                try? context.save()
+            }
+        }
+        #endif
+    }
+}
+#endif

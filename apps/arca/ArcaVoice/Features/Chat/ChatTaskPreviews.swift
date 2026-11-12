@@ -85,13 +85,13 @@ enum ChatTaskPreviews {
             entries.append(entry("assistant", markdownFixture))
         } else if mode != "empty" {
             let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
-            task.state = .needsUser
+            task.state = ProcessInfo.processInfo.arguments.contains("-arcaChatCompletedTask") ? .done : .needsUser
             task.resultMarkdown = "Please review the contract draft by Friday and send the recap."
             if mode == "recording" || mode == "recording-missing" {
                 let session = RecordingSession(title: "Investor call", source: .voiceMemo,
                                                directoryName: "chat-recording-preview")
                 session.state = .ready
-                session.duration = 18 * 60
+                session.duration = ProcessInfo.processInfo.arguments.contains("-arcaChatShortRecording") ? 42 : 18 * 60 + 42
                 if mode == "recording" {
                     let note = SessionNote()
                     note.decisionsJSON = try? JSONEncoder().encode(["Kim reviews the contract draft by Friday."])
