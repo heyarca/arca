@@ -15,6 +15,9 @@ struct ChatTabView: View {
     @State private var voice = VoiceTalk()
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
+    @State private var composerHeight: CGFloat = 0
+    @State private var followsConversationEnd = true
+    @State private var userIsScrolling = false
     private let headerClearance: CGFloat = 97
 
     var body: some View {
@@ -171,10 +174,32 @@ struct ChatTabView: View {
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
             .onChange(of: chat.messages.last?.displayText) {
+                guard followsConversationEnd else { return }
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
             }
             .onChange(of: chat.messages.last?.parts.count) {
+                guard followsConversationEnd else { return }
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
+            .onScrollPhaseChange { _, phase in
+                userIsScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+            } action: { _, isAtEnd in
+                if userIsScrolling { followsConversationEnd = isAtEnd }
+            }
+            .onChange(of: inputFocused) { _, focused in
+                guard focused, followsConversationEnd else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
+            .onChange(of: composerHeight) { oldHeight, newHeight in
+                guard newHeight > oldHeight, followsConversationEnd else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
+            .onChange(of: chat.conversationId) {
+                followsConversationEnd = true
+                proxy.scrollTo("chat-bottom", anchor: .bottom)
             }
         }
     }
@@ -251,6 +276,11 @@ struct ChatTabView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 10)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.height
+        } action: { height in
+            composerHeight = height
+        }
         .animation(.easeOut(duration: 0.2), value: voice.isListening)
     }
 
