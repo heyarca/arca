@@ -14,6 +14,8 @@ struct ProfileTabView: View {
     @State private var linkStatus: ArcaCloudAccount.LinkStatus?
     @State private var previewPath: [String] = []
     @State private var refreshed = false
+    @State private var recentPeople: [BrainPerson] = []
+    @State private var peopleCount: Int?
 
     private var name: String {
         [profile.displayName, AccountDefaults.string("cloudAccountName") ?? "", ownerName]
@@ -41,9 +43,25 @@ struct ProfileTabView: View {
                 ArcaInfoCard { ProfileConnectLink() }
                 ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
                     NavigationLink { ProfilePeopleView() } label: {
-                        Text(L("모두 보기", "See everyone")).frame(maxWidth: .infinity, minHeight: 50)
+                        HStack(spacing: 0) {
+                            if let peopleCount {
+                                Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).foregroundStyle(ArcaTheme.mute)
+                            }
+                            Text(L("모두 보기", "See everyone"))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50)
                     }
                     .buttonStyle(.plain)
+                }
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: -6) {
+                        ForEach(recentPeople.prefix(3)) { person in
+                            ProfileIdentityAvatar(name: person.name, personID: person.id, size: 22)
+                                .overlay(Circle().stroke(ArcaTheme.surface, lineWidth: 2))
+                        }
+                    }
+                    .padding(.top, 19).padding(.trailing, 18)
+                    .accessibilityHidden(true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ArcaListCard {
@@ -87,14 +105,16 @@ struct ProfileTabView: View {
                 if let scene = UserDefaults.standard.string(forKey: "arcaProfileScene"), previewPath.isEmpty {
                     previewPath = [scene]
                 }
-                if UserDefaults.standard.bool(forKey: "arcaProfileSeed") { return }
+                if UserDefaults.standard.bool(forKey: "arcaProfileSeed") {
+                    recentPeople = ProfileCraftFixtures.people
+                    peopleCount = recentPeople.count
+                    return
+                }
                 #endif
+                await refreshIdentity()
                 guard !refreshed else { return }
                 refreshed = true
-                await refresh()
-            }
-            .onChange(of: editing) { _, isEditing in
-                if !isEditing { Task { await refreshIdentity() } }
+                await refreshConnectionsAndPeople()
             }
             #if DEBUG
             .navigationDestination(for: String.self) { scene in
@@ -109,7 +129,7 @@ struct ProfileTabView: View {
             }
             #endif
             .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-                Task { await refresh() }
+                Task { await refreshIdentity(); await refreshConnectionsAndPeople() }
             }
         }
     }
@@ -125,9 +145,12 @@ struct ProfileTabView: View {
         linkStatus = await ArcaCloudAccount.refreshLinkStatus()
     }
 
-    private func refresh() async {
-        await refreshIdentity()
+    private func refreshConnectionsAndPeople() async {
         await hub.refresh()
+        if let page = await PeopleClient.page() {
+            recentPeople = page.people
+            peopleCount = page.nextOffset == nil ? page.people.count : nil
+        }
     }
 }
 
@@ -234,7 +257,7 @@ private struct ProfileIdentityAvatar: View {
         ZStack {
             LinearGradient(colors: avatarColors, startPoint: .top, endPoint: .bottom)
             Text(String(name.prefix(1)).uppercased())
-                .font(ArcaFont.font(size * 0.375, weight: .semibold)).foregroundStyle(.white)
+                .font(ArcaFont.font(size == 22 ? 10 : size * 0.375, weight: .semibold)).foregroundStyle(.white)
         }
     }
 
@@ -467,7 +490,6 @@ struct ProfilePersonView: View {
                     ArcaInfoField(label: L("기억 동의", "Consent to remember"), value: consent)
                 }
             }
-            ArcaInfoCard { ProfileConnectLink() }
         }
         .analyticsPrivate()
     }
@@ -497,7 +519,7 @@ struct ProfileConnectionsView: View {
             if let error = hub.lastError {
                 Text(error).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
             }
-            if !hub.isConfigured {
+            if !hub.isConfigured && hub.lastError == nil {
                 Text(L("모든 설정에서 Composio 키를 추가하면 앱을 연결할 수 있어요.", "Add a Composio key in All settings to connect apps."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
             }
@@ -533,14 +555,14 @@ struct ProfileConnectionsView: View {
                     } label: {
                         ArcaListRow(showsSeparator: connector.id != rows.last?.id) {
                             HStack(spacing: 10) {
-                                BrandMark(slug: connector.toolkitSlug, tile: ArcaTheme.surface2,
+                                BrandMark(slug: connector.toolkitSlug, tile: .white,
                                           glyph: connected ? connector.brandColor : Color(hex: 0x9EA2AC), size: 44)
                                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(ArcaTheme.line.opacity(0.85), lineWidth: 1))
                                     .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
                                     .overlay(alignment: .bottomTrailing) {
                                         if connected {
                                             Circle().fill(Color(hex: 0x23A55A)).frame(width: 11, height: 11)
-                                                .overlay(Circle().stroke(ArcaTheme.surface2, lineWidth: 2)).offset(x: 2, y: 2)
+                                                .overlay(Circle().stroke(.white, lineWidth: 2)).offset(x: 2, y: 2)
                                         }
                                     }
                                     .frame(width: 48, height: 48)
