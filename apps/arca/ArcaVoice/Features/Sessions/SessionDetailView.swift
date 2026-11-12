@@ -18,6 +18,9 @@ struct SessionDetailView: View {
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
     @State private var draftToReview: TodoTask?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var previewDraftPresented = false
+    #endif
     #endif
     @State private var participantOnlyAttendees: [CalendarAttendeeInfo] = []
     @State private var showingEmailSheet = false
@@ -467,6 +470,15 @@ struct SessionDetailView: View {
         .sheet(item: $draftToReview) { task in
             ActionsReviewScreen(subject: .task(task)) { _ in draftToReview = nil }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .task(id: pendingTasks.map(\.uid)) {
+            guard ProcessInfo.processInfo.arguments.contains("-arcaLibraryOpenDraftReview"),
+                  !previewDraftPresented,
+                  let task = LibraryPendingDrafts.tasks(for: session, from: pendingTasks).first else { return }
+            previewDraftPresented = true
+            draftToReview = task
+        }
+        #endif
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
         }
