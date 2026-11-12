@@ -35,7 +35,7 @@ struct ParticipantsCard: View {
     @State private var suggestedEvent: CalendarEventInfo?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ArcaInfoCard {
             HStack(spacing: 10) {
                 Label(L("참가자", "Participants"), systemImage: "person.2.fill")
                     .font(.headline)
@@ -109,8 +109,6 @@ struct ParticipantsCard: View {
                     .foregroundStyle(.orange)
             }
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
         .popover(item: $editRequest) { request in
             SpeakerAssignmentPopover(
                 request: request,
@@ -120,6 +118,7 @@ struct ParticipantsCard: View {
             )
             .frame(minWidth: 320)
             .padding()
+            .arcaLegacyDark()
         }
     }
 

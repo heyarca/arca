@@ -10,6 +10,7 @@ import UIKit
 struct SessionDetailView: View {
     let session: RecordingSession
 
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var speakerRecords: [SpeakerRecord]
     @State private var participantOnlyAttendees: [CalendarAttendeeInfo] = []
@@ -123,67 +124,106 @@ struct SessionDetailView: View {
 
     var body: some View {
         let model = makeTranscriptModel()
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                // The page names itself. The title used to appear only in the
-                // window bar and the list row, so a note opened with the list
-                // narrow or hidden had no name at all.
-                Text(displayTitle)
-                    .arcaText(.title2)
-                    .foregroundStyle(ArcaTheme.pInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
-                header
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    header
 
-                // Core loop status first: where this recording is right now.
-                if session.state == .processing || session.state == .recording {
-                    // Paper colors: the defaults (mute → ink) are for the night
-                    // and sweep a near-white band across near-white paper.
-                    ShimmerText(text: processingLine, base: ArcaTheme.pMute, highlight: ArcaTheme.pInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+                    if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
+                        SessionAudioBar(session: session)
+                    }
+
+                    if session.state == .processing || session.state == .recording {
+                        ShimmerText(text: processingLine, base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    }
+                    if let error = session.processingError {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .arcaText(.body)
+                            .foregroundStyle(ArcaTheme.o1)
+                            .padding(18)
+                            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+                    }
+
+                    notesSection {
+                        withAnimation { proxy.scrollTo("transcript", anchor: .top) }
+                    }
+                    .analyticsPrivate()
+
+                    ArcaActionCard(caption: L("회의록", "Meeting notes"), symbol: "bubble.left.and.text.bubble.right") {
+                        Button(L("이 회의로 대화하기", "Chat about this")) { showingMeetingChat = true }
+                            .buttonStyle(.plain)
+                    }
+
+                    actionRow
+                    ParticipantsCard(
+                        participants: participants(names: model.speakerNames, emails: model.emailsByName),
+                        speakerNames: model.speakerNames,
+                        sessionStart: session.createdAt,
+                        sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
+                        onSaveSpeaker: saveSpeaker(oldName:newName:email:),
+                        onAddParticipantOnly: addParticipantOnly(name:email:)
+                    )
+
+                    Color.clear.frame(height: 1).id("transcript")
+                    transcriptSection(model: model).analyticsPrivate()
                 }
-
-                if let error = session.processingError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(ArcaTheme.pAccent)
-                        .padding(12)
-                        .background(ArcaTheme.pAccentBg, in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                // Scannable order: summary → decisions → to-dos → discussion,
-                // then the tools, the people, the audio, and the raw transcript.
-                notesSection.analyticsPrivate()
-
-                actionRow
-
-                ParticipantsCard(
-                    participants: participants(names: model.speakerNames, emails: model.emailsByName),
-                    speakerNames: model.speakerNames,
-                    sessionStart: session.createdAt,
-                    sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
-                    onSaveSpeaker: saveSpeaker(oldName:newName:email:),
-                    onAddParticipantOnly: addParticipantOnly(name:email:)
-                )
-
-                if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
-                    SessionAudioBar(session: session)
-                }
-
-                transcriptSection(model: model).analyticsPrivate()
+                .frame(maxWidth: 408, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 24)
-            .padding(.bottom, 40)
-            // v5: the note is a document — one paper sheet over the grained night.
-            .arcaPaperSheet()
-            .padding(.top, 8)
         }
         .scrollContentBackground(.hidden)
         .background { ArcaBackground() }
+        .foregroundStyle(ArcaTheme.ink)
+        .tint(ArcaTheme.link)
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ArcaFloatingHeader {
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+            } center: {
+                ArcaHeaderTitlePill(title: displayTitle)
+            } trailing: {
+                Menu {
+                    Button { resummarize() } label: {
+                        Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
+                    }
+                    .disabled(isResummarizing || session.segments.isEmpty)
+                    Button { copyTranscript() } label: {
+                        Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
+                    }
+                    .disabled(session.segments.isEmpty)
+                    if let files = exportCache.files(for: session), !session.segments.isEmpty {
+                        ShareLink(item: files.markdown) {
+                            Label(L("마크다운으로 내보내기 (.md)", "Export as Markdown (.md)"), systemImage: "doc.richtext")
+                        }
+                        ShareLink(item: files.plainText) {
+                            Label(L("텍스트로 내보내기 (.txt)", "Export as text (.txt)"), systemImage: "doc.plaintext")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(ArcaTheme.ink)
+                        .frame(width: 43, height: 43)
+                        .arcaGlass(radius: 21.5)
+                }
+                .accessibilityLabel(L("더 보기", "More"))
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity)
+            .background(ArcaTheme.bg)
+        }
+        #endif
         .navigationTitle(displayTitle)
+        #if os(macOS)
         .toolbar {
             // Re-runs only the summarizer over the transcript already on disk —
             // no re-upload, no re-transcription. The escape hatch for a meeting
@@ -248,14 +288,15 @@ struct SessionDetailView: View {
             }
             #endif
         }
+        #endif
         .sheet(isPresented: $showingMeetingChat) {
-            MeetingChatSheet(session: session)
+            MeetingChatSheet(session: session).arcaLegacyDark()
         }
-        .alert("다시 요약하지 못했어요", isPresented: Binding(
+        .alert(L("다시 요약하지 못했어요", "Couldn't summarize again"), isPresented: Binding(
             get: { resummarizeError != nil },
             set: { if !$0 { resummarizeError = nil } }
         )) {
-            Button("확인") { resummarizeError = nil }
+            Button(L("확인", "OK")) { resummarizeError = nil }
         } message: {
             Text(resummarizeError ?? "")
         }
@@ -271,30 +312,31 @@ struct SessionDetailView: View {
                                                emails: sheetModel.emailsByName),
                     fallbackRecipient: AccountDefaults.string("summaryEmailRecipient") ?? ""
                 )
+                .arcaLegacyDark()
             }
         }
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Text(session.createdAt, format: .dateTime.month().day().hour().minute())
-            Text("·")
-            Text(Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
-                .monospacedDigit()
+        VStack(spacing: 4) {
+            #if os(macOS)
+            Text(displayTitle)
+                .arcaText(.title2)
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+            #endif
+            Text(session.createdAt.formatted(date: .abbreviated, time: .shortened)
+                 + " · " + Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
+                .arcaTypography(size: 12, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.mute)
             if session.source == .macMeeting {
                 Label(session.meetingApp.map { L("영상 통화 · \($0)", "Video call · \($0)") }
-                        ?? L("영상 통화", "Video call"),
-                      systemImage: "video.fill")
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(ArcaFace.ember.opacity(0.12), in: Capsule())
-                    .foregroundStyle(ArcaFace.ember)
+                      ?? L("영상 통화", "Video call"), systemImage: "video.fill")
+                    .arcaText(.caption)
+                    .foregroundStyle(ArcaTheme.dim)
             }
-            Spacer()
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
     }
 
     /// Everything you do with a finished note, inside the note — copy it, copy
@@ -363,16 +405,6 @@ struct SessionDetailView: View {
             .disabled(meetingNotes == nil)
             #endif
 
-            Button { showingMeetingChat = true } label: {
-                Label(L("이 회의로 대화하기", "Chat about this"), systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(ArcaTheme.pAccentBg, in: Capsule())
-                    .foregroundStyle(ArcaTheme.pAccent)
-                    .fixedSize()
-            }
-            .buttonStyle(.arcaPress)
     }
 
     private var quickSendLabel: String {
@@ -384,13 +416,10 @@ struct SessionDetailView: View {
         }
     }
 
-    /// Text on the send pill. White only sits on the dark accent (4.3:1);
-    /// on the light green, orange and muted fills it measured about 2.1–2.2:1,
-    /// where paper ink reaches 8.2–8.6:1.
     private var quickSendInk: Color {
         switch quickSend {
-        case .sent, .failed: return ArcaTheme.pInk
-        default: return meetingNotes == nil ? ArcaTheme.pInk : .white
+        case .sent, .failed: return Color(hex: 0x101113)
+        default: return meetingNotes == nil ? ArcaTheme.ink : ArcaTheme.bg
         }
     }
 
@@ -400,7 +429,7 @@ struct SessionDetailView: View {
         case .failed: return .orange
         // Disabled until notes exist; a full-strength ember pill read as the
         // primary action of an empty page.
-        default: return meetingNotes == nil ? ArcaTheme.pMute.opacity(0.55) : ArcaTheme.pAccent
+        default: return meetingNotes == nil ? ArcaTheme.surface : ArcaTheme.ink
         }
     }
 
@@ -442,35 +471,58 @@ struct SessionDetailView: View {
     }
 
     @ViewBuilder
-    private var notesSection: some View {
+    private func notesSection(onReadTranscript: @escaping () -> Void) -> some View {
         if let note = session.note {
-            VStack(alignment: .leading, spacing: 12) {
-                // v5: the summary reads as a wiki page — TL;DR block first,
-                // then what was decided and who does what, then the discussion.
-                let parts = note.summaryMarkdown.flatMap { $0.isEmpty ? nil : Self.splitLead($0) }
-                if let lead = parts?.lead { TLDRBlock(text: lead) }
-                if let data = note.decisionsJSON,
-                   let decisions = try? JSONDecoder().decode([String].self, from: data),
-                   !decisions.isEmpty {
-                    WikiRule(title: L("결정", "Decisions"))
-                    NumberedList(items: decisions)
+            if let data = note.decisionsJSON,
+               let decisions = try? JSONDecoder().decode([String].self, from: data),
+               !decisions.isEmpty {
+                ArcaInfoCard {
+                    Label(L("결정", "What you agreed"), systemImage: "checklist")
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    Text(L("결정 \(decisions.count)개", "\(decisions.count) decisions"))
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.dim)
+                    ArcaInfoFields {
+                        ForEach(Array(decisions.enumerated()), id: \.offset) { index, decision in
+                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision)
+                        }
+                    }
+                    Button(action: onReadTranscript) {
+                        Text(L("원문 받아쓰기", "Read the transcript"))
+                            .underline()
+                            .arcaTypography(size: 15, lineHeight: 20)
+                            .foregroundStyle(ArcaTheme.link)
+                    }
+                    .buttonStyle(.plain)
                 }
-                if let data = note.actionItemsJSON,
-                   let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
-                   !items.isEmpty {
-                    ActionItemsCard(note: note, session: session)
+            }
+            if let summary = note.summaryMarkdown, !summary.isEmpty {
+                let parts = Self.splitLead(summary)
+                if let lead = parts.lead {
+                    ArcaTextBubble {
+                        MarkdownText(lead, font: ArcaFont.font(16), tint: ArcaTheme.link)
+                    }
                 }
-                if let rest = parts?.rest, !rest.isEmpty {
-                    WikiRule(title: L("논의", "Discussion"))
-                    WikiDocument(markdown: rest)
+                if !parts.rest.isEmpty {
+                    NoteCard(title: L("논의", "Discussion"), icon: "text.alignleft", markdown: parts.rest)
                 }
-                if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
-                    NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
-                             icon: "sparkles", markdown: enhanced)
-                } else if !note.roughMarkdown.isEmpty {
-                    NoteCard(title: L("내 노트", "My notes"),
-                             icon: "square.and.pencil", markdown: note.roughMarkdown)
-                }
+            }
+            if let data = note.actionItemsJSON,
+               let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
+               !items.isEmpty {
+                ActionItemsCard(note: note, session: session)
+            }
+            if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
+                NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
+                         icon: "sparkles", markdown: enhanced)
+            } else if !note.roughMarkdown.isEmpty {
+                NoteCard(title: L("내 노트", "My notes"),
+                         icon: "square.and.pencil", markdown: note.roughMarkdown)
+            }
+        } else if session.state == .ready {
+            ArcaTextBubble {
+                Text(L("회의록이 아직 없어요. 받아쓰기가 있으면 다시 요약할 수 있어요.",
+                       "No notes yet. If a transcript is available, you can summarize it again."))
             }
         }
     }
@@ -497,19 +549,17 @@ struct SessionDetailView: View {
     @ViewBuilder
     private func transcriptSection(model: TranscriptModel) -> some View {
         if !model.segments.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                Label(L("원문 받아쓰기", "Transcript"), systemImage: "waveform")
-                    .font(.headline)
+            Label(L("원문 받아쓰기", "Transcript"), systemImage: "waveform")
+                .font(.headline)
 
-                ForEach(model.segments, id: \.persistentModelID) { segment in
-                    TranscriptRow(
-                        segment: segment,
-                        color: model.colorsByKey[segment.speakerKey ?? segment.channelRaw] ?? .secondary,
-                        email: model.emailsByName[displayName(for: segment).lowercased()],
-                        speakerNames: model.speakerNames,
-                        onSaveSpeaker: saveSpeaker(oldName:newName:email:)
-                    )
-                }
+            ForEach(model.segments, id: \.persistentModelID) { segment in
+                TranscriptRow(
+                    segment: segment,
+                    color: model.colorsByKey[segment.speakerKey ?? segment.channelRaw] ?? .secondary,
+                    email: model.emailsByName[displayName(for: segment).lowercased()],
+                    speakerNames: model.speakerNames,
+                    onSaveSpeaker: saveSpeaker(oldName:newName:email:)
+                )
             }
         } else if session.state == .ready {
             // An empty transcript has two very different causes and the user
@@ -563,7 +613,7 @@ struct SessionDetailView: View {
     private func resummarize() {
         guard !isResummarizing else { return }
         guard let summarizer = EngineFactory.summarizer() else {
-            resummarizeError = "설정에서 Anthropic이나 OpenAI 키를 넣어주세요."
+            resummarizeError = L("설정에서 Anthropic이나 OpenAI 키를 넣어주세요.", "Add an Anthropic or OpenAI key in Settings.")
             return
         }
         isResummarizing = true
@@ -694,36 +744,14 @@ private struct NoteCard: View {
     let title: String
     let icon: String
     let markdown: String
-    /// Frontload, then load more: the summary's opening paragraph (the TL;DR)
-    /// shows first; the topic sections wait behind 자세히 보기.
-    var collapsible = false
-    @State private var expanded = false
-
-    private var lead: String? {
-        guard collapsible,
-              let range = markdown.range(of: "\n\n") else { return nil }
-        let first = String(markdown[..<range.lowerBound])
-        return first.count < markdown.count - 40 ? first : nil
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        ArcaInfoCard {
             Label(title, systemImage: icon)
-                .font(.headline)
-            if let lead, !expanded {
-                MarkdownText(lead)
-                Button(L("자세히 보기", "Show details")) {
-                    withAnimation(.spring(duration: 0.3)) { expanded = true }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(ArcaFace.ember)
-                .buttonStyle(.plain)
-            } else {
-                MarkdownText(markdown)
-            }
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            MarkdownText(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
+                .arcaText(.document)
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -777,6 +805,7 @@ private struct TranscriptRow: View {
                         .frame(minWidth: 320)
                         .padding()
                         .presentationCompactAdaptation(.sheet)
+                        .arcaLegacyDark()
                     }
                     Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
                         .font(.caption.monospacedDigit())
@@ -790,7 +819,7 @@ private struct TranscriptRow: View {
                     }
                 }
                 Text(segment.text)
-                    .font(.body)
+                    .arcaText(.document)
                     .textSelection(.enabled)
             }
             Spacer(minLength: 0)
@@ -960,19 +989,16 @@ private struct EmailRecipientOption: Identifiable {
 }
 
 
-/// The compact pill every note action wears. It sits on the paper sheet,
-/// so it uses paper colors — the old white-on-white chips were invisible.
-/// `fixedSize` keeps each pill at its natural size: squeezed, a pill lost
-/// its label and stretched vertically.
+/// Keeps note actions at their natural width inside the horizontal action row.
 private struct ActionChipModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.callout.weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(ArcaTheme.pTint, in: Capsule())
-            .overlay(Capsule().strokeBorder(ArcaTheme.pLine, lineWidth: 1))
-            .foregroundStyle(ArcaTheme.pInk)
+            .background(ArcaTheme.surface2, in: Capsule())
+            .overlay(Capsule().strokeBorder(ArcaTheme.line, lineWidth: 1))
+            .foregroundStyle(ArcaTheme.ink)
             .buttonStyle(.arcaPress)
             .fixedSize()
     }
@@ -1048,5 +1074,100 @@ private struct ChipFlow: Layout {
             lineHeight = max(lineHeight, size.height)
         }
     }
+}
+#endif
+
+#if DEBUG
+@MainActor
+enum LibraryCraftPreviews {
+    /// Explicit DEBUG launch fixtures; never used by normal recording flows.
+    static func seed(in context: ModelContext) -> RecordingSession {
+        let session = RecordingSession(
+            title: L("투자사 미팅", "Investor call"), source: .voiceMemo,
+            directoryName: "crafted-notes-preview",
+            createdAt: Date(timeIntervalSince1970: 1_794_441_600))
+        session.state = .ready
+        session.duration = 18 * 60 + 42
+        let note = SessionNote()
+        note.summaryMarkdown = L(
+            "계약서 초안은 금요일까지 검토하고, 통화 후 회의 요약과 수정한 자료를 보내기로 했어요.",
+            "The contract draft will be reviewed by Friday. The recap and revised deck will follow the call.")
+        note.decisionsJSON = try? JSONEncoder().encode([
+            L("김 대표가 금요일까지 계약서 초안을 검토해요.", "Kim reviews the contract draft by Friday."),
+            L("민이 통화 후 회의 요약과 수정한 자료를 보내요.", "Min sends the recap and revised deck after the call.")
+        ])
+        note.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(
+                text: L("계약서 초안 검토", "Review the contract draft"),
+                assigneeName: L("김 대표", "Kim")),
+            MeetingNotes.ActionItem(
+                text: L("회의 요약과 수정한 자료 보내기", "Send the recap and revised deck"),
+                assigneeName: L("민", "Min"))
+        ])
+        session.note = note
+        session.segments = [
+            StoredSegment(
+                text: L("계약서 초안은 금요일까지 검토할게요.", "I'll review the contract draft by Friday."),
+                start: 872, end: 878, channel: .microphone,
+                speakerKey: L("김 대표", "Kim"), isFinal: true),
+            StoredSegment(
+                text: L("통화가 끝나면 회의 요약과 수정한 자료를 보낼게요.", "I'll send the recap and revised deck after the call."),
+                start: 880, end: 887, channel: .microphone,
+                speakerKey: L("민", "Min"), isFinal: true)
+        ]
+        context.insert(session)
+        try? context.save()
+        return session
+    }
+
+    #if os(macOS)
+    static func renderAll(into directory: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let schema = Schema([
+                RecordingSession.self, AudioAsset.self, StoredSegment.self,
+                SpeakerRecord.self, SessionNote.self, TodoTask.self
+            ])
+            let container = try ModelContainer(
+                for: schema,
+                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            let session = seed(in: container.mainContext)
+            let coordinator = RecordingCoordinator()
+            let scenes: [(String, AnyView)] = [
+                ("notes", AnyView(SessionDetailView(session: session))),
+                ("recordings", AnyView(
+                    VStack(spacing: 20) {
+                        ArcaFloatingHeader { EmptyView() } center: {
+                            ArcaHeaderTitlePill(title: L("보관함", "Library"))
+                        } trailing: { EmptyView() }
+                        SessionListView(selection: .constant(nil), embedded: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(16)
+                    .background(ArcaTheme.bg))),
+                ("record-idle", AnyView(RecordView().environment(coordinator)))
+            ]
+            for scheme in [ColorScheme.light, .dark] {
+                for (name, scene) in scenes {
+                    let renderer = ImageRenderer(content: scene
+                        .modelContainer(container)
+                        .environment(\.colorScheme, scheme)
+                        .frame(width: 440, height: 956))
+                    renderer.scale = 2
+                    guard let image = renderer.cgImage else {
+                        print("Library preview produced no image: \(name)")
+                        continue
+                    }
+                    let bitmap = NSBitmapImageRep(cgImage: image)
+                    let data = bitmap.representation(using: .png, properties: [:])
+                    try data?.write(to: directory.appendingPathComponent(
+                        "library-\(name)-\(scheme == .light ? "light" : "dark").png"))
+                }
+            }
+        } catch {
+            print("Library preview rendering failed: \(error)")
+        }
+    }
+    #endif
 }
 #endif

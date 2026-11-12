@@ -54,7 +54,7 @@ struct ActionItemsCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ArcaInfoCard {
             Label(L("할 일", "Action items"), systemImage: "flag.fill")
                 .font(.headline)
 
@@ -62,8 +62,6 @@ struct ActionItemsCard: View {
                 groupView(group)
             }
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
         .popover(item: $editing) { draft in
             ActionItemEditor(
                 draft: draft,
@@ -73,6 +71,7 @@ struct ActionItemsCard: View {
             .frame(minWidth: 300)
             .padding()
             .presentationCompactAdaptation(.sheet)
+            .arcaLegacyDark()
         }
     }
 
