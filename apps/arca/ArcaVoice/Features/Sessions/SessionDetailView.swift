@@ -131,7 +131,7 @@ struct SessionDetailView: View {
     }
 
     #if os(macOS)
-    private var macBody: some View {
+    @ViewBuilder private var macBody: some View {
         let model = makeTranscriptModel()
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
