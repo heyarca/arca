@@ -763,11 +763,14 @@ final class PetTilt {
 struct ArcaPetAvatar: View {
     var size: CGFloat = 30
     var body: some View {
-        ArcaPetFrame(size: size * 1.5, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
-            .offset(y: size * 0.12)
+        ArcaPetFrame(size: size * 0.8, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+            .offset(y: size * 0.03)
             .frame(width: size, height: size)
-            .background(Color(red: 0.16, green: 0.09, blue: 0.06))
-            .clipShape(Circle())
+            .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),
+                                                        Color(red: 1, green: 221.0 / 255, blue: 194.0 / 255)],
+                                       startPoint: .top, endPoint: .bottom), in: Circle())
+            .overlay(Circle().strokeBorder(Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.07), lineWidth: 1))
+            .shadow(color: Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.1), radius: 10, y: 3)
             .accessibilityHidden(true)
     }
 }
