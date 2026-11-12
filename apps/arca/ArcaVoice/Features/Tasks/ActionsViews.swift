@@ -4,6 +4,7 @@ import ArcaVoiceKit
 #if os(iOS)
 import UIKit
 
+@MainActor
 private func arcaImpact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
     UIImpactFeedbackGenerator(style: style).impactOccurred()
 }

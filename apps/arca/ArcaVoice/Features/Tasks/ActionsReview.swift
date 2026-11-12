@@ -413,7 +413,7 @@ struct ActionsReviewBody: View {
 
     @ViewBuilder
     private var secondaryControls: some View {
-        if case .proposal(let p) = subject {
+        if case .proposal(let p) = subject, p.stateRaw == "proposed" || p.stateRaw == "failed" {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
@@ -649,8 +649,8 @@ struct ActionsMeetingSourceLine: View {
     private func linkedTitle(_ title: String) -> Text {
         let link = Text(title).underline().foregroundStyle(ArcaTheme.link)
         return ArcaLanguageResolver.isKorean
-            ? link + Text("에서 나온 일").foregroundStyle(ArcaTheme.mute)
-            : Text("From ").foregroundStyle(ArcaTheme.mute) + link
+            ? Text("\(link)에서 나온 일").foregroundStyle(ArcaTheme.mute)
+            : Text("From \(link)").foregroundStyle(ArcaTheme.mute)
     }
 }
 
@@ -678,7 +678,8 @@ struct ActionsAttachmentRow: View {
     }
 
     private var metadata: String {
-        let ext = URL(fileURLWithPath: path ?? name).pathExtension.uppercased()
+        if path != nil, fileURL == nil { return L("파일을 찾을 수 없어요", "File not found") }
+        let ext = URL(fileURLWithPath: name).pathExtension.uppercased()
         return [ext.isEmpty ? nil : ext, fileSize].compactMap { $0 }.joined(separator: " · ")
     }
 
