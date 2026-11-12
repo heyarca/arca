@@ -34,14 +34,13 @@ struct ChatBubbleView: View {
                     ArcaAvatarView(size: 30)
                 }
                 parts
-                if !isUser { Spacer(minLength: 46) }
+                if !isUser { Spacer(minLength: 6) }
             }
             if !taskIDs.isEmpty {
                 VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
                     ForEach(taskIDs, id: \.self) { ChatTaskCard(taskID: $0) }
                 }
                 .padding(.top, texts.isEmpty ? 0 : 4)
-                .padding(.horizontal, compact ? 0 : 28)
             }
         }
         .padding(.horizontal, compact ? 0 : 28)
@@ -113,34 +112,27 @@ struct ChatBubbleView: View {
     /// block-markdown reply (bullets, headings, code) goes through the full
     /// block renderer inside the bubble.
     @ViewBuilder private func replyText(_ text: String) -> some View {
-        if ChatBubbleView.hasBlockMarkdown(text) {
-            MarkdownText(text, font: ArcaFont.font(16), tint: ArcaTheme.link)
+        let blocks = MarkdownBlockParser.parse(text)
+        if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
+            Text(ChatBubbleView.inlineMarkdown(paragraph))
                 .textSelection(.enabled)
         } else {
-            Text(ChatBubbleView.inlineMarkdown(text))
+            MarkdownText(text, font: ArcaFont.font(16), tint: ArcaTheme.link)
                 .textSelection(.enabled)
         }
-    }
-
-    private static func hasBlockMarkdown(_ text: String) -> Bool {
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("# ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("- ")
-                || trimmed.hasPrefix("* ") || trimmed.hasPrefix("> ") || trimmed.hasPrefix("```")
-                || (trimmed.count > 2 && trimmed.first?.isNumber == true
-                    && trimmed.dropFirst().first == "." && trimmed.dropFirst(2).first == " ") {
-                return true
-            }
-        }
-        return false
     }
 
     private static func inlineMarkdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
+        var attributed = (try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                            failurePolicy: .returnPartiallyParsedIfPossible)
         )) ?? AttributedString(text)
+        for run in attributed.runs where run.link != nil {
+            attributed[run.range].foregroundColor = ArcaTheme.link
+            attributed[run.range].underlineStyle = .single
+        }
+        return attributed
     }
 
     @ViewBuilder
@@ -169,7 +161,7 @@ private struct ThoughtCloud: View {
     @Binding var expanded: Bool
     @State private var pulse = false
 
-    private static let accent = Color(red: 0.725, green: 0.608, blue: 1.0)
+    private static let accent = ArcaFace.zoneViolet
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -243,7 +235,7 @@ private struct ToolStepPill: View {
             Group {
                 switch part.toolStatus {
                 case .running: ProgressView().controlSize(.mini)
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(ArcaTheme.ember)
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(ArcaTheme.mute)
                 case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(ArcaTheme.o1)
                 case .none: Image(systemName: symbol)
                 }
