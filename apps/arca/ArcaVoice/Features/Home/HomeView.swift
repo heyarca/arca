@@ -13,8 +13,11 @@ struct HomeView: View {
     private enum Pane: Hashable { case meetings, wiki }
     @State private var pane: Pane = .meetings
 
-    init(selection: Binding<RecordingSession?>) {
+    var searchText: String
+
+    init(selection: Binding<RecordingSession?>, searchText: String = "") {
         _selection = selection
+        self.searchText = searchText
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -167,7 +170,7 @@ struct HomeView: View {
                     (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
                 ])
                 if pane == .meetings {
-                    SessionListView(selection: $selection, embedded: true)
+                    SessionListView(selection: $selection, embedded: true, searchText: searchText)
                 } else {
                     WikiIndexView()
                 }
@@ -179,6 +182,9 @@ struct HomeView: View {
             .frame(maxWidth: .infinity)
         }
         .background(ArcaTheme.bg)
+        .onChange(of: searchText) { _, text in
+            if !text.isEmpty { pane = .meetings }
+        }
         .overlay(alignment: .bottom) {
             ArcaToastStack(toasts: $toasts)
                 .padding(.horizontal, 16).padding(.bottom, 12)

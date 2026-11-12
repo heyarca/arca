@@ -9,10 +9,16 @@ import UIKit
 
 struct SessionDetailView: View {
     let session: RecordingSession
+    var onClose: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var speakerRecords: [SpeakerRecord]
+    #if os(iOS)
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
+    private var pendingTasks: [TodoTask]
+    @State private var draftToReview: TodoTask?
+    #endif
     @State private var participantOnlyAttendees: [CalendarAttendeeInfo] = []
     @State private var showingEmailSheet = false
     @State private var showingMeetingChat = false
@@ -381,6 +387,17 @@ struct SessionDetailView: View {
                     }
                     .analyticsPrivate()
 
+                    ForEach(LibraryPendingDrafts.tasks(for: session, from: pendingTasks)) { task in
+                        ArcaActionCard(caption: task.title, symbol: "doc.text") {
+                            Button { draftToReview = task } label: {
+                                Text(L("초안 · 검토하기", "Draft · Review draft"))
+                                    .frame(maxWidth: .infinity, minHeight: 50)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
                     ArcaActionCard(caption: L("회의록", "Meeting notes"), symbol: "bubble.left.and.text.bubble.right") {
                         Button { showingMeetingChat = true } label: {
                             Text(L("이 회의로 대화하기", "Chat about this"))
@@ -418,7 +435,9 @@ struct SessionDetailView: View {
         .navigationBarBackButtonHidden()
         .safeAreaInset(edge: .top, spacing: 0) {
             ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {
+                    if let onClose { onClose() } else { dismiss() }
+                }
             } center: {
                 ArcaHeaderTitlePill(title: displayTitle)
             } trailing: {
@@ -454,6 +473,9 @@ struct SessionDetailView: View {
             .background(ArcaTheme.bg)
         }
         .navigationTitle(displayTitle)
+        .sheet(item: $draftToReview) { task in
+            ActionsReviewScreen(subject: .task(task)) { _ in draftToReview = nil }
+        }
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
         }
@@ -1377,6 +1399,57 @@ enum LibraryCraftPreviews {
         try? context.save()
         return session
     }
+
+    #if os(iOS)
+    static func seedDraft(in context: ModelContext, session: RecordingSession) {
+        let source = "meeting:\(session.directoryName)"
+        let descriptor = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.sourceRaw == source })
+        guard (try? context.fetch(descriptor))?.isEmpty != false else { return }
+        let task = TodoTask(title: "Review the fictional follow-up", actionKind: .send, source: source)
+        task.state = .needsUser
+        task.resultMarkdown = "DEBUG fixture: the fictional recap is ready for review. Nothing has been sent."
+        context.insert(task)
+        try? context.save()
+    }
+
+    static func addAudio(to session: RecordingSession, deleted: Bool) throws {
+        let directory = SessionPaths.directory(for: session.directoryName)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let filename = "waveform-debug.caf"
+        let url = directory.appendingPathComponent(filename)
+        if deleted {
+            session.audioAssets = []
+        } else {
+            try SessionAudioWaveformSelfTest.writeFixture(to: url)
+            session.duration = 1
+            session.audioAssets = [AudioAsset(channel: .microphone,
+                relativePath: "\(session.directoryName)/\(filename)", duration: 1)]
+        }
+    }
+
+    static func checkSearchAndDrafts() {
+        let session = RecordingSession(title: "Investor call", source: .voiceMemo, directoryName: "check-search")
+        let note = SessionNote()
+        note.summaryMarkdown = "Review the contract on Friday."
+        session.note = note
+        precondition(SessionListView.matches(session, query: " INVESTOR "))
+        precondition(SessionListView.matches(session, query: "contract"))
+        precondition(SessionListView.matches(session, query: " "))
+        precondition(!SessionListView.matches(session, query: "unrelated"))
+        let task = TodoTask(title: "Follow-up", actionKind: .send, source: "meeting:check-search")
+        task.state = .needsUser
+        task.resultMarkdown = "Prepared draft"
+        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).count == 1)
+        task.state = .done
+        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
+        task.state = .needsUser
+        task.sourceRaw = "meeting:another-session"
+        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
+        task.sourceRaw = "meeting:check-search"
+        task.resultMarkdown = "  "
+        precondition(LibraryPendingDrafts.tasks(for: session, from: [task]).isEmpty)
+    }
+    #endif
 
     #if os(macOS)
     static func renderAll(into directory: URL) {

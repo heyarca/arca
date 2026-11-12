@@ -2,11 +2,15 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+import UIKit
 
 struct LibraryTabView: View {
     @State private var services = AppServices.shared
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
+    @State private var searchText = ""
+    @State private var isSearching = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var inbox = SharedInboxProcessor()
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
@@ -14,33 +18,38 @@ struct LibraryTabView: View {
     private var coordinator: RecordingCoordinator { services.coordinator }
 
     var body: some View {
-        NavigationStack {
-            HomeView(selection: $selectedSession)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    ArcaFloatingHeader {
-                        EmptyView()
-                    } center: {
-                        ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
-                    } trailing: {
-                        ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
-                            selectedSession = nil
-                            showRecorder = true
+        Group {
+            if horizontalSizeClass == .regular {
+                NavigationSplitView {
+                    libraryList
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 440)
+                } detail: {
+                    if showRecorder {
+                        recorder
+                    } else if let selectedSession {
+                        SessionDetailView(session: selectedSession, onClose: { self.selectedSession = nil })
+                    } else {
+                        ContentUnavailableView(
+                            L("녹음을 선택해 주세요", "Select a recording"),
+                            systemImage: "waveform",
+                            description: Text(L("회의록을 읽거나 새 녹음을 시작하세요.",
+                                                "Read your notes or start a new recording.")))
+                            .foregroundStyle(ArcaTheme.ink)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(ArcaTheme.bg)
+                            .toolbar(.hidden, for: .navigationBar)
+                    }
+                }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack {
+                    libraryList
+                        .navigationDestination(isPresented: $showRecorder) { recorder }
+                        .navigationDestination(item: $selectedSession) { session in
+                            SessionDetailView(session: session)
                         }
-                        .keyboardShortcut("n", modifiers: .command)
-                    }
-                    .padding(.horizontal, 16).padding(.bottom, 4)
-                    .background(ArcaTheme.bg)
                 }
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(isPresented: $showRecorder) {
-                    RecordView { saved in
-                        showRecorder = false
-                        selectedSession = saved
-                    }
-                }
-                .navigationDestination(item: $selectedSession) { session in
-                    SessionDetailView(session: session)
-                }
+            }
         }
         .environment(coordinator)
         #if DEBUG
@@ -48,8 +57,39 @@ struct LibraryTabView: View {
             switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
+            case "list", "search":
+                _ = LibraryCraftPreviews.seed(in: modelContext)
+                if let query = UserDefaults.standard.string(forKey: "arcaLibrarySearch") {
+                    searchText = query
+                    isSearching = true
+                }
+            case "draft":
+                let session = LibraryCraftPreviews.seed(in: modelContext)
+                LibraryCraftPreviews.seedDraft(in: modelContext, session: session)
+                selectedSession = session
+            case "audio", "deleted":
+                let session = LibraryCraftPreviews.seed(in: modelContext)
+                do {
+                    try LibraryCraftPreviews.addAudio(to: session,
+                        deleted: UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "deleted")
+                    selectedSession = session
+                } catch { print("Library audio fixture failed: \(error)") }
             default: break
             }
+            #if targetEnvironment(simulator)
+            if let orientation = UserDefaults.standard.string(forKey: "arcaLibraryOrientation"),
+               let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation == "landscape" ? .landscapeLeft : .portrait))
+            }
+            if ProcessInfo.processInfo.arguments.contains("-arcaLibrarySelfTest") {
+                do {
+                    LibraryCraftPreviews.checkSearchAndDrafts()
+                    let result = try await SessionAudioWaveformSelfTest.run()
+                    let output = URL.documentsDirectory.appendingPathComponent("library-self-test.txt")
+                    try ("Search and draft checks passed.\n" + result).write(to: output, atomically: true, encoding: .utf8)
+                } catch { print("Library self-test failed: \(error)") }
+            }
+            #endif
         }
         #endif
         .onChange(of: coordinator.phase, initial: true) { _, phase in
@@ -89,6 +129,60 @@ struct LibraryTabView: View {
             }
         }
     }
+
+    private var libraryList: some View {
+        HomeView(selection: Binding(
+            get: { selectedSession },
+            set: { selectedSession = $0; showRecorder = false }), searchText: searchText)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 8) {
+                    ArcaFloatingHeader {
+                        ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("녹음 검색", "Search recordings")) {
+                            isSearching.toggle()
+                            if !isSearching { searchText = "" }
+                        }
+                    } center: {
+                        ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
+                    } trailing: {
+                        ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
+                            selectedSession = nil
+                            showRecorder = true
+                        }
+                        .keyboardShortcut("n", modifiers: .command)
+                    }
+                    if isSearching {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(ArcaTheme.mute)
+                            TextField(L("제목 또는 요약 검색", "Search titles or summaries"), text: $searchText)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.search)
+                                .accessibilityLabel(L("녹음 검색", "Search recordings"))
+                            if !searchText.isEmpty {
+                                Button { searchText = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                }
+                                .accessibilityLabel(L("검색어 지우기", "Clear search"))
+                            }
+                        }
+                        .arcaText(.body)
+                        .padding(12)
+                        .background(ArcaTheme.surface, in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 16).padding(.bottom, 4)
+                .background(ArcaTheme.bg)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var recorder: some View {
+        RecordView(onClose: horizontalSizeClass == .regular ? { showRecorder = false } : nil) { saved in
+            showRecorder = false
+            selectedSession = saved
+        }
+    }
+
 }
 
 private struct SharedOfferBanner: View {

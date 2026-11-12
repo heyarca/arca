@@ -5,9 +5,25 @@ import ArcaVoiceKit
 struct SessionListView: View {
     @Binding var selection: RecordingSession?
     var embedded = false
+    var searchText = ""
+    #if os(iOS)
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
+    private var pendingTasks: [TodoTask]
+    #endif
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecordingSession.createdAt, order: .reverse)
     private var sessions: [RecordingSession]
+
+    private var filteredSessions: [RecordingSession] {
+        sessions.filter { Self.matches($0, query: searchText) }
+    }
+
+    static func matches(_ session: RecordingSession, query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty
+            || SessionTitle.display(session.title, createdAt: session.createdAt).localizedStandardContains(query)
+            || (session.note?.summaryMarkdown?.localizedStandardContains(query) ?? false)
+    }
 
     /// Recordings whose transcript is missing while their audio is still here.
     /// Recomputed on each render off the query, so it clears itself as the
@@ -53,7 +69,15 @@ struct SessionListView: View {
                         .foregroundStyle(ArcaTheme.o1)
                 }
             }
-            ForEach(Self.days(sessions), id: \.day) { group in
+            if !sessions.isEmpty && filteredSessions.isEmpty {
+                ArcaInfoCard {
+                    Text(L("검색 결과가 없어요", "No matching recordings"))
+                        .arcaText(.headline)
+                    Text(L("다른 제목이나 요약으로 검색해 주세요.", "Try another title or a word from the summary."))
+                        .arcaText(.body).foregroundStyle(ArcaTheme.mute)
+                }
+            }
+            ForEach(Self.days(filteredSessions), id: \.day) { group in
                 HStack {
                     if Calendar.current.isDateInToday(group.day) {
                         Text(L("오늘", "Today"))
@@ -168,10 +192,23 @@ struct SessionListView: View {
 
     private func row(_ session: RecordingSession) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(SessionTitle.display(session.title, createdAt: session.createdAt))
-                .arcaText(.headline)
-                .foregroundStyle(ArcaTheme.ink)
-                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(SessionTitle.display(session.title, createdAt: session.createdAt))
+                    .arcaText(.headline)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .lineLimit(1)
+                #if os(iOS)
+                if !LibraryPendingDrafts.tasks(for: session, from: pendingTasks).isEmpty {
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
+                        Circle().fill(ArcaTheme.ember).frame(width: 5, height: 5)
+                        Text(L("초안 준비됨", "Draft ready"))
+                            .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                    }
+                    .foregroundStyle(ArcaTheme.o1)
+                }
+                #endif
+            }
             if let excerpt = Self.excerpt(session) {
                 Text(excerpt)
                     .font(embedded ? ArcaFont.font(13) : .system(size: 13.5))
@@ -284,3 +321,21 @@ struct SessionListView: View {
         .selectionDisabled()
     }
 }
+
+#if os(iOS)
+@MainActor
+enum LibraryPendingDrafts {
+    static func tasks(for session: RecordingSession, from tasks: [TodoTask]) -> [TodoTask] {
+        let items = session.note?.actionItemsJSON.flatMap {
+            try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: $0)
+        } ?? []
+        let linkedIDs = Set(items.compactMap(\.todoTaskUID))
+        return tasks.filter { task in
+            (task.sourceRaw == "meeting:\(session.directoryName)" || linkedIDs.contains(task.uid.uuidString))
+                && task.state == .needsUser
+                && [.draft, .send, .broad].contains(task.actionKind)
+                && !(task.resultMarkdown ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+}
+#endif
