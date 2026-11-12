@@ -15,8 +15,6 @@ struct ChatTabView: View {
     @State private var voice = VoiceTalk()
     @FocusState private var inputFocused: Bool
     @State private var showConversations = false
-    @State private var scrollPosition = ScrollPosition(edge: .bottom)
-    @State private var composerHeight: CGFloat = 0
     private let headerClearance: CGFloat = 97
 
     var body: some View {
@@ -144,52 +142,40 @@ struct ChatTabView: View {
     // MARK: - Messages
 
     private var messages: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(chat.messages) { message in
-                        ChatBubbleView(message: message, compact: true, showFace: false)
-                    }
-                    if chat.isThinking && chat.messages.last?.isPending != true {
-                        HStack(spacing: 8) {
-                            DotLoader(size: 14, color: ArcaTheme.ember)
-                            Text(L("생각 중…", "Thinking…"))
-                                .arcaTypography(size: 13, lineHeight: 16)
-                                .foregroundStyle(ArcaTheme.mute)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(chat.messages) { message in
+                            ChatBubbleView(message: message, compact: true, showFace: false)
                         }
-                        .padding(.leading, 4)
+                        if chat.isThinking && chat.messages.last?.isPending != true {
+                            HStack(spacing: 8) {
+                                DotLoader(size: 14, color: ArcaTheme.ember)
+                                Text(L("생각 중…", "Thinking…"))
+                                    .arcaTypography(size: 13, lineHeight: 16)
+                                    .foregroundStyle(ArcaTheme.mute)
+                            }
+                            .padding(.leading, 4)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, headerClearance)
+                    Color.clear.frame(height: 10).id("chat-bottom")
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, headerClearance)
-                Color.clear.frame(height: 10)
             }
-        }
-        .defaultScrollAnchor(.bottom)
-        .scrollPosition($scrollPosition)
-        .overlay {
-            if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
-        .onChange(of: chat.messages.last?.displayText) {
-            guard !scrollPosition.isPositionedByUser else { return }
-            withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
-        }
-        .onChange(of: chat.messages.last?.parts.count) {
-            guard !scrollPosition.isPositionedByUser else { return }
-            withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
-        }
-        .onChange(of: inputFocused) { _, focused in
-            guard focused, !scrollPosition.isPositionedByUser else { return }
-            withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
-        }
-        .onChange(of: composerHeight) { oldHeight, newHeight in
-            guard newHeight > oldHeight, !scrollPosition.isPositionedByUser else { return }
-            withAnimation(.easeOut(duration: 0.2)) { scrollPosition.scrollTo(edge: .bottom) }
-        }
-        .onChange(of: chat.conversationId) {
-            scrollPosition = ScrollPosition(edge: .bottom)
+            .defaultScrollAnchor(.bottom)
+            .overlay {
+                if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
+            .onChange(of: chat.messages.last?.displayText) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
+            .onChange(of: chat.messages.last?.parts.count) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+            }
         }
     }
 
@@ -265,11 +251,6 @@ struct ChatTabView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 10)
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.size.height
-        } action: { height in
-            composerHeight = height
-        }
         .animation(.easeOut(duration: 0.2), value: voice.isListening)
     }
 
