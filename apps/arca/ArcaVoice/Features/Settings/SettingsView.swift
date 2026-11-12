@@ -254,7 +254,7 @@ struct SettingsView: View {
             }
 
             NavigationLink {
-                ConnectorsView()
+                ConnectorsView().arcaLegacyDark()
             } label: {
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
@@ -425,22 +425,22 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
-                    ConnectorsView()
+                    ConnectorsView().arcaLegacyDark()
                 } label: {
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
                 }
                 NavigationLink {
-                    SkinsView()
+                    SkinsView().arcaLegacyDark()
                 } label: {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
                 NavigationLink {
-                    BrainView()
+                    BrainView().arcaLegacyDark()
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
                 NavigationLink {
-                    StorageSettingsView()
+                    StorageSettingsView().arcaLegacyDark()
                 } label: {
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
                 }
@@ -694,12 +694,12 @@ struct SettingsView: View {
                 Label(L("AI 계정", "AI account"), systemImage: "sparkles")
             }
             NavigationLink {
-                ConnectorsView()
+                ConnectorsView().arcaLegacyDark()
             } label: {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
             }
             NavigationLink {
-                StorageSettingsView()
+                StorageSettingsView().arcaLegacyDark()
             } label: {
                 Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
             }
