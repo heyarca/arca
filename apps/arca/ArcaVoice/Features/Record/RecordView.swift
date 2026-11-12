@@ -9,12 +9,15 @@ import UIKit
 struct RecordView: View {
     @State private var idlePulse = false
     #if os(iOS)
+    @AppStorage("transcribeLocale") private var transcriptionLocale = "auto"
+    @AppStorage("detectedSpeechLocale") private var detectedSpeechLocale = ""
     @State private var recentLevels = Array(repeating: Double.zero, count: 40)
     @Environment(\.dismiss) private var dismiss
     #endif
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
     @AppStorage("ownerName") private var ownerName = "Me"
+    var onClose: (() -> Void)? = nil
     var onSaved: (RecordingSession) -> Void = { _ in }
 
     var body: some View {
@@ -34,7 +37,9 @@ struct RecordView: View {
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
             ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {
+                    if let onClose { onClose() } else { dismiss() }
+                }
             } center: {
                 HStack(spacing: 8) {
                     if coordinator.phase != .idle {
@@ -166,8 +171,13 @@ struct RecordView: View {
                 .frame(maxWidth: .infinity)
                 captureHealthBanner
                 ArcaInfoCard {
-                    Label(L("실시간 받아쓰기", "Live transcript"), systemImage: "captions.bubble")
-                        .arcaText(.headline)
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(L("실시간 받아쓰기", "Live transcript"), systemImage: "captions.bubble")
+                            .arcaText(.headline)
+                        Spacer(minLength: 8)
+                        Text(liveLanguageName)
+                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                    }
                     if coordinator.displaySegments.isEmpty {
                         Text(L("말씀하시면 여기에 받아 적어요", "Your words will appear here as you speak"))
                             .arcaText(.body).foregroundStyle(ArcaTheme.mute)
@@ -205,6 +215,18 @@ struct RecordView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private var liveLanguageName: String {
+        // Reading these values subscribes the view to preference and detection changes.
+        _ = transcriptionLocale
+        _ = detectedSpeechLocale
+        let locale = TranscriptionPrefs.liveLocale
+        let displayLocale = Locale(identifier: L("ko", "en"))
+        let code = locale.language.languageCode?.identifier ?? locale.identifier
+        return displayLocale.localizedString(forLanguageCode: code) ?? code
+    }
+    #endif
 
     private func stopRecording() {
         #if os(iOS)
@@ -379,6 +401,13 @@ struct RecordView: View {
 
 private struct LiveSegmentRow: View {
     let segment: LiveSegment
+    #if os(iOS)
+    @AppStorage("ownerName") private var ownerName = "Me"
+    private var microphoneName: String {
+        let name = ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name == "Me" ? L("나", "Me") : name
+    }
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -402,7 +431,7 @@ private struct LiveSegmentRow: View {
                     .font(.system(size: 10))
                     .frame(width: 22, height: 22)
                     .background(ArcaTheme.surface2, in: Circle())
-                Text(segment.channel == .microphone ? L("마이크", "Microphone") : L("시스템 오디오", "System audio"))
+                Text(segment.channel == .microphone ? microphoneName : L("상대", "Other"))
                     .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
                 Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
                     .arcaTypography(size: 12, lineHeight: 16)
