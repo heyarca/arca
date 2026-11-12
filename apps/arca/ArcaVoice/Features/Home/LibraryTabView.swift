@@ -81,12 +81,17 @@ struct LibraryTabView: View {
             }
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-arcaLibrarySelfTest") {
+                let output = URL.documentsDirectory.appendingPathComponent("library-self-test.txt")
                 do {
                     LibraryCraftPreviews.checkSearchAndDrafts()
-                    let result = try await SessionAudioWaveformSelfTest.run()
-                    let output = URL.documentsDirectory.appendingPathComponent("library-self-test.txt")
+                    // View replacement must not cancel the file-decoder self-test.
+                    let result = try await Task.detached {
+                        try await SessionAudioWaveformSelfTest.run()
+                    }.value
                     try ("Search and draft checks passed.\n" + result).write(to: output, atomically: true, encoding: .utf8)
-                } catch { print("Library self-test failed: \(error)") }
+                } catch {
+                    try? "Library self-test FAILED: \(error)".write(to: output, atomically: true, encoding: .utf8)
+                }
             }
             #endif
         }
