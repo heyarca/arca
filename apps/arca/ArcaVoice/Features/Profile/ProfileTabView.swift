@@ -52,6 +52,9 @@ struct ProfileTabView: View {
                     NavigationLink {
                         Form { ArcaCloudSection() }.formStyle(.grouped)
                             .navigationTitle(L("ARCA 계정", "ARCA account"))
+                            #if os(iOS)
+                            .navigationBarTitleDisplayMode(.inline)
+                            #endif
                     } label: {
                         ProfileSettingsRow(title: L("ARCA 계정", "ARCA account"), value: accountLabel)
                     }
@@ -64,6 +67,9 @@ struct ProfileTabView: View {
                     NavigationLink {
                         BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                             .navigationTitle(L("메모리", "Memory"))
+                            #if os(iOS)
+                            .navigationBarTitleDisplayMode(.inline)
+                            #endif
                     } label: {
                         ProfileSettingsRow(title: L("메모리", "Memory"), value: "")
                     }
@@ -588,6 +594,9 @@ private struct ProfileVoiceSettingsView: View {
             }
         }
         .formStyle(.grouped).navigationTitle(L("내 목소리", "Your voice"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
 

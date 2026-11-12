@@ -68,6 +68,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("설정", "Settings"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
         #endif
@@ -444,7 +447,7 @@ struct SettingsView: View {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
                 NavigationLink {
-                    StorageSettingsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    StorageSettingsView()
                 } label: {
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
                 }
@@ -703,7 +706,7 @@ struct SettingsView: View {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
             }
             NavigationLink {
-                StorageSettingsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                StorageSettingsView()
             } label: {
                 Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
             }
@@ -712,6 +715,9 @@ struct SettingsView: View {
             NavigationLink(L("고급 설정", "Advanced")) {
                 Form { fullSections }
                     .navigationTitle(L("고급 설정", "Advanced"))
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
             }
         }
     }

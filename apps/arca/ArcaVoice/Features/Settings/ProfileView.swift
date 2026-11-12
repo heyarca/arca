@@ -63,6 +63,9 @@ struct ProfileView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("프로필", "Profile"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task { await load() }
         .onChange(of: pickedItem) { _, item in
             Task { await adopt(item) }

@@ -45,7 +45,7 @@ struct StorageSettingsView: View {
                     }
                 }
                 if let trimmedNotice {
-                    Text(trimmedNotice).font(.caption).foregroundStyle(.green)
+                    Text(trimmedNotice).font(.caption).foregroundStyle(SettingsStatusColor.success)
                 }
             } header: {
                 Text(L("보관 기간", "Retention"))
@@ -56,6 +56,9 @@ struct StorageSettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("저장 공간", "Storage"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task { janitor.measure(context: context) }
     }
 
