@@ -22,7 +22,8 @@ struct ChatTaskCard: View {
     }
 
     var body: some View {
-        Group {
+        ZStack(alignment: .leading) {
+            Color.clear.frame(width: 0, height: 0)
             if let task = tasks.first {
                 let chip = TaskChip(task: task, steps: steps)
                 #if os(iOS)

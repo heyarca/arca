@@ -304,7 +304,8 @@ private struct ChatRecordingCard: View {
     }
 
     var body: some View {
-        Group {
+        ZStack(alignment: .leading) {
+            Color.clear.frame(width: 0, height: 0)
             if let session = recordings.first,
                !session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                session.duration > 0,
