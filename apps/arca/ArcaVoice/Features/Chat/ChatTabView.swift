@@ -29,7 +29,7 @@ struct ChatTabView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                messages
+                messages.frame(maxWidth: 440)
                 if !chat.messages.isEmpty {
                     VStack(spacing: 0) {
                         ChatHeaderFade().frame(height: 176)
