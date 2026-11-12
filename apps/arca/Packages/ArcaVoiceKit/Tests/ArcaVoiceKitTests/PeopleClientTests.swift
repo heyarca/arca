@@ -80,6 +80,120 @@ import Testing
         #expect(p.lastMetAt != nil)
         #expect(p.recordingConsent == nil)
         #expect(p.verified)
+        #expect(p.links == nil)
+        #expect(p.socials == nil)
+    }
+}
+
+@Suite struct PeopleDetailReadTests {
+    // Mirrors personDetail() and the selected rows in lib/people/store.ts.
+    private var detailJSON: String {
+        """
+        {
+          "person": {
+            "id":"6f1c2b9e-1111-4222-8333-944455556666","owner":"test-owner",
+            "slug":"people/test-person","name":"Test Person","company":null,"role":null,
+            "bio":null,"emails":[],"phones":[],"links":["https://example.com"],
+            "socials":{"github":"example"},"photoUrl":null,"avatar":null,
+            "recordingConsent":null,"firstMetAt":"2026-11-05T05:00:00.123Z",
+            "lastMetAt":"2026-11-05T05:00:00.123Z","encounterCount":1,"mergedInto":null,
+            "createdAt":"2026-11-05T05:00:00.123Z","updatedAt":"2026-11-05T05:00:00.123Z","verified":true
+          },
+          "identities":[{"kind":"email","value":"test@example.com"}],
+          "encounters":[{
+            "id":"encounter-1","owner":"test-owner","personId":"6f1c2b9e-1111-4222-8333-944455556666",
+            "at":"2026-11-05T05:00:00.123Z","place":null,"placeLabel":"Office","lat":37.5,"lng":127.0,
+            "via":"meeting","source":"meeting","sourceRef":"meeting:test","recordingConsent":false,
+            "note":null,"createdAt":"2026-11-05T05:00:00.123Z"
+          }],
+          "page":{
+            "slug":"people/test-person","title":"Test Person","summary":"Met at the office",
+            "body":"Discussed a draft.","edges":[],"updatedAt":"2026-11-05T05:00:00.123Z"
+          },
+          "entries":[{"id":"entry-1","text":"Discussed a draft","kind":"fact","source":"meeting","createdAt":"2026-11-05T05:00:00.123Z"}],
+          "commitments":{
+            "open":[{"id":"commitment-1","title":"Send draft","status":"accepted","due":"next Friday","counterpart":null,"createdAt":"2026-11-05T05:00:00.123Z"}],
+            "proposed":[{"id":"commitment-2","title":"Review draft","status":"proposed","due":null,"counterpart":"Test Person","createdAt":"2026-11-05T05:00:00Z"}],
+            "closed":[{"id":"commitment-3","title":"Share notes","status":"verified","due":"2026-11-05","counterpart":null,"createdAt":"2026-11-05T05:00:00.123Z"}]
+          },
+          "suggestions":[{"personId":"other-person","name":"Test Person","slug":"people/test-person-2","company":null,"reason":"name"}]
+        }
+        """
+    }
+
+    @Test func decodesLinkedDetailAndPreservesTextDueDates() throws {
+        let detail = try PeopleClient.decoder.decode(BrainPersonDetail.self, from: Data(detailJSON.utf8))
+        #expect(detail.person.links == ["https://example.com"])
+        #expect(detail.person.socials == ["github": "example"])
+        #expect(detail.person.lastPlace == nil) // Detail's PersonRow does not include the list rollup.
+        #expect(detail.identities.first?.kind == "email")
+        let encounter = try #require(detail.encounters.first)
+        #expect(encounter.place == nil)
+        #expect(encounter.placeLabel == "Office")
+        #expect(encounter.lat == 37.5)
+        #expect(encounter.recordingConsent == false)
+        #expect(encounter.sourceRef == "meeting:test")
+        #expect(abs(encounter.at.timeIntervalSince1970.truncatingRemainder(dividingBy: 1) - 0.123) < 0.000001)
+        #expect(detail.person.firstMetAt == encounter.at)
+        #expect(detail.page?.updatedAt == encounter.at)
+        #expect(detail.entries.first?.createdAt == encounter.at)
+        #expect(detail.commitments.open.first?.due == "next Friday")
+        #expect(detail.commitments.proposed.first?.due == nil)
+        #expect(detail.commitments.closed.first?.due == "2026-11-05")
+        #expect(detail.suggestions.first?.company == nil)
+    }
+
+    @Test(arguments: [false, true]) func decodesUnlinkedDetailWithNullOrMissingOptionalFields(omitFields: Bool) throws {
+        var json = try #require(JSONSerialization.jsonObject(with: Data(detailJSON.utf8)) as? [String: Any])
+        var person = try #require(json["person"] as? [String: Any])
+        let optionalKeys = ["company", "role", "bio", "socials", "photoUrl", "avatar", "recordingConsent", "firstMetAt", "lastMetAt"]
+        for key in optionalKeys {
+            if omitFields { person.removeValue(forKey: key) } else { person[key] = NSNull() }
+        }
+        person["links"] = [String]()
+        person["verified"] = false
+        person["encounterCount"] = 0
+        json["person"] = person
+        json["identities"] = [Any]()
+        json["encounters"] = [Any]()
+        json["entries"] = [Any]()
+        json["suggestions"] = [Any]()
+        json["commitments"] = ["open": [Any](), "proposed": [Any](), "closed": [Any]()]
+        if omitFields { json.removeValue(forKey: "page") } else { json["page"] = NSNull() }
+        let detail = try PeopleClient.decoder.decode(BrainPersonDetail.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(!detail.person.verified)
+        #expect(detail.person.socials == nil)
+        #expect(detail.person.lastMetAt == nil)
+        #expect(detail.person.recordingConsent == nil)
+        #expect(detail.page == nil)
+        #expect(detail.encounters.isEmpty)
+        #expect(detail.commitments.open.isEmpty)
+    }
+
+    @Test func optionalEncounterAndCommitmentFieldsMayBeOmitted() throws {
+        let encounter = try PeopleClient.decoder.decode(BrainPersonEncounter.self, from: Data(
+            #"{"id":"e","at":"2026-11-05T05:00:00.123Z","via":"manual","source":"manual"}"#.utf8))
+        #expect(encounter.place == nil)
+        #expect(encounter.placeLabel == nil)
+        #expect(encounter.sourceRef == nil)
+        #expect(encounter.recordingConsent == nil)
+        #expect(encounter.note == nil)
+        let commitment = try PeopleClient.decoder.decode(BrainPersonCommitment.self, from: Data(
+            #"{"id":"c","title":"Send draft","status":"accepted","createdAt":"2026-11-05T05:00:00.123Z"}"#.utf8))
+        #expect(commitment.due == nil)
+        #expect(commitment.counterpart == nil)
+    }
+
+    @Test func decodesLinkedAndUnlinkedConnectHandles() throws {
+        let linked = try PeopleClient.decoder.decode(PeopleClient.ConnectHandlesReply.self, from: Data(
+            #"{"handles":[{"handle":"test-person","relayOwnerId":"6f1c2b9e-1111-4222-8333-944455556666","linkedAt":"2026-11-05T05:00:00.123Z"}]}"#.utf8))
+        let handle = try #require(linked.handles.first)
+        #expect(handle.id == handle.relayOwnerId)
+        #expect(handle.ringURL?.absoluteString == "https://hi.heyarca.app/test-person")
+        #expect(handle.shareURL?.absoluteString == "https://ring.heyarca.app/c/test-person?via=link")
+        #expect(abs(handle.linkedAt.timeIntervalSince1970.truncatingRemainder(dividingBy: 1) - 0.123) < 0.000001)
+        let unlinked = try PeopleClient.decoder.decode(PeopleClient.ConnectHandlesReply.self, from: Data(#"{"handles":[]}"#.utf8))
+        #expect(unlinked.handles.isEmpty)
     }
 }
 
