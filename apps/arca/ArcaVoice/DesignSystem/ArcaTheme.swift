@@ -269,6 +269,7 @@ struct ArcaSegmented<T: Hashable>: View {
                     Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         .foregroundStyle(selection == value ? ArcaTheme.ink : ArcaTheme.mute)
                         .frame(maxWidth: .infinity).frame(height: 36)
+                        .contentShape(Capsule())
                         .background(selection == value ? ArcaTheme.selectedTab : .clear, in: Capsule())
                 }
                 .buttonStyle(.plain)

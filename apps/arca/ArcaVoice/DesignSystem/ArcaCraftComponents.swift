@@ -273,6 +273,7 @@ struct ArcaFloatingTabBar: View {
                             }
                         }
                         .frame(maxWidth: .infinity).frame(height: 54)
+                        .contentShape(Rectangle())
                         .foregroundStyle(ArcaTheme.ink)
                         .background {
                             if selection == tab { Capsule().fill(ArcaTheme.selectedTab) }
