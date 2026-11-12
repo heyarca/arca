@@ -127,7 +127,7 @@ enum ChatTaskPreviews {
             }
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 700)
+
         }
     }
 
@@ -156,12 +156,15 @@ enum ChatTaskPreviews {
 
         var body: some View {
             ZStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 12) { messages }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 159)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: bottomAnchored ? .bottomLeading : .topLeading)
+                Color.clear.overlay(alignment: bottomAnchored ? .bottomLeading : .topLeading) {
+                    VStack(alignment: .leading, spacing: 12) { messages }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 159)
+                        .padding(.bottom, 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: bottomAnchored ? .bottomLeading : .topLeading)
+                }
+                .clipped()
                 ChatHeaderFade().frame(height: 176)
                 header
             }

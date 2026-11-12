@@ -150,12 +150,13 @@ struct ChatTabView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 97)
-                    Color.clear.frame(height: 10).id("chat-bottom")
+                    Color.clear.frame(height: 1).id("chat-bottom")
                 }
             }
             .defaultScrollAnchor(.bottom)
+            .padding(.bottom, 9)
             .overlay {
-                if chat.messages.isEmpty { emptyState }
+                if chat.messages.isEmpty { emptyState.padding(.top, 97) }
             }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { inputFocused = false })

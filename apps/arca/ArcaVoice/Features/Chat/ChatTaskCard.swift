@@ -500,7 +500,6 @@ enum ChatStarters {
 
 /// The pet in the chat's empty state: warm light behind a living pet.
 struct ChatEmptyPet: View {
-    @Environment(\.colorScheme) private var scheme
     var onTap: (() -> Void)? = nil
 
     var body: some View {
@@ -509,12 +508,6 @@ struct ChatEmptyPet: View {
                 .fill(Color(hex: 0xFF8A3D).opacity(0.22))
                 .frame(width: 180, height: 180)
                 .blur(radius: 44)
-                .allowsHitTesting(false)
-            Ellipse()
-                .fill(Color.black.opacity(scheme == .light ? 0.22 : 0.4))
-                .frame(width: 108, height: 13)
-                .blur(radius: 6)
-                .offset(y: 78)
                 .allowsHitTesting(false)
             ArcaPet(size: 176, mood: .idle, onTap: onTap)
         }
