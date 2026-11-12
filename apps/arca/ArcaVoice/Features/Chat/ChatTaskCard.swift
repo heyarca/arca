@@ -434,7 +434,7 @@ struct ChatComposer: View {
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 16, lineHeight: 20)
                 .foregroundStyle(ArcaTheme.ink)
-                .lineLimit(1...2)
+                .lineLimit(1...5)
                 .focused(focus)
                 .onSubmit(onSend)
         }

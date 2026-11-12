@@ -233,8 +233,8 @@ struct ArcaComposerShell<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         HStack(spacing: 11, content: content)
-            .padding(.leading, 14).padding(.trailing, 7)
-            .frame(maxWidth: 392).frame(height: 52)
+            .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
+            .frame(maxWidth: 392, minHeight: 52)
             .arcaGlass(radius: 26, floating: true)
     }
 }
