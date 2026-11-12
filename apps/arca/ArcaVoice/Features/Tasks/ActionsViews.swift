@@ -417,6 +417,13 @@ enum ActionsTaskInfo {
         return (try? task.modelContext?.fetch(descriptor)) ?? []
     }
 
+    @MainActor
+    static func hasDraftInLatestRun(_ task: TodoTask) -> Bool {
+        let steps = loggedSteps(task)
+        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
+        return steps[latestRun...].contains { $0.kind == .draft }
+    }
+
     /// One plain line on what "네" will do — not the classifier's reasoning.
     static func planLine(_ task: TodoTask) -> String? {
         guard task.state == .open else { return nil }

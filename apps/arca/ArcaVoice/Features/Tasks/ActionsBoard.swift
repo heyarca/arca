@@ -243,7 +243,7 @@ struct ProjectTimeline {
 
         // 3 + 4 · the follow-up draft and its send
         if let primary = project.primary {
-            let hasDraft = ActionsTaskInfo.loggedSteps(primary).contains { $0.kind == .draft }
+            let hasDraft = ActionsTaskInfo.hasDraftInLatestRun(primary)
             switch primary.state {
             case .needsUser:
                 if primary.resultMarkdown?.isEmpty == false {

@@ -367,9 +367,7 @@ struct ActionsReviewBody: View {
     private var hasTaskDraft: Bool {
         guard case .task(let t) = subject else { return false }
         if t.state == .needsUser || reviewedTaskDraft { return true }
-        let steps = ActionsTaskInfo.loggedSteps(t)
-        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
-        return steps[latestRun...].contains { $0.kind == .draft }
+        return ActionsTaskInfo.hasDraftInLatestRun(t)
     }
 
     private var canEdit: Bool {
