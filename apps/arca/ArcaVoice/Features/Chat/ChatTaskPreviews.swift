@@ -65,7 +65,7 @@ enum ChatTaskPreviews {
 
     /// The running-conversation scene from the `chat` frame, at 440x956.
     static func craftChat(_ ids: IDs) -> some View {
-        CraftChatStage {
+        CraftChatStage(messages: {
             ChatBubbleView(message: user("오늘 일정 알려줘"), compact: true, showFace: false)
             ChatBubbleView(message: arca("오늘 오후 2시에 투자사 미팅이 하나 있어요. 녹음할까요?"), compact: true, showFace: false)
             ChatBubbleView(message: user("응, 녹음해줘"), compact: true, showFace: false)
@@ -73,9 +73,8 @@ enum ChatTaskPreviews {
             ChatBubbleView(message: arca("저장했어요. 미팅에서 나온 내용이에요.", tasks: [ids.approval]), compact: true, showFace: false)
             ChatBubbleView(message: user("김대표님 후속 메일도 써줘"), compact: true, showFace: false)
             ChatBubbleView(message: arca("다 됐어요. 검토하기 전까지는 아무것도 보내지 않아요.", tasks: [ids.prax]), compact: true, showFace: false)
-        }
+        }, bottomAnchored: true)
     }
-
     /// The empty conversation from the `chat-empty` frame, at 440x956.
     static var craftChatEmpty: some View {
         CraftChatStage {
@@ -88,11 +87,14 @@ enum ChatTaskPreviews {
                 VStack(spacing: 8) {
                     ForEach(ChatStarters.prompts, id: \.self) { prompt in
                         ArcaTextBubble { Text(prompt) }
+                            .fixedSize()
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
             .frame(minHeight: 700)
         }
     }
@@ -109,24 +111,28 @@ enum ChatTaskPreviews {
     }
 
     /// The chat frame's fixed chrome — header, composer, tab bar — with the
-    /// message column scrolling under the header. macOS-renderable mirror of
-    /// the phone ChatTabView layout (ChatTabView itself is iOS-only).
+    /// message column below the header. macOS-renderable mirror of the phone
+    /// ChatTabView layout (ChatTabView itself is iOS-only). ImageRenderer
+    /// can't draw scroll content, so the column is a plain VStack.
     private struct CraftChatStage<Messages: View>: View {
         @ViewBuilder var messages: Messages
+        /// A conversation hugs the composer; the empty page centers its column.
+        var bottomAnchored = false
         @State private var tab: ArcaPhoneTab = .chat
         @State private var draft = ""
         @FocusState private var focused: Bool
 
         var body: some View {
             ZStack(alignment: .top) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) { messages }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 108)
-                        .padding(.bottom, 12)
-                }
+                VStack(alignment: .leading, spacing: 12) { messages }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 108)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: bottomAnchored ? .bottomLeading : .topLeading)
                 header
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
                     ChatComposer(text: $draft, focus: $focused, snapshot: true, onMic: {}, onSend: {})
