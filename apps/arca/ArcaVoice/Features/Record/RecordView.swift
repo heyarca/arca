@@ -44,9 +44,11 @@ struct RecordView: View {
                     }
                     Text(coordinator.phase == .idle ? L("새 녹음", "New Recording") : L("녹음 중", "Recording"))
                         .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .padding(.horizontal, 16).frame(height: 42)
                 .arcaGlass(radius: 21)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             } trailing: { EmptyView() }
             .padding(.horizontal, 16).padding(.bottom, 4)
             .background(ArcaTheme.bg)

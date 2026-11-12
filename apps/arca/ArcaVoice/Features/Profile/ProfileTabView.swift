@@ -267,6 +267,7 @@ private struct ProfileIdentityAvatar: View {
             LinearGradient(colors: avatarColors, startPoint: .top, endPoint: .bottom)
             Text(String(name.prefix(1)).uppercased())
                 .font(ArcaFont.font(size == 22 ? 10 : size * 0.375, weight: .semibold)).foregroundStyle(.white)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
     }
 
