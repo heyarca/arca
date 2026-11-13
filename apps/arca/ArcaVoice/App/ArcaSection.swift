@@ -135,7 +135,6 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
     static var macLocal: [ArcaSection] {
         ArcaEdition.isBeta ? [.day, .memory] : [.day, .memory, .condition]
     }
-    static var macSidebar: [ArcaSection] { macPrimary + macLocal }
 
     var macPlace: ArcaSection {
         switch self {
