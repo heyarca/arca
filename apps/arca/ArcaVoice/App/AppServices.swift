@@ -240,7 +240,8 @@ final class AppServices {
         let view = ParticipantPrepView(
             prep: participantPrep, meetingLabel: label,
             ownerName: ownerName, onStart: start, onCancel: cancel)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view.environment(\.colorScheme, .dark)))
+        window.appearance = NSAppearance(named: .darkAqua)
         window.title = L("참석자", "Participants")
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
@@ -322,8 +323,10 @@ final class AppServices {
 
     private func presentZoneReport() {
         if zoneReportWindow == nil {
-            let hosting = NSHostingController(rootView: ZoneReportView(zone: zone).tint(ArcaFace.ember))
+            let hosting = NSHostingController(rootView: ZoneReportView(zone: zone)
+                .tint(ArcaFace.ember).environment(\.colorScheme, .dark))
             let window = NSWindow(contentViewController: hosting)
+            window.appearance = NSAppearance(named: .darkAqua)
             window.title = "ZONE Report"
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
