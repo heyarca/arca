@@ -125,7 +125,7 @@ struct MacActionsContent: View {
             guard state == TaskState.done.rawValue, case .task(let task)? = selection else { return }
             if old == TaskState.running.rawValue {
                 sent(.task(task))
-            } else {
+            } else if !visible.contains(where: { $0.id == task.uid }) {
                 reviewFocusRequest = nil
                 selection = visible.first
             }
