@@ -234,11 +234,11 @@ struct SessionDetailView: View {
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
         }
-        .alert("다시 요약하지 못했어요", isPresented: Binding(
+        .alert(L("다시 요약하지 못했어요", "Couldn’t summarize again"), isPresented: Binding(
             get: { resummarizeError != nil },
             set: { if !$0 { resummarizeError = nil } }
         )) {
-            Button("확인") { resummarizeError = nil }
+            Button(L("확인", "OK")) { resummarizeError = nil }
         } message: {
             Text(resummarizeError ?? "")
         }
