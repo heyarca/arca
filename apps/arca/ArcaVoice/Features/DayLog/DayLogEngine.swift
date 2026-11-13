@@ -31,12 +31,6 @@ final class DayLogEngine {
 
     private let defaults = UserDefaults.standard
 
-    var statusText: String {
-        if screenCaptureNeedsPermission { return "화면 기록을 허용해주세요" }
-        if isEnabled { return "기록 중" }
-        return "꺼져 있어요"
-    }
-
     func configure(container: ModelContainer) {
         self.container = container
         refreshSettings()

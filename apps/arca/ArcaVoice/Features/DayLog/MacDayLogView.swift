@@ -15,14 +15,19 @@ struct DayLogView: View {
     @State private var pastSummaries: [DayLogAppSummary] = []
     @State private var pastSnapshots: [URL] = []
     @State private var loading = false
+    @State private var snapshotImages: [URL: NSImage] = [:]
     let onOpenSession: (RecordingSession) -> Void
 
     private var engine: DayLogEngine { services.dayLog }
     private var isToday: Bool { Calendar.current.isDateInToday(date) }
+    private var visibleSnapshots: [URL] {
+        Array((isToday ? engine.todaySnapshots : pastSnapshots).suffix(6))
+    }
 
     var body: some View {
         MacDayContent(date: date, summaries: isToday ? engine.todaySummaries : pastSummaries,
-                      snapshots: isToday ? engine.todaySnapshots : pastSnapshots, digests: Array(digests.prefix(12)),
+                      snapshots: isToday ? engine.todaySnapshots : pastSnapshots, snapshotImages: snapshotImages,
+                      digests: Array(digests.prefix(12)),
                       enabled: engine.isEnabled, snapshotsEnabled: engine.snapshotsEnabled,
                       interval: engine.intervalMin, digestHour: engine.digestHour,
                       permissionNeeded: engine.screenCaptureNeedsPermission,
@@ -37,7 +42,21 @@ struct DayLogView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             let wasViewingToday = Calendar.current.isDate(date, inSameDayAs: today)
             today = Calendar.current.startOfDay(for: .now)
-            if wasViewingToday { date = today; engine.reloadToday() }
+            if wasViewingToday { date = today }
+            engine.reloadToday()
+        }
+        .task(id: visibleSnapshots) {
+            let urls = visibleSnapshots
+            let loaded = await Task.detached {
+                urls.compactMap { url -> (URL, Data)? in
+                    guard let data = try? Data(contentsOf: url) else { return nil }
+                    return (url, data)
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            snapshotImages = Dictionary(uniqueKeysWithValues: loaded.compactMap { url, data in
+                NSImage(data: data).map { (url, $0) }
+            })
         }
         .task(id: date) {
             guard !isToday else { loading = false; return }
@@ -65,6 +84,7 @@ struct MacDayContent: View {
     var date: Date
     var summaries: [DayLogAppSummary]
     var snapshots: [URL]
+    var snapshotImages: [URL: NSImage]
     var digests: [RecordingSession]
     var enabled: Bool
     var snapshotsEnabled: Bool
@@ -88,11 +108,11 @@ struct MacDayContent: View {
             HStack(alignment: .top, spacing: 0) {
                 Color.clear.frame(width: 150, height: 43)
                 Spacer(minLength: 0)
-                ArcaHeaderTitlePill(title: date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                ArcaHeaderTitlePill(title: date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()), desktop: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("이전 날", "Previous day"), action: previous)
-                    ArcaHeaderRoundButton(symbol: "chevron.right", label: L("다음 날", "Next day"), action: next)
+                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("이전 날", "Previous day"), desktop: true, action: previous)
+                    ArcaHeaderRoundButton(symbol: "chevron.right", label: L("다음 날", "Next day"), desktop: true, action: next)
                         .disabled(isToday)
                 }.frame(width: 150, alignment: .trailing)
             }
@@ -127,27 +147,34 @@ struct MacDayContent: View {
         VStack(alignment: .leading, spacing: 12) {
             screenCard
             if isToday {
-                Button(action: wrapUp) {
-                    ArcaActionCard(caption: L("오늘 지금까지", "Today so far"), symbol: "sunrise") {
-                        Text(generating ? L("정리하는 중이에요", "Wrapping up") : wrapUpLabel)
+                ArcaActionCard(caption: L("오늘 지금까지", "Today so far"), symbol: "sunrise", symbolAsset: "MacDaySunrise") {
+                    Button(action: enabled ? wrapUp : turnOn) {
+                        Group {
+                            if generating { Text(L("정리하는 중이에요", "Wrapping up")) }
+                            else if !enabled { Text(L("데이 트래커가 꺼져 있어요 · 켜기", "Day Tracker is off · Turn on")) }
+                            else { wrapUpLabel }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50)
                     }
+                    .buttonStyle(.plain).disabled(generating)
                 }
-                .buttonStyle(.plain).disabled(!enabled || generating)
                 .help(enabled ? L("오늘의 기록을 라이브러리에 저장해요", "Save today's wrap-up in Library")
                       : L("데이 트래커를 켜면 하루를 정리할 수 있어요", "Turn on the Day Tracker to wrap up today"))
             }
         }.frame(width: 394, alignment: .leading)
     }
 
-    private var wrapUpLabel: String {
+    private var wrapUpLabel: Text {
         let hour = Calendar.current.date(bySettingHour: digestHour, minute: 0, second: 0, of: date) ?? date
-        return L("\(hour.formatted(date: .omitted, time: .shortened))에 준비 · 오늘 정리하기",
-                 "Ready at \(hour.formatted(date: .omitted, time: .shortened)) · Wrap up today")
+        return Text(L("\(hour.formatted(date: .omitted, time: .shortened))에 준비 · ",
+                      "Ready at \(hour.formatted(date: .omitted, time: .shortened)) · "))
+            .font(ArcaFont.font(15, weight: .regular)).foregroundStyle(ArcaTheme.mute)
+            + Text(L("오늘 정리하기", "Wrap up today")).foregroundStyle(ArcaTheme.ink)
     }
 
     private var status: some View {
         HStack(spacing: 7) {
-            Circle().fill(permissionNeeded ? ArcaTheme.o1 : enabled ? ArcaTheme.speakerColors[2] : ArcaTheme.mute).frame(width: 7, height: 7)
+            Circle().fill(permissionNeeded ? ArcaTheme.o1 : enabled ? ArcaTheme.live : ArcaTheme.mute).frame(width: 7, height: 7)
             Text(isToday ? (permissionNeeded ? L("화면 기록을 허용해주세요", "Allow Screen Recording")
                  : enabled ? L("하루를 기록하고 있어요", "Recording the day") : L("데이 트래커가 꺼져 있어요", "Day Tracker is off"))
                  : date.formatted(date: .abbreviated, time: .omitted))
@@ -156,14 +183,18 @@ struct MacDayContent: View {
                 Text(L("· \(interval)분마다 화면 확인", "· a screen check every \(interval) minutes"))
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).foregroundStyle(ArcaTheme.mute)
             }
+            if !enabled {
+                Button(L("켜기", "Turn on"), action: turnOn)
+                    .buttonStyle(.plain).foregroundStyle(ArcaTheme.link)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+            }
         }
-        .contextMenu { if !enabled { Button(L("켜기", "Turn on"), action: turnOn) } }
     }
 
     private var timeCard: some View {
         ArcaInfoCard {
             VStack(alignment: .leading, spacing: 4.67) {
-                cardTitle(L("어디에 시간을 썼는지", "Where your time went"), symbol: "chart.bar.xaxis", detail: isToday ? L("오늘", "Today") : nil)
+                cardTitle(L("어디에 시간을 썼는지", "Where your time went"), asset: "MacDayChart", detail: isToday ? L("오늘", "Today") : nil)
                 if !loading {
                     Text(L("이 맥에서 \(duration(summaries.reduce(0) { $0 + $1.seconds }))",
                            "\(duration(summaries.reduce(0) { $0 + $1.seconds })) on this Mac"))
@@ -181,7 +212,7 @@ struct MacDayContent: View {
                             Circle().fill(color(at: index)).frame(width: 9, height: 9)
                             Text(item.appName).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            Text(duration(item.seconds)).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                            Text(duration(minutes: item.minutes)).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                                 .foregroundStyle(ArcaTheme.dim)
                             Text(item.lastActiveAt, format: .dateTime.hour().minute())
                                 .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
@@ -202,7 +233,7 @@ struct MacDayContent: View {
             HStack(spacing: 2) {
                 ForEach(Array(topSummaries.enumerated()), id: \.element.id) { index, item in
                     RoundedRectangle(cornerRadius: 4).fill(color(at: index)).frame(width: widths[index] * scale)
-                        .help("\(item.appName) · \(duration(item.seconds))")
+                        .help("\(item.appName) · \(duration(minutes: item.minutes))")
                 }
             }
         }.frame(height: 18)
@@ -210,7 +241,7 @@ struct MacDayContent: View {
 
     private var screenCard: some View {
         ArcaInfoCard {
-            cardTitle(L("화면 확인", "Screen checks"), symbol: "photo.on.rectangle.angled",
+            cardTitle(L("화면 확인", "Screen checks"), asset: "MacDayScreens",
                       detail: loading ? nil : isToday ? L("오늘 \(snapshots.count)장", "\(snapshots.count) today") : "\(snapshots.count)")
             if loading { ProgressView().frame(maxWidth: .infinity) }
             else if snapshots.isEmpty {
@@ -221,7 +252,7 @@ struct MacDayContent: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(112), spacing: 11), count: 3), spacing: 11) {
                     ForEach(Array(snapshots.suffix(6)), id: \.path) { url in
                         Group {
-                            if let image = NSImage(contentsOf: url) { Image(nsImage: image).resizable().scaledToFill() }
+                            if let image = snapshotImages[url] { Image(nsImage: image).resizable().scaledToFill() }
                             else { ArcaTheme.surface2 }
                         }
                         .frame(width: 112, height: 70)
@@ -237,7 +268,7 @@ struct MacDayContent: View {
 
     private var wrapUps: some View {
         ArcaListCard {
-            cardTitle(L("지난 하루 정리", "Past wrap-ups"), symbol: "clock")
+            cardTitle(L("지난 하루 정리", "Past wrap-ups"), asset: "MacDayClock")
                 .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
             if digests.isEmpty {
                 emptyLine(L("오늘 정리하기를 누르면 여기에 하루 정리가 쌓여요.", "Tap Wrap up today to save a wrap-up here."))
@@ -247,10 +278,12 @@ struct MacDayContent: View {
                     Button { openSession(session) } label: {
                         ArcaListRow(height: 50, showsSeparator: false) {
                             HStack(spacing: 10) {
-                                Image(systemName: "sunrise").font(.system(size: 18, weight: .medium)).foregroundStyle(ArcaTheme.mute)
+                                Image("MacDaySunrise").resizable().renderingMode(.template)
+                                    .frame(width: 18, height: 18).foregroundStyle(ArcaTheme.o1)
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(session.title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15).lineLimit(1)
-                                    Text(session.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                                    Text(session.createdAt.formatted(.dateTime.month(.abbreviated).day()) + " · "
+                                         + session.createdAt.formatted(date: .omitted, time: .shortened))
                                         .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 Image(systemName: "chevron.right").font(.system(size: 16)).foregroundStyle(ArcaTheme.mute)
@@ -264,9 +297,9 @@ struct MacDayContent: View {
         }
     }
 
-    private func cardTitle(_ title: String, symbol: String, detail: String? = nil) -> some View {
+    private func cardTitle(_ title: String, asset: String, detail: String? = nil) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+            Image(asset).resizable().renderingMode(.template).frame(width: 20, height: 20)
             Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if let detail { Text(detail).arcaTypography(size: 13, lineHeight: 16, weight: .medium).foregroundStyle(ArcaTheme.dim) }
@@ -281,8 +314,11 @@ struct MacDayContent: View {
     private func color(at index: Int) -> Color { ArcaTheme.speakerColors[index % ArcaTheme.speakerColors.count] }
 
     private func duration(_ seconds: Double) -> String {
-        let minutes = max(0, Int(seconds / 60))
-        return minutes >= 60 ? L("\(minutes / 60)시간 \(minutes % 60)분", "\(minutes / 60) h \(minutes % 60) min")
+        duration(minutes: max(0, Int((seconds / 60).rounded())))
+    }
+
+    private func duration(minutes: Int) -> String {
+        minutes >= 60 ? L("\(minutes / 60)시간 \(minutes % 60)분", "\(minutes / 60) h \(minutes % 60) min")
             : L("\(minutes)분", "\(minutes) min")
     }
 }

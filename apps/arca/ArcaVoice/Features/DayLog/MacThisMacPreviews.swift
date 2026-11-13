@@ -6,8 +6,7 @@ import ArcaVoiceKit
 
 @MainActor
 enum MacThisMacPreviews {
-    static func render(to directory: URL) {
-        MacBrowserPreviews.render(to: directory)
+    private static let dayFixture: (container: ModelContainer, digests: [RecordingSession], now: Date) = {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
                              SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
                              ReplyProposal.self, ActionProposal.self])
@@ -22,6 +21,12 @@ enum MacThisMacPreviews {
             return session
         }
         try? container.mainContext.save()
+        return (container, digests, now)
+    }()
+
+    static func render(to directory: URL) {
+        MacBrowserPreviews.render(to: directory)
+        let (container, digests, now) = dayFixture
         MacConditionPreviews.render(to: directory, container: container)
         let summaries = [
             DayLogAppSummary(bundleId: "fixture.canvas", appName: "Canvas", seconds: 8040, lastActiveAt: now),
@@ -52,7 +57,7 @@ enum MacThisMacPreviews {
                 let memory = MacMemoryFixtures.make(state: state)
                 let shell = CompanionHomeView(initialSection: .memory).modelContainer(memory.container)
                     .overlay(alignment: .trailing) {
-                        MacMemoryPane(search: .constant(""), previewEngine: memory.engine)
+                        MacMemoryPane(search: .constant(""), engine: memory.engine)
                             .modelContainer(memory.container).frame(width: 1206, height: 898).padding(.trailing, 1)
                     }
                 MacWindowPreviews.capture(shell, size: NSSize(width: 1440, height: 900), scheme: scheme,
@@ -63,7 +68,10 @@ enum MacThisMacPreviews {
                 if state == "-long-ko" { apps[0].appName = "가상의 아주 긴 프로젝트 이름과 고객 인터뷰 분석 도구" }
                 if state == "-many" { apps += (0..<15).map { DayLogAppSummary(bundleId: "fixture.app-\($0)", appName: "Fictional app \($0)", seconds: Double(300 - $0), lastActiveAt: now) } }
                 let content = MacDayContent(date: now, summaries: state == "-empty" ? [] : apps,
-                                           snapshots: state == "-empty" ? [] : snapshots, digests: state == "-empty" ? [] : digests,
+                                           snapshots: state == "-empty" ? [] : snapshots,
+                                           snapshotImages: Dictionary(uniqueKeysWithValues: snapshots.compactMap { url in
+                                               NSImage(contentsOf: url).map { (url, $0) }
+                                           }), digests: state == "-empty" ? [] : digests,
                                            enabled: state != "-empty", snapshotsEnabled: true, interval: 5, digestHour: 21,
                                            permissionNeeded: state == "-empty", generating: state == "-loading",
                                            loading: state == "-loading",
