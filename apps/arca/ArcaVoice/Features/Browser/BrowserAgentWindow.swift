@@ -5,20 +5,42 @@ import WebKit
 import ArcaVoiceKit
 
 @MainActor
+enum MacBrowserGeometry {
+    static let panelWidth: CGFloat = 374
+    static let dividerWidth: CGFloat = 1
+    static let pageInset: CGFloat = 16
+    static let toolbarTop: CGFloat = 14
+    static let toolbarRowHeight: CGFloat = 43
+    static let toolbarBottom: CGFloat = 10
+    static let viewportBottomSpace: CGFloat = 13
+    static var windowSize: CGSize {
+        CGSize(width: BrowserAgent.viewport.width + pageInset + dividerWidth + panelWidth,
+               height: BrowserAgent.viewport.height + toolbarTop + toolbarRowHeight
+                    + toolbarBottom + pageInset + viewportBottomSpace)
+    }
+}
+
+@MainActor
 enum BrowserAgentWindow {
     private static var window: NSWindow?
 
     static func present() {
         if window == nil {
-            let hosting = NSHostingController(rootView: BrowserAgentView())
-            let w = NSWindow(contentViewController: hosting)
+            let size = MacBrowserGeometry.windowSize
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
             w.title = L("ARCA 브라우저", "ARCA Browser")
             w.titleVisibility = .hidden
-            w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
-            w.setContentSize(NSSize(width: 1415, height: 864))
-            w.minSize = NSSize(width: 1415, height: 864)
+            let titleBarHeight = w.frame.height - w.contentLayoutRect.height
+            let hosting = NSHostingController(rootView: BrowserAgentView()
+                .frame(minWidth: size.width, minHeight: size.height - titleBarHeight)
+                .ignoresSafeArea())
+            w.contentViewController = hosting
+            w.setContentSize(size)
+            w.minSize = size
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
                 Task { @MainActor in window = nil }
             }
@@ -61,8 +83,6 @@ struct BrowserAgentView: View {
             WebViewContainer(webView: agent.webView)
                 .frame(width: BrowserAgent.viewport.width, height: BrowserAgent.viewport.height)
         }
-        .frame(minWidth: 1415, minHeight: 864)
-        .ignoresSafeArea()
     }
 
     private func startTask() {

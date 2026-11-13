@@ -42,10 +42,10 @@ struct MacBrowserContent<Page: View>: View {
                                 .strokeBorder(ArcaTheme.ink.opacity(0.08))
                         }
                 }
-                .padding(.leading, 16).padding(.bottom, 16)
+                .padding(.leading, MacBrowserGeometry.pageInset).padding(.bottom, MacBrowserGeometry.pageInset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(ArcaTheme.line).frame(width: 1)
+            Rectangle().fill(ArcaTheme.line).frame(width: MacBrowserGeometry.dividerWidth)
             sidePanel
         }
         .foregroundStyle(ArcaTheme.ink)
@@ -58,10 +58,10 @@ struct MacBrowserContent<Page: View>: View {
 
     private var addressBar: some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 64, height: 43)
-            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), action: goBack)
+            Color.clear.frame(width: 64, height: MacBrowserGeometry.toolbarRowHeight)
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: true, action: goBack)
                 .disabled(!canGoBack)
-            ArcaHeaderRoundButton(symbol: "chevron.right", label: L("앞으로", "Forward"), action: goForward)
+            ArcaHeaderRoundButton(symbol: "chevron.right", label: L("앞으로", "Forward"), desktop: true, action: goForward)
                 .disabled(!canGoForward)
             HStack(spacing: 8) {
                 Image(systemName: URL(string: currentURL)?.scheme == "https" ? "lock" : "globe")
@@ -83,7 +83,8 @@ struct MacBrowserContent<Page: View>: View {
             .padding(.horizontal, 14).frame(height: 42)
             .arcaGlass(radius: 21, desktop: true)
         }
-        .padding(.leading, 16).padding(.top, 14).padding(.bottom, 10)
+        .padding(.leading, MacBrowserGeometry.pageInset)
+        .padding(.top, MacBrowserGeometry.toolbarTop).padding(.bottom, MacBrowserGeometry.toolbarBottom)
     }
 
     private var sidePanel: some View {
@@ -110,22 +111,23 @@ struct MacBrowserContent<Page: View>: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        stepsCard
-                        if !lastResult.isEmpty && !isRunning {
-                            ArcaInfoCard {
-                                Text(L("결과", "Result")).arcaText(.headline)
-                                Text(lastResult)
-                                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                    }
+                    stepsCard
                 }
                 .onChange(of: steps.count) { _, _ in
                     if let last = steps.last {
                         withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
+                }
+            }
+            if !lastResult.isEmpty && !isRunning {
+                ArcaInfoCard {
+                    Text(L("결과", "Result")).arcaText(.headline)
+                    ViewThatFits(in: .vertical) {
+                        resultText.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { resultText }.frame(height: 160)
+                    }
+                    .frame(maxHeight: 160, alignment: .top)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Text(L("이 창에서 한 번 로그인하면 ARCA도 로그인 상태를 유지해요.",
@@ -134,7 +136,14 @@ struct MacBrowserContent<Page: View>: View {
                 .foregroundStyle(ArcaTheme.mute)
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
-        .frame(width: 374)
+        .frame(width: MacBrowserGeometry.panelWidth)
+    }
+
+    private var resultText: some View {
+        Text(lastResult)
+            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var taskCard: some View {
@@ -174,16 +183,30 @@ struct MacBrowserContent<Page: View>: View {
     }
 
     private func approvalCard(kind: BrowserAgent.Pending.Kind, text: String) -> some View {
-        ArcaActionCard(caption: text, symbol: kind == .approval ? "exclamationmark.circle" : "person") {
-            Button { resolvePending(true) } label: {
-                (Text(kind == .approval ? L("확인이 필요해요 · ", "Needs your OK · ") : L("직접 해주세요 · ", "Your turn · "))
-                    .foregroundStyle(ArcaTheme.mute)
-                 + Text(kind == .approval ? L("진행하기", "Go ahead") : L("다 했어요", "Done")))
-                    .frame(maxWidth: .infinity, minHeight: 50)
+        VStack(spacing: 0) {
+            ArcaActionCard(caption: text, symbol: kind == .approval ? "exclamationmark.circle" : "person") {
+                Button { resolvePending(true) } label: {
+                    (Text(kind == .approval ? L("확인이 필요해요 · ", "Needs your OK · ") : L("직접 해주세요 · ", "Your turn · "))
+                        .foregroundStyle(ArcaTheme.mute)
+                     + Text(kind == .approval ? L("진행하기", "Go ahead") : L("다 했어요", "Done")))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Button { resolvePending(false) } label: {
+                Text(kind == .approval ? L("아니요", "No") : L("취소", "Cancel"))
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .padding(.horizontal, 14).frame(height: 32)
+                    .background(ArcaTheme.surface2, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .padding(.bottom, 12)
         }
+        .frame(maxWidth: 342)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .contextMenu {
             Button(kind == .approval ? L("아니요", "No") : L("취소", "Cancel")) {
                 resolvePending(false)
@@ -197,7 +220,8 @@ struct MacBrowserContent<Page: View>: View {
     private var stepsCard: some View {
         ArcaInfoCard {
             HStack(spacing: 8) {
-                Image(systemName: "checklist").font(.system(size: 20, weight: .medium))
+                Image("MacBrowserSteps").resizable().renderingMode(.template)
+                    .frame(width: 20, height: 20)
                 Text(L("단계", "Steps"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 Spacer(minLength: 0)
@@ -233,11 +257,17 @@ private struct MacBrowserStepRow: View {
     var body: some View {
         Button { showsDetail = true } label: {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(step.kind == .approval ? ArcaTheme.ember : ArcaTheme.primaryGlyph)
-                    .frame(width: 18, height: 18)
-                    .background(step.kind == .approval ? ArcaTheme.userBubble.opacity(0.65) : ArcaTheme.ink, in: Circle())
+                Group {
+                    if step.kind == .approval {
+                        Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(ArcaTheme.primaryGlyph)
+                    }
+                }
+                .frame(width: 18, height: 18)
+                .background(step.kind == .approval ? ArcaTheme.userBubble.opacity(0.65) : ArcaTheme.ink, in: Circle())
                 VStack(alignment: .leading, spacing: 1.33) {
                     Text(step.label)
                         .arcaTypography(size: 15, lineHeight: 20,
@@ -245,7 +275,8 @@ private struct MacBrowserStepRow: View {
                         .foregroundStyle(ArcaTheme.ink)
                         .lineLimit(1)
                     if !step.detail.isEmpty {
-                        Text(step.detail).arcaTypography(size: 13, lineHeight: 16)
+                        Text(step.detail).arcaTypography(size: 13, lineHeight: 16,
+                                                         weight: step.kind == .approval ? .medium : .regular)
                             .foregroundStyle(step.kind == .approval ? ArcaTheme.o1 : ArcaTheme.dim)
                             .lineLimit(1)
                     }
@@ -256,7 +287,7 @@ private struct MacBrowserStepRow: View {
             .background(alignment: .topLeading) {
                 if !isLast {
                     GeometryReader { geometry in
-                        Rectangle().fill(ArcaTheme.line)
+                        Rectangle().fill(Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45))
                             .frame(width: 1.5, height: max(0, geometry.size.height - 21))
                             .offset(x: 8.25, y: 21)
                     }
