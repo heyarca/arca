@@ -551,7 +551,7 @@ struct SessionDetailView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text(session.title)
+            Text(displayTitle)
                 .arcaTypography(size: 22, lineHeight: 28, weight: .semibold, tracking: -0.22)
                 .foregroundStyle(ArcaTheme.ink)
                 .multilineTextAlignment(.center)
