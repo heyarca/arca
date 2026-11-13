@@ -585,7 +585,8 @@ struct CompanionHomeView: View {
             }
             .background(ArcaTheme.bg).arcaLegacyDark()
         case .wiki:
-            UserWikiView(ownerName: ownerName, facts: facts, sessions: sessions)
+            CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder,
+                                 initiallyShowingWiki: true)
         case .library:
             CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder)
         case .skills:
