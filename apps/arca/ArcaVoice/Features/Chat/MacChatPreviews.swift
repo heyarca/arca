@@ -37,7 +37,7 @@ enum MacChatPreviews {
     }
 
     static func list(_ state: String) -> some View {
-        MacChatList(conversations: MacConversationSummary.summaries(entries(state)), selectedID: "chat-0",
+        MacChatList(entries: entries(state), selectedID: "chat-0",
                     onNew: {}, onOpen: { _ in }, onAssign: { _, _ in }, onNewProject: { _ in }, onDelete: { _ in })
     }
 
@@ -89,8 +89,12 @@ enum MacChatPreviews {
                 let chat = ChatSession()
                 for _ in 0..<30 {
                     withObservationTracking {
-                        if before { _ = chat.messages.isEmpty }
-                        _ = MacConversationSummary.summaries(probe.entries)
+                        if before {
+                            _ = chat.messages.isEmpty
+                            _ = MacConversationSummary.summaries(probe.entries)
+                        } else {
+                            _ = probe.entries.map(MacChatLogSnapshot.init)
+                        }
                     } onChange: {
                         MainActor.assumeIsolated { probe.recompute() }
                     }
@@ -99,6 +103,24 @@ enum MacChatPreviews {
                 precondition(probe.recomputations == (before ? 30 : 0))
                 lines.append("\(before ? "before" : "after") conversations=\(count) mutations=30 summary-recomputations=\(probe.recomputations) summary-ms-per-mutation=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
             }
+        }
+        for count in [100, 300] {
+            let probe = SummaryProbe(count: count)
+            for _ in 0..<30 { probe.recompute() }
+            lines.append("resize-before conversations=\(count) updates=30 summary-recomputations=\(probe.recomputations) ms-per-update=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
+            let previous = probe.entries.map(MacChatLogSnapshot.init)
+            let start = ProcessInfo.processInfo.systemUptime
+            var reparses = 0
+            for _ in 0..<30 {
+                let current = probe.entries.map(MacChatLogSnapshot.init)
+                if current != previous {
+                    _ = MacConversationSummary.summaries(probe.entries)
+                    reparses += 1
+                }
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            precondition(reparses == 0)
+            lines.append("resize-after conversations=\(count) updates=30 summary-recomputations=\(reparses) snapshot-ms-per-update=\(String(format: "%.3f", elapsed * 1000 / 30))")
         }
         try? lines.joined(separator: "\n").write(to: directory.appendingPathComponent("mac-chat-streaming-probe.txt"), atomically: true, encoding: .utf8)
     }

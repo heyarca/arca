@@ -592,7 +592,7 @@ struct CompanionHomeView: View {
     /// 채팅: 왼쪽에 대화 목록, 오른쪽에 대화 하나. 아이폰 채팅 탭과 같은 자리.
     private var chatPane: some View {
         HStack(spacing: 0) {
-            MacChatList(conversations: MacConversationSummary.summaries(chatLog),
+            MacChatList(entries: chatLog,
                         selectedID: activeConversationId,
                         onNew: startEmptyChat, onOpen: openConversation,
                         onAssign: assignProject,
