@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import AppKit
 import SwiftData
 import ArcaVoiceKit
 
@@ -10,6 +11,7 @@ struct DayLogView: View {
     private var digests: [RecordingSession]
     @State private var services = AppServices.shared
     @State private var date = Calendar.current.startOfDay(for: .now)
+    @State private var today = Calendar.current.startOfDay(for: .now)
     @State private var pastSummaries: [DayLogAppSummary] = []
     @State private var pastSnapshots: [URL] = []
     @State private var loading = false
@@ -32,6 +34,11 @@ struct DayLogView: View {
             }
         }, openSession: onOpenSession)
         .onAppear { engine.applySettings(); engine.reloadToday() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            let wasViewingToday = Calendar.current.isDate(date, inSameDayAs: today)
+            today = Calendar.current.startOfDay(for: .now)
+            if wasViewingToday { date = today; engine.reloadToday() }
+        }
         .task(id: date) {
             guard !isToday else { loading = false; return }
             loading = true
@@ -47,6 +54,9 @@ struct DayLogView: View {
     private func moveDay(_ offset: Int) {
         guard let next = Calendar.current.date(byAdding: .day, value: offset, to: date),
               next <= Calendar.current.startOfDay(for: .now) else { return }
+        pastSummaries = []
+        pastSnapshots = []
+        loading = !Calendar.current.isDateInToday(next)
         date = next
     }
 }
@@ -154,9 +164,11 @@ struct MacDayContent: View {
         ArcaInfoCard {
             VStack(alignment: .leading, spacing: 4.67) {
                 cardTitle(L("어디에 시간을 썼는지", "Where your time went"), symbol: "chart.bar.xaxis", detail: isToday ? L("오늘", "Today") : nil)
-                Text(L("이 맥에서 \(duration(summaries.reduce(0) { $0 + $1.seconds }))",
-                       "\(duration(summaries.reduce(0) { $0 + $1.seconds })) on this Mac"))
-                    .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                if !loading {
+                    Text(L("이 맥에서 \(duration(summaries.reduce(0) { $0 + $1.seconds }))",
+                           "\(duration(summaries.reduce(0) { $0 + $1.seconds })) on this Mac"))
+                        .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                }
             }
             if loading { ProgressView().frame(maxWidth: .infinity) }
             else if topSummaries.isEmpty {
@@ -199,7 +211,7 @@ struct MacDayContent: View {
     private var screenCard: some View {
         ArcaInfoCard {
             cardTitle(L("화면 확인", "Screen checks"), symbol: "photo.on.rectangle.angled",
-                      detail: isToday ? L("오늘 \(snapshots.count)장", "\(snapshots.count) today") : "\(snapshots.count)")
+                      detail: loading ? nil : isToday ? L("오늘 \(snapshots.count)장", "\(snapshots.count) today") : "\(snapshots.count)")
             if loading { ProgressView().frame(maxWidth: .infinity) }
             else if snapshots.isEmpty {
                 emptyLine(permissionNeeded
@@ -208,8 +220,8 @@ struct MacDayContent: View {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(112), spacing: 11), count: 3), spacing: 11) {
                     ForEach(Array(snapshots.suffix(6)), id: \.path) { url in
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image { image.resizable().scaledToFill() }
+                        Group {
+                            if let image = NSImage(contentsOf: url) { Image(nsImage: image).resizable().scaledToFill() }
                             else { ArcaTheme.surface2 }
                         }
                         .frame(width: 112, height: 70)
