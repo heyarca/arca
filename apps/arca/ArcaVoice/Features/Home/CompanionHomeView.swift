@@ -457,9 +457,7 @@ struct CompanionHomeView: View {
     }
 
     private var homeHero: some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 24)
-            // iOS 홈과 동일한 문법: ARCA를 누르면 바로 녹음.
+        VStack(spacing: 18) {
             Button {
                 if coordinator.phase == .idle {
                     startNewRecording()
@@ -468,33 +466,46 @@ struct CompanionHomeView: View {
                     mode = .library
                 }
             } label: {
-                ArcaPet(size: 210, mood: coordinator.phase == .idle ? .idle : .listening,
+                ArcaPet(size: 176, mood: coordinator.phase == .idle ? .idle : .listening,
                         level: coordinator.micLevel)
+                    .frame(width: 240, height: 196)
             }
             .buttonStyle(.arcaPress)
             .help(L("ARCA를 누르면 바로 녹음해요", "Tap ARCA to start recording"))
-
-            VStack(spacing: 8) {
+            .contextMenu { recordCTA }
+            VStack(spacing: 6) {
                 Text(CompanionHomeViewModel.greeting(ownerName: services.ownerName))
-                    .arcaText(.title1)
+                    .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                     .foregroundStyle(ArcaTheme.ink)
                 Text(remark.text.isEmpty
                      ? L("오늘 기억도 잘 간직하고 있어요.", "I'm keeping today's memories safe.")
                      : remark.text)
-                    .arcaText(.body)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.mute)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            // Straight on the night, like the iPhone home — no box.
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 560)
-
-            recordCTA
-            Spacer(minLength: 24)
+            .multilineTextAlignment(.center).frame(maxWidth: 560)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { starterPrompts }
+                VStack(spacing: 8) { starterPrompts }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 24)
+    }
+
+    @ViewBuilder private var starterPrompts: some View {
+        ForEach([L("내가 약속한 일은?", "What did I promise?"),
+                 L("오늘 통화 요약해 줘", "Summarize today’s calls"),
+                 L("내일 계획 세워 줘", "Plan tomorrow")], id: \.self) { prompt in
+            Button { startNewConversation(text: prompt) } label: {
+                Text(prompt).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .padding(.horizontal, 16).frame(height: 40)
+                    .background(ArcaTheme.surface, in: Capsule())
+            }
+            .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+        }
     }
 
     /// 채팅: 왼쪽에 대화 목록, 오른쪽에 대화 하나. 아이폰 채팅 탭과 같은 자리.
@@ -509,25 +520,20 @@ struct CompanionHomeView: View {
                             projectDialogConversationId = id
                         }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
-            if activeConversationId != nil {
+            if activeConversationId != nil && !chat.messages.isEmpty {
                 CompanionChatThread(chat: chat, onBack: endActiveConversation)
             } else {
-                VStack(spacing: 16) {
-                    Spacer()
-                    ArcaEmptyState(
-                        title: L("궁금한 걸 물어보세요", "Ask me anything"),
-                        message: L("회의와 할 일, ARCA가 기억한 것으로 답해요.",
-                                   "Meetings, to-dos, how you're doing today. I answer from what ARCA remembers."))
-                        .frame(maxHeight: 360)
-                    Spacer()
+                VStack(spacing: 0) {
+                    MacChatHeader(thinking: false, showsIdentity: false, onNew: startEmptyChat)
+                    homeHero
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
                         startNewConversation(text: text)
                     }, onSendImage: { text, image in
                         startNewConversation(text: text, image: image)
                     })
                     .id(chat.conversationId)
-                    .padding(.horizontal, 34)
-                    .padding(.bottom, 22)
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
                 }
                 .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)

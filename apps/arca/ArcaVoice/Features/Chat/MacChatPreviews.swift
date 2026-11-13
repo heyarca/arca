@@ -79,6 +79,9 @@ enum MacChatPreviews {
             MacWindowPreviews.capture(CompanionHomeView.chatPreview(chat, showsInspector: true).modelContainer(container),
                 size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-\(suffix).png"))
+            MacWindowPreviews.capture(CompanionHomeView(initialSection: .chat).modelContainer(container),
+                size: NSSize(width: 1440, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-new-\(suffix).png"))
 
         }
         for state in ["figma", "empty", "one", "long-ko", "many"] {
