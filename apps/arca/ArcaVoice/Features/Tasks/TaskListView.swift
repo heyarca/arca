@@ -60,13 +60,13 @@ struct TaskListView: View {
                 .navigationDestination(for: ActionsRoute.self) { destination($0) }
         }
         .sheet(item: $taskSheet) { reference in
-            ActionsTaskResolver(id: reference.id) { ActionsTaskSheet(task: $0) }
+            ActionsTaskResolver(id: reference.id, inSheet: true) { ActionsTaskSheet(task: $0) }
                 #if DEBUG && targetEnvironment(simulator)
                 .task { await debugDeleteSheetTaskIfRequested(reference.id) }
                 #endif
         }
         .sheet(item: $resultSheet) { reference in
-            ActionsTaskResolver(id: reference.id) { TaskResultSheet(task: $0) }
+            ActionsTaskResolver(id: reference.id, inSheet: true) { TaskResultSheet(task: $0) }
                 #if DEBUG && targetEnvironment(simulator)
                 .task { await debugDeleteSheetTaskIfRequested(reference.id) }
                 #endif
@@ -214,11 +214,13 @@ private struct ActionsProposalResolver<Content: View>: View {
 
 private struct ActionsTaskResolver<Content: View>: View {
     let id: UUID
+    let inSheet: Bool
     @ViewBuilder var content: (TodoTask) -> Content
     @Query private var found: [TodoTask]
 
-    init(id: UUID, @ViewBuilder content: @escaping (TodoTask) -> Content) {
+    init(id: UUID, inSheet: Bool = false, @ViewBuilder content: @escaping (TodoTask) -> Content) {
         self.id = id
+        self.inSheet = inSheet
         _found = Query(filter: #Predicate<TodoTask> { $0.uid == id })
         self.content = content
     }
@@ -226,6 +228,8 @@ private struct ActionsTaskResolver<Content: View>: View {
     var body: some View {
         if let task = found.first {
             content(task)
+        } else if inSheet {
+            ChatUnavailableView()
         } else {
             ActionsGoneView()
         }
