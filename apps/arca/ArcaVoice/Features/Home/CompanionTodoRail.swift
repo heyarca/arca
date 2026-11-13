@@ -55,7 +55,7 @@ struct CompanionTodoRail: View {
                 if let onHide {
                     Button(action: onHide) {
                         Image("MacInspector").renderingMode(.template).resizable()
-                            .frame(width: 18, height: 18)
+                            .frame(width: 20, height: 20)
                             .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
                     }
                     .buttonStyle(.plain)
@@ -223,7 +223,9 @@ private struct CompanionInspectorTaskCard: View {
     var body: some View {
         Group {
             if task.state == .running {
-                runningCard
+                Button { expanded = true } label: { runningCard }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("작업 검토: \(task.title)", "Review task: \(task.title)"))
             } else {
                 ArcaActionCard(caption: task.title, symbol: isDraftReview ? "envelope" : "checklist",
                                captionNote: ActionsTaskInfo.urgencyAndDue(task),
