@@ -59,11 +59,11 @@ struct MacProfileView: View {
                             }.frame(maxWidth: .infinity)
                         } else {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 342, maximum: 394), spacing: 12)], alignment: .center, spacing: 12) {
-                                myCard
-                                settingsCard
-                                growthCard
-                                connectionsCard
-                                thirdColumn
+                                myCard.frame(maxHeight: .infinity, alignment: .top)
+                                settingsCard.frame(maxHeight: .infinity, alignment: .top)
+                                growthCard.frame(maxHeight: .infinity, alignment: .top)
+                                connectionsCard.frame(maxHeight: .infinity, alignment: .top)
+                                thirdColumn.frame(maxHeight: .infinity, alignment: .top)
                             }
                         }
                     }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)

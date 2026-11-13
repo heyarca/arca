@@ -808,7 +808,7 @@ private struct AppleHealthConnectorRow: View {
                        "Sleep · HRV · resting heart rate · activity"))
                     .font(ConnectorStyle.captionFont)
                     #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim.opacity(0.7))
+                    .foregroundStyle(ArcaTheme.mute)
                     #else
                     .foregroundStyle(.secondary.opacity(0.7))
                     #endif
@@ -824,7 +824,7 @@ private struct AppleHealthConnectorRow: View {
                     : Text("Read on this device \(at, style: .relative) ago"))
                     .font(ConnectorStyle.captionFont)
                     #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim.opacity(0.8))
+                    .foregroundStyle(ArcaTheme.mute)
                     #else
                     .foregroundStyle(.secondary.opacity(0.8))
                     #endif
@@ -834,7 +834,7 @@ private struct AppleHealthConnectorRow: View {
                     : Text("Received from your iPhone \(at, style: .relative) ago. Your Mac gets what your iPhone measures."))
                     .font(ConnectorStyle.captionFont)
                     #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim.opacity(0.8))
+                    .foregroundStyle(ArcaTheme.mute)
                     #else
                     .foregroundStyle(.secondary.opacity(0.8))
                     #endif
@@ -844,7 +844,7 @@ private struct AppleHealthConnectorRow: View {
                        "Connect Apple Health in ARCA on your iPhone to see it on this Mac too."))
                     .font(ConnectorStyle.captionFont)
                     #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim.opacity(0.8))
+                    .foregroundStyle(ArcaTheme.mute)
                     #else
                     .foregroundStyle(.secondary.opacity(0.8))
                     #endif
@@ -854,7 +854,7 @@ private struct AppleHealthConnectorRow: View {
                        "Connect it to see your readiness, sleep and stress. It only reads what your Apple Watch already recorded, so it uses no battery."))
                     .font(ConnectorStyle.captionFont)
                     #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim.opacity(0.8))
+                    .foregroundStyle(ArcaTheme.mute)
                     #else
                     .foregroundStyle(.secondary.opacity(0.8))
                     #endif
