@@ -24,7 +24,11 @@ struct FocusRing: View {
     var body: some View {
         ZStack {
             Circle()
+                #if os(macOS)
+                .stroke(ArcaTheme.ink.opacity(trackOpacity), lineWidth: lineWidth)
+                #else
                 .stroke(.white.opacity(trackOpacity), lineWidth: lineWidth)
+                #endif
 
             if let score {
                 Circle()
@@ -40,7 +44,11 @@ struct FocusRing: View {
                 // Not measured yet: a quiet solid track, not a dashed one — the
                 // dashes read as a loading spinner that never finishes.
                 Circle()
+                    #if os(macOS)
+                    .stroke(ArcaTheme.ink.opacity(0.14), lineWidth: lineWidth)
+                    #else
                     .stroke(.white.opacity(0.14), lineWidth: lineWidth)
+                    #endif
             }
         }
         .onAppear { syncBreathing() }
@@ -69,6 +77,16 @@ struct FocusRing: View {
     /// Higher is better for readiness and focus depth, so the ramp runs from
     /// "rest now" red up through amber to the companion's own cyan.
     static func tint(for score: Int?) -> Color {
+        #if os(macOS)
+        guard let score else { return ArcaTheme.mute }
+        switch score {
+        case 80...: return ArcaTheme.link
+        case 65..<80: return ArcaTheme.speakerColors[2]
+        case 50..<65: return ArcaTheme.speakerColors[6]
+        case 35..<50: return ArcaTheme.o1
+        default: return ArcaTheme.recording
+        }
+        #else
         guard let score else { return .white.opacity(0.25) }
         switch score {
         case 80...: return ArcaTheme.pixel
@@ -77,11 +95,16 @@ struct FocusRing: View {
         case 35..<50: return Color(red: 0.98, green: 0.60, blue: 0.30)
         default: return ArcaTheme.recording
         }
+        #endif
     }
 
     /// Stress runs the other way — a high number is the bad one.
     static func stressTint(for score: Int?) -> Color {
+        #if os(macOS)
+        guard let score else { return ArcaTheme.mute }
+        #else
         guard let score else { return .white.opacity(0.25) }
+        #endif
         return tint(for: 100 - score)
     }
 }
@@ -97,33 +120,59 @@ struct VitalsStatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: systemImage)
+                #if os(macOS)
+                .font(ArcaFont.font(13, weight: .bold))
+                .foregroundStyle(ArcaTheme.mute)
+                #else
                 .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(.white.opacity(0.55))
+                #endif
                 .labelStyle(.titleAndIcon)
 
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(score.map(String.init) ?? "—")
+                    #if os(macOS)
+                    .font(ArcaFont.font(30, weight: .bold))
+                    .foregroundStyle(score == nil ? ArcaTheme.mute : tint)
+                    #else
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(score == nil ? .white.opacity(0.35) : tint)
+                    #endif
                     .contentTransition(.numericText())
                 if score != nil {
                     Text("/100")
+                        #if os(macOS)
+                        .font(ArcaFont.font(13, weight: .semibold))
+                        .foregroundStyle(ArcaTheme.mute)
+                        #else
                         .font(.system(.caption, design: .rounded, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.35))
+                        #endif
                 }
             }
 
             Text(caption)
+                #if os(macOS)
+                .font(ArcaFont.font(13, weight: .regular))
+                .foregroundStyle(ArcaTheme.dim)
+                #else
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(.white.opacity(0.62))
+                #endif
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(ArcaSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: ArcaRadius.md))
+        .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md)
+            .strokeBorder(ArcaTheme.line))
+        #else
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: ArcaRadius.md))
         .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md)
             .strokeBorder(.white.opacity(0.06)))
+        #endif
     }
 }
 
@@ -153,8 +202,13 @@ struct FocusWindowChart: View {
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18], id: \.self) { hour in
                     Text(hour == 0 ? L("0시", "0:00") : L("\(hour)시", "\(hour):00"))
+                        #if os(macOS)
+                        .font(ArcaFont.font(12, weight: .semibold))
+                        .foregroundStyle(ArcaTheme.mute)
+                        #else
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.35))
+                        #endif
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -169,16 +223,27 @@ struct FocusWindowChart: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 RoundedRectangle(cornerRadius: 2)
+                    #if os(macOS)
+                    .fill(window == nil
+                          ? AnyShapeStyle(ArcaTheme.line)
+                          : AnyShapeStyle(FocusRing.tint(for: Int((window?.score ?? 0) * 100))
+                              .opacity(isHighlighted ? 1 : 0.72)))
+                    #else
                     .fill(window == nil
                           ? AnyShapeStyle(.white.opacity(0.05))
                           : AnyShapeStyle(FocusRing.tint(for: Int((window?.score ?? 0) * 100))
                               .opacity(isHighlighted ? 1 : 0.72)))
+                    #endif
                     .frame(height: window.map { max(3, proxy.size.height * $0.score) } ?? 3)
             }
             .overlay(alignment: .top) {
                 if isHighlighted {
                     Circle()
+                        #if os(macOS)
+                        .fill(ArcaTheme.link)
+                        #else
                         .fill(ArcaTheme.pixel)
+                        #endif
                         .frame(width: 4, height: 4)
                         .offset(y: -6)
                 }

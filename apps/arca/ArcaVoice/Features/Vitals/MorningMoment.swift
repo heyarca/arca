@@ -43,10 +43,19 @@ struct MorningMomentCard: View {
             HStack(alignment: .top, spacing: ArcaSpacing.md) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(greeting)
+                        #if os(macOS)
+                        .font(ArcaFont.font(16, weight: .bold))
+                        #else
                         .font(.system(.headline, design: .rounded, weight: .bold))
+                        #endif
                     Text(headline)
+                        #if os(macOS)
+                        .font(ArcaFont.font(15, weight: .regular))
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .font(.system(.subheadline, design: .rounded))
                         .foregroundStyle(.white.opacity(0.78))
+                        #endif
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -59,7 +68,11 @@ struct MorningMomentCard: View {
                                   lineWidth: 5, trackOpacity: 0.10)
                             .frame(width: 46, height: 46)
                         Text(vitals.ringScore.map(String.init) ?? "")
+                            #if os(macOS)
+                            .font(ArcaFont.font(15, weight: .bold))
+                            #else
                             .font(.system(size: 15, weight: .bold, design: .rounded))
+                            #endif
                     }
                 }
                 .buttonStyle(.arcaPress)
@@ -67,18 +80,33 @@ struct MorningMomentCard: View {
                 }
             }
 
-            Divider().overlay(.white.opacity(0.07))
+            Divider()
+
+                #if os(macOS)
+                .overlay(ArcaTheme.line)
+                #else
+                .overlay(.white.opacity(0.07))
+                #endif
 
             VStack(alignment: .leading, spacing: 7) {
                 ForEach(lines, id: \.text) { line in
                     HStack(spacing: 8) {
                         Image(systemName: line.symbol)
+                            #if os(macOS)
+                            .font(ArcaFont.font(11, weight: .semibold))
+                            #else
                             .font(.system(size: 11, weight: .semibold))
+                            #endif
                             .foregroundStyle(line.tint)
                             .frame(width: 15)
                         Text(line.text)
+                            #if os(macOS)
+                            .font(ArcaFont.font(13, weight: .regular))
+                            .foregroundStyle(ArcaTheme.dim)
+                            #else
                             .font(.system(.caption, design: .rounded))
                             .foregroundStyle(.white.opacity(0.8))
+                            #endif
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
@@ -87,8 +115,14 @@ struct MorningMomentCard: View {
         }
         .padding(ArcaSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: ArcaRadius.lg))
+        .overlay(RoundedRectangle(cornerRadius: ArcaRadius.lg).strokeBorder(ArcaTheme.line))
+        #else
         .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: ArcaRadius.lg))
         .overlay(RoundedRectangle(cornerRadius: ArcaRadius.lg).strokeBorder(.white.opacity(0.06)))
+        #endif
     }
 
     /// One sentence naming today's most useful fact. Ordered by what would
@@ -133,19 +167,35 @@ struct MorningMomentCard: View {
 
         let recovered = vitals.ledger.current
         if recovered.zoneMinutes > 0 {
+            #if os(macOS)
+            result.append(Line(
+                symbol: "hourglass",
+                text: L("이번 주 ZONE \(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) · ARCA가 방해 \(recovered.absorbed)건을 막았어요",
+                        "\(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) in the ZONE this week · \(recovered.absorbed) interruptions blocked"),
+                tint: ArcaTheme.link))
+            #else
             result.append(Line(
                 symbol: "hourglass",
                 text: L("이번 주 ZONE \(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) · ARCA가 방해 \(recovered.absorbed)건을 막았어요",
                         "\(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) in the ZONE this week · \(recovered.absorbed) interruptions blocked"),
                 tint: ArcaTheme.pixel))
+            #endif
         }
 
         if !openTasks.isEmpty {
+            #if os(macOS)
+            result.append(Line(
+                symbol: "checklist",
+                text: L("아직 \(openTasks.count)개가 남아 있어요",
+                        "\(openTasks.count) still open"),
+                tint: ArcaTheme.dim))
+            #else
             result.append(Line(
                 symbol: "checklist",
                 text: L("아직 \(openTasks.count)개가 남아 있어요",
                         "\(openTasks.count) still open"),
                 tint: .white.opacity(0.6)))
+            #endif
         }
 
         return result
@@ -171,17 +221,32 @@ struct RecoveredTimeCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: ArcaSpacing.md) {
             Label(L("이번 주 ARCA가 한 일", "What ARCA did this week"), systemImage: "shield.lefthalf.filled")
+                #if os(macOS)
+                .font(ArcaFont.font(13, weight: .bold))
+                .foregroundStyle(ArcaTheme.dim)
+                #else
                 .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(.white.opacity(0.65))
+                #endif
 
             do {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(VitalsFormat.hoursMinutes(ledger.zoneMinutes))
+                        #if os(macOS)
+                        .font(ArcaFont.font(28, weight: .bold))
+                        .foregroundStyle(ArcaTheme.link)
+                        #else
                         .font(.system(size: 28, weight: .bold, design: .rounded))
                         .foregroundStyle(ArcaTheme.pixel)
+                        #endif
                     Text(L("이번 주 몰입", "in the ZONE this week"))
+                        #if os(macOS)
+                        .font(ArcaFont.font(13, weight: .regular))
+                        .foregroundStyle(ArcaTheme.mute)
+                        #else
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.white.opacity(0.5))
+                        #endif
                     Spacer(minLength: 0)
                     if trend.hasComparison {
                         deltaChip
@@ -189,35 +254,62 @@ struct RecoveredTimeCard: View {
                 }
 
                 HStack(spacing: ArcaSpacing.lg) {
+                    #if os(macOS)
+                    stat(L("대신 처리", "Handled"), "\(ledger.absorbed)", ArcaTheme.link)
+                    stat(L("직접 확인", "Needed you"), "\(ledger.escalated)",
+                         ledger.escalated > 0 ? ArcaTheme.o1 : ArcaTheme.dim)
+                    #else
                     stat(L("대신 처리", "Handled"), "\(ledger.absorbed)", ArcaTheme.pixel)
                     stat(L("직접 확인", "Needed you"), "\(ledger.escalated)",
                          ledger.escalated > 0 ? .orange : .white.opacity(0.6))
+                    #endif
                     if ledger.loopsClosed > 0 {
+                        #if os(macOS)
+                        stat(L("마무리", "Wrapped up"), "\(ledger.loopsClosed)",
+                             ArcaTheme.dim)
+                        #else
                         stat(L("마무리", "Wrapped up"), "\(ledger.loopsClosed)",
                              .white.opacity(0.75))
+                        #endif
                     }
                 }
 
                 if let rate = ledger.absorbRate {
                     Text(L("들어온 것 중 \(Int(rate * 100))%를 ARCA가 대신 처리했어요.",
                            "ARCA handled \(Int(rate * 100))% of what came in."))
+                        #if os(macOS)
+                        .font(ArcaFont.font(13, weight: .regular))
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .font(.system(.caption, design: .rounded))
                         .foregroundStyle(.white.opacity(0.62))
+                        #endif
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let best = ledger.bestDay {
                     Text(L("가장 깊었던 날 \(best.day) · \(VitalsFormat.hoursMinutes(best.minutes))",
                            "Deepest day \(best.day) · \(VitalsFormat.hoursMinutes(best.minutes))"))
+                        #if os(macOS)
+                        .font(ArcaFont.font(12, weight: .regular))
+                        .foregroundStyle(ArcaTheme.mute)
+                        #else
                         .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(.white.opacity(0.5))
+                        #endif
                 }
             }
         }
         .padding(ArcaSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: ArcaRadius.lg))
+        .overlay(RoundedRectangle(cornerRadius: ArcaRadius.lg).strokeBorder(ArcaTheme.line))
+        #else
         .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: ArcaRadius.lg))
         .overlay(RoundedRectangle(cornerRadius: ArcaRadius.lg).strokeBorder(.white.opacity(0.05)))
+        #endif
     }
 
     private var deltaChip: some View {
@@ -225,26 +317,51 @@ struct RecoveredTimeCard: View {
         let percent = trend.minutesDeltaPercent
         return HStack(spacing: 3) {
             Image(systemName: up ? "arrow.up.right" : "arrow.down.right")
+                #if os(macOS)
+                .font(ArcaFont.font(9, weight: .bold))
+                #else
                 .font(.system(size: 9, weight: .bold))
+                #endif
             Text(percent.map { "\(abs($0))%" }
                  ?? VitalsFormat.hoursMinutes(abs(trend.minutesDelta)))
+                #if os(macOS)
+                .font(ArcaFont.font(12, weight: .bold))
+                #else
                 .font(.system(size: 12, weight: .bold, design: .rounded))
+                #endif
         }
+        #if os(macOS)
+        .foregroundStyle(up ? ArcaTheme.link : ArcaTheme.o1)
+        #else
         .foregroundStyle(up ? ArcaTheme.pixel : .orange)
+        #endif
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
+        #if os(macOS)
+        .background((up ? ArcaTheme.link : ArcaTheme.o1).opacity(0.14), in: Capsule())
+        #else
         .background((up ? ArcaTheme.pixel : Color.orange).opacity(0.14), in: Capsule())
+        #endif
         .help(L("지난주 대비", "vs. last week"))
     }
 
     private func stat(_ title: String, _ value: String, _ tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
+                #if os(macOS)
+                .font(ArcaFont.font(17, weight: .bold))
+                #else
                 .font(.system(size: 17, weight: .bold, design: .rounded))
+                #endif
                 .foregroundStyle(tint)
             Text(title)
+                #if os(macOS)
+                .font(ArcaFont.font(12, weight: .semibold))
+                .foregroundStyle(ArcaTheme.dim)
+                #else
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.6))
+                #endif
         }
     }
 }
