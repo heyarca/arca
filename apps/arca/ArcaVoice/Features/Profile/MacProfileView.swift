@@ -21,7 +21,7 @@ struct MacProfileView: View {
     @State private var failed = false
     @State private var loaded = false
     @State private var refreshGeneration = 0
-    @State private var readySkillCount = 0
+    @State private var readySkillCount: Int?
     @State private var editing = false
     @State private var settings = false
     @State private var skills = false
@@ -220,7 +220,7 @@ struct MacProfileView: View {
             }
             if !ArcaEdition.isBeta {
                 VStack(spacing: 0) {
-                    NavigationLink { SkillsView(onTry: onTry).macProfileDestination() } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: L("\(SkillsView.catalog.count)개 중 \(readySkillCount)개", "\(readySkillCount) of \(SkillsView.catalog.count)")) }
+                    NavigationLink { SkillsView(onTry: onTry).macProfileDestination() } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: readySkillCount.map { L("\(SkillsView.catalog.count)개 중 \($0)개", "\($0) of \(SkillsView.catalog.count)") } ?? L("불러오는 중", "Loading…")) }
                     NavigationLink { ShopView().macProfileDestination() } label: { ProfileSettingsRow(title: L("코트", "Coats"), value: L("\(progress.ownedSkinIds.count)개 보유", "\(progress.ownedSkinIds.count) owned"), separator: false) }
                 }.padding(.horizontal, -18)
             }
@@ -241,7 +241,10 @@ struct MacProfileView: View {
                         Spacer(minLength: 0)
                         Text(hub.accounts[slug] == nil ? L("연결", "Connect") : L("연결됨", "Connected"))
                             .foregroundStyle(hub.accounts[slug] == nil ? ArcaTheme.link : ArcaTheme.mute)
-                        if hub.accounts[slug] != nil { Image(systemName: "chevron.right").foregroundStyle(ArcaTheme.mute) }
+                        if hub.accounts[slug] != nil {
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                                .frame(width: 18).foregroundStyle(ArcaTheme.mute)
+                        }
                     }.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .frame(height: 44).padding(.horizontal, 18)
                         .overlay(alignment: .bottom) { if slug != "SLACK" { ArcaTheme.line.frame(height: 1).padding(.horizontal, 18) } }
