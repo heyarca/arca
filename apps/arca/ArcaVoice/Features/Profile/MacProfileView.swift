@@ -41,7 +41,7 @@ struct MacProfileView: View {
                 HStack(alignment: .top) {
                     Color.clear.frame(width: 150, height: 43)
                     Spacer(minLength: 0)
-                    ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name) {
+                    ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name, desktop: true) {
                         ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
                     }
                     Spacer(minLength: 0)

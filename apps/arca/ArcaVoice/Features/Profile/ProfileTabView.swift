@@ -45,7 +45,7 @@ struct ProfileTabView: View {
                 ArcaFloatingHeader {
                     ArcaHeaderRoundButton(symbol: "gearshape", label: L("설정", "Settings"), desktop: profileDesktopGlass) { settings = true }
                 } center: {
-                    ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name) {
+                    ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name, desktop: profileDesktopGlass) {
                         ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
                     }
                 } trailing: {
@@ -282,7 +282,7 @@ private struct ProfileBackHeader: View {
         ArcaFloatingHeader {
             ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
         } center: {
-            ArcaHeaderTitlePill(title: title)
+            ArcaHeaderTitlePill(title: title, desktop: profileDesktopGlass)
         } trailing: { EmptyView() }
     }
 }
@@ -413,7 +413,7 @@ struct ProfilePeopleView: View {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
             } center: {
-                ArcaHeaderTitlePill(title: L("사람들", "People"))
+                ArcaHeaderTitlePill(title: L("사람들", "People"), desktop: profileDesktopGlass)
             } trailing: {
                 ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("검색", "Search"), desktop: profileDesktopGlass) {
                     searching.toggle()
@@ -661,7 +661,7 @@ struct ProfilePersonView: View {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
             } center: {
-                ArcaHeaderIdentity(name: firstName) {
+                ArcaHeaderIdentity(name: firstName, desktop: profileDesktopGlass) {
                     ProfileIdentityAvatar(name: current.name, personID: current.id, size: 58)
                 }
             } trailing: {
