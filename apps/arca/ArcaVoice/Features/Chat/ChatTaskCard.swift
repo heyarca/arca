@@ -617,6 +617,24 @@ enum ChatTimestamp {
     }
 }
 
+/// The three starter prompts in the chat's empty state.
+enum ChatStarters {
+    static var prompts: [String] { [
+        L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
+        L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
+        recentMeetings,
+    ] }
+
+    private static var recentMeetings: String {
+        #if os(iOS)
+        L("최근 회의에서 결정된 것들 알려줘", "What did we decide in recent meetings?")
+        #else
+        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?")
+        #endif
+    }
+}
+
+/// The pet in the chat's empty state: warm light behind a living pet.
 struct ChatEmptyPet: View {
     var onTap: (() -> Void)? = nil
 
