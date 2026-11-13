@@ -323,6 +323,7 @@ private struct CompanionInspectorTaskCard: View {
 private struct CompanionReplyCard: View {
     let proposal: ReplyProposal
     @State private var expanded = false
+    @State private var reviewingFailure = false
 
     private var caption: String {
         let who = proposal.author.isEmpty ? proposal.channel : proposal.author
@@ -330,13 +331,18 @@ private struct CompanionReplyCard: View {
     }
 
     var body: some View {
-        ArcaActionCard(caption: caption, symbol: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left",
-                       symbolAsset: proposal.sourceRaw == "gmail" ? "MacChatMail" : nil) {
-            Button { expanded = true } label: {
+        ArcaActionCard(caption: caption,
+                       symbol: proposal.stateRaw == "failed" ? "exclamationmark.circle" : proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left",
+                       symbolAsset: proposal.stateRaw == "failed" ? "MacActionsAlert" : proposal.sourceRaw == "gmail" ? "MacChatMail" : nil) {
+            Button(action: openReview) {
                 HStack(spacing: 0) {
-                    Text(ChatDraftLabels.status + " · ")
-                        .foregroundStyle(ArcaTheme.mute).fontWeight(.regular)
-                    Text(proposal.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail : ChatDraftLabels.review)
+                    if proposal.stateRaw == "failed" {
+                        Text(L("다시 보내기", "Send again"))
+                    } else {
+                        Text(ChatDraftLabels.status + " · ")
+                            .foregroundStyle(ArcaTheme.mute).fontWeight(.regular)
+                        Text(proposal.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail : ChatDraftLabels.review)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .contentShape(Capsule())
@@ -344,16 +350,27 @@ private struct CompanionReplyCard: View {
             .buttonStyle(.plain)
         }
         .contextMenu {
-            Button(L("답장 확인", "Review reply")) { expanded = true }
+            Button(L("답장 확인", "Review reply"), action: openReview)
         }
         .popover(isPresented: $expanded) {
-            ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
-                .padding(16)
-                .frame(width: 420)
-                .foregroundStyle(ArcaTheme.ink)
-                .background(ArcaTheme.bg)
+            if reviewingFailure {
+                ActionsReviewScreen(subject: .proposal(proposal), onSent: { _ in expanded = false })
+                    .frame(width: 460, height: 640)
+            } else {
+                ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
+                    .padding(16)
+                    .frame(width: 420)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .background(ArcaTheme.bg)
+            }
         }
     }
+
+    private func openReview() {
+        reviewingFailure = proposal.stateRaw == "failed"
+        expanded = true
+    }
+
 }
 
 private struct CompanionActionProposalCard: View {
