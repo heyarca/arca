@@ -150,7 +150,7 @@ struct RecordView: View {
             #if os(macOS)
             HStack(spacing: 8) {
                 Image(systemName: "captions.bubble")
-                    .font(.system(size: 20))
+                    .font(.system(size: 20)).frame(width: 20, height: 20)
                 Text(L("실시간 받아쓰기", "Live transcript"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 Spacer(minLength: 8)
@@ -237,18 +237,12 @@ struct RecordView: View {
             .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
             .accessibilityValue("\(Int(heroMicLevel * 100))%")
             .accessibilityElement(children: .ignore)
-            #if os(macOS)
-            .onAppear {
-                recentLevels = Array(repeating: min(1, max(0, coordinator.micLevel)), count: 40)
-            }
-            #else
             #if DEBUG
             .onAppear {
                 if coordinator.isInertPreview {
                     recentLevels = Array(repeating: coordinator.micLevel, count: 40)
                 }
             }
-            #endif
             #endif
             .onChange(of: coordinator.micLevel) { _, level in
                 recentLevels.removeFirst()
@@ -267,11 +261,7 @@ struct RecordView: View {
     }
 
     private var heroGlow: Color {
-        #if os(macOS)
-        ArcaTheme.ember
-        #else
         Color(hex: 0xFF8A3D)
-        #endif
     }
 
     private func displayedLevel(at index: Int) -> Double {
@@ -452,7 +442,7 @@ struct RecordView: View {
         @Bindable var coordinator = coordinator
         return ArcaInfoCard {
             HStack(spacing: 8) {
-                Image(systemName: "square.and.pencil").font(.system(size: 20))
+                Image(systemName: "square.and.pencil").font(.system(size: 20)).frame(width: 20, height: 20)
                 Text(L("메모", "Rough notes"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
             }
