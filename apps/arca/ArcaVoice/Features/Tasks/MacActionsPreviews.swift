@@ -12,9 +12,10 @@ enum MacActionsPreviews {
         containers.append(container)
         container.mainContext.delete(seeds.kimProposal)
         container.mainContext.delete(seeds.betaTask)
-        let previousAutonomy = UserDefaults.standard.object(forKey: "autonomyLevel")
-        UserDefaults.standard.set(AutonomyLevel.fullDelegate.rawValue, forKey: "autonomyLevel")
-        defer { UserDefaults.standard.set(previousAutonomy, forKey: "autonomyLevel") }
+        let suite = "arca.preview.actions.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { return }
+        defaults.set(AutonomyLevel.fullDelegate.rawValue, forKey: "autonomyLevel")
+        defer { defaults.removePersistentDomain(forName: suite) }
         let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", threadTs: "fixture-only",
                                   author: "Rowan", original: "Please share the notes from our fictional planning call.",
                                   draft: "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.\nPlease share your feedback by Friday.\n\nBest,\nAvery")
@@ -51,20 +52,20 @@ enum MacActionsPreviews {
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             func capture(_ name: String, _ view: some View, size: NSSize = NSSize(width: 1208, height: 900)) {
-                MacWindowPreviews.capture(view.modelContainer(container), size: size, scheme: scheme,
+                MacWindowPreviews.capture(view.modelContainer(container).defaultAppStorage(defaults), size: size, scheme: scheme,
                                           to: dir.appendingPathComponent("mac-actions-\(name)-\(suffix).png"))
             }
             MacWindowPreviews.capture(CompanionHomeView.preview(initialSection: .tasks, showingRightRail: true)
-                .modelContainer(container), size: NSSize(width: 1440, height: 900), scheme: scheme,
+                .modelContainer(container).defaultAppStorage(defaults), size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-\(suffix).png"))
-            capture("review", MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions))
-            capture("project", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions))
-            capture("running", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .running))
-            capture("done", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .done))
-            capture("empty", MacActionsContent(tasks: [], replies: [], proposals: [], sessions: []))
+            capture("review", MacActionsContent.preview(tasks: tasks, replies: [reply], proposals: [], sessions: sessions))
+            capture("project", MacActionsContent.preview(tasks: tasks, replies: [], proposals: [], sessions: sessions))
+            capture("running", MacActionsContent.preview(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .running))
+            capture("done", MacActionsContent.preview(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .done))
+            capture("empty", MacActionsContent.preview(tasks: [], replies: [], proposals: [], sessions: []))
             capture("quick-add", ActionsQuickAddSheet(), size: NSSize(width: 460, height: 300))
-            capture("proposal", MacActionsContent(tasks: [], replies: [], proposals: [proposal], sessions: []))
-            capture("narrow", MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions),
+            capture("proposal", MacActionsContent.preview(tasks: [], replies: [], proposals: [proposal], sessions: []))
+            capture("narrow", MacActionsContent.preview(tasks: tasks, replies: [reply], proposals: [], sessions: sessions),
                     size: NSSize(width: 822, height: 700))
             capture("reply-edit", ReplyApprovalRow(proposal: reply).padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
@@ -72,8 +73,8 @@ enum MacActionsPreviews {
         }
         reply.stateRaw = "failed"
         for scheme in [ColorScheme.light, .dark] {
-            MacWindowPreviews.capture(MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions)
-                .modelContainer(container), size: NSSize(width: 1208, height: 900), scheme: scheme,
+            MacWindowPreviews.capture(MacActionsContent.preview(tasks: tasks, replies: [reply], proposals: [], sessions: sessions)
+                .modelContainer(container).defaultAppStorage(defaults), size: NSSize(width: 1208, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-failed-\(scheme == .light ? "light" : "dark").png"))
         }
         reply.stateRaw = "proposed"
@@ -86,8 +87,8 @@ enum MacActionsPreviews {
             many.append(item)
         }
         for scheme in [ColorScheme.light, .dark] {
-            MacWindowPreviews.capture(MacActionsContent(tasks: many, replies: [reply], proposals: [], sessions: [])
-                .modelContainer(container), size: NSSize(width: 1208, height: 900), scheme: scheme,
+            MacWindowPreviews.capture(MacActionsContent.preview(tasks: many, replies: [reply], proposals: [], sessions: [])
+                .modelContainer(container).defaultAppStorage(defaults), size: NSSize(width: 1208, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-long-korean-many-\(scheme == .light ? "light" : "dark").png"))
         }
     }

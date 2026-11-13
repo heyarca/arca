@@ -92,6 +92,7 @@ struct ActionsReviewBody: View {
     var project: ActionsBoard.Project? = nil
     var onEvent: (ActionsEvent) -> Void = { _ in }
     @State private var showLegacyControls = false
+    @FocusState private var reviewFocused: Bool
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
     #endif
 
@@ -627,19 +628,34 @@ private extension ActionsReviewBody {
                         Spacer(minLength: 0)
                         ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                             if case .proposal = subject {
-                                Button(L("바꾸기", "Change")) { showDirection = true }
+                                Button(L("바꾸기", "Change")) { showDirection.toggle() }
+                                    .disabled(!canEdit)
                                 Button(L("답장 컨트롤", "Reply controls")) { showLegacyControls = true }
+                                    .disabled(sending || revising || !canEdit)
                             }
                             if originalText != nil {
                                 Button(L("받은 내용 보기", "Show original")) { showingOriginal.toggle() }
                             }
-                            Button(L("복사하기", "Copy")) { copyDraft(); copied = true }
+                            Button(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy")) { copyDraft(); copied = true }
+                                .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             ShareLink(item: draftText) { Text(L("공유하기", "Share")) }
+                                .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             if case .task(let task) = subject {
                                 ActionsTaskMenu(task: task, onEvent: onEvent)
                                 Button(L("작업 컨트롤", "Task controls")) { showLegacyControls = true }
+                                    .disabled(sending || revising)
                             }
                         }
+                        .popover(isPresented: $showLegacyControls) {
+            Group {
+                switch subject {
+                case .proposal(let proposal): ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
+                case .task(let task):
+                    TodoTaskRow(task: task, level: AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly, adaptiveStyle: true)
+                }
+            }
+            .padding(20).frame(width: 420).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+        }
                     }.frame(width: geometry.size.width >= 700 ? 150 : 43)
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
@@ -661,28 +677,25 @@ private extension ActionsReviewBody {
                         .padding(.top, 4).padding(.bottom, 12)
                     }
                 }
-                desktopFooter
+                .disabled(showLegacyControls)
+                desktopFooter.disabled(showLegacyControls)
             }
-            .disabled(showLegacyControls)
         }
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
-        .focusable()
+        .focusable().focused($reviewFocused).focusEffectDisabled()
+        .onAppear { reviewFocused = true }
         .onKeyPress(.return, phases: .down) { press in
-            guard press.modifiers == .command, !showLegacyControls,
-                  canSend, !sending, !revising else { return .ignored }
+            guard press.modifiers == .command, !showLegacyControls else { return .ignored }
+            if showDirection {
+                if canEdit, !direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    applyDirection()
+                }
+                return .handled
+            }
+            guard canSend, !sending, !revising else { return .ignored }
             send()
             return .handled
-        }
-        .popover(isPresented: $showLegacyControls) {
-            Group {
-                switch subject {
-                case .proposal(let proposal): ReplyApprovalRow(proposal: proposal)
-                case .task(let task):
-                    TodoTaskRow(task: task, level: AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly, adaptiveStyle: true)
-                }
-            }
-            .padding(20).frame(width: 420).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
         }
         .analyticsPrivate()
     }
@@ -783,16 +796,18 @@ private extension ActionsReviewBody {
             if canSend || sending {
                 Button(action: send) {
                     HStack(spacing: 9) {
-                        if sending { ProgressView().controlSize(.small) }
+                        if sending { ProgressView().controlSize(.small).tint(ArcaTheme.primaryGlyph) }
                         else { Image(systemName: "paperplane").font(.system(size: 18)) }
                         Text(sendLabel).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                        Text("⌘↩").arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(ArcaTheme.primaryGlyph.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                        if reviewFocused, !showDirection {
+                            Text("⌘↩").arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(ArcaTheme.primaryGlyph.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                        }
                     }
                     .foregroundStyle(ArcaTheme.primaryGlyph).frame(width: 230, height: 52)
                     .background(ArcaTheme.primaryButton, in: Capsule())
-                }.buttonStyle(.plain).disabled(sending || revising || !canSend)
+                }.buttonStyle(.plain).disabled(sending || revising || !canSend || showDirection)
             }
         }
     }

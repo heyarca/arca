@@ -38,13 +38,20 @@ struct ActionsTaskSheet: View {
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
         .analyticsPrivate()
-        .sheet(isPresented: $resultSheet) { TaskResultSheet(task: task) }
+        .sheet(isPresented: $resultSheet) {
+            #if os(macOS)
+            TaskResultSheet(task: task).frame(width: 540, height: 640)
+            #else
+            TaskResultSheet(task: task)
+            #endif
+        }
     }
 
     private var header: some View {
         ArcaFloatingHeader {
             #if os(macOS)
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                .keyboardShortcut(.cancelAction)
             #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
             #endif
@@ -265,14 +272,15 @@ struct TaskResultSheet: View {
             .background(ArcaTheme.bg)
         }
         .presentationDetents([.medium, .large])
-        #endif
         .arcaLegacyDark()
+        #endif
     }
 
     private var header: some View {
         ArcaFloatingHeader {
             #if os(macOS)
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                .keyboardShortcut(.cancelAction)
             #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
             #endif
@@ -311,6 +319,7 @@ struct ActionsQuickAddSheet: View {
             ArcaFloatingHeader {
                 #if os(macOS)
                 ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                .keyboardShortcut(.cancelAction)
                 #else
                 ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
                 #endif

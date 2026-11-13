@@ -42,10 +42,10 @@ struct MacActionsContent: View {
     let replies: [ReplyProposal]
     let proposals: [ActionProposal]
     let sessions: [RecordingSession]
-    var onCommand: (MacShellCommand) -> Void = { _ in }
-    var onOpenRecording: (String) -> Void = { _ in }
-    @State var segment: Segment = .needsYou
-    @State var selection: Selection?
+    let onCommand: (MacShellCommand) -> Void
+    let onOpenRecording: (String) -> Void
+    @State private var segment: Segment = .needsYou
+    @State private var selection: Selection?
     @State private var draft = ""
     @State private var showQuickAdd = false
     @State private var taskDetails: TodoTask?
@@ -83,13 +83,23 @@ struct MacActionsContent: View {
             if visible.contains(where: { $0.id == selection.id }) { return selection }
             if segment == .needsYou {
                 switch selection {
-                case .reply(let reply) where reply.stateRaw == "sending": return selection
-                case .task(let task) where task.state == .running: return selection
+                case .reply(let reply) where ["sending", "sent"].contains(reply.stateRaw): return selection
+                case .task(let task) where task.state == .running || task.state == .done: return selection
                 default: break
                 }
             }
         }
         return visible.first
+    }
+
+    private var selectedReplyState: String? {
+        if case .reply(let reply)? = selection { return reply.stateRaw }
+        return nil
+    }
+
+    private var selectedTaskState: String? {
+        if case .task(let task)? = selection { return task.stateRaw }
+        return nil
     }
 
     var body: some View {
@@ -105,6 +115,12 @@ struct MacActionsContent: View {
         .onChange(of: visible.map(\.id), initial: true) {
             selection = active
         }
+        .onChange(of: selectedReplyState) { _, state in
+            if state == "sent", case .reply(let reply)? = selection { sent(.proposal(reply)) }
+        }
+        .onChange(of: selectedTaskState) { _, state in
+            if state == TaskState.done.rawValue, case .task(let task)? = selection { sent(.task(task)) }
+        }
         .sheet(isPresented: $showQuickAdd) {
             ActionsQuickAddSheet().frame(width: 460, height: 300)
         }
@@ -113,11 +129,6 @@ struct MacActionsContent: View {
                 .frame(width: 460, height: 640)
         }
         .sheet(item: $result) { TaskResultSheet(task: $0).frame(width: 540, height: 640) }
-        .popover(item: $replyControls) { reply in
-            ReplyApprovalRow(proposal: reply)
-                .padding(20).frame(width: 420)
-                .foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
-        }
     }
 
     private var list: some View {
@@ -249,7 +260,7 @@ struct MacActionsContent: View {
                 }
             case .task(let task):
                 if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task))
-                    || (segment == .needsYou && task.state == .running && task.resultMarkdown?.isEmpty == false) {
+                    || (segment == .needsYou && task.state == .running && ActionsTaskInfo.hasDraftInLatestRun(task)) {
                     ActionsReviewBody(subject: .task(task), onSent: sent, onClose: { selection = nil },
                                       onOpenRecording: onOpenRecording, desktop: true, project: project(task), onEvent: handle)
                         .id(task.uid)
@@ -263,8 +274,10 @@ struct MacActionsContent: View {
                                 if suggestions.contains(where: { $0.uid == task.uid }) {
                                     ArcaInfoCard {
                                         Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
-                                        Text(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
-                                            .foregroundStyle(ArcaTheme.dim)
+                                        if !task.autonomyRationale.isEmpty {
+                                            Text(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
+                                                .foregroundStyle(ArcaTheme.dim)
+                                        }
                                         if let plan = ActionsTaskInfo.planLine(task) {
                                             Text(plan).arcaTypography(size: 13, lineHeight: 18)
                                                 .foregroundStyle(ArcaTheme.mute)
@@ -284,7 +297,7 @@ struct MacActionsContent: View {
                 VStack(spacing: 0) {
                     detailHeader(L("제안 확인", "Review action"), showsMenu: false)
                     ScrollView {
-                        ProposalCard(proposal: proposal).padding(20).frame(maxWidth: 434)
+                        ProposalCard(proposal: proposal).id(proposal.uid).padding(20).frame(maxWidth: 434)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -321,6 +334,11 @@ struct MacActionsContent: View {
                         EmptyView()
                     }
                 }
+                .popover(item: $replyControls) { reply in
+                    ReplyApprovalRow(proposal: reply, adaptiveStyle: true)
+                        .padding(20).frame(width: 420)
+                        .foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+                }
             }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8).frame(height: 65)
@@ -334,10 +352,17 @@ struct MacActionsContent: View {
     }
 
     private func project(_ task: TodoTask) -> ActionsBoard.Project? {
-        ActionsBoard.projects(sessions: sessions, tasks: tasks).first { $0.meetingSource == task.sourceRaw }
+        guard task.sourceRaw.hasPrefix("meeting:") else { return nil }
+        return ActionsBoard.projects(sessions: sessions, tasks: tasks).first { $0.meetingSource == task.sourceRaw }
     }
 
     private func sent(_ subject: ActionsReviewScreen.Subject) {
+        let id: UUID
+        switch subject {
+        case .proposal(let reply): id = reply.uid
+        case .task(let task): id = task.uid
+        }
+        guard selection?.id == id, segment != .done else { return }
         segment = .done
         switch subject {
         case .proposal(let p): selection = .reply(p)
@@ -371,4 +396,18 @@ struct MacActionsContent: View {
         Task { await TaskEngine.shared.classify(task) }
     }
 }
+
+#if DEBUG
+extension MacActionsContent {
+    static func preview(tasks: [TodoTask], replies: [ReplyProposal], proposals: [ActionProposal],
+                        sessions: [RecordingSession], segment: Segment = .needsYou,
+                        selection: Selection? = nil) -> MacActionsContent {
+        var view = MacActionsContent(tasks: tasks, replies: replies, proposals: proposals, sessions: sessions,
+                                     onCommand: { _ in }, onOpenRecording: { _ in })
+        view._segment = State(initialValue: segment)
+        view._selection = State(initialValue: selection)
+        return view
+    }
+}
+#endif
 #endif
