@@ -1527,16 +1527,21 @@ enum LibraryCraftPreviews {
     #endif
 
     #if os(macOS)
+    // SwiftUI query observers can outlive the offscreen renderer that installed them.
+    private static let renderContainer: ModelContainer = {
+        let schema = Schema([
+            RecordingSession.self, AudioAsset.self, StoredSegment.self,
+            SpeakerRecord.self, SessionNote.self, TodoTask.self
+        ])
+        return try! ModelContainer(
+            for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }()
+
     static func renderAll(into directory: URL) {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let schema = Schema([
-                RecordingSession.self, AudioAsset.self, StoredSegment.self,
-                SpeakerRecord.self, SessionNote.self, TodoTask.self
-            ])
-            let container = try ModelContainer(
-                for: schema,
-                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            let container = renderContainer
             let session = seed(in: container.mainContext)
             let coordinator = RecordingCoordinator()
             let scenes: [(String, AnyView)] = [
