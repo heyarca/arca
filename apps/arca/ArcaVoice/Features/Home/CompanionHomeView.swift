@@ -765,17 +765,7 @@ private struct MacSidebarDevicePresence: View {
 
     private var peerSummary: String {
         guard let peer = peers.first else { return "" }
-        let now = Date.now
-        let lastSeen: String
-        if abs(now.timeIntervalSince(peer.lastSeenAt)) < 60 {
-            lastSeen = L("방금", "just now")
-        } else {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .short
-            formatter.locale = Locale(identifier: ArcaLanguage.isKorean ? "ko_KR" : "en_US")
-            lastSeen = formatter.localizedString(for: peer.lastSeenAt, relativeTo: now)
-        }
-        return " · \(peer.displayName) \(lastSeen)"
+        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt, unitsStyle: .short))"
     }
 }
 
