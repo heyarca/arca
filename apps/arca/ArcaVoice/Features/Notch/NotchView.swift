@@ -539,11 +539,11 @@ private struct MiniHappyArc: Shape {
     }
 }
 private struct DashboardPresentationKey: EnvironmentKey {
-    static let defaultValue: (UUID, Bool) -> Void = { _, _ in }
+    static let defaultValue: @MainActor @Sendable (UUID, Bool) -> Void = { _, _ in }
 }
 
 extension EnvironmentValues {
-    var dashboardPresentation: (UUID, Bool) -> Void {
+    var dashboardPresentation: @MainActor @Sendable (UUID, Bool) -> Void {
         get { self[DashboardPresentationKey.self] }
         set { self[DashboardPresentationKey.self] = newValue }
     }
