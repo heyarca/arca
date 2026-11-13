@@ -155,6 +155,7 @@ struct MacDayContent: View {
                             else { wrapUpLabel }
                         }
                         .frame(maxWidth: .infinity, minHeight: 50)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain).disabled(generating)
                 }
@@ -289,6 +290,7 @@ struct MacDayContent: View {
                                 Image(systemName: "chevron.right").font(.system(size: 16)).foregroundStyle(ArcaTheme.mute)
                             }
                         }
+                        .contentShape(Rectangle())
                     }.buttonStyle(.plain).help(session.title)
                     if index < digests.count - 1 { Rectangle().fill(ArcaTheme.line).frame(height: 1).padding(.horizontal, 18) }
                 }
