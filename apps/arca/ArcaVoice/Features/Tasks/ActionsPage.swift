@@ -63,7 +63,7 @@ struct ActionsSections: View {
                 doneSection
                 projectsSection
             }
-            if board.completedCount > 0 { completedRow }
+            completedRow
         }
         .frame(maxWidth: 408, alignment: .leading)
         .padding(.horizontal, 16)
