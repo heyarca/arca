@@ -145,9 +145,11 @@ struct CompanionTodoRail: View {
 
     private var quickAdd: some View {
         HStack(spacing: 8) {
-            TextField(L("맡길 일을 적어주세요", "Add something to hand off"), text: $draft)
+            TextField("", text: $draft)
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 13, lineHeight: 16)
+                .arcaPlaceholder(L("맡길 일을 적어주세요", "Add something to hand off"),
+                                 isEmpty: draft.isEmpty, size: 13, lineHeight: 16, tracking: 0)
                 .onSubmit(add)
             Button(action: add) {
                 Image(systemName: "plus.circle.fill")
