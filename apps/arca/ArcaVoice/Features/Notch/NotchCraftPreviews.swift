@@ -6,13 +6,16 @@ import ArcaVoiceKit
 
 @MainActor
 enum NotchCraftPreviews {
+    private static let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+        SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self,
+        ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self])
+    private static let container = try! ModelContainer(for: schema,
+        configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    private static let emptyContainer = try! ModelContainer(for: schema,
+        configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+
     static func render(to directory: URL) {
         assertDashboardPresentationLifetime()
-        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
-            SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self,
-            ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self])
-        let container = try! ModelContainer(for: schema,
-            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         let entries = [
             ChatLogEntry(role: "user", text: "Send Rowan the recap and the deck from today’s call."),
             ChatLogEntry(role: "assistant", text: "I drafted it from what you promised at 14:32.")
@@ -41,8 +44,7 @@ enum NotchCraftPreviews {
                     : "Fictional recap ready for review. Nothing was sent."
                 agent.chat?.restore(from: [ChatLogEntry(role: "user", text: text)])
             }
-            let data = key == "empty" ? try! ModelContainer(for: schema,
-                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)) : container
+            let data = key == "empty" ? emptyContainer : container
             let height: CGFloat = ["idle", "recording"].contains(key) ? 96 : key == "prompt" ? 150 : 560
             for scheme in [ColorScheme.light, .dark] {
                 let view = ZStack(alignment: .top) {
