@@ -7,17 +7,13 @@ struct CompanionLibraryView: View {
     @Environment(RecordingCoordinator.self) private var coordinator
     @Binding var selectedSession: RecordingSession?
     @Binding var showRecorder: Bool
-    @State private var showingWiki: Bool
+    @Binding var mode: ArcaSection
     @State private var searchText = ""
     @State private var isSearching = false
     @State private var wikiChapter: Int?
     @FocusState private var searchFocused: Bool
 
-    init(selectedSession: Binding<RecordingSession?>, showRecorder: Binding<Bool>, initiallyShowingWiki: Bool = false) {
-        _selectedSession = selectedSession
-        _showRecorder = showRecorder
-        _showingWiki = State(initialValue: initiallyShowingWiki)
-    }
+    private var showingWiki: Bool { mode == .wiki }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -48,11 +44,11 @@ struct CompanionLibraryView: View {
         .onChange(of: selectedSession) { _, newValue in
             if newValue != nil {
                 showRecorder = false
-                showingWiki = false
+                mode = .library
             }
         }
         .onChange(of: showRecorder) { _, newValue in
-            if newValue { showingWiki = false }
+            if newValue { mode = .library }
         }
     }
 
@@ -63,6 +59,7 @@ struct CompanionLibraryView: View {
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 15, lineHeight: 20)
                     .focused($searchFocused)
+                    .onAppear { searchFocused = true }
                     .onExitCommand { closeSearch() }
             } else {
                 Text(L("라이브러리", "Library"))
@@ -71,7 +68,7 @@ struct CompanionLibraryView: View {
             }
             Button {
                 if isSearching { closeSearch() }
-                else { isSearching = true; searchFocused = true }
+                else { isSearching = true }
             } label: {
                 Image(systemName: isSearching ? "xmark" : "magnifyingglass")
                     .font(.system(size: 18, weight: .medium))
@@ -98,7 +95,7 @@ struct CompanionLibraryView: View {
 
     private func segment(_ title: String, wiki: Bool) -> some View {
         Button {
-            showingWiki = wiki
+            mode = wiki ? .wiki : .library
             if wiki { showRecorder = false }
         } label: {
             Text(title)
@@ -119,7 +116,8 @@ struct CompanionLibraryView: View {
             }
         } else if let selectedSession {
             SessionDetailView(session: selectedSession)
-                .overlay(alignment: .top) {
+                .id(selectedSession.persistentModelID)
+                .safeAreaInset(edge: .top, spacing: 0) {
                     if coordinator.phase != .idle {
                         Button {
                             self.selectedSession = nil
@@ -135,7 +133,7 @@ struct CompanionLibraryView: View {
                             .arcaGlass(radius: 18, desktop: true)
                         }
                         .buttonStyle(.arcaPress)
-                        .padding(.top, 64)
+                        .padding(.vertical, 8)
                     }
                 }
         } else {

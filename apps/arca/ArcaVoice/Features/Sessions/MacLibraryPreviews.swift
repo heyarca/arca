@@ -72,7 +72,7 @@ enum MacLibraryPreviews {
         for scheme in [ColorScheme.light, .dark] {
             capture(session, container: container, key: "note-many-items", scheme: scheme, directory: directory)
             MacWindowPreviews.capture(CompanionLibraryView(selectedSession: .constant(nil),
-                showRecorder: .constant(false), initiallyShowingWiki: true)
+                showRecorder: .constant(false), mode: .constant(.wiki))
                 .environment(AppServices.shared.coordinator).modelContainer(container),
                 size: NSSize(width: 1206, height: 900), scheme: scheme,
                 to: directory.appendingPathComponent("mac-library-wiki-\(scheme == .light ? "light" : "dark").png"))

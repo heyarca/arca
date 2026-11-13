@@ -584,11 +584,8 @@ struct CompanionHomeView: View {
                 mode = .library
             }
             .background(ArcaTheme.bg).arcaLegacyDark()
-        case .wiki:
-            CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder,
-                                 initiallyShowingWiki: true)
-        case .library:
-            CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder)
+        case .wiki, .library:
+            CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder, mode: $mode)
         case .skills:
             SkillsView { prompt in
                 // "Try it" drops the sample request into a fresh chat and sends it.
