@@ -108,8 +108,9 @@ struct ActionsTaskSheet: View {
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.o1)
         case .failed:
-            if let result = task.resultMarkdown {
-                Text(ActionsTaskInfo.plainPreview(result))
+            if let failure = ActionsTaskInfo.loggedSteps(task).last(where: { $0.kind == .failed })?.text
+                ?? task.resultMarkdown {
+                Text(ActionsTaskInfo.plainPreview(failure))
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.o1)
                     .lineLimit(3)
