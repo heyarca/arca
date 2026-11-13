@@ -186,15 +186,7 @@ struct MacActionsContent: View {
                 TextField("", text: $draft)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
-                    .overlay(alignment: .leading) {
-                        if draft.isEmpty {
-                            Text(L("맡길 일을 적어주세요", "Hand something off"))
-                                .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
-                                .foregroundStyle(ArcaTheme.placeholder)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
-                    .accessibilityLabel(L("맡길 일을 적어주세요", "Hand something off"))
+                    .arcaPlaceholder(L("맡길 일을 적어주세요", "Hand something off"), isEmpty: draft.isEmpty)
                     .onSubmit(add)
                 ArcaPrimaryRoundButton(symbol: "arrow.up", label: L("할 일 추가", "Add task"), action: add)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
