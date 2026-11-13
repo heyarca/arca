@@ -196,7 +196,7 @@ struct MacProfileView: View {
     }
 
     private var growthCard: some View {
-        ArcaInfoCard {
+        ArcaInfoCard(bottomPadding: 6) {
             ProfileCardTitle(title: "ARCA", symbol: "sparkles")
             HStack(spacing: 14) {
                 ArcaPet(size: 64, mood: .idle)

@@ -293,15 +293,8 @@ struct ProfileSettingsRow: View {
     var title: String
     var value: String
     var separator = true
-    private var drawsSharedSeparator: Bool {
-        #if os(macOS)
-        false
-        #else
-        separator
-        #endif
-    }
     var body: some View {
-        ArcaListRow(height: 44, showsSeparator: drawsSharedSeparator) {
+        ArcaListRow(height: 44, showsSeparator: separator) {
             HStack(spacing: 8) {
                 Text(title)
                     #if os(macOS)
@@ -313,11 +306,6 @@ struct ProfileSettingsRow: View {
             }
             .contentShape(Rectangle())
         }
-        #if os(macOS)
-        .overlay(alignment: .bottom) {
-            if separator { Rectangle().fill(ArcaTheme.ink.opacity(0.07)).frame(height: 1).padding(.horizontal, 18) }
-        }
-        #endif
     }
 }
 
