@@ -1,48 +1,89 @@
 #if DEBUG && os(macOS)
 import SwiftUI
+import SwiftData
+import ArcaVoiceKit
 
 extension MacMemoryPane {
     init(search: Binding<String>, previewEngine: BrainEngine) {
-        self.init(search: search)
-        _engine = State(initialValue: previewEngine)
+        self.init(search: search, engine: previewEngine)
     }
 }
 
 @MainActor
 enum MacMemoryFixtures {
-    static func selected() -> BrainEngine {
+    /// Every capture gets a separate store, including the empty state.
+    static func make(state: String = "") -> (container: ModelContainer, engine: BrainEngine) {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+                             SpeakerRecord.self, SessionNote.self, MemoryFact.self])
+        let container = try! ModelContainer(for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        container.mainContext.autosaveEnabled = false
+        let engine = state == "-empty" ? BrainEngine() : selected(context: container.mainContext,
+            longText: state == "-long-ko", extraCount: state == "-many" ? 60 : 0)
+        if state == "-error" { engine.lastError = "Fictional error: connecting memories failed." }
+        return (container, engine)
+    }
+
+    /// Seed only an isolated, in-memory render context. Persistent IDs survive the pane's load task.
+    static func selected(context: ModelContext, longText: Bool = false, extraCount: Int = 0) -> BrainEngine {
         let engine = BrainEngine()
         let remembered = Date(timeIntervalSince1970: 1_794_528_240)
-        let samples: [(String, BrainEngine.NodeKind, CGPoint, Double)] = [
-            ("Lighthouse release", .project, CGPoint(x: 580, y: 300), 1),
-            ("Mina prefers email", .user, CGPoint(x: 380, y: 200), 0.5556),
-            ("Release planning", .session, CGPoint(x: 640, y: 190), 0.5556),
-            ("Mina reviews the draft by Friday", .insight, CGPoint(x: 420, y: 430), 0.3333),
-            ("Release checklist", .fact, CGPoint(x: 740, y: 470), 0.3333),
-            ("Northstar studio", .fact, CGPoint(x: 250, y: 330), 0.2222),
-            ("Annual plan first", .preference, CGPoint(x: 900, y: 400), 0.2222),
-            ("Design review", .session, CGPoint(x: 520, y: 100), 0.2222),
-            ("Oslo workshop", .fact, CGPoint(x: 600, y: 520), 0.1111),
-            ("Jules works remotely", .user, CGPoint(x: 180, y: 180), 0),
-            ("Usage report", .fact, CGPoint(x: 1000, y: 300), 0),
-            ("Room 2C", .fact, CGPoint(x: 130, y: 470), 0)
+        let selectedText = longText
+            ? "가상의 아주 긴 회의 기억: 다음 분기 고객 인터뷰 결과와 제품 요구 사항을 금요일까지 검토하기로 했어요. 미나는 초안에 고객의 실제 요청과 구현 범위, 확인이 필요한 항목을 각각 정리하고 다음 회의에서 팀과 함께 검토할 예정이에요."
+            : "Mina reviews the draft by Friday"
+        let samples: [(String, BrainEngine.NodeKind, CGPoint)] = [
+            ("Lighthouse release", .project, CGPoint(x: 580, y: 300)),
+            ("Mina prefers email", .user, CGPoint(x: 380, y: 200)),
+            ("Release planning", .session, CGPoint(x: 640, y: 190)),
+            (selectedText, .insight, CGPoint(x: 420, y: 430)),
+            ("Release draft checklist", .fact, CGPoint(x: 740, y: 470)),
+            ("Northstar studio", .fact, CGPoint(x: 250, y: 330)),
+            ("Annual plan first", .preference, CGPoint(x: 900, y: 400)),
+            ("Draft design review", .session, CGPoint(x: 520, y: 100)),
+            ("Oslo workshop", .fact, CGPoint(x: 600, y: 520)),
+            ("Jules works remotely", .user, CGPoint(x: 180, y: 180)),
+            ("Usage report", .fact, CGPoint(x: 1000, y: 300)),
+            ("Room 2C", .fact, CGPoint(x: 130, y: 470))
         ]
-        engine.nodes = samples.enumerated().map { index, sample in
-            BrainEngine.Node(id: "preview-\(index)", label: sample.0, kind: sample.1, weight: 0.5,
-                position: sample.2, createdAt: remembered, source: sample.1 == .session ? "session" : "chat",
-                seeded: true, degree: sample.3)
+        var positionedFacts: [(MemoryFact, CGPoint)] = []
+        var positionedSessions: [(RecordingSession, CGPoint)] = []
+        var selectedFact: MemoryFact?
+        for (index, sample) in samples.enumerated() {
+            let date = remembered.addingTimeInterval(-Double(index))
+            if sample.1 == .session {
+                let session = RecordingSession(title: sample.0, source: .macMeeting,
+                    directoryName: "memory-preview-\(index)", createdAt: date)
+                session.state = .ready
+                let note = SessionNote()
+                note.summaryMarkdown = "Mina reviews the Lighthouse release draft by Friday."
+                session.note = note
+                context.insert(session)
+                positionedSessions.append((session, sample.2))
+            } else {
+                let fact = MemoryFact(text: sample.0, kind: sample.1.rawValue, source: "chat", createdAt: date)
+                context.insert(fact)
+                positionedFacts.append((fact, sample.2))
+                if index == 3 { selectedFact = fact }
+            }
         }
-        let pairs = [(0, 1), (0, 2), (0, 3), (0, 4), (1, 3), (1, 5), (2, 6),
-                     (2, 7), (2, 1), (4, 2), (0, 8), (1, 9), (6, 10), (3, 11)]
-        engine.edges = pairs.enumerated().map { index, pair in
-            BrainEngine.Edge(id: "preview-edge-\(index)", a: "preview-\(pair.0)", b: "preview-\(pair.1)", strength: 0.5)
+        for index in 0..<extraCount {
+            let fact = MemoryFact(text: "Fictional workshop memory \(index)", kind: "fact", source: "manual",
+                createdAt: remembered.addingTimeInterval(-Double(index + samples.count)))
+            context.insert(fact)
+            positionedFacts.append((fact, CGPoint(x: 40 + (index % 10) * 100, y: 60 + (index / 10) * 80)))
         }
+        try! context.save()
+        engine.load(context: context)
+        let positions = Dictionary(uniqueKeysWithValues:
+            positionedFacts.map { ("fact-\(String(describing: $0.0.persistentModelID))", $0.1) }
+            + positionedSessions.map { ("session-\(String(describing: $0.0.persistentModelID))", $0.1) })
         for _ in 0..<320 { engine.tick(size: CGSize(width: 1160, height: 640)) }
         for index in engine.nodes.indices {
-            engine.nodes[index].position = samples[index].2
+            if let position = positions[engine.nodes[index].id] { engine.nodes[index].position = position }
             engine.nodes[index].velocity = .zero
+            engine.nodes[index].seeded = true
         }
-        engine.selectedNode = "preview-3"
+        if let selectedFact { engine.selectedNode = "fact-\(String(describing: selectedFact.persistentModelID))" }
         return engine
     }
 }

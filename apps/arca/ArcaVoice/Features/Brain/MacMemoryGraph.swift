@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import ArcaVoiceKit
 
 struct MacMemoryGraph: View {
     var engine: BrainEngine

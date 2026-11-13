@@ -49,22 +49,11 @@ enum MacThisMacPreviews {
         }
         for scheme in [ColorScheme.light, .dark] {
             for state in ["", "-empty", "-error", "-long-ko", "-many"] {
-                let engine = state == "-empty" ? BrainEngine() : MacMemoryFixtures.selected()
-                if state == "-error" { engine.lastError = "Fictional error: connecting memories failed." }
-                if state == "-long-ko", !engine.nodes.isEmpty {
-                    engine.nodes[3].label = "가상의 아주 긴 회의 기억: 다음 분기 고객 인터뷰 결과와 제품 요구 사항을 금요일까지 검토하기로 했어요"
-                }
-                if state == "-many" {
-                    for index in 0..<60 {
-                        engine.nodes.append(BrainEngine.Node(id: "extra-\(index)", label: "Fictional memory \(index)",
-                            kind: .fact, weight: 0.5, position: CGPoint(x: 40 + (index % 10) * 100, y: 60 + (index / 10) * 80),
-                            createdAt: now, source: "chat", seeded: true, degree: 0))
-                    }
-                }
-                let shell = CompanionHomeView(initialSection: .memory).modelContainer(container)
+                let memory = MacMemoryFixtures.make(state: state)
+                let shell = CompanionHomeView(initialSection: .memory).modelContainer(memory.container)
                     .overlay(alignment: .trailing) {
-                        MacMemoryPane(search: .constant(""), previewEngine: engine)
-                            .modelContainer(container).frame(width: 1206, height: 898).padding(.trailing, 1)
+                        MacMemoryPane(search: .constant(""), previewEngine: memory.engine)
+                            .modelContainer(memory.container).frame(width: 1206, height: 898).padding(.trailing, 1)
                     }
                 MacWindowPreviews.capture(shell, size: NSSize(width: 1440, height: 900), scheme: scheme,
                     to: directory.appendingPathComponent("mac-memory\(state)-\(scheme == .light ? "light" : "dark").png"))
