@@ -109,6 +109,18 @@ enum MacChatPreviews {
                 size: NSSize(width: 520, height: 680), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chatwin-\(suffix).png"))
         }
+        let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+                                  original: "Fictional request for a recap.", draft: "Fictional draft — nothing has been sent.")
+        reply.subject = "Project recap"
+        container.mainContext.insert(reply)
+        let proposal = ActionProposal(kind: "task", source: "paste", sender: "Rowan", subject: "Fictional document review",
+                                      summary: "A document is ready to review.", question: "Add a review task?", payloadJSON: "{}")
+        container.mainContext.insert(proposal)
+        for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(CompanionTodoRail().modelContainer(container),
+                size: NSSize(width: 374, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-approvals-\(scheme == .light ? "light" : "dark").png"))
+        }
         for state in ["figma", "empty", "one", "long-ko", "many"] {
             for scheme in [ColorScheme.light, .dark] {
                 MacWindowPreviews.capture(list(state), size: NSSize(width: 300, height: 900), scheme: scheme,
