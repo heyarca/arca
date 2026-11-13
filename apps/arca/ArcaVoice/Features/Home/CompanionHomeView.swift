@@ -607,11 +607,11 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Rectangle().fill(ArcaTheme.line).frame(width: 1)
             MacChatDetail(chat: chat, hasSelection: activeConversationId != nil, compact: compactSidebar,
-                          onShowInspector: showRightRail ? nil : openInspector,
+                          onShowInspector: showRightRail ? nil : { openInspector() },
                           onBack: endActiveConversation) {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
-                                  onShowInspector: showRightRail ? nil : openInspector,
+                                  onShowInspector: showRightRail ? nil : { openInspector() },
                                   onNew: startEmptyChat)
                     newChatGreeting
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
