@@ -103,6 +103,29 @@ enum NotchCraftPreviews {
             }, size: NSSize(width: 1512, height: 560),
                 to: directory.appendingPathComponent("mac-notch-dashboard-fixture-\(scheme == .light ? "light" : "dark").png"))
         }
+        let detailTask = TodoTask(title: "Review Juniper’s fictional contract", source: "preview")
+        detailTask.autonomyRationale = "This fictional contract needs your review."
+        detailTask.state = .needsUser
+        let detailReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid",
+            author: "Rowan", original: "Please review the fictional recap before sending.",
+            draft: "Here is the Juniper recap. Please review the attached fictional notes.")
+        detailReply.question = "Reply to Rowan?"
+        detailReply.attachmentName = "Fictional notes.txt"
+        detailReply.attachmentPath = "/tmp/fictional-notes.txt"
+        container.mainContext.insert(detailTask)
+        container.mainContext.insert(detailReply)
+        try? container.mainContext.save()
+        let detailScenes: [(String, AnyView)] = [
+            ("task", AnyView(TodoTaskRow(task: detailTask, level: .readOnly))),
+            ("reply", AnyView(ReplyApprovalRow(proposal: detailReply)))
+        ]
+        for (key, content) in detailScenes {
+            capture(ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content }.padding(16)
+            }.modelContainer(container).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
+                size: NSSize(width: 440, height: 400),
+                to: directory.appendingPathComponent("mac-notch-popover-\(key)-dark.png"))
+        }
         let step = TourDirector.Step(section: nil, title: "Tap me to start recording",
             body: "Today’s memories and to-dos show up in Chat and Actions.", cta: nil)
         for scheme in [ColorScheme.light, .dark] {
@@ -188,7 +211,7 @@ enum NotchCraftPreviews {
         RunLoop.main.run(until: Date().addingTimeInterval(0.45))
         precondition(agent.mode == .dashboard, "The presented flag must hold the dashboard")
         state.presented = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         precondition(agent.mode == .idle, "Flag dismissal outside must resume the grace close")
 
         agent.hoverOpen()
@@ -201,7 +224,7 @@ enum NotchCraftPreviews {
         precondition(agent.mode == .dashboard, "Dismissal must query the current inside pointer")
         state.pointerInside = false
         agent.hoverClose()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         precondition(agent.mode == .idle, "No-popup hover behavior must remain unchanged")
 
         agent.hoverOpen()
@@ -209,7 +232,7 @@ enum NotchCraftPreviews {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         agent.hoverClose()
         state.anchorVisible = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         precondition(agent.mode == .idle, "Anchor disappearance must release its hold")
 
         state.presented = false
