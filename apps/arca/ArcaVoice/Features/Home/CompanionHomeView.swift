@@ -897,33 +897,36 @@ enum MacWindowPreviews {
 
     /// A never-visible AppKit host also draws TextField, ScrollView and split-view content.
     static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme, to url: URL) {
-        let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = appearance
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
-            .frame(width: size.width, height: size.height))
-        window.contentView = host
-        host.frame = NSRect(origin: .zero, size: size)
-        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        window.orderBack(nil)
-        appearance.performAsCurrentDrawingAppearance {
-            host.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-            RunLoop.main.run(mode: .default, before: Date())
-            host.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-            CATransaction.flush()
-            guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-                pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
-                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
-            bitmap.size = size
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        autoreleasepool {
+            let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
+                .frame(width: size.width, height: size.height))
+            window.contentView = host
+            host.frame = NSRect(origin: .zero, size: size)
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.orderBack(nil)
+            appearance.performAsCurrentDrawingAppearance {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                RunLoop.main.run(mode: .default, before: Date())
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                CATransaction.flush()
+                guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                    pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+                bitmap.size = size
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+            }
+            window.contentView = nil
+            window.close()
         }
-        window.close()
     }
 }
 #endif
