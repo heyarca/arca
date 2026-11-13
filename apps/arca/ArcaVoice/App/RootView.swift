@@ -77,7 +77,7 @@ struct RootView: View {
             if let tab = UserDefaults.standard.string(forKey: "arcaStartTab") {
                 try? await Task.sleep(for: .seconds(2))
                 selectedTab = ["chat": .chat, "tasks": .actions, "actions": .actions,
-                               "profile": .profile, "library": .library, "home": .chat][tab] ?? .chat
+                               "profile": .profile, "library": .library, "home": .library][tab] ?? .chat
             }
             #endif
             #if DEBUG && targetEnvironment(simulator)
@@ -161,8 +161,10 @@ struct RootView: View {
                 if coordinator.phase == .idle { services.startRecording() }
             case "stop":
                 services.stopRecording()
-            case "chat", "home":
+            case "chat":
                 selectedTab = .chat
+            case "home":
+                selectedTab = .library
             case "context":
                 // The share extension just deep-linked us open — present the
                 // shared item's action sheet immediately.
