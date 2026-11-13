@@ -537,6 +537,13 @@ struct SessionDetailView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
+            Text(session.title)
+                .arcaTypography(size: 22, lineHeight: 28, weight: .semibold, tracking: -0.22)
+                .foregroundStyle(ArcaTheme.ink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
             Text(recordingDateLine)
                 .arcaTypography(size: 12, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.mute)
