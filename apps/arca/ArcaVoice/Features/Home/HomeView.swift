@@ -187,6 +187,12 @@ struct HomeView: View {
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
+            if UserDefaults.standard.bool(forKey: "arcaParticipantPrepPreview") {
+                services.participantPrep.prepareInertPreview()
+                services.participantPrep.draft = "Juniper, Rowan"
+                services.participantPrep.commitDraft()
+                showingParticipantPrep = true
+            }
             guard UserDefaults.standard.bool(forKey: "arcaWikiPreview") else { return }
             AccountDefaults.set((1...18).map {
                 "## Fictional chapter \($0)\n\nNotes about the invented Juniper project, chapter \($0)."
@@ -248,6 +254,12 @@ struct HomeView: View {
                 meetingLabel: services.participantPrep.detectedMeeting?.title,
                 ownerName: services.ownerName,
                 onStart: {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if UserDefaults.standard.bool(forKey: "arcaParticipantPrepPreview") {
+                        showingParticipantPrep = false
+                        return
+                    }
+                    #endif
                     let planned = services.participantPrep.participants
                     showingParticipantPrep = false
                     services.startRecording(participants: planned)

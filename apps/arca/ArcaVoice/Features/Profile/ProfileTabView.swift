@@ -178,6 +178,10 @@ struct ProfileTabView: View {
                 case "connections": ProfileConnectionsView(hub: hub)
                 case "voice": ProfileVoiceSettingsView()
                 case "settings": SettingsView()
+                #if targetEnvironment(simulator)
+                case "ai-account": AIAccountView()
+                case "ai-key": ClaudeKeyView()
+                #endif
                 default: EmptyView()
                 }
             }

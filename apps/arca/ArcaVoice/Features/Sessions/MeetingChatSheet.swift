@@ -30,6 +30,16 @@ struct MeetingChatSheet: View {
         .frame(minWidth: 480, idealWidth: 560, minHeight: 480, idealHeight: 600)
         #endif
         .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            if UserDefaults.standard.bool(forKey: "arcaMeetingChatPreview") {
+                chat.restore(from: [
+                    ChatLogEntry(role: "user", text: "What did the fictional Juniper team agree?", conversationId: chat.conversationId),
+                    ChatLogEntry(role: "assistant", text: "Rowan will review the fictional draft on Friday. No request was sent.", conversationId: chat.conversationId)
+                ])
+                inputFocused = false
+                return
+            }
+            #endif
             let stored = (try? modelContext.fetch(FetchDescriptor<ChatLogEntry>()))?
                 .filter { $0.conversationId == chat.conversationId }
                 .sorted { $0.createdAt < $1.createdAt } ?? []

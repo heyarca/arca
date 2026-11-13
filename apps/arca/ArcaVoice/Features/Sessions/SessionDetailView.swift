@@ -413,6 +413,9 @@ struct SessionDetailView: View {
                         onSaveSpeaker: saveSpeaker(oldName:newName:email:),
                         onAddParticipantOnly: addParticipantOnly(name:email:)
                     )
+                    #if DEBUG && targetEnvironment(simulator)
+                    .id("preview-participants")
+                    #endif
 
                     Color.clear.frame(height: 1).id("transcript")
                     transcriptSection(model: model).analyticsPrivate()
@@ -423,6 +426,17 @@ struct SessionDetailView: View {
                 .padding(.bottom, 40)
                 .frame(maxWidth: .infinity)
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .task {
+                if UserDefaults.standard.bool(forKey: "arcaMeetingChatPreview") {
+                    showingMeetingChat = true
+                }
+                if let card = UserDefaults.standard.string(forKey: "arcaRecordingCardPreview") {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    proxy.scrollTo("preview-\(card)", anchor: .top)
+                }
+            }
+            #endif
         }
         .scrollContentBackground(.hidden)
         .background { ArcaBackground() }
@@ -773,6 +787,9 @@ struct SessionDetailView: View {
                let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
                !items.isEmpty {
                 ActionItemsCard(note: note, session: session)
+                    #if DEBUG && targetEnvironment(simulator)
+                    .id("preview-actions")
+                    #endif
             }
             if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
                 NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
