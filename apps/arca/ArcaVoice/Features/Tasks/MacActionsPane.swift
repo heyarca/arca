@@ -270,7 +270,6 @@ struct MacActionsContent: View {
                 }
             }
         }
-        .truncationMode(.tail)
         .contentShape(RoundedRectangle(cornerRadius: 26))
         .onTapGesture { select(item) }
     }
