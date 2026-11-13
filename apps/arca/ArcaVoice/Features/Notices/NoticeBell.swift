@@ -184,7 +184,7 @@ struct NoticeSheet: View {
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
             }
             .scrollContentBackground(.hidden)
-            .background { ArcaBackground(glow: .init(x: 0.85, y: 0), intensity: 0.35) }
+            .background { ArcaBackground() }
             .navigationTitle(L("알림", "Notifications"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
