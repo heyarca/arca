@@ -58,6 +58,7 @@ struct WikiChapter: Identifiable, Hashable {
 }
 
 struct WikiIndexView: View {
+    var embedded = false
     @Query private var facts: [MemoryFact]
     @Query private var sessions: [RecordingSession]
     @State private var markdown = ""
@@ -85,34 +86,40 @@ struct WikiIndexView: View {
                 UserWikiScreen()
             }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Today first: what happened today, then the long book.
-                    TodayDigestCard(sessions: sessions)
-                        .padding(.horizontal, -8)
-                        .padding(.bottom, 28)
-                    ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
-                                           "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
-                                 ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
-                    Text(meta).arcaText(.caption).monospacedDigit()
-                        .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
-
-                    VStack(spacing: 0) {
-                        ForEach(chapters) { chapter in
-                            treeRow(chapter)
-                            if chapter.number < chapters.count { ArcaTheme.line.frame(height: 1) }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .arcaCard()
-                    .padding(.top, 24)
-                    .padding(.horizontal, -8)
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 32)
+            if embedded {
+                indexBody
+            } else {
+                ScrollView { indexBody }
+                    .scrollContentBackground(.hidden)
             }
-            .scrollContentBackground(.hidden)
         }
+    }
+
+    private var indexBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Today first: what happened today, then the long book.
+            TodayDigestCard(sessions: sessions)
+                .padding(.horizontal, -8)
+                .padding(.bottom, 28)
+            ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
+                                   "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
+                         ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
+            Text(meta).arcaText(.caption).monospacedDigit()
+                .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
+
+            VStack(spacing: 0) {
+                ForEach(chapters) { chapter in
+                    treeRow(chapter)
+                    if chapter.number < chapters.count { ArcaTheme.line.frame(height: 1) }
+                }
+            }
+            .padding(.vertical, 4)
+            .arcaCard()
+            .padding(.top, 24)
+            .padding(.horizontal, -8)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 32)
     }
 
     private var meta: String {

@@ -170,7 +170,7 @@ struct HomeView: View {
                 if isSearching || pane == .meetings {
                     SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
                 } else {
-                    WikiIndexView()
+                    WikiIndexView(embedded: true)
                 }
             }
             .frame(maxWidth: 408)
