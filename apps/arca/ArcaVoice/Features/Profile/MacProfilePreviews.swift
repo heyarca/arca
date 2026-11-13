@@ -21,12 +21,15 @@ extension MacProfileView {
 
 @MainActor
  enum MacProfilePreviews {
-    static func render(to directory: URL) {
+    private static let container: ModelContainer = {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
             SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self,
             MemoryFact.self, ReplyProposal.self, ActionProposal.self])
-        let container = try! ModelContainer(for: schema,
+        return try! ModelContainer(for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }()
+
+    static func render(to directory: URL) {
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             for state in ["ready", "empty", "loading", "error", "long", "korean"] {
