@@ -172,7 +172,7 @@ struct ProfileTabView: View {
                 switch scene {
                 case "people": ProfilePeopleView()
                 #if os(iOS)
-                case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown":
+                case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown", "person-recording", "person-recording-gone":
                     ProfilePersonView(person: ProfileCraftFixtures.person)
                 #endif
                 case "connections": ProfileConnectionsView(hub: hub)
@@ -606,7 +606,16 @@ struct ProfilePersonView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var detail: BrainPersonDetail?
-    @State private var meetingSessions: [String: RecordingSession] = [:]
+    private struct LocalRecordingSummary {
+        let directory: String
+        let title: String
+        let decisionCount: Int
+    }
+
+    @State private var meetingSessions: [String: LocalRecordingSummary] = [:]
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var previewRecordingDirectory: String?
+    #endif
     @State private var loading = true
     @State private var failed = false
     @State private var showRecorder = false
@@ -671,8 +680,26 @@ struct ProfilePersonView: View {
             await load()
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "arcaProfileContactPreview") { previewContact() }
+            #if targetEnvironment(simulator)
+            if ["person-recording", "person-recording-gone"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
+               previewRecordingDirectory == nil,
+               let encounter = detail?.encounters.first(where: { session(for: $0) != nil }),
+               let recording = session(for: encounter) {
+                previewRecordingDirectory = recording.directory
+            }
+            #endif
             #endif
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .navigationDestination(isPresented: Binding(
+            get: { previewRecordingDirectory != nil },
+            set: { if !$0 { previewRecordingDirectory = nil } }
+        )) {
+            if let directory = previewRecordingDirectory {
+                ProfileRecordingDestination(directory: directory)
+            }
+        }
+        #endif
         .navigationDestination(isPresented: $showRecorder) {
             RecordView(onSaved: { _ in showRecorder = false })
                 .environment(AppServices.shared.coordinator)
@@ -797,7 +824,7 @@ struct ProfilePersonView: View {
                     }
                     ForEach(detail.encounters) { encounter in
                         if let session = session(for: encounter) {
-                            NavigationLink { SessionDetailView(session: session) } label: {
+                            NavigationLink { ProfileRecordingDestination(directory: session.directory) } label: {
                                 timelineRow(symbol: "checkmark.circle.fill", title: session.title,
                                             caption: encounterCaption(encounter, session: session))
                             }.buttonStyle(.plain)
@@ -835,7 +862,7 @@ struct ProfilePersonView: View {
         }
     }
 
-    private func session(for encounter: BrainPersonEncounter) -> RecordingSession? {
+    private func session(for encounter: BrainPersonEncounter) -> LocalRecordingSummary? {
         guard let ref = encounter.sourceRef, ref.hasPrefix("meeting:") else { return nil }
         return meetingSessions[String(ref.dropFirst("meeting:".count))]
     }
@@ -848,7 +875,11 @@ struct ProfilePersonView: View {
         guard !directories.isEmpty else { meetingSessions = [:]; return }
         let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { directories.contains($0.directoryName) })
         let sessions = (try? modelContext.fetch(query)) ?? []
-        meetingSessions = sessions.reduce(into: [:]) { $0[$1.directoryName] = $1 }
+        meetingSessions = sessions.reduce(into: [:]) { result, session in
+            let decisions = (session.note?.decisionsJSON).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+            result[session.directoryName] = LocalRecordingSummary(
+                directory: session.directoryName, title: session.title, decisionCount: decisions.count)
+        }
     }
 
     private func encounterTitle(_ encounter: BrainPersonEncounter) -> String {
@@ -863,16 +894,15 @@ struct ProfilePersonView: View {
         }
     }
 
-    private func encounterCaption(_ encounter: BrainPersonEncounter, session: RecordingSession? = nil) -> String {
+    private func encounterCaption(_ encounter: BrainPersonEncounter, session: LocalRecordingSummary? = nil) -> String {
         var parts = [Calendar.current.isDateInToday(encounter.at) ? L("오늘", "Today") : ProfilePersonDate.shortDate(encounter.at)]
         if encounter.via == "meeting" {
             parts[0] += ", " + encounter.at.formatted(.dateTime.hour().minute().locale(ArcaLanguageResolver.formatterLocale))
         }
         if let place = encounter.place, place != encounter.placeLabel { parts.append(place) }
         if encounter.via == "ring" { parts.append(L("반지 탭", "ring tap")) }
-        if let session, let data = session.note?.decisionsJSON,
-           let decisions = try? JSONDecoder().decode([String].self, from: data), !decisions.isEmpty {
-            parts.append(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
+        if let session, session.decisionCount > 0 {
+            parts.append(L("결정 \(session.decisionCount)개", session.decisionCount == 1 ? "1 decision" : "\(session.decisionCount) decisions"))
         }
         return parts.joined(separator: " · ")
     }
@@ -908,6 +938,36 @@ struct ProfilePersonView: View {
         resolveMeetingSessions()
         failed = result == nil
         loading = false
+    }
+}
+
+private struct ProfileRecordingDestination: View {
+    let directory: String
+    #if DEBUG && targetEnvironment(simulator)
+    @Environment(\.modelContext) private var context
+    #endif
+
+    var body: some View {
+        RecordingDestination(directory: directory) {
+            ProfilePage {
+                ProfileBackHeader(title: L("녹음", "Recording"))
+            } content: {
+                Text(L("이 녹음은 더 이상 사용할 수 없어요.", "This recording is no longer available."))
+                    .arcaText(.body).foregroundStyle(ArcaTheme.mute)
+            }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-recording-gone" {
+                let selectedDirectory = directory
+                let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == selectedDirectory })
+                if let session = try? context.fetch(query).first {
+                    context.delete(session)
+                    try? context.save()
+                }
+            }
+        }
+        #endif
     }
 }
 #endif

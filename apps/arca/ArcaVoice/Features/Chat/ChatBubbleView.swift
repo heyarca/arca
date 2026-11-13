@@ -390,26 +390,22 @@ private struct ChatRecordingCard: View {
 
 
 private struct ChatRecordingDestination: View {
-    @Query private var recordings: [RecordingSession]
+    let directoryName: String
+    #if DEBUG && targetEnvironment(simulator)
     @Environment(\.modelContext) private var context
-
-    init(directoryName: String) {
-        _recordings = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directoryName })
-    }
+    #endif
 
     var body: some View {
-        Group {
-            if let session = recordings.first {
-                SessionDetailView(session: session)
-            } else {
-                ChatUnavailableView()
-            }
-        }
+        RecordingDestination(directory: directoryName) { ChatUnavailableView() }
         #if DEBUG && targetEnvironment(simulator)
         .task {
-            if ProcessInfo.processInfo.arguments.contains("-arcaChatDeleteRecording"), let session = recordings.first {
-                context.delete(session)
-                try? context.save()
+            if ProcessInfo.processInfo.arguments.contains("-arcaChatDeleteRecording") {
+                let directory = directoryName
+                let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directory })
+                if let session = try? context.fetch(query).first {
+                    context.delete(session)
+                    try? context.save()
+                }
             }
         }
         #endif

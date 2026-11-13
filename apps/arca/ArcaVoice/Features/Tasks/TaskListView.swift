@@ -141,7 +141,7 @@ struct TaskListView: View {
         case .receiptTask(let id):
             ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0), onEvent: handle) }
         case .recording(let directory):
-            ActionsRecordingResolver(directory: directory)
+            RecordingDestination(directory: directory) { ActionsGoneView() }
         case .completedHistory:
             ActionsCompletedList(tasks: completedTasks,
                                  proposals: allProposals.filter { $0.stateRaw == "sent" }, onEvent: handle)
@@ -185,22 +185,6 @@ private struct ActionsTaskResolver<Content: View>: View {
     var body: some View {
         if let task = found.first {
             content(task)
-        } else {
-            ActionsGoneView()
-        }
-    }
-}
-
-private struct ActionsRecordingResolver: View {
-    @Query private var sessions: [RecordingSession]
-
-    init(directory: String) {
-        _sessions = Query(filter: #Predicate<RecordingSession> { $0.directoryName == directory })
-    }
-
-    var body: some View {
-        if let session = sessions.first {
-            SessionDetailView(session: session)
         } else {
             ActionsGoneView()
         }
