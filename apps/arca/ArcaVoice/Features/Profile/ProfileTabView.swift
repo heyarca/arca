@@ -722,7 +722,7 @@ struct ProfilePersonView: View {
                 #endif
         }
         .onChange(of: services.coordinator.phase) { _, phase in
-            if phase == .idle { showRecorder = false }
+            if phase == .idle, services.coordinator.errorMessage == nil { showRecorder = false }
         }
         .quickLookPreview($contactPreviewURL)
         .onChange(of: contactPreviewURL) { _, url in
