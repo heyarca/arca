@@ -33,8 +33,10 @@
 		13DFAA78EAC8BDB2351A12A6 /* SlackHarvestFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11200D2FA3477C00AE65A237 /* SlackHarvestFilter.swift */; };
 		145C9FCE83DAEBA9579C7D72 /* ActionsReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADEED071EA76B501A60D9EE0 /* ActionsReceipt.swift */; };
 		14C864289DF8DC9B7628671D /* FloatingCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */; };
+		14F5FAB2643B62A983D6770C /* NotchCraftPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32EEAB185D8D9C1E05876262 /* NotchCraftPreviews.swift */; };
 		169285183B6242F055AB5960 /* VitalsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AF49E49651BBE466E45012 /* VitalsEngine.swift */; };
 		178024833E6E9B7725E84324 /* DevicePresenceBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C836252A8CB8F19F63BB5339 /* DevicePresenceBar.swift */; };
+		18862AF3FB8BC1388E158CED /* NotchCraftPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32EEAB185D8D9C1E05876262 /* NotchCraftPreviews.swift */; };
 		189498ECAA167365EC998D30 /* ArcaVoiceWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 307DCB4AEF89DB33596DBD99 /* ArcaVoiceWidgets.appex */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		19E5C51A1863C1860E4F6A3C /* SessionSpeakerStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7346102A1E0E21334211C769 /* SessionSpeakerStyle.swift */; };
 		1A9E34AF467D6004D2D63347 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE3D17BAB77EB7A2054C849E /* SettingsView.swift */; };
@@ -381,6 +383,7 @@
 		B411D228C6EB91621320182B /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
 		B4862408CD8D517265C1DAE0 /* VoiceTalk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B747507721FFF3DF877DF6C /* VoiceTalk.swift */; };
 		B516DE3F085A055F2FF3D9A6 /* RecordingIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A682151C405E802D8E34197D /* RecordingIntents.swift */; };
+		B523B211E6ABF4CC1627AE07 /* NotchCraftPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32EEAB185D8D9C1E05876262 /* NotchCraftPreviews.swift */; };
 		B58099B6CCFE7826E37D9F77 /* ProfileTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D13B0FAA4D23419C7243B64 /* ProfileTabView.swift */; };
 		B6154A18A13B1A951464411C /* ScreenCapturePermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBC34E500207D5A68BA0EAE /* ScreenCapturePermission.swift */; };
 		B6650B3E271636127A4DD2A3 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9908E22F15766999C2B7DD2B /* RecordingCoordinator.swift */; };
@@ -613,6 +616,7 @@
 		307DCB4AEF89DB33596DBD99 /* ArcaVoiceWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ArcaVoiceWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		30954CEF8090ACBD1A63750D /* ARCA.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ARCA.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		32119B9D537A00E6D116EA27 /* RecordingLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLiveActivity.swift; sourceTree = "<group>"; };
+		32EEAB185D8D9C1E05876262 /* NotchCraftPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchCraftPreviews.swift; sourceTree = "<group>"; };
 		331A655D08E04AC43DB31558 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		372FACE5EB5F5AEFC36FC059 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		376E7AEBEFE4B145D56F821E /* ZoneEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneEngine.swift; sourceTree = "<group>"; };
@@ -947,6 +951,7 @@
 				E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */,
 				0141182B1EC364988D1301EE /* ImageDownscaler.swift */,
 				124BC3BE9E2377DC2DC7DDC4 /* NotchAgent.swift */,
+				32EEAB185D8D9C1E05876262 /* NotchCraftPreviews.swift */,
 				E37C83D49E48C2C908912BF5 /* NotchView.swift */,
 				081ACFF31D1E38D75F7443B5 /* NotchWindowController.swift */,
 				98D3841C6F1FB855B1D3919B /* ScreenshotWatcher.swift */,
@@ -1714,6 +1719,7 @@
 				F5EC7D87CEDC1AE969D207E7 /* MorningMoment.swift in Sources */,
 				7B5194BFEF0F620A717CA485 /* NightlyDigest.swift in Sources */,
 				60BA35F3F4FCF453FA95CFB5 /* NotchAgent.swift in Sources */,
+				18862AF3FB8BC1388E158CED /* NotchCraftPreviews.swift in Sources */,
 				3183F8E4165DF3D2BDEB5797 /* NotchView.swift in Sources */,
 				D86438E55D509DB70F3E420A /* NotchWindowController.swift in Sources */,
 				B1CD4EDE8F5058096B8153DB /* NotificationBell.swift in Sources */,
@@ -1885,6 +1891,7 @@
 				A27956365B55BAB564912384 /* MorningMoment.swift in Sources */,
 				BBD0C138343110A0D1B9B693 /* NightlyDigest.swift in Sources */,
 				CFB46A60755F5B0D8452FEF3 /* NotchAgent.swift in Sources */,
+				B523B211E6ABF4CC1627AE07 /* NotchCraftPreviews.swift in Sources */,
 				9994D5A60E66A2FB059938AF /* NotchView.swift in Sources */,
 				8E0CC13FCAF29F7CFB1A48C2 /* NotchWindowController.swift in Sources */,
 				DC4A25D9832A91BE21AAF6FA /* NotificationBell.swift in Sources */,
@@ -2043,6 +2050,7 @@
 				8CEA12548E3BCBC82984E619 /* MorningMoment.swift in Sources */,
 				346B549160697131A79F3236 /* NightlyDigest.swift in Sources */,
 				DD5284EEA3864A8B74D5EBD5 /* NotchAgent.swift in Sources */,
+				14F5FAB2643B62A983D6770C /* NotchCraftPreviews.swift in Sources */,
 				E19C450617B87E3941822AA2 /* NotchView.swift in Sources */,
 				35EC6F3ACDDB4563A573E73E /* NotchWindowController.swift in Sources */,
 				ACAA43DD26C2710CBDD31327 /* NotificationBell.swift in Sources */,

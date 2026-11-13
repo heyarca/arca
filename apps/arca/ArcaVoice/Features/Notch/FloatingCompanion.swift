@@ -170,7 +170,7 @@ final class TourDirector {
     }
 }
 
-private struct FloatingOrbView: View {
+struct FloatingOrbView: View {
     @Bindable var services: AppServices
     @Bindable var tour: TourDirector
     @State private var hovering = false
@@ -181,48 +181,15 @@ private struct FloatingOrbView: View {
         if tour.isActive, let step = tour.current {
             HStack(alignment: .center, spacing: 6) {
                 orb(size: 64)
-                SpeechBubble {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(step.title)
-                            .font(.system(.headline, weight: .bold))
-                        Text(step.body)
-                            .font(.system(.callout))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 8) {
-                            HStack(spacing: 4) {
-                                ForEach(0..<tour.steps.count, id: \.self) { i in
-                                    Capsule().fill(i <= tour.index ? ArcaTheme.ember : .white.opacity(0.15))
-                                        .frame(width: i == tour.index ? 16 : 6, height: 5)
-                                }
-                            }
-                            Spacer()
-                            Button(L("건너뛰기", "Skip")) { tour.skip() }
-                                .buttonStyle(.plain)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
-                            if let cta = step.cta {
-                                Button { tour.startRecordingAndFinish() } label: {
-                                    Label(cta, systemImage: "waveform")
-                                        .font(.system(.callout, weight: .bold))
-                                        .padding(.horizontal, 14).padding(.vertical, 7)
-                                        .background(ArcaTheme.ember, in: Capsule())
-                                        .foregroundStyle(.white)
-                                }
-                                .buttonStyle(.arcaPress)
-                            } else {
-                                Button { tour.next() } label: {
-                                    Text(tour.isLast ? L("완료", "Done") : L("다음", "Next"))
-                                        .font(.system(.callout, weight: .bold))
-                                        .padding(.horizontal, 16).padding(.vertical, 7)
-                                        .background(ArcaTheme.ember, in: Capsule())
-                                        .foregroundStyle(.white)
-                                }
-                                .buttonStyle(.arcaPress)
-                            }
-                        }
-                    }
-                }
+                FloatingTourBubble(
+                    step: step,
+                    stepCount: tour.steps.count,
+                    index: tour.index,
+                    isLast: tour.isLast,
+                    onSkip: { tour.skip() },
+                    onRecord: { tour.startRecordingAndFinish() },
+                    onNext: { tour.next() }
+                )
                 .frame(width: 500)
             }
             .padding(12)
@@ -230,30 +197,15 @@ private struct FloatingOrbView: View {
         } else {
             HStack(spacing: 10) {
                 if hovering {
-                    HStack(spacing: 6) {
-                        Button {
+                    FloatingHoverPill(
+                        isRecording: isRecording,
+                        onRecord: {
                             if isRecording { services.stopRecording() } else { services.startRecording() }
-                        } label: {
-                            Image(systemName: isRecording ? "stop.fill" : "waveform")
-                                .font(.system(size: 13, weight: .bold))
-                                .frame(width: 30, height: 30)
-                                .foregroundStyle(isRecording ? ArcaTheme.recording : .white)
-                        }
-                        .buttonStyle(.plain)
-                        .help(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
-                        Button {
+                        },
+                        onChat: {
                             NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
-                        } label: {
-                            Image(systemName: "keyboard")
-                                .font(.system(size: 13, weight: .bold))
-                                .frame(width: 30, height: 30)
-                                .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
-                        .help(L("채팅 열기", "Open chat"))
-                    }
-                    .padding(.horizontal, 6)
-                    .background(ArcaTheme.surface2.opacity(0.95), in: Capsule())
+                    )
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
                 orb(size: 58)
@@ -286,6 +238,94 @@ private struct FloatingOrbView: View {
             Divider()
             Button(L("숨기기 (설정에서 다시 켤 수 있어요)", "Hide (turn it back on in Settings)")) {
                 services.setFloatingCompanion(enabled: false)
+            }
+        }
+    }
+}
+
+struct FloatingHoverPill: View {
+    let isRecording: Bool
+    let onRecord: () -> Void
+    let onChat: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                onRecord()
+            } label: {
+                Image(systemName: isRecording ? "stop.fill" : "waveform")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 30, height: 30)
+                    .foregroundStyle(isRecording ? ArcaTheme.recording : .white)
+            }
+            .buttonStyle(.plain)
+            .help(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
+            Button {
+                onChat()
+            } label: {
+                Image(systemName: "keyboard")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 30, height: 30)
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .help(L("채팅 열기", "Open chat"))
+        }
+        .padding(.horizontal, 6)
+        .background(ArcaTheme.surface2.opacity(0.95), in: Capsule())
+    }
+}
+
+struct FloatingTourBubble: View {
+    let step: TourDirector.Step
+    let stepCount: Int
+    let index: Int
+    let isLast: Bool
+    let onSkip: () -> Void
+    let onRecord: () -> Void
+    let onNext: () -> Void
+
+    var body: some View {
+        SpeechBubble {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(step.title)
+                    .font(.system(.headline, weight: .bold))
+                Text(step.body)
+                    .font(.system(.callout))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        ForEach(0..<stepCount, id: \.self) { i in
+                            Capsule().fill(i <= index ? ArcaTheme.ember : .white.opacity(0.15))
+                                .frame(width: i == index ? 16 : 6, height: 5)
+                        }
+                    }
+                    Spacer()
+                    Button(L("건너뛰기", "Skip")) { onSkip() }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.5))
+                    if let cta = step.cta {
+                        Button { onRecord() } label: {
+                            Label(cta, systemImage: "waveform")
+                                .font(.system(.callout, weight: .bold))
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(ArcaTheme.ember, in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.arcaPress)
+                    } else {
+                        Button { onNext() } label: {
+                            Text(isLast ? L("완료", "Done") : L("다음", "Next"))
+                                .font(.system(.callout, weight: .bold))
+                                .padding(.horizontal, 16).padding(.vertical, 7)
+                                .background(ArcaTheme.ember, in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.arcaPress)
+                    }
+                }
             }
         }
     }

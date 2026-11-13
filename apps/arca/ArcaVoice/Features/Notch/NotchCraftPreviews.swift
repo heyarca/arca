@@ -1,0 +1,114 @@
+#if DEBUG && os(macOS)
+import AppKit
+import SwiftUI
+import SwiftData
+import ArcaVoiceKit
+
+@MainActor
+enum NotchCraftPreviews {
+    static func render(to directory: URL) {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+            SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self,
+            ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self])
+        let container = try! ModelContainer(for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let entries = [
+            ChatLogEntry(role: "user", text: "Send Rowan the recap and the deck from today’s call."),
+            ChatLogEntry(role: "assistant", text: "I drafted it from what you promised at 14:32.")
+        ]
+        entries.forEach { container.mainContext.insert($0) }
+        let task = TodoTask(title: "Contract draft from Rowan", source: "preview")
+        task.state = .needsUser
+        container.mainContext.insert(task)
+        try? container.mainContext.save()
+        let geometry = NotchWindowController.NotchGeometry(notchWidth: 200, notchHeight: 32, hasNotch: true)
+        for key in ["idle", "recording", "prompt", "dashboard", "chat", "long", "korean", "error", "empty"] {
+            let agent = NotchAgent()
+            let coordinator = RecordingCoordinator()
+            if key == "recording" { coordinator.prepareInertRecordingPreview() }
+            if key == "prompt" { agent.offerMeeting(label: "Juniper") }
+            if key == "dashboard" || key == "empty" { agent.hoverOpen() }
+            if key == "error" { agent.showNotice("Couldn’t read the screenshot. Check your connection and try again.") }
+            if ["chat", "long", "korean"].contains(key) {
+                agent.startBlankChat()
+                let text = key == "korean" ? "오늘 회의 내용을 정리하고 다음 주까지 검토할 계약서 초안을 찾아주세요."
+                    : key == "long" ? String(repeating: "Fictional transcript: the Juniper team will review the proposal before the next meeting. ", count: 8)
+                    : "Fictional recap ready for review. Nothing was sent."
+                agent.chat?.restore(from: [ChatLogEntry(role: "user", text: text)])
+            }
+            let data = key == "empty" ? try! ModelContainer(for: schema,
+                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)) : container
+            let height: CGFloat = ["idle", "recording"].contains(key) ? 96 : key == "prompt" ? 150 : 560
+            for scheme in [ColorScheme.light, .dark] {
+                let view = ZStack(alignment: .top) {
+                    desktop(scheme)
+                    NotchView(agent: agent, coordinator: coordinator, geometry: geometry)
+                        .modelContainer(data).environment(\.colorScheme, .dark)
+                }
+                capture(view, size: NSSize(width: 1512, height: height),
+                        to: directory.appendingPathComponent("mac-notch-\(key)-\(scheme == .light ? "light" : "dark").png"))
+            }
+        }
+        let step = TourDirector.Step(section: nil, title: "Tap me to start recording",
+            body: "Today’s memories and to-dos show up in Chat and Actions.", cta: nil)
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            capture(ZStack {
+                desktop(scheme)
+                HStack(spacing: 10) {
+                    FloatingHoverPill(isRecording: false, onRecord: {}, onChat: {})
+                    ArcaPet(size: 72.5, mood: .idle, desktopCompanion: true)
+                        .frame(width: 92.8, height: 92.8)
+                }
+            }, size: NSSize(width: 640, height: 130),
+                to: directory.appendingPathComponent("mac-floating-pill-\(suffix).png"))
+            capture(ZStack {
+                desktop(scheme)
+                HStack(spacing: 6) {
+                    ArcaPet(size: 80, mood: .excited, desktopCompanion: true)
+                        .frame(width: 102.4, height: 102.4)
+                    FloatingTourBubble(step: step, stepCount: 7, index: 1, isLast: false,
+                        onSkip: {}, onRecord: {}, onNext: {}).frame(width: 500)
+                }
+            }, size: NSSize(width: 640, height: 210),
+                to: directory.appendingPathComponent("mac-floating-tour-\(suffix).png"))
+        }
+    }
+
+    static func desktop(_ scheme: ColorScheme) -> some View {
+        LinearGradient(colors: scheme == .light
+            ? [Color(hex: 0xE7EDF4), Color(hex: 0xEAD8CE)]
+            : [Color(hex: 0x1B2030), Color(hex: 0x2A1E1A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    static func capture<V: View>(_ view: V, size: NSSize, to url: URL) {
+        let appearance = NSAppearance(named: .darkAqua)!
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark)
+            .frame(width: size.width, height: size.height))
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderBack(nil)
+        appearance.performAsCurrentDrawingAppearance {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            RunLoop.main.run(mode: .default, before: Date())
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+            bitmap.size = size
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.close()
+    }
+}
+#endif
