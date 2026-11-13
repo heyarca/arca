@@ -657,6 +657,7 @@ private extension ActionsReviewBody {
                 }
                 desktopFooter
             }
+            .disabled(showLegacyControls)
         }
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
