@@ -189,7 +189,7 @@ enum NotchCraftPreviews {
         }
     }
 
-        private static func assertDashboardPresentationLifetime() {
+    private static func assertDashboardPresentationLifetime() {
         let agent = NotchAgent()
         let state = NotchPresentationProbeState()
         let startedAt = ProcessInfo.processInfo.systemUptime
