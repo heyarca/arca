@@ -73,6 +73,14 @@ struct CompanionHomeView: View {
     @State private var tourFocus: ArcaSection?
     @State private var sidebarFrames: [ArcaSection: CGRect] = [:]
 
+    init(initialSection: ArcaSection = .home, selectedSession: RecordingSession? = nil,
+         showingRecorder: Bool = false, showingRightRail: Bool = false) {
+        _mode = State(initialValue: initialSection)
+        _selectedSession = State(initialValue: selectedSession)
+        _showRecorder = State(initialValue: showingRecorder)
+        _showRightRail = State(initialValue: showingRightRail)
+    }
+
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
@@ -1058,6 +1066,84 @@ extension CompanionHomeView {
         session.note = note
         context.insert(session)
         try? context.save()
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+@MainActor
+enum MacWindowPreviews {
+    static func render(to directory: URL) {
+        let schema = Schema([
+            RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+            SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+            ReplyProposal.self, ActionProposal.self
+        ])
+        let container = try! ModelContainer(for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let session = LibraryCraftPreviews.seed(in: container.mainContext)
+        session.title = "Fictional Juniper project — 다음 분기 제품 계획과 고객 인터뷰 결과 검토"
+        let task = TodoTask(title: "Review Rowan’s fictional recap", actionKind: .send, source: "preview")
+        task.state = .needsUser
+        task.resultMarkdown = "Fictional fixture. Nothing has been sent."
+        container.mainContext.insert(task)
+        try? container.mainContext.save()
+
+        let scenes: [(String, ArcaSection, RecordingSession?, Bool)] = [
+            ("chat", .chat, nil, false), ("chat-new", .home, nil, false),
+            ("note", .library, session, false), ("record", .library, nil, true),
+            ("actions", .tasks, nil, false), ("day", .day, nil, false),
+            ("memory", .memory, nil, false), ("shell-condition", .condition, nil, false),
+            ("shell-wiki", .wiki, nil, false), ("shell-skills", .skills, nil, false),
+            ("shell-shop", .shop, nil, false), ("shell-library-empty", .library, nil, false),
+            ("compact", .chat, nil, false)
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            for (key, section, selected, recorder) in scenes {
+                let size = key == "compact" ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
+                capture(CompanionHomeView(initialSection: section, selectedSession: selected,
+                                          showingRecorder: recorder)
+                    .modelContainer(container), size: size, scheme: scheme,
+                    to: directory.appendingPathComponent("mac-\(key)-\(scheme == .light ? "light" : "dark").png"))
+            }
+            capture(NavigationStack { SettingsView() }.modelContainer(container),
+                    size: NSSize(width: 1440, height: 900), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-shell-settings-\(scheme == .light ? "light" : "dark").png"))
+            capture(ChatWindowView().modelContainer(container),
+                    size: NSSize(width: 520, height: 680), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-chatwin-\(scheme == .light ? "light" : "dark").png"))
+        }
+    }
+
+    /// A never-visible AppKit host also draws TextField, ScrollView and split-view content.
+    static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme, to url: URL) {
+        let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
+            .frame(width: size.width, height: size.height))
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderBack(nil)
+        appearance.performAsCurrentDrawingAppearance {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            RunLoop.main.run(mode: .default, before: Date())
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+            bitmap.size = size
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.close()
     }
 }
 #endif
