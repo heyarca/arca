@@ -34,6 +34,13 @@ enum MacChatPreviews {
     }
 
     static func verifyListModel() {
+        var inbox = MacInboxPresentation()
+        precondition(!inbox.isPresented)
+        inbox.handle(.pasteMessage)
+        precondition(inbox.isPresented)
+        inbox.isPresented = false
+        inbox.handle(.refreshInbox)
+        precondition(inbox.isPresented)
         let now = Date.now
         let sample = [
             ChatLogEntry(role: "user", text: "A real first request", conversationId: "a", createdAt: now.addingTimeInterval(-60)),
@@ -55,7 +62,7 @@ enum MacChatPreviews {
 
     static func render(to dir: URL) {
         verifyListModel()
-        try? "PASS: conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
+        try? "PASS: menu paste/refresh presents independent inbox sheet; conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
             to: dir.appendingPathComponent("mac-chat-model-checks.txt"), atomically: true, encoding: .utf8)
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
                              SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
@@ -96,7 +103,7 @@ enum MacChatPreviews {
                 Rectangle().fill(ArcaTheme.line).frame(width: 1)
                 CompanionChatThread(chat: chat, onBack: {})
                 Rectangle().fill(ArcaTheme.line).frame(width: 1)
-                CompanionTodoRail().frame(width: 374)
+                CompanionTodoRail(onHide: {}).frame(width: 374)
             }.modelContainer(container), size: NSSize(width: 1208, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-pane-\(suffix).png"))
             MacWindowPreviews.capture(CompanionHomeView.chatPreview(chat, showsInspector: true).modelContainer(container),
@@ -120,6 +127,11 @@ enum MacChatPreviews {
             MacWindowPreviews.capture(CompanionHomeView.chatPreview(windowChat, showsInspector: true).modelContainer(container),
                 size: NSSize(width: 900, height: 700), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-compact-drawer-\(scheme == .light ? "light" : "dark").png"))
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(MacPasteMessageView().modelContainer(container),
+                size: NSSize(width: 460, height: 320), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-paste-\(scheme == .light ? "light" : "dark").png"))
         }
         let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
                                   original: "Fictional request for a recap.", draft: "Fictional draft — nothing has been sent.")

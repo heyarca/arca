@@ -3,6 +3,17 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
+struct MacInboxPresentation {
+    var isPresented = false
+
+    mutating func handle(_ command: MacShellCommand) {
+        switch command {
+        case .pasteMessage, .refreshInbox: isPresented = true
+        default: break
+        }
+    }
+}
+
 /// Shared message input for the macOS shell and quick actions.
 struct MacPasteMessageView: View {
     @Environment(\.modelContext) private var context
