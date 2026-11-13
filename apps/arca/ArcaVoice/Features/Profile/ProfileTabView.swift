@@ -83,7 +83,11 @@ struct ProfileTabView: View {
                 ArcaInfoCard { ProfileConnectLink() }
                 #endif
                 ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
-                    NavigationLink { ProfilePeopleView() } label: {
+                    NavigationLink { ProfilePeopleView()
+                    #if os(macOS)
+                    .macProfileDestination(hasBackHeader: true)
+                    #endif
+ } label: {
                         HStack(spacing: 0) {
                             if let peopleCount {
                                 Text(L("\(peopleCount)명 · ", peopleCount == 1 ? "1 person · " : "\(peopleCount) people · ")).foregroundStyle(ArcaTheme.mute)
@@ -128,14 +132,30 @@ struct ProfileTabView: View {
                     } label: {
                         ProfileSettingsRow(title: L("ARCA 계정", "ARCA account"), value: accountLabel)
                     }
-                    NavigationLink { ProfileVoiceSettingsView() } label: {
+                    NavigationLink { ProfileVoiceSettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+ } label: {
                         ProfileSettingsRow(title: L("내 목소리", "Your voice"), value: L("받아쓰기", "Transcription"))
                     }
-                    NavigationLink { ProfileConnectionsView(hub: hub) } label: {
+                    NavigationLink { ProfileConnectionsView(hub: hub)
+                    #if os(macOS)
+                    .macProfileDestination(hasBackHeader: true)
+                    #endif
+ } label: {
                         ProfileSettingsRow(title: L("연결된 앱", "Connected apps"), value: hub.lastError == nil ? "\(hub.accounts.count)" : "—")
                     }
                     NavigationLink {
                         BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+
                             .navigationTitle(L("메모리", "Memory"))
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
@@ -143,15 +163,27 @@ struct ProfileTabView: View {
                     } label: {
                         ProfileSettingsRow(title: L("메모리", "Memory"), value: "")
                     }
-                    NavigationLink { SettingsView() } label: {
+                    NavigationLink { SettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+ } label: {
                         ProfileSettingsRow(title: L("모든 설정", "All settings"), value: "", separator: false)
                     }
                     Color.clear.frame(height: 6)
                 }
                 .buttonStyle(.plain)
             }
-            .navigationDestination(isPresented: $editing) { ProfileView() }
-            .navigationDestination(isPresented: $settings) { SettingsView() }
+            .navigationDestination(isPresented: $editing) { ProfileView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+ }
+            .navigationDestination(isPresented: $settings) { SettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+ }
             .task {
                 #if DEBUG
                 if let scene = UserDefaults.standard.string(forKey: "arcaProfileScene"), scene != "unpaired", previewPath.isEmpty {
@@ -177,13 +209,33 @@ struct ProfileTabView: View {
             .navigationDestination(for: String.self) { scene in
                 switch scene {
                 case "people": ProfilePeopleView()
+                    #if os(macOS)
+                    .macProfileDestination(hasBackHeader: true)
+                    #endif
+
                 #if os(iOS)
                 case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown", "person-recording", "person-recording-gone", "person-recorder", "person-recorder-stopped", "person-recorder-failed":
                     ProfilePersonView(person: ProfileCraftFixtures.person)
                 #endif
                 case "connections": ProfileConnectionsView(hub: hub)
+                    #if os(macOS)
+                    .macProfileDestination(hasBackHeader: true)
+                    #endif
+
                 case "voice": ProfileVoiceSettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+
                 case "settings": SettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+
                 #if targetEnvironment(simulator)
                 case "ai-account": AIAccountView()
                 case "ai-key": ClaudeKeyView()
@@ -278,9 +330,15 @@ private struct ProfilePage<Header: View, Content: View>: View {
 private struct ProfileBackHeader: View {
     @Environment(\.dismiss) private var dismiss
     var title: String
+    var showsBack = true
     var body: some View {
         ArcaFloatingHeader {
-            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
+            if showsBack {
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
+                    #if os(macOS)
+                    .keyboardShortcut("[", modifiers: .command)
+                    #endif
+            }
         } center: {
             ArcaHeaderTitlePill(title: title, desktop: profileDesktopGlass)
         } trailing: { EmptyView() }
@@ -412,6 +470,9 @@ struct ProfilePeopleView: View {
         ProfilePage {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
+                #if os(macOS)
+                .keyboardShortcut("[", modifiers: .command)
+                #endif
             } center: {
                 ArcaHeaderTitlePill(title: L("사람들", "People"), desktop: profileDesktopGlass)
             } trailing: {
@@ -532,6 +593,10 @@ private struct ProfilePeopleGroups: View {
                 ForEach(rows) { person in
                     NavigationLink {
                         ProfilePersonView(person: person)
+                    #if os(macOS)
+                    .macProfileDestination(hasBackHeader: true)
+                    #endif
+
                     } label: {
                         ArcaListRow(showsSeparator: person.id != rows.last?.id) {
                             HStack(spacing: 12) {
@@ -660,6 +725,9 @@ struct ProfilePersonView: View {
         ProfilePage {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
+                #if os(macOS)
+                .keyboardShortcut("[", modifiers: .command)
+                #endif
             } center: {
                 ArcaHeaderIdentity(name: firstName, desktop: profileDesktopGlass) {
                     ProfileIdentityAvatar(name: current.name, personID: current.id, size: 58)
@@ -736,6 +804,9 @@ struct ProfilePersonView: View {
                 services.sessionToOpen = saved
             })
                 .environment(AppServices.shared.coordinator)
+                #if os(macOS)
+                .macProfileDestination()
+                #endif
                 #if DEBUG && targetEnvironment(simulator)
                 .task {
                     if ["person-recorder-stopped", "person-recorder-failed"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
@@ -1024,12 +1095,15 @@ private struct ProfileRecordingDestination: View {
     var body: some View {
         RecordingDestination(directory: directory) {
             ProfilePage {
-                ProfileBackHeader(title: L("녹음", "Recording"))
+                ProfileBackHeader(title: L("녹음", "Recording"), showsBack: !profileDesktopGlass)
             } content: {
                 Text(L("이 녹음은 더 이상 사용할 수 없어요.", "This recording is no longer available."))
                     .arcaText(.body).foregroundStyle(ArcaTheme.mute)
             }
         }
+        #if os(macOS)
+        .macProfileDestination()
+        #endif
         #if DEBUG && targetEnvironment(simulator)
         .task {
             if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-recording-gone" {
@@ -1089,6 +1163,10 @@ struct ProfileConnectionsView: View {
             connections(connected: false)
             ArcaInfoCard {
                 NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+
                         #if os(iOS)
                         .arcaLegacyDark()
                         #endif
@@ -1123,7 +1201,11 @@ struct ProfileConnectionsView: View {
                 ForEach(rows) { connector in
                     #if os(iOS)
                     if connected {
-                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
+                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+.arcaLegacyDark() } label: {
                             connectorRow(connector, connected: true, last: connector.id == rows.last?.id)
                         }.buttonStyle(.plain)
                     } else {
@@ -1140,7 +1222,11 @@ struct ProfileConnectionsView: View {
                         }.buttonStyle(.plain).disabled(connecting != nil || !hub.isConfigured)
                     }
                     #else
-                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()) } label: {
+                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
+ } label: {
                         connectorRow(connector, connected: connected, last: connector.id == rows.last?.id)
                     }.buttonStyle(.plain)
                     #endif

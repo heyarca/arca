@@ -728,6 +728,9 @@ private struct CalendarConnectorRow: View {
     var body: some View {
         NavigationLink {
             CalendarConnectView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "calendar.badge.checkmark")

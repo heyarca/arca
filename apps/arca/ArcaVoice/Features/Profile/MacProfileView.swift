@@ -70,10 +70,10 @@ struct MacProfileView: View {
                 }
             }
             .background(ArcaTheme.bg).foregroundStyle(ArcaTheme.ink)
-            .navigationDestination(isPresented: $editing) { ProfileView().onDisappear(perform: reload) }
-            .navigationDestination(isPresented: $settings) { SettingsView(embedded: true).onDisappear(perform: reload) }
-            .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry) }
-            .navigationDestination(isPresented: $shop) { ShopView() }
+            .navigationDestination(isPresented: $editing) { ProfileView().macProfileDestination().onDisappear(perform: reload) }
+            .navigationDestination(isPresented: $settings) { SettingsView(embedded: true).macProfileDestination().onDisappear(perform: reload) }
+            .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry).macProfileDestination() }
+            .navigationDestination(isPresented: $shop) { ShopView().macProfileDestination() }
             .task(id: refreshGeneration) { await refresh() }
             .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in reload() }
         }
@@ -93,7 +93,7 @@ struct MacProfileView: View {
     private var thirdColumn: some View {
         VStack(spacing: 12) {
             ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
-                NavigationLink { ProfilePeopleView() } label: {
+                NavigationLink { ProfilePeopleView().macProfileDestination(hasBackHeader: true) } label: {
                     HStack(spacing: 0) {
                         if let peopleCount { Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).fontWeight(.regular).foregroundStyle(ArcaTheme.mute) }
                         Text(L("모두 보기", "See everyone"))
@@ -191,7 +191,7 @@ struct MacProfileView: View {
             Button { settings = true } label: { ProfileSettingsRow(title: L("노치의 ARCA", "ARCA in the notch"), value: notchStyle == "cozy" ? L("포근하게", "Cozy") : L("깔끔하게", "Clean")) }
             Button { settings = true } label: { ProfileSettingsRow(title: L("플로팅 ARCA", "Floating ARCA"), value: (UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true) ? L("켜짐", "On") : L("꺼짐", "Off")) }
             Button { settings = true } label: { ProfileSettingsRow(title: L("ARCA가 혼자 할 수 있는 일", "What ARCA may do alone"), value: AutonomyLevel(rawValue: autonomyRaw)?.label ?? "") }
-            NavigationLink { StorageSettingsView() } label: { ProfileSettingsRow(title: L("저장 공간", "Storage"), value: StorageJanitor.format(StorageJanitor.shared.report.audioBytes + StorageJanitor.shared.report.dayLogBytes + StorageJanitor.shared.report.logBytes), separator: false) }
+            NavigationLink { StorageSettingsView().macProfileDestination() } label: { ProfileSettingsRow(title: L("저장 공간", "Storage"), value: StorageJanitor.format(StorageJanitor.shared.report.audioBytes + StorageJanitor.shared.report.dayLogBytes + StorageJanitor.shared.report.logBytes), separator: false) }
             Color.clear.frame(height: 6)
         }.buttonStyle(.plain)
         .contextMenu {
@@ -220,12 +220,12 @@ struct MacProfileView: View {
             }
             if !ArcaEdition.isBeta {
                 VStack(spacing: 0) {
-                    NavigationLink { SkillsView(onTry: onTry) } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: L("\(SkillsView.catalog.count)개 중 \(readySkillCount)개", "\(readySkillCount) of \(SkillsView.catalog.count)")) }
-                    NavigationLink { ShopView() } label: { ProfileSettingsRow(title: L("코트", "Coats"), value: L("\(progress.ownedSkinIds.count)개 보유", "\(progress.ownedSkinIds.count) owned"), separator: false) }
+                    NavigationLink { SkillsView(onTry: onTry).macProfileDestination() } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: L("\(SkillsView.catalog.count)개 중 \(readySkillCount)개", "\(readySkillCount) of \(SkillsView.catalog.count)")) }
+                    NavigationLink { ShopView().macProfileDestination() } label: { ProfileSettingsRow(title: L("코트", "Coats"), value: L("\(progress.ownedSkinIds.count)개 보유", "\(progress.ownedSkinIds.count) owned"), separator: false) }
                 }.padding(.horizontal, -18)
             }
         }.buttonStyle(.plain)
-        .contextMenu { NavigationLink { SkinsView() } label: { Text(L("스킨", "Skins")) } }
+        .contextMenu { NavigationLink { SkinsView().macProfileDestination() } label: { Text(L("스킨", "Skins")) } }
     }
 
     private var connectionsCard: some View {
@@ -233,7 +233,7 @@ struct MacProfileView: View {
             ProfileCardTitle(title: L("연결된 앱", "Connected apps"), symbol: "link")
                 .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
             ForEach(["GMAIL", "GOOGLECALENDAR", "SLACK"], id: \.self) { slug in
-                NavigationLink { ConnectorsView().onDisappear(perform: reload) } label: {
+                NavigationLink { ConnectorsView().macProfileDestination().onDisappear(perform: reload) } label: {
                     HStack(spacing: 9) {
                         Image(systemName: slug == "GMAIL" ? "envelope" : slug == "SLACK" ? "number" : "calendar")
                             .font(.system(size: 18)).frame(width: 18).foregroundStyle(ArcaTheme.dim)
@@ -250,7 +250,7 @@ struct MacProfileView: View {
             }
             Color.clear.frame(height: 6)
         }.buttonStyle(.plain)
-        .contextMenu { NavigationLink { ConnectorsView().onDisappear(perform: reload) } label: { Text(L("모든 연결", "All connectors")) } }
+        .contextMenu { NavigationLink { ConnectorsView().macProfileDestination().onDisappear(perform: reload) } label: { Text(L("모든 연결", "All connectors")) } }
     }
 
     private var devicesCard: some View {

@@ -272,6 +272,9 @@ struct SettingsView: View {
 
             NavigationLink {
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                         #if os(iOS)
                         .arcaLegacyDark()
                         #endif
@@ -457,6 +460,9 @@ struct SettingsView: View {
             Section {
                 NavigationLink {
                     ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                         #if os(iOS)
                         .arcaLegacyDark()
                         #endif
@@ -465,6 +471,9 @@ struct SettingsView: View {
                 }
                 NavigationLink {
                     SkinsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                         #if os(iOS)
                         .arcaLegacyDark()
                         #endif
@@ -473,11 +482,17 @@ struct SettingsView: View {
                 }
                 NavigationLink {
                     BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
                 NavigationLink {
                     StorageSettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
                 }
@@ -519,6 +534,9 @@ struct SettingsView: View {
             Section(L("내 정보", "My Info")) {
                 NavigationLink {
                     ProfileView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
                 }
@@ -700,6 +718,9 @@ struct SettingsView: View {
         Section {
             NavigationLink {
                 ProfileView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
             } label: {
                 Label(ownerName.isEmpty ? L("프로필", "Profile") : ownerName, systemImage: "person.crop.circle")
             }
@@ -732,6 +753,9 @@ struct SettingsView: View {
             }
             NavigationLink {
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                         #if os(iOS)
                         .arcaLegacyDark()
                         #endif
@@ -740,6 +764,9 @@ struct SettingsView: View {
             }
             NavigationLink {
                 StorageSettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
             } label: {
                 Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
             }
