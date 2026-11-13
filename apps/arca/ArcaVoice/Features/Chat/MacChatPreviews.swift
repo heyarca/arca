@@ -6,6 +6,13 @@ import Observation
 
 @MainActor
 enum MacChatPreviews {
+    private static let container: ModelContainer = {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+                             SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+                             ReplyProposal.self, ActionProposal.self])
+        return try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }()
+
     static func entries(_ state: String = "figma") -> [ChatLogEntry] {
         if state == "empty" { return [] }
         let rows: [(String, String, String?, TimeInterval)] = state == "long-ko" ? [
@@ -101,10 +108,7 @@ enum MacChatPreviews {
         measureSummaryInvalidation(to: dir)
         try? "PASS: conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
             to: dir.appendingPathComponent("mac-chat-model-checks.txt"), atomically: true, encoding: .utf8)
-        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
-                             SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
-                             ReplyProposal.self, ActionProposal.self])
-        let container = try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let container = Self.container
         let draft = TodoTask(title: "Email to Kim", actionKind: .send, source: "chat:preview")
         draft.state = .needsUser
         draft.resultMarkdown = "Fictional draft. Nothing has been sent."
