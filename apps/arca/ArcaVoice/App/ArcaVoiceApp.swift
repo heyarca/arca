@@ -9,6 +9,9 @@ import UIKit
 struct ArcaVoiceApp: App {
     let container: ModelContainer
     @State private var language = ArcaLanguage.shared
+    #if os(macOS)
+    @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
+    #endif
     #if os(iOS)
     @UIApplicationDelegateAdaptor(ArcaAppDelegate.self) private var appDelegate
     #endif
@@ -58,7 +61,7 @@ struct ArcaVoiceApp: App {
         CrashDiagnosticsReporter.start()
         CaptureTrace.sink = { DebugTrace.log("capture: \($0)") }
         #if os(macOS)
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        appearance.apply()
         // The ~/.arca staging file still wins on the Mac (rotate keys there).
         ArcaConfig.importVoiceKeysIntoKeychainIfNeeded()
         #endif
@@ -72,6 +75,9 @@ struct ArcaVoiceApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                #if os(macOS)
+                .onChange(of: appearance) { _, value in value.apply() }
+                #endif
                 // Copy is resolved at render time, so switching language has to
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.
@@ -205,6 +211,31 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in
             AppServices.shared.recoverOrphanedRecordings()
             AppServices.shared.retryFailedFinalPasses()
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+enum MacAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let defaultsKey = "macAppearance"
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: L("시스템", "System")
+        case .light: L("라이트", "Light")
+        case .dark: L("다크", "Dark")
+        }
+    }
+
+    @MainActor
+    func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
     }
 }

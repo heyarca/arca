@@ -11,6 +11,7 @@ enum SettingsStatusColor {
 struct SettingsView: View {
     #if os(macOS)
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
     #endif
     @State private var language = ArcaLanguage.shared
     @AppStorage("ownerName") private var ownerName = "Me"
@@ -435,6 +436,17 @@ struct SettingsView: View {
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.
     @ViewBuilder private var fullSections: some View {
             accountSection
+
+            #if os(macOS)
+            Section(L("외관", "Appearance")) {
+                Picker(L("외관", "Appearance"), selection: $appearance) {
+                    ForEach(MacAppearance.allCases) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                .onChange(of: appearance) { _, value in value.apply() }
+            }
+            #endif
 
             Section {
                 NavigationLink {
