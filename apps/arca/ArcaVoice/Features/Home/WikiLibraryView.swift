@@ -58,7 +58,6 @@ struct WikiChapter: Identifiable, Hashable {
 }
 
 struct WikiIndexView: View {
-    var embedded = false
     @Query private var facts: [MemoryFact]
     @Query private var sessions: [RecordingSession]
     @State private var markdown = ""
@@ -86,12 +85,7 @@ struct WikiIndexView: View {
                 UserWikiScreen()
             }
         } else {
-            if embedded {
-                indexBody
-            } else {
-                ScrollView { indexBody }
-                    .scrollContentBackground(.hidden)
-            }
+            indexBody
         }
     }
 

@@ -163,9 +163,6 @@ struct ActionsNeedsYouCard: View {
         try? task.modelContext?.save()
         RelaySync.shared.scheduleSync()
     }
-
-
-
 }
 
 /// The same terminal actions on every Actions task surface.

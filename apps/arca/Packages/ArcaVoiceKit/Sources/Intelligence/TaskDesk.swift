@@ -77,7 +77,7 @@ public final class TaskDesk {
             task.state = .done
             log(task.uid, evidence, .done)
         } catch {
-            // iOS-only for this UI change; the same terminal-state protection is valid on Mac.
+            // Mac retains its existing execution semantics; this protection also applies there.
             #if os(iOS)
             guard task.state != .done && task.state != .trashed else { return }
             #endif

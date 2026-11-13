@@ -137,8 +137,7 @@ struct HomeView: View {
         petLastSeen = now
     }
 
-    var body: some View {
-        ScrollViewReader { proxy in
+    private var libraryScroll: some View {
         ScrollView {
             VStack(spacing: 18) {
                 if !isSearching {
@@ -171,7 +170,7 @@ struct HomeView: View {
                 if isSearching || pane == .meetings {
                     SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
                 } else {
-                    WikiIndexView(embedded: true)
+                    WikiIndexView()
                 }
                 #if DEBUG && targetEnvironment(simulator)
                 if UserDefaults.standard.bool(forKey: "arcaWikiPreview") {
@@ -185,26 +184,38 @@ struct HomeView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    @ViewBuilder
+    private var page: some View {
         #if DEBUG && targetEnvironment(simulator)
-        .task {
-            if UserDefaults.standard.bool(forKey: "arcaParticipantPrepPreview") {
-                services.participantPrep.prepareInertPreview()
-                services.participantPrep.draft = "Juniper, Rowan"
-                services.participantPrep.commitDraft()
-                showingParticipantPrep = true
-            }
-            guard UserDefaults.standard.bool(forKey: "arcaWikiPreview") else { return }
-            AccountDefaults.set((1...18).map {
-                "## Fictional chapter \($0)\n\nNotes about the invented Juniper project, chapter \($0)."
-            }.joined(separator: "\n\n"), for: "userWikiMarkdown")
-            pane = .wiki
-            if UserDefaults.standard.bool(forKey: "arcaWikiPreviewBottom") {
-                try? await Task.sleep(for: .milliseconds(400))
-                proxy.scrollTo("wiki-preview-bottom", anchor: .bottom)
-            }
+        ScrollViewReader { proxy in
+            libraryScroll
+                .task {
+                    if UserDefaults.standard.bool(forKey: "arcaParticipantPrepPreview") {
+                        services.participantPrep.prepareInertPreview()
+                        services.participantPrep.draft = "Juniper, Rowan"
+                        services.participantPrep.commitDraft()
+                        showingParticipantPrep = true
+                    }
+                    guard UserDefaults.standard.bool(forKey: "arcaWikiPreview") else { return }
+                    AccountDefaults.set((1...18).map {
+                        "## Fictional chapter \($0)\n\nNotes about the invented Juniper project, chapter \($0)."
+                    }.joined(separator: "\n\n"), for: "userWikiMarkdown")
+                    pane = .wiki
+                    if UserDefaults.standard.bool(forKey: "arcaWikiPreviewBottom") {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        proxy.scrollTo("wiki-preview-bottom", anchor: .bottom)
+                    }
+                }
         }
+        #else
+        libraryScroll
         #endif
-        }
+    }
+
+    var body: some View {
+        page
         .scrollDismissesKeyboard(.interactively)
         .background(ArcaTheme.bg)
         .onChange(of: searchText) { _, text in
