@@ -4,28 +4,6 @@ import SwiftData
 import AppKit
 import ArcaVoiceKit
 
-extension MacProfileView {
-    static func fixture(_ state: String) -> MacProfileView {
-        var profile = ArcaProfileClient.Profile()
-        profile.displayName = state == "korean" ? "서하 윤" : state == "long" ? "Alexandria Rowan Juniper Research Studio" : "Mira Rowan"
-        profile.company = state == "long" ? "Fictional Juniper Research and Community Design Studio" : "Juniper Studio"
-        profile.headline = state == "korean" ? "사람과 에이전트가 함께 일하는 방법을 만들어요." : "Building thoughtful tools for people and their work."
-        return MacProfileView(onNavigate: { _ in }, onTry: { _ in },
-            profile: profile,
-            handles: state == "empty" ? [] : [ProfileCraftFixtures.handle],
-            recentPeople: state == "empty" ? [] : people(state),
-            peopleCount: state == "empty" ? 0 : people(state).count,
-            loading: state == "loading", failed: state == "error", loaded: true)
-    }
-
-    private static func people(_ state: String) -> [BrainPerson] {
-        guard state == "many" else { return ProfileCraftFixtures.people }
-        return (1...40).map { index in
-            BrainPerson(id: "fictional-\(index)", slug: "people/fictional-\(index)", name: "Fictional guest \(index)", encounterCount: 1)
-        }
-    }
-}
-
 @MainActor
  enum MacProfilePreviews {
     private static let container: ModelContainer = {

@@ -12,14 +12,14 @@ struct MacProfileView: View {
     @AppStorage("ownerName") private var ownerName = ""
     @AppStorage("notchStyle") private var notchStyle = "cozy"
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
-    @State var profile = ArcaProfileClient.Profile()
-    @State var handles: [ConnectHandle] = []
-    @State var recentPeople: [BrainPerson] = []
-    @State var peopleCount: Int?
-    @State var photo: Data?
-    @State var loading = false
-    @State var failed = false
-    @State var loaded = false
+    @State private var profile = ArcaProfileClient.Profile()
+    @State private var handles: [ConnectHandle] = []
+    @State private var recentPeople: [BrainPerson] = []
+    @State private var peopleCount: Int?
+    @State private var photo: Data?
+    @State private var loading = false
+    @State private var failed = false
+    @State private var loaded = false
     @State private var editing = false
     @State private var settings = false
     @State private var skills = false
@@ -280,4 +280,32 @@ struct MacProfileView: View {
         loading = false
     }
 }
+
+#if DEBUG
+extension MacProfileView {
+    static func fixture(_ state: String) -> MacProfileView {
+        var profile = ArcaProfileClient.Profile()
+        profile.displayName = state == "korean" ? "서하 윤" : state == "long" ? "Alexandria Rowan Juniper Research Studio" : "Mira Rowan"
+        profile.company = state == "long" ? "Fictional Juniper Research and Community Design Studio" : "Juniper Studio"
+        profile.headline = state == "korean" ? "사람과 에이전트가 함께 일하는 방법을 만들어요." : "Building thoughtful tools for people and their work."
+        var view = MacProfileView(onNavigate: { _ in }, onTry: { _ in })
+        view._profile = State(initialValue: profile)
+        view._handles = State(initialValue: state == "empty" ? [] : [ProfileCraftFixtures.handle])
+        view._recentPeople = State(initialValue: state == "empty" ? [] : people(state))
+        view._peopleCount = State(initialValue: state == "empty" ? 0 : people(state).count)
+        view._loading = State(initialValue: state == "loading")
+        view._failed = State(initialValue: state == "error")
+        view._loaded = State(initialValue: true)
+        return view
+    }
+
+    private static func people(_ state: String) -> [BrainPerson] {
+        guard state == "many" else { return ProfileCraftFixtures.people }
+        return (1...40).map { index in
+            BrainPerson(id: "fictional-\(index)", slug: "people/fictional-\(index)", name: "Fictional guest \(index)", encounterCount: 1)
+        }
+    }
+}
+
+#endif
 #endif
