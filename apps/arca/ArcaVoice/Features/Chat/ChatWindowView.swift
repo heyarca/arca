@@ -19,77 +19,30 @@ struct ChatWindowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                ChatPetHeader(thinking: chat.isThinking)
-                Button {
-                    BrowserAgentWindow.present()
-                } label: {
-                    Label(L("브라우저", "Browser"), systemImage: "globe")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.arcaPress)
-                .foregroundStyle(.white.opacity(0.7))
-                .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
-                Button {
-                    chat.endConversation()
-                    chat = ChatSession()
-                } label: {
-                    Label(L("새 대화", "New chat"), systemImage: "plus.bubble")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.arcaPress)
-                .foregroundStyle(.white.opacity(0.7))
+            MacChatHeader(thinking: chat.isThinking) {
+                chat.endConversation()
+                chat = ChatSession()
             }
-            .padding(.horizontal, 18).padding(.vertical, 12)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        if chat.messages.isEmpty {
-                            VStack(spacing: 8) {
-                                ArcaPet(size: 90, mood: .excited, onTap: {})
-                                Text(L("회의 요약, 오늘 할 일, 지난 기억까지 물어볼 수 있어요.", "Ask about meeting notes, today's to-dos or past memories."))
-                                    .font(.callout).foregroundStyle(.white.opacity(0.5))
-                            }
-                            .padding(.top, 60)
-                        }
-                        ForEach(chat.messages) { message in
-                            ChatBubbleView(message: message, compact: true, onSaveNote: { text in
-                                _ = try? ChatToolbox.saveNote(title: String(text.prefix(40)), markdown: text)
-                            })
-                            .id(message.id)
-                        }
-                    }
-                    .padding(.horizontal, 18).padding(.vertical, 8)
+            if chat.messages.isEmpty {
+                VStack(spacing: 18) {
+                    ArcaPet(size: 176, mood: .idle, onTap: {})
+                    Text(L("회의 요약, 오늘 할 일, 지난 기억까지 물어볼 수 있어요.", "Ask about meeting notes, today's to-dos or past memories."))
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.mute).multilineTextAlignment(.center)
                 }
-                .onChange(of: chat.messages.last?.parts.count) { _, _ in
-                    guard let id = chat.messages.last?.id else { return }
-                    proxy.scrollTo(id, anchor: .bottom)
+                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                MacChatMessages(messages: chat.messages, dates: chat.messageDates) { text in
+                    _ = try? ChatToolbox.saveNote(title: String(text.prefix(40)), markdown: text)
                 }
             }
-
-            HStack(spacing: 10) {
-                TextField(L("ARCA에게 물어보세요", "Ask ARCA"), text: $chat.draftText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(.body))
-                    .lineLimit(1...6)
-                    .onSubmit { chat.send() }
-                Button { chat.send() } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 26))
-                        .foregroundStyle(chat.draftText.isEmpty ? .white.opacity(0.25) : ArcaTheme.ember)
-                }
-                .buttonStyle(.plain)
-                .disabled(chat.draftText.trimmingCharacters(in: .whitespaces).isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-            .padding(.horizontal, 14).padding(.bottom, 14)
+            CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
+                .id(chat.conversationId)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 20)
         }
         .frame(minWidth: 440, minHeight: 520)
-        .background(ArcaChatBackdrop())
-        .foregroundStyle(.white)
+        .background(ArcaTheme.bg)
+        .foregroundStyle(ArcaTheme.ink)
         .onAppear {
             guard !restored else { return }
             restored = true
@@ -99,6 +52,17 @@ struct ChatWindowView: View {
             if !entries.isEmpty { chat.restore(from: entries) }
         }
         .onDisappear { chat.endConversation() }
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+extension ChatWindowView {
+    static func preview(_ chat: ChatSession) -> ChatWindowView {
+        var view = ChatWindowView()
+        view._chat = State(initialValue: chat)
+        view._restored = State(initialValue: true)
+        return view
     }
 }
 #endif

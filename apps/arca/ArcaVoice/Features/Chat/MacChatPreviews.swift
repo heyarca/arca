@@ -82,7 +82,9 @@ enum MacChatPreviews {
             MacWindowPreviews.capture(CompanionHomeView(initialSection: .chat).modelContainer(container),
                 size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-new-\(suffix).png"))
-
+            MacWindowPreviews.capture(ChatWindowView.preview(windowChat).modelContainer(container),
+                size: NSSize(width: 520, height: 680), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chatwin-\(suffix).png"))
         }
         for state in ["figma", "empty", "one", "long-ko", "many"] {
             for scheme in [ColorScheme.light, .dark] {
