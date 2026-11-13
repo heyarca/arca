@@ -137,6 +137,7 @@ struct LibraryTabView: View {
         HomeView(selection: Binding(
             get: { selectedSession },
             set: { selectedSession = $0; showRecorder = false }), searchText: searchText, isSearching: isSearching)
+            .analyticsScreen("홈")
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 8) {
                     ArcaFloatingHeader {
