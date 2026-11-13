@@ -1,6 +1,11 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import Photos
+import UIKit
+import os
+#endif
 
 struct RootView: View {
     #if os(macOS)
@@ -11,6 +16,8 @@ struct RootView: View {
     @AppStorage("onboarded") private var onboarded = false
     @State private var selectedTab: ArcaPhoneTab = .chat
     @State private var contextItem: SharedInbox.Item?
+    @State private var readingShot = false
+    @State private var toasts: [ArcaToast] = []
     #endif
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
@@ -52,8 +59,14 @@ struct RootView: View {
                 }
                 .ignoresSafeArea(.all, edges: .bottom)
             }
+            .overlay(alignment: .bottom) {
+                ArcaToastStack(toasts: $toasts)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom) + 12)
+            }
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
+        .environment(\.isReadingScreenshot, readingShot)
         .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
             OnboardingView { onboarded = true }
         }
@@ -66,6 +79,12 @@ struct RootView: View {
                                "profile": .profile, "library": .library, "home": .chat][tab] ?? .chat
             }
             #endif
+            #if DEBUG && targetEnvironment(simulator)
+            if UserDefaults.standard.bool(forKey: "arcaScreenshotOfferPreview") {
+                // Offer-only fixture: Read dismisses it without accessing Photos.
+                showScreenshotOffer(onRead: {})
+            }
+            #endif
             RecordingActivityController.shared.startCompanion()
             presentPendingContextIfNeeded()
             Task {
@@ -74,6 +93,11 @@ struct RootView: View {
             }
             await RelaySync.shared.syncNow()
             await AmbientOps.shared.harvest(context: modelContext)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+            guard coordinator.phase == .idle, !readingShot else { return }
+            showScreenshotOffer(onRead: { readLatestScreenshot() })
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -187,6 +211,120 @@ struct RootView: View {
     }
 
     #if os(iOS)
+    // MARK: - Screenshot flow
+
+    private func showScreenshotOffer(onRead: @escaping () -> Void) {
+        let offer = ArcaToast(text: L("방금 찍은 스크린샷을 읽을까요?", "Read the screenshot you just took?"),
+                             actionTitle: L("읽기", "Read"), action: onRead)
+        toasts.append(offer)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(12))
+            toasts.removeAll { $0.id == offer.id }
+        }
+    }
+
+    /// Grabs the newest screenshot from Photos and runs the vision pipeline —
+    /// same magic as the Mac notch, one tap instead of zero.
+    private func readLatestScreenshot() {
+        readingShot = true
+        RecordingActivityController.shared.note(
+            L("스크린샷을 읽는 중이에요", "Reading your screenshot"), for: 45)
+        Task { @MainActor in
+            defer { readingShot = false }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard status == .authorized || status == .limited else {
+                showShotResult(L("설정에서 사진 접근을 허용하면 스크린샷을 읽을 수 있어요.",
+                                 "Allow Photos access in Settings to read screenshots."),
+                               failed: true)
+                return
+            }
+            guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
+                showShotResult(L("설정에서 Anthropic 키를 넣으면 스크린샷을 읽을 수 있어요.",
+                                 "Add your Anthropic key in Settings to read screenshots."),
+                               failed: true)
+                return
+            }
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            options.fetchLimit = 1
+            options.predicate = NSPredicate(
+                format: "(mediaSubtype & %d) != 0",
+                PHAssetMediaSubtype.photoScreenshot.rawValue)
+            guard let asset = PHAsset.fetchAssets(with: .image, options: options).firstObject else {
+                showShotResult(L("사진에서 스크린샷을 찾지 못했어요.",
+                                 "Couldn't find a screenshot in Photos."),
+                               failed: true)
+                return
+            }
+            let image = await Self.loadFullQualityImage(for: asset)
+            guard let jpeg = image?.jpegData(compressionQuality: 0.7) else {
+                showShotResult(L("스크린샷을 불러오지 못했어요. iCloud 연결을 확인해 주세요.",
+                                 "Couldn't load the screenshot. Check your iCloud connection."),
+                               failed: true)
+                return
+            }
+            do {
+                let plan = try await ClaudeVisionPlanner(apiKey: key)
+                    .plan(imageData: jpeg, mediaType: "image/jpeg")
+                let record = RecordingSession(title: "📸 \(plan.title)", source: .screenshot)
+                record.state = .ready
+                let note = SessionNote()
+                note.summaryMarkdown = plan.insightMarkdown
+                note.actionItemsJSON = try? JSONEncoder().encode(plan.actionItems)
+                record.note = note
+                modelContext.insert(record)
+                try? modelContext.save()
+                showShotResult(plan.offerLine, failed: false)
+            } catch {
+                showShotResult(String(UserFacingError.message(for: error).prefix(140)), failed: true)
+            }
+        }
+    }
+
+    private func showShotResult(_ text: String, failed: Bool) {
+        UINotificationFeedbackGenerator().notificationOccurred(failed ? .warning : .success)
+        toasts.append(ArcaToast(text: text, failed: failed))
+        RecordingActivityController.shared.note(
+            failed ? L("스크린샷을 읽지 못했어요", "Couldn't read that screenshot") : text, for: 15)
+    }
+
+    /// Fetches the full-quality image, resuming exactly once no matter what
+    /// Photos delivers — degraded frame, iCloud error, cancellation, or
+    /// nothing at all (a 20s timeout backstops the continuation).
+    private static func loadFullQualityImage(for asset: PHAsset) async -> UIImage? {
+        await withCheckedContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            @Sendable func finish(_ image: UIImage?) {
+                let first = resumed.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                if first { continuation.resume(returning: image) }
+            }
+            let req = PHImageRequestOptions()
+            req.deliveryMode = .highQualityFormat
+            req.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImage(
+                for: asset, targetSize: CGSize(width: 1600, height: 1600),
+                contentMode: .aspectFit, options: req
+            ) { image, info in
+                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                let failed = info?[PHImageErrorKey] != nil
+                    || ((info?[PHImageCancelledKey] as? Bool) ?? false)
+                if failed {
+                    finish(nil)
+                } else if !degraded {
+                    finish(image)
+                }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(20))
+                finish(nil)
+            }
+        }
+    }
+
     /// The share extension raises a flag in the App Group; the next activation
     /// jumps straight into the context flow for the newest shared item.
     private func presentPendingContextIfNeeded() {
@@ -199,6 +337,19 @@ struct RootView: View {
     #endif
 
 }
+
+#if os(iOS)
+private struct ReadingScreenshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var isReadingScreenshot: Bool {
+        get { self[ReadingScreenshotKey.self] }
+        set { self[ReadingScreenshotKey.self] = newValue }
+    }
+}
+#endif
 
 #Preview {
     RootView()
