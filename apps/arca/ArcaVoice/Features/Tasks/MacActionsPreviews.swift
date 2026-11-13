@@ -10,6 +10,8 @@ enum MacActionsPreviews {
     static func render(to dir: URL) {
         let (container, seeds) = ActionsCraftPreviews.seeded(sent: false)
         containers.append(container)
+        container.mainContext.delete(seeds.kimProposal)
+        container.mainContext.delete(seeds.betaTask)
         let previousAutonomy = UserDefaults.standard.object(forKey: "autonomyLevel")
         UserDefaults.standard.set(AutonomyLevel.fullDelegate.rawValue, forKey: "autonomyLevel")
         defer { UserDefaults.standard.set(previousAutonomy, forKey: "autonomyLevel") }
@@ -42,7 +44,7 @@ enum MacActionsPreviews {
         let proposal = ActionProposal(kind: "task", source: "paste", sender: "Rowan", subject: "Review the planning outline",
                                       summary: "A fictional outline is ready to review.", question: "Add a review task?", payloadJSON: "{}")
         [suggestion, running, done].forEach { container.mainContext.insert($0) }
-        container.mainContext.insert(proposal)
+        proposal.createdAt = .now.addingTimeInterval(-120)
         container.mainContext.processPendingChanges()
         let tasks = [task, suggestion, running, done]
         let sessions = [seeds.seedMeeting]
