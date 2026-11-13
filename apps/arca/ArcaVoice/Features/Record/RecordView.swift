@@ -429,7 +429,7 @@ struct RecordView: View {
         Group {
             if coordinator.phase == .idle {
                 Button { coordinator.includeSystemAudio.toggle() } label: { macSystemAudioLabel }
-                    .buttonStyle(.plain).disabled(coordinator.isStarting)
+                    .buttonStyle(.plain)
             } else {
                 macSystemAudioLabel
             }
