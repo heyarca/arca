@@ -126,24 +126,31 @@ struct MacDayContent: View {
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 12) {
-                            firstColumn
-                            secondColumn
+                            firstColumn(width: 394)
+                            secondColumn(width: 394)
                         }
-                        VStack(spacing: 12) { firstColumn; secondColumn }
+                        HStack(alignment: .top, spacing: 12) {
+                            firstColumn(width: 393.5)
+                            secondColumn(width: 393.5)
+                        }
+                        VStack(spacing: 12) {
+                            firstColumn(width: 394)
+                            secondColumn(width: 394)
+                        }
                     }
                 }
-                .padding(.horizontal, 15.5).padding(.top, 8).padding(.bottom, 16)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
             }
         }
         .foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
     }
 
-    private var firstColumn: some View {
-        VStack(spacing: 12) { timeCard; wrapUps }.frame(width: 394)
+    private func firstColumn(width: CGFloat) -> some View {
+        VStack(spacing: 12) { timeCard; wrapUps }.frame(width: width)
     }
 
-    private var secondColumn: some View {
+    private func secondColumn(width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             screenCard
             if isToday {
@@ -162,7 +169,7 @@ struct MacDayContent: View {
                 .help(enabled ? L("오늘의 기록을 라이브러리에 저장해요", "Save today's wrap-up in Library")
                       : L("데이 트래커를 켜면 하루를 정리할 수 있어요", "Turn on the Day Tracker to wrap up today"))
             }
-        }.frame(width: 394, alignment: .leading)
+        }.frame(width: width, alignment: .leading)
     }
 
     private var wrapUpLabel: Text {
