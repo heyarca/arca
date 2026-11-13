@@ -74,6 +74,7 @@ struct ArcaHeaderTitlePill: View {
 struct ArcaHeaderRoundButton: View {
     var symbol: String? = nil
     var label: String
+    var desktop = false
     var action: () -> Void
 
     var body: some View {
@@ -88,7 +89,7 @@ struct ArcaHeaderRoundButton: View {
                     }
                 }
             }
-            .frame(width: 43, height: 43).arcaGlass(radius: 21.5)
+            .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: desktop)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
     }
@@ -96,13 +97,14 @@ struct ArcaHeaderRoundButton: View {
 
 struct ArcaHeaderCapsuleButton: View {
     var title: String
+    var desktop = false
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title).arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
                 .lineLimit(1).minimumScaleFactor(0.7)
-                .frame(width: 74, height: 42).arcaGlass(radius: 21)
+                .frame(width: 74, height: 42).arcaGlass(radius: 21, desktop: desktop)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
