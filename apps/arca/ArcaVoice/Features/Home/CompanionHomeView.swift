@@ -500,17 +500,16 @@ struct CompanionHomeView: View {
                 .frame(maxWidth: 760)
                 .background(ArcaTheme.bg).arcaLegacyDark()
         case .memory:
-            memoryPane.padding(.top, 52).background(ArcaTheme.bg).arcaLegacyDark()
+            memoryPane.background(ArcaTheme.bg).arcaLegacyDark()
         case .day:
             DayLogView { session in
                 selectedSession = session
                 showRecorder = false
                 mode = .library
             }
-            .padding(.top, 52).background(ArcaTheme.bg).arcaLegacyDark()
+            .background(ArcaTheme.bg).arcaLegacyDark()
         case .wiki:
             UserWikiView(ownerName: ownerName, facts: facts, sessions: sessions)
-                .padding(.top, 52)
         case .library:
             CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder)
         case .skills:
@@ -520,9 +519,9 @@ struct CompanionHomeView: View {
                 chat.draftText = prompt
                 chat.send()
             }
-            .padding(.top, 52).background(ArcaTheme.bg).arcaLegacyDark()
+            .background(ArcaTheme.bg).arcaLegacyDark()
         case .shop:
-            ShopView().padding(.top, 52).background(ArcaTheme.bg).arcaLegacyDark()
+            ShopView().background(ArcaTheme.bg).arcaLegacyDark()
         case .profile:
             ProfileTabView()
         case .settings:
