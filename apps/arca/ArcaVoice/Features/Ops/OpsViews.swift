@@ -137,7 +137,7 @@ struct ReplyApprovalRow: View {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(ArcaSkins.current.mid.opacity(0.16), in: Capsule())
                     #if os(macOS)
-                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.dim : ArcaSkins.current.mid)
                     #else
                     .foregroundStyle(ArcaSkins.current.mid)
                     #endif
