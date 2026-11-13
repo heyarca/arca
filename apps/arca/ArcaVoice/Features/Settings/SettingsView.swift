@@ -444,10 +444,6 @@ struct SettingsView: View {
             accountSection
 
             #if os(macOS)
-            Section(L("AI 계정", "AI account")) {
-                NavigationLink { AIAccountView() } label: { Text(L("AI 계정", "AI account")) }
-                NavigationLink { ClaudeKeyView() } label: { Text(L("API 키", "API key")) }
-            }
             Section(L("외관", "Appearance")) {
                 Picker(L("외관", "Appearance"), selection: $appearance) {
                     ForEach(MacAppearance.allCases) { choice in
