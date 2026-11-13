@@ -1095,11 +1095,7 @@ struct ProfileConnectionsView: View {
                 ForEach(rows) { connector in
                     #if os(iOS)
                     if connected {
-                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
-                        #if os(iOS)
-                        .arcaLegacyDark()
-                        #endif
-                } label: {
+                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
                             connectorRow(connector, connected: true, last: connector.id == rows.last?.id)
                         }.buttonStyle(.plain)
                     } else {
@@ -1116,11 +1112,7 @@ struct ProfileConnectionsView: View {
                         }.buttonStyle(.plain).disabled(connecting != nil || !hub.isConfigured)
                     }
                     #else
-                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
-                        #if os(iOS)
-                        .arcaLegacyDark()
-                        #endif
-                } label: {
+                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()) } label: {
                         connectorRow(connector, connected: connected, last: connector.id == rows.last?.id)
                     }.buttonStyle(.plain)
                     #endif
