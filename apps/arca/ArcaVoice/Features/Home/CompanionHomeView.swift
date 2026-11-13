@@ -918,7 +918,6 @@ enum MacWindowPreviews {
         try? container.mainContext.save()
 
         let scenes: [(String, ArcaSection, RecordingSession?, Bool)] = [
-            ("chat", .chat, nil, false), ("chat-new", .home, nil, false),
             ("note", .library, session, false), ("record", .library, nil, true),
             ("actions", .tasks, nil, false), ("profile", .profile, nil, false),
             ("shell-profile-settings", .settings, nil, false), ("day", .day, nil, false),
@@ -957,9 +956,7 @@ enum MacWindowPreviews {
             capture(NavigationStack { SettingsView() }.modelContainer(container),
                     size: NSSize(width: 1440, height: 900), scheme: scheme,
                     to: directory.appendingPathComponent("mac-shell-settings-\(scheme == .light ? "light" : "dark").png"))
-            capture(ChatWindowView().modelContainer(container),
-                    size: NSSize(width: 520, height: 680), scheme: scheme,
-                    to: directory.appendingPathComponent("mac-chatwin-\(scheme == .light ? "light" : "dark").png"))
+
         }
     }
 
