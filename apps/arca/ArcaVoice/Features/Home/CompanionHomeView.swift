@@ -257,7 +257,7 @@ struct CompanionHomeView: View {
         .focusedSceneValue(\.macShellCommand, handle)
         .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
         .sheet(isPresented: $inboxPresentation.isPresented) {
-            MacPasteMessageView()
+            MacPasteMessageView(pasted: $inboxPresentation.pasted)
         }
         .alert(L("새 프로젝트", "New project"), isPresented: Binding(
             get: { projectDialogConversationId != nil },

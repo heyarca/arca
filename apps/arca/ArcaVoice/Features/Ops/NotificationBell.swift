@@ -5,6 +5,7 @@ import ArcaVoiceKit
 
 struct MacInboxPresentation {
     var isPresented = false
+    var pasted = ""
 
     mutating func handle(_ command: MacShellCommand) {
         switch command {
@@ -19,7 +20,7 @@ struct MacPasteMessageView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var engine = ProposalEngine.shared
-    @State private var pasted = ""
+    @Binding var pasted: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

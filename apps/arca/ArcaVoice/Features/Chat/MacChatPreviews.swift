@@ -36,11 +36,13 @@ enum MacChatPreviews {
     static func verifyListModel() {
         var inbox = MacInboxPresentation()
         precondition(!inbox.isPresented)
+        inbox.pasted = "Unsent fictional message"
         inbox.handle(.pasteMessage)
         precondition(inbox.isPresented)
         inbox.isPresented = false
         inbox.handle(.refreshInbox)
         precondition(inbox.isPresented)
+        precondition(inbox.pasted == "Unsent fictional message")
         let now = Date.now
         let sample = [
             ChatLogEntry(role: "user", text: "A real first request", conversationId: "a", createdAt: now.addingTimeInterval(-60)),
@@ -129,7 +131,7 @@ enum MacChatPreviews {
                 to: dir.appendingPathComponent("mac-chat-compact-drawer-\(scheme == .light ? "light" : "dark").png"))
         }
         for scheme in [ColorScheme.light, .dark] {
-            MacWindowPreviews.capture(MacPasteMessageView().modelContainer(container),
+            MacWindowPreviews.capture(MacPasteMessageView(pasted: .constant("")).modelContainer(container),
                 size: NSSize(width: 460, height: 320), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-paste-\(scheme == .light ? "light" : "dark").png"))
         }
