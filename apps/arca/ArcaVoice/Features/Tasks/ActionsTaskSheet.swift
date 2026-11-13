@@ -336,6 +336,14 @@ struct ActionsQuickAddSheet: View {
     @FocusState private var focused: Bool
     @State private var draftTitle = ""
 
+    private var desktopGlass: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             ArcaFloatingHeader {
@@ -356,7 +364,7 @@ struct ActionsQuickAddSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
-            ArcaComposerShell(desktop: true) {
+            ArcaComposerShell(desktop: desktopGlass) {
                 #if os(macOS)
                 TextField("", text: $draftTitle)
                     .focused($focused)
