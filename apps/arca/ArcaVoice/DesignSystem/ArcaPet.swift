@@ -479,7 +479,12 @@ struct ArcaPetFrame: View {
         HStack(spacing: s * 0.035) {
             ForEach(0..<3, id: \.self) { i in
                 let b = max(0, sin((t * 4 - Double(i) * 0.7)))
-                Circle().fill(.white.opacity(0.55 + b * 0.45))
+                Circle()
+                    #if os(iOS)
+                    .fill(ArcaTheme.ink.opacity(0.55 + b * 0.45))
+                    #else
+                    .fill(.white.opacity(0.55 + b * 0.45))
+                    #endif
                     .frame(width: s * 0.045, height: s * 0.045)
                     .offset(y: -b * s * 0.03)
             }
@@ -506,7 +511,11 @@ struct ArcaPetFrame: View {
                 let p = (t / 3.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                 Text("z")
                     .font(.system(size: s * (0.07 + p * 0.06), weight: .heavy, design: .rounded))
+                    #if os(iOS)
+                    .foregroundStyle(ArcaTheme.ink.opacity(sin(p * .pi) * 0.8))
+                    #else
                     .foregroundStyle(.white.opacity(sin(p * .pi) * 0.8))
+                    #endif
                     .offset(x: s * (0.28 + p * 0.12 + sin(p * 6) * 0.02), y: -s * (0.12 + p * 0.3))
             }
         }
