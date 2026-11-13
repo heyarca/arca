@@ -49,6 +49,7 @@ struct MacActionsContent: View {
     @State private var draft = ""
     @State private var taskDetails: TodoTask?
     @State private var result: TodoTask?
+    @State private var replyControls: ReplyProposal?
     @Environment(\.modelContext) private var context
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
 
@@ -93,6 +94,11 @@ struct MacActionsContent: View {
                 .frame(width: 460, height: 640)
         }
         .sheet(item: $result) { TaskResultSheet(task: $0).frame(width: 540, height: 640) }
+        .popover(item: $replyControls) { reply in
+            ReplyApprovalRow(proposal: reply)
+                .padding(20).frame(width: 420)
+                .foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+        }
     }
 
     private var list: some View {
@@ -253,7 +259,30 @@ struct MacActionsContent: View {
             Spacer()
             ArcaHeaderTitlePill(title: title)
             Spacer()
-        }.padding(.top, 14).padding(.bottom, 8).frame(height: 65)
+        }
+        .overlay(alignment: .trailing) {
+            if let active {
+                Menu {
+                    switch active {
+                    case .reply(let reply):
+                        Button(L("답장 컨트롤", "Reply controls")) { replyControls = reply }
+                    case .task(let task):
+                        ActionsTaskMenu(task: task, onEvent: handle)
+                        if task.resultMarkdown?.isEmpty == false {
+                            Button(L("결과 보기", "View result")) { result = task }
+                        }
+                    case .proposal:
+                        Text(L("제안 컨트롤이 아래에 있어요", "Proposal controls are below"))
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium))
+                        .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel(L("더 보기", "More"))
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8).frame(height: 65)
     }
 
     private func receipt(_ subject: ActionsReceiptScreen.Subject, project: ActionsBoard.Project? = nil) -> some View {
