@@ -871,7 +871,7 @@ private extension ActionsReviewBody {
                         if sending { ProgressView().controlSize(.small).tint(ArcaTheme.primaryGlyph) }
                         else { Image(systemName: "paperplane").font(.system(size: 18)) }
                         Text(sendLabel).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                        if reviewFocused, !showDirection {
+                        if reviewFocused, !showDirection, canSend, !sending, !revising {
                             Text("⌘↩").arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(ArcaTheme.primaryGlyph.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
