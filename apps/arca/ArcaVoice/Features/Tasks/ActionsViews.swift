@@ -63,7 +63,8 @@ struct ActionsNeedsYouCard: View {
         .onTapGesture {
             switch item {
             case .proposal(let proposal): onEvent(.reviewProposal(proposal))
-            case .draftTask(let task), .failedTask(let task), .manualTask(let task): onEvent(.openTask(task))
+            case .failedTask(let task): retry(task)
+            case .draftTask(let task), .manualTask(let task): onEvent(.openTask(task))
             }
         }
         .accessibilityElement(children: .contain)
@@ -104,7 +105,7 @@ struct ActionsNeedsYouCard: View {
             pill(muted: L("초안 · ", "Draft · "),
                  emphasis: L("검토하기", "Review")) { onEvent(.reviewTask(t)) }
         case .failedTask(let t):
-            pill(muted: nil, emphasis: L("다시 시도", "Try again")) { onEvent(.openTask(t)) }
+            pill(muted: nil, emphasis: L("다시 시도", "Try again")) { retry(t) }
         case .manualTask(let t):
             pill(emphasis: L("완료", "Done")) { complete(t) }
         }
@@ -139,6 +140,11 @@ struct ActionsNeedsYouCard: View {
                 Label(L("자세히 보기", "Details"), systemImage: "info.circle")
             }
         case .failedTask(let t), .manualTask(let t):
+            if t.state == .failed, ActionsTaskInfo.hasDraftInLatestRun(t) {
+                Button { onEvent(.reviewTask(t)) } label: {
+                    Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
+                }
+            }
             Button { onEvent(.openTask(t)) } label: {
                 Label(L("자세히 보기", "Details"), systemImage: "info.circle")
             }
@@ -146,6 +152,10 @@ struct ActionsNeedsYouCard: View {
                 Label(L("삭제", "Delete"), systemImage: "trash")
             }
         }
+    }
+
+    private func retry(_ task: TodoTask) {
+        onEvent(ActionsTaskInfo.hasDraftInLatestRun(task) ? .reviewTask(task) : .openTask(task))
     }
 
     private func complete(_ task: TodoTask) {
