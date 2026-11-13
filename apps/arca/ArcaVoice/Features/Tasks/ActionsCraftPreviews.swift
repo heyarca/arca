@@ -202,11 +202,14 @@ enum ActionsCraftPreviews {
     }
 
     #if os(macOS)
+    private static let reviewFixture = seeded(sent: false)
+    private static let sentFixture = seeded(sent: true)
+
     /// Writes one PNG per scene (light and dark) into `dir`.
     static func renderAll(into dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let (reviewContainer, reviewSeeds) = seeded(sent: false)
-        let (sentContainer, sentSeeds) = seeded(sent: true)
+        let (reviewContainer, reviewSeeds) = reviewFixture
+        let (sentContainer, sentSeeds) = sentFixture
 
         let scenes: [(String, AnyView, ModelContainer)] = [
             ("actions", AnyView(actionsScene(reviewSeeds)), reviewContainer),
