@@ -55,9 +55,11 @@ struct CompanionLibraryView: View {
     private var listHeader: some View {
         HStack(spacing: 8) {
             if isSearching {
-                TextField(L("라이브러리 검색", "Search Library"), text: $searchText)
+                TextField("", text: $searchText)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 15, lineHeight: 20)
+                    .arcaPlaceholder(L("라이브러리 검색", "Search Library"), isEmpty: searchText.isEmpty,
+                                     size: 15, lineHeight: 20, tracking: 0)
                     .focused($searchFocused)
                     .onAppear { searchFocused = true }
                     .onExitCommand { closeSearch() }
