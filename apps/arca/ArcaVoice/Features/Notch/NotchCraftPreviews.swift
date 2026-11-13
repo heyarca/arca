@@ -7,6 +7,7 @@ import ArcaVoiceKit
 @MainActor
 enum NotchCraftPreviews {
     static func render(to directory: URL) {
+        assertDashboardPresentationLifetime()
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
             SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self,
             ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self])
@@ -20,6 +21,10 @@ enum NotchCraftPreviews {
         let task = TodoTask(title: "Contract draft from Rowan", source: "preview")
         task.state = .needsUser
         container.mainContext.insert(task)
+        let proposal = ReplyProposal(source: "gmail", channel: "rowan@example.invalid",
+            author: "Rowan", original: "Please send the fictional recap.", draft: "Here is the Juniper recap.")
+        proposal.question = "Email to Rowan"
+        container.mainContext.insert(proposal)
         try? container.mainContext.save()
         let geometry = NotchWindowController.NotchGeometry(notchWidth: 200, notchHeight: 32, hasNotch: true)
         for key in ["idle", "recording", "prompt", "dashboard", "chat", "long", "korean", "error", "empty"] {
@@ -49,6 +54,46 @@ enum NotchCraftPreviews {
                         to: directory.appendingPathComponent("mac-notch-\(key)-\(scheme == .light ? "light" : "dark").png"))
             }
         }
+        let briefing = AmbientOps.Briefing(today: ["Review the email to Rowan", "Friday follow-up, 10:00"],
+            asks: ["Rowan: contract feedback"], done: ["Project call recorded", "Recap saved"],
+            generatedAt: Date(timeIntervalSince1970: 1_794_571_200))
+        let usage = AIUsageSnapshot(items: [
+            AIUsageItem(id: "codex", name: "Codex", connectionLabel: "Fictional fixture",
+                weeklyLabel: "1.1M tok / 7d", remainingLabel: "Quota not shown", tint: ArcaTheme.ember),
+            AIUsageItem(id: "claude", name: "Claude", connectionLabel: "Fictional fixture",
+                weeklyLabel: "720K tok / 7d", remainingLabel: "Balance not shown", tint: ArcaTheme.ember)
+        ], updatedAt: briefing.generatedAt)
+        for scheme in [ColorScheme.light, .dark] {
+            capture(ZStack(alignment: .top) {
+                desktop(scheme)
+                NotchDashboardLayout {
+                    NotchDashboardHeader(score: 82, isLive: false, vitalsTooltip: "Fictional fixture",
+                        zone: AppServices.shared.zone, onRecord: {}, onOpen: {})
+                } chat: {
+                    VStack(spacing: 10) {
+                        NotchBriefingCard(briefing: briefing, isBriefing: false, error: nil, generate: {})
+                        NotchLogRow(text: entries[0].text, isUser: true)
+                        NotchLogRow(text: entries[1].text, isUser: false)
+                        Spacer(minLength: 0)
+                        NotchChatComposer(startChat: {}, startRecording: {})
+                    }
+                } needsYou: {
+                    TodoColumn()
+                } footer: {
+                    HStack(spacing: 8) {
+                        AIUsageMeter(snapshot: usage)
+                        Spacer()
+                        Label("Synced 2 min ago", systemImage: "arrow.triangle.2.circlepath")
+                            .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+                    }
+                }
+                .padding(.top, 34)
+                .frame(width: 940, height: 500)
+                .background(.black, in: UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
+                .modelContainer(container)
+            }, size: NSSize(width: 1512, height: 560),
+                to: directory.appendingPathComponent("mac-notch-dashboard-fixture-\(scheme == .light ? "light" : "dark").png"))
+        }
         let step = TourDirector.Step(section: nil, title: "Tap me to start recording",
             body: "Today’s memories and to-dos show up in Chat and Actions.", cta: nil)
         for scheme in [ColorScheme.light, .dark] {
@@ -57,37 +102,107 @@ enum NotchCraftPreviews {
                 desktop(scheme)
                 HStack(spacing: 10) {
                     FloatingHoverPill(isRecording: false, onRecord: {}, onChat: {})
-                    ArcaPet(size: 72.5, mood: .idle, desktopCompanion: true)
-                        .frame(width: 92.8, height: 92.8)
+                    ArcaPet(size: 76, mood: .idle, desktopCompanion: true)
+                        .frame(width: 76, height: 76)
                 }
-            }, size: NSSize(width: 640, height: 130),
+            }, size: NSSize(width: 640, height: 130), scheme: scheme,
                 to: directory.appendingPathComponent("mac-floating-pill-\(suffix).png"))
             capture(ZStack {
                 desktop(scheme)
-                HStack(spacing: 6) {
-                    ArcaPet(size: 80, mood: .excited, desktopCompanion: true)
-                        .frame(width: 102.4, height: 102.4)
+                HStack(alignment: .bottom, spacing: 10) {
+                    ArcaPet(size: 68, mood: .excited, desktopCompanion: true)
+                        .frame(width: 68, height: 68)
                     FloatingTourBubble(step: step, stepCount: 7, index: 1, isLast: false,
-                        onSkip: {}, onRecord: {}, onNext: {}).frame(width: 500)
+                        onSkip: {}, onRecord: {}, onNext: {})
                 }
-            }, size: NSSize(width: 640, height: 210),
+            }, size: NSSize(width: 640, height: 210), scheme: scheme,
                 to: directory.appendingPathComponent("mac-floating-tour-\(suffix).png"))
+            if let finalStep = CompanionTour.steps(companionName: "Juniper").last {
+                capture(ZStack {
+                    desktop(scheme)
+                    HStack(alignment: .bottom, spacing: 10) {
+                        ArcaPet(size: 68, mood: .excited, desktopCompanion: true)
+                        FloatingTourBubble(step: finalStep, stepCount: 9, index: 8, isLast: true,
+                            onSkip: {}, onRecord: {}, onNext: {})
+                    }.padding(12)
+                }, size: NSSize(width: 620, height: 210), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-floating-tour-final-\(suffix).png"))
+            }
+            capture(ZStack {
+                desktop(scheme)
+                VStack(alignment: .leading, spacing: 36) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Floating ARCA. Hover shows Record and Chat; click opens the chat window.")
+                            .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                        HStack {
+                            Spacer()
+                            FloatingHoverPill(isRecording: false, onRecord: {}, onChat: {})
+                            ArcaPet(size: 76, mood: .idle, desktopCompanion: true)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("First-run tour. The bubble is the assistant bubble on glass.")
+                            .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                        HStack(alignment: .bottom, spacing: 10) {
+                            ArcaPet(size: 68, mood: .excited, desktopCompanion: true)
+                            FloatingTourBubble(step: step, stepCount: 7, index: 1, isLast: false,
+                                onSkip: {}, onRecord: {}, onNext: {})
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }.padding(.horizontal, 36).padding(.top, 32).padding(.bottom, 36)
+                    .foregroundStyle(ArcaTheme.ink)
+            }, size: NSSize(width: 640, height: 420), scheme: scheme,
+                to: directory.appendingPathComponent("mac-floating-\(suffix).png"))
         }
+    }
+
+    private static func assertDashboardPresentationLifetime() {
+        let agent = NotchAgent()
+        let first = UUID(), second = UUID()
+        agent.hoverOpen()
+        agent.dashboardPresentationChanged(id: first, presented: true)
+        agent.dashboardPresentationChanged(id: second, presented: true)
+        agent.hoverClose()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .dashboard, "Presented popovers must hold the dashboard")
+        agent.dashboardPresentationChanged(id: first, presented: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .dashboard, "The last popover owns the hold")
+        agent.dashboardPresentationChanged(id: second, presented: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .idle, "Dismissal outside must resume the grace close")
+        agent.hoverOpen()
+        agent.hoverClose()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .idle, "No-popover hover behavior must remain unchanged")
+        agent.hoverOpen()
+        agent.dashboardPresentationChanged(id: first, presented: true)
+        agent.hoverClose()
+        agent.dashboardSourceDisappeared()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .idle, "Source disappearance must release its popovers")
+        agent.hoverOpen()
+        agent.dashboardPresentationChanged(id: first, presented: true)
+        agent.startBlankChat()
+        agent.dashboardPresentationChanged(id: first, presented: false)
+        precondition(agent.mode == .chat, "Late popover dismissal must not change another mode")
+        print("Notch dashboard presentation assertions passed")
     }
 
     static func desktop(_ scheme: ColorScheme) -> some View {
         LinearGradient(colors: scheme == .light
-            ? [Color(hex: 0xE7EDF4), Color(hex: 0xEAD8CE)]
-            : [Color(hex: 0x1B2030), Color(hex: 0x2A1E1A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            ? [Color(hex: 0xDCE3EE), Color(hex: 0xF3E7DC)]
+            : [Color(hex: 0x1B2030), Color(hex: 0x2A1E1A)], startPoint: .top, endPoint: .bottom)
     }
 
-    static func capture<V: View>(_ view: V, size: NSSize, to url: URL) {
-        let appearance = NSAppearance(named: .darkAqua)!
+    static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme = .dark, to url: URL) {
+        let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = appearance
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
             .frame(width: size.width, height: size.height))
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
