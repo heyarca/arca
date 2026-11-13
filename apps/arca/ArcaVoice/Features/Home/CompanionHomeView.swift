@@ -921,14 +921,19 @@ extension CompanionHomeView {
 #if DEBUG && os(macOS)
 @MainActor
 enum MacWindowPreviews {
-    static func render(to directory: URL) {
-        let schema = Schema([
-            RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
-            SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
-            ReplyProposal.self, ActionProposal.self
-        ])
-        let container = try! ModelContainer(for: schema,
+    private static let schema = Schema([
+        RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+        SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+        ReplyProposal.self, ActionProposal.self
+    ])
+    private static let container = try! ModelContainer(for: schema,
+        configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    private static let emptyContainers = [ColorScheme.light, .dark].map { _ in
+        try! ModelContainer(for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }
+
+    static func render(to directory: URL) {
         let session = LibraryCraftPreviews.seed(in: container.mainContext)
         session.title = "Fictional Juniper project — 다음 분기 제품 계획과 고객 인터뷰 결과 검토"
         let task = TodoTask(title: "Review Rowan’s fictional recap", actionKind: .send, source: "preview")
@@ -966,8 +971,7 @@ enum MacWindowPreviews {
                     .modelContainer(container), size: size, scheme: scheme,
                     to: directory.appendingPathComponent("mac-\(key)-\(scheme == .light ? "light" : "dark").png"))
             }
-            let empty = try! ModelContainer(for: schema,
-                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            let empty = emptyContainers[scheme == .light ? 0 : 1]
             for section in [ArcaSection.chat, .library, .tasks] {
                 capture(CompanionHomeView.preview(initialSection: section).modelContainer(empty),
                         size: NSSize(width: 1440, height: 900), scheme: scheme,
