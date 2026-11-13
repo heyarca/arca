@@ -33,7 +33,30 @@ enum MacChatPreviews {
                     onNew: {}, onOpen: { _ in }, onAssign: { _, _ in }, onNewProject: { _ in }, onDelete: { _ in })
     }
 
+    static func verifyListModel() {
+        let now = Date.now
+        let sample = [
+            ChatLogEntry(role: "user", text: "A real first request", conversationId: "a", createdAt: now.addingTimeInterval(-60)),
+            ChatLogEntry(role: "assistant", text: "**Latest**\nmessage", conversationId: "a", createdAt: now),
+            ChatLogEntry(role: "user", text: "", conversationId: "photo", imageData: Data([1]), createdAt: now),
+            ChatLogEntry(role: "assistant", text: "", conversationId: "task", taskUIDs: [UUID()], createdAt: now)
+        ]
+        let rows = MacConversationSummary.summaries(sample)
+        precondition(rows.count == 3)
+        let first = rows.first { $0.id == "a" }!
+        precondition(first.title == "A real first request")
+        precondition(first.preview == "Latest message")
+        precondition(first.count == 2)
+        precondition(first.timeLabel(now: now) == now.formatted(date: .omitted, time: .shortened))
+        precondition(rows.first { $0.id == "photo" }!.preview == L("사진", "Photo"))
+        precondition(rows.first { $0.id == "task" }!.preview == L("작업", "Task"))
+        precondition(MacConversationSummary.summaries([]).isEmpty)
+    }
+
     static func render(to dir: URL) {
+        verifyListModel()
+        try? "PASS: conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
+            to: dir.appendingPathComponent("mac-chat-model-checks.txt"), atomically: true, encoding: .utf8)
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
                              SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
                              ReplyProposal.self, ActionProposal.self])

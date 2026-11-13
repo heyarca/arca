@@ -270,8 +270,9 @@ struct MacChatPlanCard: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(step.title).arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.status == .running ? .medium : .regular, tracking: -0.15)
-                                if let detail = step.error ?? step.skipReason ?? step.notes, !detail.isEmpty {
-                                    Text(detail).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                                if let detail = step.error ?? step.skipReason ?? step.notes ?? (step.status == .running ? L("진행 중이에요", "In progress") : nil), !detail.isEmpty {
+                                    Text(detail).arcaTypography(size: 13, lineHeight: 16)
+                                        .foregroundStyle(step.status == .running ? ArcaTheme.o1 : ArcaTheme.dim)
                                 }
                             }.padding(.bottom, index < steps.count - 1 ? 12 : 0)
                             Spacer(minLength: 0)

@@ -85,14 +85,14 @@ struct ChatTaskCard: View {
         case .needsUser:
             #if os(iOS)
             Button { onOpen(.review) } label: {
-                pillRuns(L("초안", "Draft"), L("검토하기", "Review"))
+                pillRuns(ChatDraftLabels.status, ChatDraftLabels.review)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("초안 검토: \(task.title)", "Review draft: \(task.title)"))
             #else
-            pillRuns(chip.text, chip.pillAction)
+            pillRuns(ChatDraftLabels.status, ChatDraftLabels.review)
             #endif
         case .running:
             HStack(spacing: 0) {
@@ -120,6 +120,12 @@ struct ChatTaskCard: View {
             }
         }
     }
+}
+
+enum ChatDraftLabels {
+    static var status: String { L("초안", "Draft") }
+    static var review: String { L("검토하기", "Review") }
+    static var reviewEmail: String { L("메일 검토", "Review email") }
 }
 
 enum ChatTaskDestination: String {

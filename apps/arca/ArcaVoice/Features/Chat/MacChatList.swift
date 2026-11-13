@@ -73,7 +73,7 @@ struct MacChatList: View {
                     .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
                     .frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
                 Button(action: onNew) {
-                    Image(systemName: "square.and.pencil").font(.system(size: 18))
+                    Image("MacCompose").renderingMode(.template).resizable().frame(width: 18, height: 18)
                         .frame(width: 36, height: 36).arcaGlass(radius: 18)
                 }
                 .buttonStyle(.plain)
