@@ -155,7 +155,7 @@ struct ProfileTabView: View {
                     NavigationLink {
                         BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                     #if os(macOS)
-                    .macProfileDestination()
+                    .macProfileDestination(placement: .insertedHeader)
                     #endif
 
                             .navigationTitle(L("메모리", "Memory"))
@@ -1110,7 +1110,7 @@ private struct ProfileRecordingDestination: View {
             }
         }
         #if os(macOS)
-        .macProfileDestination()
+        .macProfileDestination(placement: .insertedHeader)
         #endif
         #if DEBUG && targetEnvironment(simulator)
         .task {

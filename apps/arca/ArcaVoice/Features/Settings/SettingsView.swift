@@ -483,7 +483,7 @@ struct SettingsView: View {
                 NavigationLink {
                     BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                     #if os(macOS)
-                    .macProfileDestination()
+                    .macProfileDestination(placement: .insertedHeader)
                     #endif
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
