@@ -56,9 +56,8 @@ struct ActionItemsCard: View {
     var body: some View {
         Group {
             #if os(macOS)
-            VStack(alignment: .leading, spacing: 12) { cardContent }
-                .padding(14)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+            ArcaInfoCard { macCardContent }
+                .contextMenu { macAddAll }
             #else
             ArcaInfoCard { cardContent }
             #endif
@@ -75,14 +74,101 @@ struct ActionItemsCard: View {
         }
     }
 
+    #if os(macOS)
+    private var macEntries: [ActionItemEntry] {
+        groupedItems.flatMap(\.entries)
+    }
+
+    private var macCardContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.square")
+                    .font(.system(size: 20, weight: .medium))
+                    .frame(width: 20, height: 20)
+                Text(L("할 일", "Action items"))
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(items.count)")
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                    .foregroundStyle(ArcaTheme.dim)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(macEntries.enumerated()), id: \.element.index) { offset, entry in
+                    if offset > 0 {
+                        Rectangle().fill(ArcaTheme.line).frame(height: 1)
+                    }
+                    macItemRow(entry)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var macAddAll: some View {
+        let pending = macEntries.filter { isOwner($0.item.assigneeName) && $0.item.todoTaskUID == nil }
+        if !pending.isEmpty {
+            Button(L("모두 넣기", "Add all")) {
+                for entry in pending { linkItem(at: entry.index) }
+            }
+            .disabled(pending.allSatisfy { linkingIndices.contains($0.index) })
+        }
+    }
+
+    private func macItemRow(_ entry: ActionItemEntry) -> some View {
+        let item = entry.item
+        let name = isOwner(item.assigneeName)
+            ? ownerName : normalized(item.assigneeName) ?? L("담당자 없음", "Unassigned")
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                SessionSpeakerAvatar(name: normalized(item.assigneeName) == nil ? "?" : name)
+                VStack(alignment: .leading, spacing: 1.33) {
+                    Text(item.text)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.ink)
+                        .textSelection(.enabled)
+                    Text(item.due.map { name + " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? name)
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.dim)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if item.todoTaskUID != nil {
+                    Text(L("할 일에 있음", "In Actions"))
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.mute)
+                        .fixedSize()
+                } else if isOwner(item.assigneeName) {
+                    Button(L("넣기", "Add")) { linkItem(at: entry.index) }
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.o1)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .disabled(linkingIndices.contains(entry.index))
+                }
+            }
+            if let message = calendarErrors[entry.index] {
+                Text(message)
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.o1)
+                    .padding(.leading, 32)
+            }
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button(L("할 일 고치기", "Edit to-do")) {
+                editing = EditingDraft(index: entry.index, item: item)
+            }
+            macAddAll
+        }
+        .help(L("오른쪽 클릭으로 할 일을 고칠 수 있어요", "Right-click to edit this to-do"))
+    }
+
+    #endif
+
+    #if !os(macOS)
     @ViewBuilder
     private var cardContent: some View {
         Label(L("할 일", "Action items"), systemImage: "flag.fill")
-            #if os(macOS)
-            .font(.headline)
-            #else
             .arcaText(.headline)
-            #endif
 
         ForEach(groupedItems) { group in
             groupView(group)
@@ -193,6 +279,8 @@ struct ActionItemsCard: View {
         .padding(.vertical, 3)
         .background(.quaternary.opacity(0.6), in: Capsule())
     }
+
+    #endif
 
     private func saveEditedItem(_ draft: EditingDraft) {
         var next = items

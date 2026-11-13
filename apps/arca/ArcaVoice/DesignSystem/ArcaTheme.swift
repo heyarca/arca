@@ -45,7 +45,6 @@ enum ArcaTheme {
     static let pLine     = Color(hex: 0xEBE4DD)
     static let pTint     = Color(hex: 0xF5EEE7)
     static let pAccent   = Color(hex: 0xD9480F)   // darker ember: AA on paper
-    static let pAccentBg = Color(hex: 0xFFE6D5)
 
     static let recording = rec
     static let idle = ember
@@ -319,21 +318,6 @@ struct SourceTag: View {
             .foregroundStyle(ArcaTheme.pMute)
             .padding(.horizontal, 7).padding(.vertical, 1)
             .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-}
-
-struct TLDRBlock: View {
-    let text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("TL;DR").font(.system(size: 12, weight: .heavy)).tracking(1.1).foregroundStyle(ArcaTheme.pAccent)
-            Text(LocalizedStringKey(text))
-                .font(.system(size: 15.5, weight: .medium)).tracking(-0.35).lineSpacing(6)
-                .foregroundStyle(ArcaTheme.pInk)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous))
     }
 }
 
