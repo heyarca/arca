@@ -36,6 +36,9 @@ enum ArcaTheme {
     static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
     static let rec = Color(hex: 0xFF4A1C)
     static let live = Color.adaptive(light: 0x23A55A, dark: 0x4CD98A)
+    #if os(macOS)
+    static let progressTrack = Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45)
+    #endif
 
     // Paper — the clean reading surface
     static let paper     = Color(hex: 0xFDFAF6)
