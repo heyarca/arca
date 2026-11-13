@@ -186,7 +186,7 @@ struct MacProfileView: View {
             Button { settings = true } label: { ProfileSettingsRow(title: L("언어", "Language"), value: language.choice.label) }
             Button { settings = true } label: { ProfileSettingsRow(title: L("노치의 ARCA", "ARCA in the notch"), value: notchStyle == "cozy" ? L("포근하게", "Cozy") : L("깔끔하게", "Clean")) }
             Button { settings = true } label: { ProfileSettingsRow(title: L("플로팅 ARCA", "Floating ARCA"), value: (UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true) ? L("켜짐", "On") : L("꺼짐", "Off")) }
-            Button { settings = true } label: { ProfileSettingsRow(title: L("ARCA가 혼자 할 수 있는 일", "What ARCA may do alone"), value: AutonomyLevel(rawValue: autonomyRaw)?.label ?? "") }
+            Button { settings = true } label: { ProfileSettingsRow(title: L("ARCA가 혼자 할 수 있는 일", "What ARCA may do alone"), value: autonomyRaw == AutonomyLevel.readOnly.rawValue ? L("읽고 정리하기", "Read and organize") : (AutonomyLevel(rawValue: autonomyRaw)?.label ?? "")) }
             NavigationLink { StorageSettingsView() } label: { ProfileSettingsRow(title: L("저장 공간", "Storage"), value: StorageJanitor.format(StorageJanitor.shared.report.audioBytes + StorageJanitor.shared.report.dayLogBytes + StorageJanitor.shared.report.logBytes), separator: false) }
             Color.clear.frame(height: 6)
         }.buttonStyle(.plain)

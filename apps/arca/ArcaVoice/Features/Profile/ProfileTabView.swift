@@ -293,16 +293,31 @@ struct ProfileSettingsRow: View {
     var title: String
     var value: String
     var separator = true
+    private var drawsSharedSeparator: Bool {
+        #if os(macOS)
+        false
+        #else
+        separator
+        #endif
+    }
     var body: some View {
-        ArcaListRow(height: 44, showsSeparator: separator) {
+        ArcaListRow(height: 44, showsSeparator: drawsSharedSeparator) {
             HStack(spacing: 8) {
                 Text(title)
+                    #if os(macOS)
+                    .lineLimit(1)
+                    #endif
                 Spacer(minLength: 8)
                 if !value.isEmpty { Text(value).foregroundStyle(ArcaTheme.mute) }
                 Image(systemName: "chevron.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
+        #if os(macOS)
+        .overlay(alignment: .bottom) {
+            if separator { Rectangle().fill(ArcaTheme.ink.opacity(0.07)).frame(height: 1).padding(.horizontal, 18) }
+        }
+        #endif
     }
 }
 
