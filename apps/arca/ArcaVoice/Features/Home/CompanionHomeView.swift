@@ -497,21 +497,21 @@ struct CompanionHomeView: View {
         case .home, .chat:
             chatPane
         case .condition:
-            VitalsView().background(ArcaTheme.bg).arcaLegacyDark()
+            VitalsView().background(ArcaTheme.bg)
         case .tasks:
             CompanionTodoRail()
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 760)
                 .background(ArcaTheme.bg).arcaLegacyDark()
         case .memory:
-            memoryPane.background(ArcaTheme.bg).arcaLegacyDark()
+            memoryPane.background(ArcaTheme.bg)
         case .day:
             DayLogView { session in
                 selectedSession = session
                 showRecorder = false
                 mode = .library
             }
-            .background(ArcaTheme.bg).arcaLegacyDark()
+            .background(ArcaTheme.bg)
         case .wiki:
             UserWikiView(ownerName: ownerName, facts: facts, sessions: sessions)
         case .library:
@@ -643,17 +643,7 @@ struct CompanionHomeView: View {
     }
 
     private var memoryPane: some View {
-        VStack(spacing: 12) {
-            TextField(L("기억 검색", "Search memories"), text: $memorySearch)
-                .textFieldStyle(.plain)
-                .font(.system(.callout))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-            BrainView(searchQuery: memorySearch)
-        }
+        MacMemoryPane(search: $memorySearch)
     }
 
     private func startEmptyChat() {
