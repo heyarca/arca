@@ -24,9 +24,11 @@ struct MacMemoryPane: View {
             header
             VStack(spacing: 10) {
                 if searchExpanded {
-                    TextField(L("기억 검색", "Search memories"), text: $search)
+                    TextField("", text: $search)
                         .textFieldStyle(.plain)
                         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .arcaPlaceholder(L("기억 검색", "Search memories"), isEmpty: search.isEmpty,
+                                         size: 15, lineHeight: 20, tracking: -0.15)
                         .padding(.horizontal, 16).frame(height: 43)
                         .background(ArcaTheme.surface, in: Capsule())
                         .frame(maxWidth: 394)
