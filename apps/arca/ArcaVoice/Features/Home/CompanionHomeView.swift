@@ -1158,10 +1158,6 @@ enum MacWindowPreviews {
     ])
     private static let container = try! ModelContainer(for: schema,
         configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
-    private static let emptyContainers = [ColorScheme.light, .dark].map { _ in
-        try! ModelContainer(for: schema,
-            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
-    }
 
     static func render(to directory: URL) {
         let session = LibraryCraftPreviews.seed(in: container.mainContext)
@@ -1190,12 +1186,6 @@ enum MacWindowPreviews {
                                           showingRecorder: recorder, showingRightRail: key.contains("inspector"))
                     .modelContainer(container), size: size, scheme: scheme,
                     to: directory.appendingPathComponent("mac-\(key)-\(scheme == .light ? "light" : "dark").png"))
-            }
-            let empty = emptyContainers[scheme == .light ? 0 : 1]
-            for section in [ArcaSection.chat, .library, .tasks] {
-                capture(CompanionHomeView(initialSection: section).modelContainer(empty),
-                        size: NSSize(width: 1440, height: 900), scheme: scheme,
-                        to: directory.appendingPathComponent("mac-shell-empty-\(section.rawValue)-\(scheme == .light ? "light" : "dark").png"))
             }
             capture(NavigationStack { SettingsView() }.modelContainer(container),
                     size: NSSize(width: 1440, height: 900), scheme: scheme,
