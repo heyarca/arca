@@ -244,9 +244,7 @@ struct UserWikiView: View {
     }
 }
 
-/// Self-contained 위키 screen — fetches its own inputs so any surface can push it
-/// without threading queries through. The Mac companion already has the facts and
-/// sessions in hand and feeds `UserWikiView` directly.
+/// Loads the account-scoped inputs for the Wiki on either platform.
 struct UserWikiScreen: View {
     #if os(macOS)
     var chapterNumber: Int? = nil
