@@ -474,9 +474,15 @@ enum ActionsTaskInfo {
     @MainActor
     static func hasDraftInLatestRun(_ task: TodoTask) -> Bool {
         guard task.resultMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return false }
-        let steps = currentSteps(task)
-        guard steps.contains(where: { $0.kind == .draft }) else { return false }
-        return task.state != .failed || steps.last?.kind == .failed
+        let allSteps = loggedSteps(task)
+        let boundary = allSteps.lastIndex { $0.kind == .plan } ?? allSteps.startIndex
+        let steps = allSteps[boundary...]
+        let hasDraftStep = steps.contains { $0.kind == .draft }
+        if task.state == .failed {
+            let hasAnyPlan = allSteps.contains { $0.kind == .plan }
+            return steps.last?.kind == .failed && (hasDraftStep || !hasAnyPlan)
+        }
+        return hasDraftStep
     }
 
     /// One plain line on what "네" will do — not the classifier's reasoning.

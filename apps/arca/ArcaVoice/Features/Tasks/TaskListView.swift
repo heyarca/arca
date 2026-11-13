@@ -89,24 +89,31 @@ struct TaskListView: View {
         let args = ProcessInfo.processInfo.arguments
         #if targetEnvironment(simulator)
         if let mode = UserDefaults.standard.string(forKey: "arcaActionsSheetPreview"),
-           ["task", "result", "task-gone", "result-gone", "failed-draft", "failed-run", "running", "tossed", "project-running", "plain-urgency", "task-due", "later-step", "legacy-failure"].contains(mode) {
+           ["task", "result", "task-gone", "result-gone", "failed-draft", "failed-run", "running", "tossed", "project-running", "plain-urgency", "task-due", "later-step", "legacy-failure", "toss-failed", "no-steps-failed", "reopened-failed"].contains(mode) {
             let task = TodoTask(title: "Fictional task", actionKind: .manual, source: "user")
             task.resultMarkdown = "Fixture result. Nothing was sent."
             context.insert(task)
-            if mode.hasPrefix("failed") || mode == "later-step" || mode == "legacy-failure" {
+            if mode.hasPrefix("failed") || ["later-step", "legacy-failure", "toss-failed", "no-steps-failed", "reopened-failed"].contains(mode) {
                 task.state = .failed
                 task.actionKind = .send
-                context.insert(TaskStep(taskUID: task.uid, text: "Started", kind: .plan, at: .now.addingTimeInterval(-3)))
-                if mode == "failed-draft" || mode == "later-step" || mode == "legacy-failure" {
+                let noPlan = mode == "toss-failed" || mode == "no-steps-failed"
+                if !noPlan {
+                    context.insert(TaskStep(taskUID: task.uid, text: "Started", kind: .plan, at: .now.addingTimeInterval(-3)))
+                }
+                if ["failed-draft", "later-step", "legacy-failure", "toss-failed", "reopened-failed"].contains(mode) {
                     task.resultMarkdown = "To: juniper@example.com\n\nFictional Juniper draft. Nothing was sent."
-                    context.insert(TaskStep(taskUID: task.uid, text: "Draft ready", kind: .draft, at: .now.addingTimeInterval(-2)))
-                    if mode != "legacy-failure" {
-                        context.insert(TaskStep(taskUID: task.uid, text: "Approved", kind: .step, at: .now.addingTimeInterval(-1)))
+                    if !noPlan {
+                        context.insert(TaskStep(taskUID: task.uid, text: "Draft ready", kind: .draft, at: .now.addingTimeInterval(-2)))
                     }
                 } else {
                     task.resultMarkdown = "Execution failed before creating a draft."
                 }
-                context.insert(TaskStep(taskUID: task.uid, text: "Fictional delivery service is unavailable.", kind: .failed))
+                if mode != "no-steps-failed" {
+                    context.insert(TaskStep(taskUID: task.uid, text: "Working", kind: .step, at: .now.addingTimeInterval(-1)))
+                    context.insert(TaskStep(taskUID: task.uid, text: "Fictional delivery service is unavailable.",
+                                            kind: mode == "reopened-failed" ? .done : .failed))
+                }
+                if mode == "reopened-failed" { task.resultMarkdown = "Fictional rerun failed. This is not a draft." }
             } else if ["running", "tossed", "project-running"].contains(mode) {
                 task.actionKind = .broad
                 task.state = mode == "tossed" ? .tossed : .running
@@ -141,11 +148,13 @@ struct TaskListView: View {
                 context.insert(TaskStep(taskUID: task.uid, text: "Later update", kind: .step, at: .now.addingTimeInterval(1)))
             }
             try? context.save()
-            if mode == "failed-draft" { assert(ActionsTaskInfo.hasDraftInLatestRun(task)) }
+            if mode == "failed-draft" || mode == "toss-failed" { assert(ActionsTaskInfo.hasDraftInLatestRun(task)) }
+            if ["failed-run", "no-steps-failed", "reopened-failed"].contains(mode) { assert(!ActionsTaskInfo.hasDraftInLatestRun(task)) }
             if mode == "later-step" { assert(!ActionsTaskInfo.hasDraftInLatestRun(task)) }
             if mode == "legacy-failure" { assert(ActionsTaskInfo.hasDraftInLatestRun(task)) }
             if mode == "project-running" || mode == "plain-urgency" { return }
-            if mode == "failed-draft", UserDefaults.standard.bool(forKey: "arcaActionsRetryPreview") {
+            if ["failed-draft", "toss-failed", "no-steps-failed", "reopened-failed", "failed-run"].contains(mode),
+               UserDefaults.standard.bool(forKey: "arcaActionsRetryPreview") {
                 handle(ActionsTaskInfo.hasDraftInLatestRun(task) ? .reviewTask(task) : .openTask(task))
             } else if mode.hasPrefix("result") {
                 resultSheet = TaskReference(id: task.uid)

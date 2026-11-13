@@ -69,7 +69,7 @@ public final class TaskDesk {
         log(task.uid, L("승인 받음 — 보내는 중", "Approved — sending"), .step)
         do {
             let evidence = try await send(task)
-            // Mac retains its existing execution semantics; this protection also applies there.
+            // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
             #if os(iOS)
             guard task.state != .trashed else { return }
             #endif
@@ -77,7 +77,7 @@ public final class TaskDesk {
             task.state = .done
             log(task.uid, evidence, .done)
         } catch {
-            // Mac retains its existing execution semantics; this protection also applies there.
+            // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
             #if os(iOS)
             guard task.state != .done && task.state != .trashed else { return }
             #endif
