@@ -35,8 +35,9 @@ struct ActionsCompletedList: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 408, alignment: .leading)
             .padding(.horizontal, 16).padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ArcaFloatingHeader {

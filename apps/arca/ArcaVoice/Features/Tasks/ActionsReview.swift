@@ -86,8 +86,10 @@ struct ActionsReviewBody: View {
             actionCard
             secondaryControls
         }
+        .frame(maxWidth: 408, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
         .onAppear {
             if case .task(let task) = subject, task.state == .needsUser {
                 reviewedTaskDraft = true

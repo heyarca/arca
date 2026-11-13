@@ -78,8 +78,10 @@ struct ActionsReceiptBody: View {
                 ActionsProjectCard(project: project, onEvent: onEvent)
             }
         }
+        .frame(maxWidth: 408, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: Context line
