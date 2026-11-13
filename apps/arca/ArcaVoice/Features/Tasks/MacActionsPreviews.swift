@@ -5,14 +5,22 @@ import ArcaVoiceKit
 
 @MainActor
 enum MacActionsPreviews {
+    private static var containers: [ModelContainer] = []
+
     static func render(to dir: URL) {
         let (container, seeds) = ActionsCraftPreviews.seeded(sent: false)
+        containers.append(container)
         let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", threadTs: "fixture-only",
                                   author: "Rowan", original: "Please share the notes from our fictional planning call.",
                                   draft: "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.\nPlease share your feedback by Friday.\n\nBest,\nAvery")
         reply.subject = "Planning call: recap and next steps"
         reply.question = "Email to Rowan"
-        reply.attachmentName = "planning-outline.pdf"
+        let attachment = dir.appendingPathComponent("fictional-planning-outline.pdf")
+        let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 480))
+        page.string = "Fictional planning outline. Render fixture only."
+        try? page.dataWithPDF(inside: page.bounds).write(to: attachment)
+        reply.attachmentName = attachment.lastPathComponent
+        reply.attachmentPath = attachment.path
         container.mainContext.insert(reply)
         let task = seeds.followUp
         task.title = "Planning call follow-up"
@@ -41,6 +49,9 @@ enum MacActionsPreviews {
                 MacWindowPreviews.capture(view.modelContainer(container), size: size, scheme: scheme,
                                           to: dir.appendingPathComponent("mac-actions-\(name)-\(suffix).png"))
             }
+            MacWindowPreviews.capture(CompanionHomeView(initialSection: .tasks, showingRightRail: true)
+                .modelContainer(container), size: NSSize(width: 1440, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-actions-\(suffix).png"))
             capture("review", MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions))
             capture("project", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions))
             capture("running", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .running))
@@ -49,8 +60,11 @@ enum MacActionsPreviews {
             capture("proposal", MacActionsContent(tasks: [], replies: [], proposals: [proposal], sessions: []))
             capture("narrow", MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions),
                     size: NSSize(width: 822, height: 700))
-            capture("reply-edit", ReplyApprovalRow(proposal: reply).padding(20).background(ArcaTheme.bg),
+            capture("reply-edit", ReplyApprovalRow(proposal: reply).padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
                     size: NSSize(width: 460, height: 700))
+            captureRevision(ProposalCard(proposal: proposal).padding(20).arcaLegacyDark().modelContainer(container),
+                            scheme: scheme, to: dir.appendingPathComponent("mac-actions-proposal-revise-\(suffix).png"))
         }
         reply.stateRaw = "failed"
         for scheme in [ColorScheme.light, .dark] {
@@ -72,6 +86,45 @@ enum MacActionsPreviews {
                 .modelContainer(container), size: NSSize(width: 1208, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-long-korean-many-\(scheme == .light ? "light" : "dark").png"))
         }
+    }
+
+    private static func captureRevision<V: View>(_ view: V, scheme: ColorScheme, to url: URL) {
+        let size = NSSize(width: 460, height: 420)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
+            .frame(width: size.width, height: size.height))
+        window.contentView = host
+        window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(mode: .default, before: Date())
+        func pressChange(_ value: Any) -> Bool {
+            guard let element = value as? NSAccessibility else { return false }
+            if element.accessibilityRole() == .button,
+               element.accessibilityLabel() == L("바꾸기", "Change") {
+                return element.accessibilityPerformPress()
+            }
+            return (element.accessibilityChildren() ?? []).contains(where: pressChange)
+        }
+        let pressed = pressChange(host)
+        RunLoop.main.run(mode: .default, before: Date())
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+        if let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 920, pixelsHigh: 840,
+                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                          isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+            bitmap.size = size
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        try? "Change disclosure opened: \(pressed)\nNo Apply/Yes/Send invoked.\n".write(
+            to: url.deletingPathExtension().appendingPathExtension("txt"), atomically: true, encoding: .utf8)
+        window.close()
     }
 }
 #endif
