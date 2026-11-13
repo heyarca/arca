@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import ArcaVoiceKit
 
 enum MacProfileBackPlacement {
     case insertedHeader, leadingOverlay
