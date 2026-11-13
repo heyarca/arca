@@ -68,8 +68,6 @@ enum MacActionsPreviews {
             capture("reply-edit", ReplyApprovalRow(proposal: reply).padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
                     size: NSSize(width: 460, height: 700))
-            captureRevision(ProposalCard(proposal: proposal).padding(20).arcaLegacyDark().modelContainer(container),
-                            scheme: scheme, to: dir.appendingPathComponent("mac-actions-proposal-revise-\(suffix).png"))
         }
         reply.stateRaw = "failed"
         for scheme in [ColorScheme.light, .dark] {
@@ -93,49 +91,5 @@ enum MacActionsPreviews {
         }
     }
 
-    private static func captureRevision<V: View>(_ view: V, scheme: ColorScheme, to url: URL) {
-        let size = NSSize(width: 460, height: 420)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
-            .frame(width: size.width, height: size.height))
-        window.contentView = host
-        window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        window.orderBack(nil)
-        host.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        RunLoop.main.run(mode: .default, before: Date())
-        var accessibilityRows: [String] = []
-        func pressChange(_ value: Any) -> Bool {
-            guard let element = value as? NSAccessibilityProtocol else {
-                accessibilityRows.append("Nonprotocol: \(type(of: value))")
-                return false
-            }
-            let labels = [element.accessibilityLabel(), element.accessibilityTitle(), element.accessibilityValue() as? String]
-                .compactMap { $0 }
-            accessibilityRows.append("\(String(describing: element.accessibilityRole())): \(labels)")
-            if element.accessibilityRole() == .button, labels.contains(L("바꾸기", "Change")) {
-                return element.accessibilityPerformPress()
-            }
-            return (element.accessibilityChildren() ?? []).contains(where: pressChange)
-        }
-        let pressed = pressChange(host)
-        RunLoop.main.run(mode: .default, before: Date())
-        host.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        CATransaction.flush()
-        if let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 920, pixelsHigh: 840,
-                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                          isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
-            bitmap.size = size
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
-        }
-        try? ("Change disclosure opened: \(pressed)\nNo Apply/Yes/Send invoked.\n" + accessibilityRows.joined(separator: "\n")).write(
-            to: url.deletingPathExtension().appendingPathExtension("txt"), atomically: true, encoding: .utf8)
-        window.close()
-    }
 }
 #endif
