@@ -63,7 +63,7 @@ enum MacChatPreviews {
         precondition(MacConversationSummary.summaries([]).isEmpty)
     }
 
-    private final class SummaryProbe {
+    @MainActor private final class SummaryProbe {
         let entries: [ChatLogEntry]
         var recomputations = 0
         var seconds: Double = 0
