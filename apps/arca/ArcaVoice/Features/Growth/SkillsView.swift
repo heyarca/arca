@@ -179,10 +179,11 @@ private struct SkillCard: View {
             }
             #if os(macOS)
             Text(skill.blurb).font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
+                .fixedSize(horizontal: false, vertical: true)
             #else
             Text(skill.blurb).font(.callout).foregroundStyle(.white.opacity(0.65))
-            #endif
                 .fixedSize(horizontal: false, vertical: true)
+            #endif
             HStack {
                 Text(statusText)
                     #if os(macOS)
@@ -299,11 +300,12 @@ struct LevelStrip: View {
                 #if os(macOS)
                 Capsule().fill(ArcaTheme.surface3)
                 Capsule().fill(ArcaTheme.ember)
+                    .frame(width: geo.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
                 #else
                 Capsule().fill(.white.opacity(0.10))
                 Capsule().fill(ArcaFace.ember)
-                #endif
                     .frame(width: geo.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
+                #endif
             }
         }
         .frame(height: 8)
