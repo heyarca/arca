@@ -389,8 +389,13 @@ struct MacActionsContent: View {
     }
 
     private func receipt(_ subject: ActionsReceiptScreen.Subject, project: ActionsBoard.Project? = nil) -> some View {
-        VStack(spacing: 0) {
-            detailHeader(L("완료", "Completed"))
+        let title: String
+        switch subject {
+        case .proposal: title = L("보냈어요", "Sent")
+        case .task: title = L("완료", "Completed")
+        }
+        return VStack(spacing: 0) {
+            detailHeader(title)
             ScrollView { ActionsReceiptBody(subject: subject, project: project, onEvent: handle).padding(.top, 4) }
         }
     }

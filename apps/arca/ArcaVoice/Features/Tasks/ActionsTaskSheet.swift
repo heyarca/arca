@@ -156,9 +156,15 @@ struct ActionsTaskSheet: View {
             Button {
                 withAnimation(.spring(duration: 0.22)) { showingResult.toggle() }
             } label: {
+                #if os(macOS)
+                Text(showingResult ? L("결과 접기", "Hide result")
+                                    : L("클릭해서 전체 보기", "Click to read it all"))
+                    .foregroundStyle(ArcaTheme.link)
+                #else
                 Text(showingResult ? L("결과 접기", "Hide result")
                                     : L("눌러서 전체 보기", "Tap to read it all"))
                     .foregroundStyle(ArcaTheme.link)
+                #endif
             }
             .buttonStyle(.plain)
         }

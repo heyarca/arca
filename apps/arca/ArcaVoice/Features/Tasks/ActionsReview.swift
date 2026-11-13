@@ -740,8 +740,13 @@ private extension ActionsReviewBody {
                 ArcaInfoCard {
                     TextField(L("바꿀 내용을 알려주세요", "Tell ARCA what to change"), text: $direction, axis: .vertical)
                         .textFieldStyle(.plain).arcaTypography(size: 15, lineHeight: 20).onSubmit(applyDirection)
-                    Button(L("적용", "Apply"), action: applyDirection)
-                        .disabled(revising || sending || direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(action: applyDirection) {
+                        Text(L("적용", "Apply"))
+                            .arcaTypography(size: 16, lineHeight: 20, weight: .medium, tracking: -0.16)
+                            .frame(width: 110, height: 52).arcaGlass(radius: 26, desktop: true)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(revising || sending || direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             if let message = failure ?? previousFailure {
