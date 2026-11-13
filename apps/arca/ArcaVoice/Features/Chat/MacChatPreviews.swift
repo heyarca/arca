@@ -2,6 +2,7 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+import Observation
 
 @MainActor
 enum MacChatPreviews {
@@ -62,8 +63,51 @@ enum MacChatPreviews {
         precondition(MacConversationSummary.summaries([]).isEmpty)
     }
 
+    private final class SummaryProbe {
+        let entries: [ChatLogEntry]
+        var recomputations = 0
+        var seconds: Double = 0
+
+        init(count: Int) {
+            entries = (0..<count).flatMap { index in
+                [ChatLogEntry(role: "user", text: "Conversation \(index)", conversationId: "probe-\(index)"),
+                 ChatLogEntry(role: "assistant", text: "The **latest message** has a [source](https://example.invalid) and a clear next step.", conversationId: "probe-\(index)")]
+            }
+        }
+
+        func recompute() {
+            let start = ProcessInfo.processInfo.systemUptime
+            _ = MacConversationSummary.summaries(entries)
+            seconds += ProcessInfo.processInfo.systemUptime - start
+            recomputations += 1
+        }
+    }
+
+    static func measureSummaryInvalidation(to directory: URL) {
+        var lines = ["Observation probe: 30 live ChatSession message mutations; persisted ChatLogEntry rows unchanged."]
+        for count in [100, 300] {
+            for before in [true, false] {
+                let probe = SummaryProbe(count: count)
+                let chat = ChatSession()
+                for _ in 0..<30 {
+                    withObservationTracking {
+                        if before { _ = chat.messages.isEmpty }
+                        _ = MacConversationSummary.summaries(probe.entries)
+                    } onChange: {
+                        MainActor.assumeIsolated { probe.recompute() }
+                    }
+                    chat.appendPreviewMessage()
+                }
+                precondition(probe.recomputations == (before ? 30 : 0))
+                lines.append("\(before ? "before" : "after") conversations=\(count) mutations=30 summary-recomputations=\(probe.recomputations) summary-ms-per-mutation=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
+            }
+        }
+        try? lines.joined(separator: "\n").write(to: directory.appendingPathComponent("mac-chat-streaming-probe.txt"), atomically: true, encoding: .utf8)
+    }
+
     static func render(to dir: URL) {
         verifyListModel()
+        measureSummaryInvalidation(to: dir)
         try? "PASS: menu paste/refresh presents independent inbox sheet; conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
             to: dir.appendingPathComponent("mac-chat-model-checks.txt"), atomically: true, encoding: .utf8)
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
