@@ -50,6 +50,17 @@ enum MacLibraryPreviews {
             session.processingError = "Fictional preview: summary could not be completed. Retry from More."
             capture(session, container: container, key: "note-error", scheme: scheme, directory: directory)
             session.processingError = nil
+            let originalSummary = session.note?.summaryMarkdown
+            session.note?.summaryMarkdown = "# Fictional discussion\n\n- Review the sample project timeline.\n- Confirm the next steps."
+            session.note?.roughMarkdown = "Ask Rowan about the fictional handoff."
+            capture(session, container: container, key: "note-no-lead", scheme: scheme, directory: directory)
+            session.note?.summaryMarkdown = originalSummary
+            session.note?.roughMarkdown = ""
+            MacWindowPreviews.capture(
+                ArcaHeaderRoundMenu(label: "More") { Button("Fictional item") {} }
+                    .padding(20).background(ArcaTheme.bg),
+                size: NSSize(width: 83, height: 83), scheme: scheme,
+                to: directory.appendingPathComponent("mac-library-header-menu-\(scheme == .light ? "light" : "dark").png"))
         }
         for index in 0..<40 {
             let item = RecordingSession(title: "Fictional archived meeting \(index + 1)", source: .voiceMemo,
