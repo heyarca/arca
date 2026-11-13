@@ -130,7 +130,7 @@ struct UserWikiView: View {
             HStack(alignment: .top) {
                 Color.clear.frame(width: 43, height: 43)
                 Spacer(minLength: 8)
-                ArcaHeaderTitlePill(title: L("위키", "Wiki"))
+                ArcaHeaderTitlePill(title: L("위키", "Wiki"), desktop: true)
                 Spacer(minLength: 8)
                 ArcaHeaderRoundMenu(label: L("위키 메뉴", "Wiki options")) {
                     Button(action: generate) {
