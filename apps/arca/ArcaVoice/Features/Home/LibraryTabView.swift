@@ -63,6 +63,12 @@ struct LibraryTabView: View {
         #if DEBUG
         .task {
             switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
+            #if targetEnvironment(simulator)
+            case "warnings-search":
+                SessionListView.seedWarningsPreview(in: modelContext)
+                searchText = UserDefaults.standard.string(forKey: "arcaLibrarySearch") ?? "unmatched fixture query"
+                isSearching = true
+            #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
             case "recording-meeting":

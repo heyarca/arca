@@ -19,6 +19,37 @@ struct SessionListView: View {
         sessions.filter { Self.matches($0, query: searchText) }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    static func seedWarningsPreview(in context: ModelContext) {
+        do {
+            for silent in [false, true] {
+                let directoryName = silent ? "fixture-silent-warning" : "fixture-recovery-warning"
+                let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
+                if (try context.fetch(query)).isEmpty {
+                    let session = RecordingSession(
+                        title: silent ? "Fictional silent recording" : "Fictional recoverable recording",
+                        source: .voiceMemo, directoryName: directoryName)
+                    session.state = .ready
+                    try LibraryCraftPreviews.addAudio(to: session, deleted: false)
+                    if silent, let asset = session.audioAssets.first {
+                        let url = SessionPaths.resolve(relativePath: asset.relativePath)
+                        let bytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                        // Synthetic file metadata exercises the silence detector without capturing audio.
+                        session.duration = max(3, Double(bytes) * 8 / 4_000)
+                        asset.duration = session.duration
+                    }
+                    assert(silent ? FinalPassRunner.isDigitallySilent(session) : FinalPassRunner.hasRecoverableAudio(session))
+                    context.insert(session)
+                }
+            }
+            try context.save()
+        } catch {
+            print("Library warning fixture failed: \(error)")
+        }
+    }
+    #endif
+
     static func matches(_ session: RecordingSession, query: String) -> Bool {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty || SessionTitle.display(session.title, createdAt: session.createdAt).localizedStandardContains(query) {
