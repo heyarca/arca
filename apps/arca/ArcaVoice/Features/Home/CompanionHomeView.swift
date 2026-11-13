@@ -86,7 +86,6 @@ struct CompanionHomeView: View {
     @State private var tourFocus: ArcaSection?
     @State private var sidebarFrames: [ArcaSection: CGRect] = [:]
 
-
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
@@ -384,36 +383,39 @@ struct CompanionHomeView: View {
         .padding(.leading, 8).padding(.vertical, 8)
     }
 
-    private var sidebarRecordButton: some View {
-        Button(action: startNewRecording) {
-            HStack(spacing: 8) {
-                if coordinator.phase == .idle {
+    @ViewBuilder private var sidebarRecordButton: some View {
+        if coordinator.phase == .idle {
+            Button(action: startNewRecording) {
+                HStack(spacing: 8) {
                     Image("MacRecordMic").renderingMode(.template).resizable().scaledToFit()
                         .frame(width: 18, height: 18)
-                } else {
-                    Image(systemName: "waveform").font(.system(size: 18, weight: .medium))
+                    if !compactSidebar {
+                        Text(L("녹음", "Record"))
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("⌘N")
+                            .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                            .frame(height: 14)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                    }
                 }
-                if !compactSidebar {
-                Text(coordinator.phase == .idle ? L("녹음", "Record") : L("녹음 중 · 열기", "Recording · Open"))
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("⌘N")
-                    .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
-                    .frame(height: 14)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
-                }
+                .padding(.leading, compactSidebar ? 0 : 14).padding(.trailing, compactSidebar ? 0 : 10)
+                .frame(width: compactSidebar ? 44 : nil, height: 44)
+                .foregroundStyle(.white)
+                .background(ArcaTheme.ember, in: Capsule())
             }
-            .padding(.leading, compactSidebar ? 0 : 14).padding(.trailing, compactSidebar ? 0 : 10)
-            .frame(width: compactSidebar ? 44 : nil, height: 44)
-            .foregroundStyle(.white)
-            .background(coordinator.phase == .idle ? ArcaTheme.ember : ArcaTheme.rec, in: Capsule())
+            .buttonStyle(.plain)
+            .keyboardShortcut("n", modifiers: .command)
+            .help(L("녹음 · ⌘N", "Record · ⌘N"))
+            .accessibilityLabel(L("녹음", "Record"))
+        } else {
+            MacSidebarRecordingControl(startedAt: coordinator.startedAt,
+                                       isCapturing: coordinator.captureHealth == .capturing,
+                                       compact: compactSidebar, onOpen: { startNewRecording() },
+                                       onStop: { services.stopRecording() })
         }
-        .buttonStyle(.plain)
-        .keyboardShortcut("n", modifiers: .command)
-        .help(coordinator.phase == .idle ? L("녹음 · ⌘N", "Record · ⌘N") : L("녹음 중 · 열기", "Recording · Open"))
-        .accessibilityLabel(coordinator.phase == .idle ? L("녹음", "Record") : L("녹음 중 · 열기", "Recording · Open"))
     }
 
     private func sidebarButton(mode item: CompanionHomeMode) -> some View {
@@ -426,17 +428,17 @@ struct CompanionHomeView: View {
             HStack(spacing: 9) {
                 sidebarGlyph(item).frame(width: 26, height: 26)
                 if !compactSidebar {
-                Text(item.macTitle)
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if item == .tasks && needsUserCount > 0 {
-                    Text("\(needsUserCount)")
-                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                        .frame(height: 16)
-                        .padding(.horizontal, 7).padding(.vertical, 1)
-                        .foregroundStyle(.white).background(ArcaTheme.ember, in: Capsule())
-                }
+                    Text(item.macTitle)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if item == .tasks && needsUserCount > 0 {
+                        Text("\(needsUserCount)")
+                            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                            .frame(height: 16)
+                            .padding(.horizontal, 7).padding(.vertical, 1)
+                            .foregroundStyle(.white).background(ArcaTheme.ember, in: Capsule())
+                    }
                 }
             }
             .padding(.leading, compactSidebar ? 0 : 9).padding(.trailing, compactSidebar ? 0 : 12)
@@ -622,7 +624,6 @@ struct CompanionHomeView: View {
         }
     }
 
-    /// 홈 정중앙의 녹음 시작 버튼 — 핵심 기능은 첫 화면에서 한 번에.
     private var recordCTA: some View {
         Button {
             if coordinator.phase == .idle {
@@ -887,6 +888,14 @@ enum MacWindowPreviews {
             }.frame(width: 374).background(ArcaTheme.bg),
                     size: NSSize(width: 374, height: 360), scheme: scheme,
                     to: directory.appendingPathComponent("mac-sidebar-devices-\(scheme == .light ? "light" : "dark").png"))
+            capture(VStack(spacing: 16) {
+                MacSidebarRecordingControl(startedAt: .now.addingTimeInterval(-1_122), isCapturing: false,
+                                           onOpen: {}, onStop: {}).frame(width: 206)
+                MacSidebarRecordingControl(startedAt: .now.addingTimeInterval(-1_122), isCapturing: true,
+                                           compact: true, onOpen: {}, onStop: {})
+            }.padding(20).background(ArcaTheme.bg),
+                    size: NSSize(width: 246, height: 144), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-record-sidebar-paused-compact-\(scheme == .light ? "light" : "dark").png"))
             for (key, section, selected, recorder) in scenes {
                 let size = key.contains("compact") ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
                 capture(CompanionHomeView.preview(initialSection: section, selectedSession: selected,
