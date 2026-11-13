@@ -119,6 +119,23 @@ struct MacChatMessages: View {
     }
 }
 
+struct MacChatDetail<NewChat: View>: View {
+    let chat: ChatSession
+    let hasSelection: Bool
+    var compact = false
+    var onShowInspector: (() -> Void)? = nil
+    let onBack: () -> Void
+    @ViewBuilder var newChat: () -> NewChat
+
+    var body: some View {
+        if hasSelection && !chat.messages.isEmpty {
+            CompanionChatThread(chat: chat, compact: compact, onShowInspector: onShowInspector, onBack: onBack)
+        } else {
+            newChat()
+        }
+    }
+}
+
 struct CompanionChatThread: View {
     @Bindable var chat: ChatSession
     var compact = false

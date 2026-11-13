@@ -593,11 +593,9 @@ struct CompanionHomeView: View {
                             projectDialogConversationId = id
                         }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
-            if activeConversationId != nil && !chat.messages.isEmpty {
-                CompanionChatThread(chat: chat, compact: compactSidebar,
-                                    onShowInspector: showRightRail ? nil : { showRightRail = true },
-                                    onBack: endActiveConversation)
-            } else {
+            MacChatDetail(chat: chat, hasSelection: activeConversationId != nil, compact: compactSidebar,
+                          onShowInspector: showRightRail ? nil : { showRightRail = true },
+                          onBack: endActiveConversation) {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
                                   onShowInspector: showRightRail ? nil : { showRightRail = true },
