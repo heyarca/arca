@@ -69,6 +69,7 @@ public final class TaskDesk {
         log(task.uid, L("승인 받음 — 보내는 중", "Approved — sending"), .step)
         do {
             let evidence = try await send(task)
+            // iOS-only for this UI change; the same terminal-state protection is valid on Mac.
             #if os(iOS)
             guard task.state != .done && task.state != .trashed else { return }
             #endif
@@ -76,6 +77,7 @@ public final class TaskDesk {
             task.state = .done
             log(task.uid, evidence, .done)
         } catch {
+            // iOS-only for this UI change; the same terminal-state protection is valid on Mac.
             #if os(iOS)
             guard task.state != .done && task.state != .trashed else { return }
             #endif

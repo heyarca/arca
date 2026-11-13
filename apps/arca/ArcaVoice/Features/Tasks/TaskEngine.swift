@@ -130,6 +130,7 @@ final class TaskEngine {
                 switch task.actionKind {
                 case .research, .draft:
                     let result = try await runWithClaude(task)
+                    // iOS-only for this UI change; the same terminal-state protection is valid on Mac.
                     #if os(iOS)
                     guard task.state != .done && task.state != .trashed else { return }
                     #endif
@@ -169,6 +170,7 @@ final class TaskEngine {
                     task.state = .needsUser
                 }
             } catch {
+                // iOS-only for this UI change; the same terminal-state protection is valid on Mac.
                 #if os(iOS)
                 guard task.state != .done && task.state != .trashed else { return }
                 #endif
