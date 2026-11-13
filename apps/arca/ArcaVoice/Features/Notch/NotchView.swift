@@ -2,9 +2,8 @@
 import SwiftUI
 import ArcaVoiceKit
 
-/// ARCA's face in the notch. When idle the black shape matches the physical
-/// notch exactly (nothing extra is covered); active surfaces extend it
-/// downward and all content lives in that extension ("the chin").
+/// ARCA's menu-bar presence. Idle and recording fit the menu-bar height;
+/// active surfaces extend below the physical notch as the chin.
 struct NotchView: View {
     let agent: NotchAgent
     let coordinator: RecordingCoordinator
@@ -102,26 +101,23 @@ struct NotchView: View {
         }
     }
 
-    /// The black shape's own frame: parked exactly behind the physical notch
-    /// while banded (zero extra pixels covered), the full surface otherwise.
-    /// Keeping the shape in the tree at all times is what lets it GROW out of
-    /// the notch — the mouth-opening spring — instead of just appearing.
-    private var mouthSize: CGSize {
-        if isBand {
-            return CGSize(width: geometry.notchWidth, height: geometry.notchHeight)
+    private var cornerRadius: CGFloat {
+        if isBand { return 12 }
+        switch surface {
+        case .dashboard, .chat: return 26
+        default: return 22
         }
-        return shapeSize
     }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                NotchShape(topFlat: geometry.hasNotch)
+                NotchShape(topFlat: geometry.hasNotch, radius: cornerRadius)
                     .fill(.black)
-                    .frame(width: mouthSize.width, height: mouthSize.height)
+                    .frame(width: isBand && surface == .idle && notchStyle == "clean"
+                           ? geometry.notchWidth : shapeSize.width, height: shapeSize.height)
                 if isBand {
-                    // Menu-bar band: no black extension — ARCA and its status
-                    // sit beside the physical notch like they belong there.
+                    // The band stays inside the physical menu-bar height.
                     bandContent
                         .transition(.opacity.animation(.easeOut(duration: 0.15)))
                 } else {
@@ -144,6 +140,7 @@ struct NotchView: View {
         // changes — only the inner shape animates. Prevents the NSHostingView
         // from churning the window's Auto Layout (which crashed AppKit).
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.dashboardPresentation, agent.dashboardPresentationChanged)
         .task { await blinkLoop() }
         .onAppear { syncBreathing() }
         .onChange(of: surface) { _, _ in syncBreathing() }
@@ -200,7 +197,7 @@ struct NotchView: View {
                 Spacer(minLength: 0)
                 if !(notchStyle == "clean" && surface == .idle) {
                     // A low-rate living companion, even when another app is focused.
-                    ArcaPet(size: max(22, geometry.notchHeight * 0.95),
+                    ArcaPet(size: 26,
                             mood: PetMood(bandMood),
                             desktopCompanion: true)
                         .contentShape(Circle())
@@ -230,28 +227,28 @@ struct NotchView: View {
     private var rightBandDetails: some View {
         switch surface {
         case .recording:
-            HStack(spacing: 6) {
-                Circle().fill(.white.opacity(0.5))
-                    .frame(width: 4, height: 4)
+            HStack(spacing: 7) {
+                Circle().fill(.white.opacity(0.6))
+                    .frame(width: 5, height: 5)
                 if let startedAt = coordinator.startedAt {
                     Text(startedAt, style: .timer)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                        .monospacedDigit()
+                        .foregroundStyle(ArcaTheme.ink)
                 }
                 Button {
                     agent.stopRecording()
                 } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 16, height: 16)
-                        .background(.white.opacity(0.14), in: Circle())
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(.white)
+                        .frame(width: 7, height: 7)
+                        .frame(width: 18, height: 18)
+                        .background(.white.opacity(0.16), in: Circle())
                 }
                 .buttonStyle(.arcaPress)
+                .accessibilityLabel(L("녹음 멈추기", "Stop recording"))
             }
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(.black.opacity(0.85), in: Capsule())
-            .padding(.leading, 6)
+            .padding(.leading, 10)
         case .stopping:
             Text(L("마무리하는 중이에요", "Wrapping up"))
                 .font(.system(size: 12, weight: .semibold))
@@ -385,8 +382,8 @@ struct NotchView: View {
             HStack(spacing: 10) {
                 miniFace(happy: false)
                 Text(text)
-                    .font(.system(.caption, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                    .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(2)
                 Spacer()
             }
@@ -421,7 +418,7 @@ struct NotchView: View {
 
         case .dashboard:
             DashboardView(agent: agent)
-                .padding(.top, geometry.hasNotch ? geometry.notchHeight + 4 : 8)
+                .padding(.top, geometry.hasNotch ? 2 : 8)
         }
     }
 
@@ -455,23 +452,26 @@ struct NotchView: View {
                            onDismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 20, height: 20)
                 .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(.callout, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(.caption))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.dim)
                     .lineLimit(1)
             }
             Spacer()
             chipButton(L("나중에 할게요", "Later"), icon: nil) { onDismiss() }
             chipButton(acceptTitle, icon: nil, prominent: true) { onAccept() }
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 18)
+        .padding(.trailing, 16)
+        .frame(height: 60)
     }
 
     private func chipButton(_ title: String, icon: String?, prominent: Bool = false,
@@ -482,13 +482,12 @@ struct NotchView: View {
                     Image(systemName: icon).font(.system(size: 10, weight: .bold))
                 }
                 Text(title)
-                    .font(.system(.caption, weight: .semibold))
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(prominent ? AnyShapeStyle(ArcaTheme.idle) : AnyShapeStyle(.white.opacity(0.14)),
-                        in: Capsule())
-            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(prominent ? ArcaTheme.ink : ArcaTheme.surface, in: Capsule())
+            .foregroundStyle(prominent ? ArcaTheme.bg : ArcaTheme.ink)
         }
         .buttonStyle(.arcaPress)
     }
@@ -508,9 +507,10 @@ struct NotchView: View {
 /// bottom corners. On external displays it becomes a fully rounded pill.
 private struct NotchShape: Shape {
     let topFlat: Bool
+    let radius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let radius: CGFloat = topFlat ? 14 : rect.height / 2
+        let radius = min(radius, rect.height / 2)
         if topFlat {
             var path = Path()
             path.move(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -538,4 +538,31 @@ private struct MiniHappyArc: Shape {
         return path
     }
 }
+private struct DashboardPresentationKey: EnvironmentKey {
+    static let defaultValue: (UUID, Bool) -> Void = { _, _ in }
+}
+
+extension EnvironmentValues {
+    var dashboardPresentation: (UUID, Bool) -> Void {
+        get { self[DashboardPresentationKey.self] }
+        set { self[DashboardPresentationKey.self] = newValue }
+    }
+}
+
+private struct NotchDashboardPresentation: ViewModifier {
+    @Environment(\.dashboardPresentation) private var changed
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content.onAppear { changed(id, true) }
+            .onDisappear { changed(id, false) }
+    }
+}
+
+extension View {
+    func notchDashboardPresentation() -> some View {
+        modifier(NotchDashboardPresentation())
+    }
+}
+
 #endif

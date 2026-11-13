@@ -3,8 +3,6 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// The to-do tracker in the dashboard: quick-add, live status, and a "Toss"
-/// button on anything ARCA judged it can run autonomously at your trust level.
 struct TodoColumn: View {
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "trashed" },
@@ -20,7 +18,13 @@ struct TodoColumn: View {
     // Unused in the body; forces a re-render when the app language changes.
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
     @State private var draft = ""
-    @State private var showSuggestions = false
+    @State private var management: Management?
+    @State private var showMenu = false
+
+    private enum Management: String, Identifiable {
+        case add, suggestions, completed, handled, autonomy
+        var id: String { rawValue }
+    }
 
     init() {
         // Bound the sent-report query in the predicate — an unbounded query
@@ -43,79 +47,117 @@ struct TodoColumn: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(L("할 일", "Tasks"), systemImage: "checklist")
-                    .font(.caption).foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                Text(level.label)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-            .padding(.top, 6)
-
-            addBar
-
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    if !proposals.isEmpty {
-                        Label(L("Needs your OK", ko: "확인이 필요해요"),
-                              systemImage: "hand.raised.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(ArcaTheme.ember)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(proposals) { proposal in
-                        ReplyApprovalRow(proposal: proposal)
-                    }
-                    ForEach(failedProposals) { proposal in
-                        failedRow(proposal)
-                    }
-                    if !recentReports.isEmpty {
-                        reportsSection
-                    }
-                    ForEach(humanTasks) { task in
-                        TodoTaskRow(task: task, level: level)
-                    }
-                    if !suggestions.isEmpty {
-                        Button {
-                            withAnimation(.spring(duration: 0.25)) { showSuggestions.toggle() }
-                        } label: {
-                            HStack {
-                                Label(L("ARCA 제안 \(suggestions.count)개",
-                                        suggestions.count == 1
-                                            ? "1 ARCA suggestion"
-                                            : "\(suggestions.count) ARCA suggestions"),
-                                      systemImage: "sparkles")
-                                Spacer()
-                                Image(systemName: showSuggestions ? "chevron.down" : "chevron.right")
-                            }
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.5))
+                Button { showMenu = true } label: {
+                    Text(L("확인이 필요해요", "Needs you"))
+                }
+                .buttonStyle(.plain)
+                .help(L("할 일 추가, 제안, 완료 및 자율성 보기", "Add tasks, view suggestions, completed work and autonomy"))
+                .popover(isPresented: $showMenu) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button(L("할 일 추가하기", "Add a task")) { openManagement(.add) }
+                        Button(L("ARCA 제안 \(suggestions.count)개", "ARCA suggestions (\(suggestions.count))")) {
+                            openManagement(.suggestions)
                         }
-                        .buttonStyle(.arcaPress)
-                        if showSuggestions {
+                        Button(L("완료", "Completed")) { openManagement(.completed) }
+                        Button(L("처리했어요", "Handled for you")) { openManagement(.handled) }
+                        Divider()
+                        Button(level.label) { openManagement(.autonomy) }
+                    }
+                    .buttonStyle(.plain).padding(16).frame(width: 280, alignment: .leading)
+                    .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+                    .notchDashboardPresentation()
+                }
+                Spacer()
+                Text("\(proposals.count + failedProposals.count + humanTasks.count)")
+            }
+            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            .foregroundStyle(ArcaTheme.mute)
+            .padding(.horizontal, 8).padding(.top, 4)
+            .popover(item: $management) { selection in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switch selection {
+                        case .add:
+                            Text(L("할 일 추가하기", "Add a task")).font(.headline)
+                            addBar
+                        case .suggestions:
+                            Text(L("ARCA 제안", "ARCA suggestions")).font(.headline)
                             ForEach(suggestions) { task in
                                 TodoTaskRow(task: task, level: level)
                             }
+                            if suggestions.isEmpty { Text(L("제안이 없어요", "No suggestions")) }
+                        case .completed:
+                            completedSection
+                            if completed.isEmpty { Text(L("완료한 일이 없어요", "No completed tasks")) }
+                        case .handled:
+                            reportsSection
+                            if recentReports.isEmpty { Text(L("최근 처리한 일이 없어요", "Nothing handled in the last 24 hours")) }
+                        case .autonomy:
+                            Text(level.label).font(.headline)
+                            Text(level.detail)
                         }
+                    }.padding(18)
+                }
+                .frame(width: 420, height: selection == .add || selection == .autonomy ? 150 : 360)
+                .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+                .notchDashboardPresentation()
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(proposals) { proposal in
+                        proposalCard(proposal)
                     }
-                    if !completed.isEmpty {
-                        completedSection
+                    ForEach(failedProposals) { proposal in
+                        proposalCard(proposal)
+                    }
+                    ForEach(humanTasks) { task in
+                        NotchActionDetailCard(caption: task.title, symbol: "doc.text",
+                                              status: taskStatus(task), actionTitle: L("할 일 보기", "Review task")) {
+                            TodoTaskRow(task: task, level: level)
+                        }
                     }
                 }
             }
             .overlay {
-                if tasks.isEmpty && proposals.isEmpty && completed.isEmpty {
-                    Text(L("할 일을 적어주세요.\nARCA가 할 수 있는 일에는\n맡기기 버튼이 붙어요.",
-                           "Add a task.\nIf ARCA can do it,\nyou'll see a Toss button."))
-                        .font(.caption)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white.opacity(0.4))
+                if humanTasks.isEmpty && proposals.isEmpty && failedProposals.isEmpty {
+                    Text(L("확인이 필요한 일이 없어요.", "Nothing needs your attention."))
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .multilineTextAlignment(.center).foregroundStyle(ArcaTheme.mute)
                 }
             }
         }
-        .padding(.leading, 12)
+    }
+
+    private func openManagement(_ selection: Management) {
+        showMenu = false
+        management = selection
+    }
+
+    private func taskStatus(_ task: TodoTask) -> String? {
+        if let due = task.dueAt { return TodoTriage.dueLabel(for: due).text }
+        switch task.state {
+        case .failed: return L("하지 못했어요", "Couldn't finish")
+        case .running: return L("진행 중", "Running")
+        case .tossed: return L("맡긴 일", "Delegated")
+        default:
+            return task.urgency == .now || task.urgency == .today ? task.urgency.label : nil
+        }
+    }
+
+    private func proposalCard(_ proposal: ReplyProposal) -> some View {
+        NotchActionDetailCard(
+            caption: proposal.question ?? L("\(proposal.author)님에게 답장", "Reply to \(proposal.author)"),
+            symbol: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left",
+            status: proposal.stateRaw == "failed" ? L("보내지 못했어요", "Couldn't send") : L("초안", "Draft"),
+            actionTitle: L("답장 검토", "Review reply")) {
+                if proposal.stateRaw == "failed" {
+                    failedRow(proposal)
+                }
+                ReplyApprovalRow(proposal: proposal)
+            }
     }
 
     /// What ARCA already handled (last 24h) — the "나 이거 처리했어!" report.
@@ -270,6 +312,36 @@ struct TodoColumn: View {
             }
         }
         .padding(.top, 4)
+    }
+}
+
+struct NotchActionDetailCard<Detail: View>: View {
+    var caption: String
+    var symbol: String
+    var status: String?
+    var actionTitle: String
+    @ViewBuilder var detail: () -> Detail
+    @State private var showingDetail = false
+
+    var body: some View {
+        Button { showingDetail = true } label: {
+            ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: "") {
+                HStack(spacing: 0) {
+                    if let status { Text("\(status) · ").foregroundStyle(ArcaTheme.mute) }
+                    Text(actionTitle)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(caption)
+        .popover(isPresented: $showingDetail) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12, content: detail).padding(16)
+            }
+            .frame(width: 440, height: 400)
+            .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+            .notchDashboardPresentation()
+        }
     }
 }
 
