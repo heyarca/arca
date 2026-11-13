@@ -146,7 +146,6 @@ struct CompanionHomeView: View {
         }
         .padding(1)
         .frame(minWidth: Self.minWindowWidth, minHeight: 700)
-        .ignoresSafeArea(.container, edges: .top)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
             // One rail instance for both layouts — docked it sits in the
@@ -312,6 +311,7 @@ struct CompanionHomeView: View {
         }
         .environment(coordinator)
         .onDisappear { chat.endConversation() }
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private func handle(_ command: MacShellCommand) {

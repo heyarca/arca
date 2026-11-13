@@ -44,7 +44,6 @@ struct ChatWindowView: View {
         }
         .padding(1)
         .frame(minWidth: 440, minHeight: 520)
-        .ignoresSafeArea(.container, edges: .top)
         .background(ArcaTheme.bg)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -63,6 +62,7 @@ struct ChatWindowView: View {
             if !entries.isEmpty { chat.restore(from: entries) }
         }
         .onDisappear { chat.endConversation() }
+        .ignoresSafeArea(.container, edges: .top)
     }
 }
 #endif
