@@ -172,7 +172,7 @@ struct ReplyApprovalRow: View {
                 Text(AmbientOps.shared.failureReasons[proposal.uid]
                      ?? L("Couldn't send. Tap Send to try again.", ko: "보내지 못했어요. '보내기'를 누르면 다시 보내요."))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : .orange)
             }
             if !plan.isEmpty {
                 PlanStepList(steps: plan) {

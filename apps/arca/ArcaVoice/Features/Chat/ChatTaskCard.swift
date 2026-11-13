@@ -58,9 +58,16 @@ struct ChatTaskCard: View {
     }
 
     private func card(_ task: TodoTask, _ chip: TaskChip) -> some View {
+        #if os(macOS)
+        ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind),
+                       symbolAsset: task.actionKind == .send ? "MacChatMail" : nil) {
+            pill(task, chip)
+        }
+        #else
         ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind)) {
             pill(task, chip)
         }
+        #endif
     }
 
     private static func symbol(for kind: TaskActionKind) -> String {
@@ -467,8 +474,6 @@ struct StateDot: View {
     }
 }
 
-/// The pet line at the top of the Mac chat window: the living pet and its
-/// name. The phone chat uses the floating header identity instead.
 /// The chat composer in the Crafted shape: a 392x52 glass capsule with
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.

@@ -85,13 +85,6 @@ struct CompanionHomeView: View {
     @State private var tourFocus: ArcaSection?
     @State private var sidebarFrames: [ArcaSection: CGRect] = [:]
 
-    init(initialSection: ArcaSection = .home, selectedSession: RecordingSession? = nil,
-         showingRecorder: Bool = false, showingRightRail: Bool = false) {
-        _mode = State(initialValue: initialSection)
-        _selectedSession = State(initialValue: selectedSession)
-        _showRecorder = State(initialValue: showingRecorder)
-        _showRightRail = State(initialValue: showingRightRail)
-    }
 
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
@@ -162,7 +155,7 @@ struct CompanionHomeView: View {
             .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
         .background(MacWindowChrome())
         .toolbar {
-            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }.hidden()
         }
         .foregroundStyle(ArcaTheme.ink)
         // Recording failures were invisible on the Mac — same silent-death
@@ -202,14 +195,14 @@ struct CompanionHomeView: View {
                 .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
                 .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ArcaTheme.o1.opacity(0.5)))
                 .padding(.top, 12)
-                .padding(.horizontal, 20)
+                .padding(.leading, 100).padding(.trailing, 20)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(duration: 0.35), value: services.coordinator.errorMessage != nil)
         .overlay(alignment: .topTrailing) {
             ProposalToast()
-                .padding(.top, 12)
+                .padding(.top, 120)
                 .padding(.trailing, 20)
         }
         #if DEBUG
@@ -315,6 +308,10 @@ struct CompanionHomeView: View {
         .ignoresSafeArea(.container, edges: .top)
     }
 
+    private func openInspector() {
+        withAnimation(.spring(duration: 0.25)) { showRightRail = true }
+    }
+
     private func handle(_ command: MacShellCommand) {
         switch command {
         case .record: startNewRecording()
@@ -361,6 +358,7 @@ struct CompanionHomeView: View {
             } else {
                 Text(L("이 Mac에서", "On this Mac"))
                     .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .frame(height: 16)
                     .foregroundStyle(ArcaTheme.mute)
                     .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 6)
             }
@@ -400,6 +398,7 @@ struct CompanionHomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("⌘N")
                     .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                    .frame(height: 14)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
                 }
@@ -432,6 +431,7 @@ struct CompanionHomeView: View {
                 if item == .tasks && needsUserCount > 0 {
                     Text("\(needsUserCount)")
                         .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .frame(height: 16)
                         .padding(.horizontal, 7).padding(.vertical, 1)
                         .foregroundStyle(.white).background(ArcaTheme.ember, in: Capsule())
                 }
@@ -597,7 +597,7 @@ struct CompanionHomeView: View {
     /// 채팅: 왼쪽에 대화 목록, 오른쪽에 대화 하나. 아이폰 채팅 탭과 같은 자리.
     private var chatPane: some View {
         HStack(spacing: 0) {
-            MacChatList(conversations: MacConversationSummary.summaries(chatLog),
+            MacChatList(entries: chatLog,
                         selectedID: activeConversationId,
                         onNew: startEmptyChat, onOpen: openConversation,
                         onAssign: assignProject,
@@ -607,11 +607,11 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Rectangle().fill(ArcaTheme.line).frame(width: 1)
             MacChatDetail(chat: chat, hasSelection: activeConversationId != nil, compact: compactSidebar,
-                          onShowInspector: showRightRail ? nil : { showRightRail = true },
+                          onShowInspector: showRightRail ? nil : openInspector,
                           onBack: endActiveConversation) {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
-                                  onShowInspector: showRightRail ? nil : { showRightRail = true },
+                                  onShowInspector: showRightRail ? nil : openInspector,
                                   onNew: startEmptyChat)
                     newChatGreeting
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
@@ -737,16 +737,27 @@ private struct MacSidebarDevicePresence: View {
 
     var body: some View {
         Button { showingDetails.toggle() } label: {
-            HStack(spacing: 7) {
-                Circle().fill(syncError == nil ? ConnectorPalette.green : ArcaTheme.o1)
-                    .frame(width: 6, height: 6)
-                (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
-                 + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
-                    .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Circle().fill(syncError == nil ? ArcaTheme.live : ArcaTheme.o1)
+                        .frame(width: 6, height: 6)
+                    (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
+                     + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 14).padding(.trailing, 12).frame(height: 22)
+                if let syncError {
+                    Text(L("기기끼리 동기화하지 못하고 있어요. (\(syncError))",
+                           "Devices aren't syncing. (\(syncError))"))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.o1)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 14).padding(.trailing, 12)
+                }
             }
-            .padding(.leading, 14).padding(.trailing, 12).frame(height: 22)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -759,7 +770,7 @@ private struct MacSidebarDevicePresence: View {
 
     private var peerSummary: String {
         guard let peer = peers.first else { return "" }
-        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt, abbreviated: true))"
+        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt, unitsStyle: .short))"
     }
 }
 
@@ -905,14 +916,19 @@ extension CompanionHomeView {
 #if DEBUG && os(macOS)
 @MainActor
 enum MacWindowPreviews {
-    static func render(to directory: URL) {
-        let schema = Schema([
-            RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
-            SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
-            ReplyProposal.self, ActionProposal.self
-        ])
-        let container = try! ModelContainer(for: schema,
+    private static let schema = Schema([
+        RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+        SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+        ReplyProposal.self, ActionProposal.self
+    ])
+    private static let container = try! ModelContainer(for: schema,
+        configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    private static let emptyContainers = [ColorScheme.light, .dark].map { _ in
+        try! ModelContainer(for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }
+
+    static func render(to directory: URL) {
         let session = LibraryCraftPreviews.seed(in: container.mainContext)
         session.title = "Fictional Juniper project — 다음 분기 제품 계획과 고객 인터뷰 결과 검토"
         let task = TodoTask(title: "Review Rowan’s fictional recap", actionKind: .send, source: "preview")
@@ -945,15 +961,14 @@ enum MacWindowPreviews {
                     to: directory.appendingPathComponent("mac-shell-device-fixtures-\(scheme == .light ? "light" : "dark").png"))
             for (key, section, selected, recorder) in scenes {
                 let size = key.contains("compact") ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
-                capture(CompanionHomeView(initialSection: section, selectedSession: selected,
+                capture(CompanionHomeView.preview(initialSection: section, selectedSession: selected,
                                           showingRecorder: recorder, showingRightRail: key.contains("inspector"))
                     .modelContainer(container), size: size, scheme: scheme,
                     to: directory.appendingPathComponent("mac-\(key)-\(scheme == .light ? "light" : "dark").png"))
             }
-            let empty = try! ModelContainer(for: schema,
-                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            let empty = emptyContainers[scheme == .light ? 0 : 1]
             for section in [ArcaSection.chat, .library, .tasks] {
-                capture(CompanionHomeView(initialSection: section).modelContainer(empty),
+                capture(CompanionHomeView.preview(initialSection: section).modelContainer(empty),
                         size: NSSize(width: 1440, height: 900), scheme: scheme,
                         to: directory.appendingPathComponent("mac-shell-empty-\(section.rawValue)-\(scheme == .light ? "light" : "dark").png"))
             }
@@ -999,8 +1014,18 @@ enum MacWindowPreviews {
 
 #if DEBUG && os(macOS)
 extension CompanionHomeView {
+    static func preview(initialSection: ArcaSection = .home, selectedSession: RecordingSession? = nil,
+                        showingRecorder: Bool = false, showingRightRail: Bool = false) -> CompanionHomeView {
+        var view = CompanionHomeView()
+        view._mode = State(initialValue: initialSection)
+        view._selectedSession = State(initialValue: selectedSession)
+        view._showRecorder = State(initialValue: showingRecorder)
+        view._showRightRail = State(initialValue: showingRightRail)
+        return view
+    }
+
     static func chatPreview(_ chat: ChatSession, showsInspector: Bool) -> CompanionHomeView {
-        var view = CompanionHomeView(initialSection: .chat, showingRightRail: showsInspector)
+        var view = CompanionHomeView.preview(initialSection: .chat, showingRightRail: showsInspector)
         view._chat = State(initialValue: chat)
         view._activeConversationId = State(initialValue: chat.conversationId)
         return view

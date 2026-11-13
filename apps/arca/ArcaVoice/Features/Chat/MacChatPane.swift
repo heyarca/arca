@@ -69,6 +69,7 @@ struct MacChatHeader: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("확인할 일 보기", "Show Needs you"))
+                .help(L("확인할 일 보기", "Show Needs you"))
             }
         }.frame(width: wingWidth, alignment: .trailing)
     }

@@ -20,7 +20,7 @@ struct ArcaGlassStyle: ViewModifier {
                             : [Color(hex: 0x5E5E60), Color(hex: 0x656668)],
                         startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 .shadow(color: .black.opacity(desktop && scheme == .dark ? 0.20 : 0.05), radius: 2, y: 1)
-                .shadow(color: .black.opacity(desktop && scheme == .dark ? 0.24 : floating ? 0.08 : 0.06),
+                .shadow(color: .black.opacity(desktop && scheme == .dark ? (floating ? 0.32 : 0.24) : floating ? 0.08 : 0.06),
                         radius: floating ? 24 : 14, y: floating ? 8 : 4)
         }
     }
@@ -201,6 +201,7 @@ struct ArcaActionCard<Action: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var caption: String
     var symbol: String
+    var symbolAsset: String? = nil
     var trailingLabel: String? = nil
     var captionNote: String? = nil
     var captionNoteAccent = false
@@ -211,7 +212,11 @@ struct ArcaActionCard<Action: View>: View {
                 Group {
                     if dynamicTypeSize.isAccessibilitySize, let trailingLabel {
                         HStack(alignment: .top, spacing: 7.33) {
-                            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            if let symbolAsset {
+                                Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
+                            } else {
+                                Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(caption)
                                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
@@ -223,7 +228,11 @@ struct ArcaActionCard<Action: View>: View {
                         }
                     } else {
                         HStack(spacing: 7.33) {
-                            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            if let symbolAsset {
+                                Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
+                            } else {
+                                Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            }
                             Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                 .lineLimit(trailingLabel == nil ? nil : 1)
                                 .layoutPriority(trailingLabel == nil ? 0 : 1)

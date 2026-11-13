@@ -317,6 +317,8 @@ enum ChatTaskPreviews {
     ]
 
     #if os(macOS)
+    private static let renderFixture = seeded()
+
     /// Writes one PNG per scene into `dir`.
     static func render(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -327,7 +329,7 @@ enum ChatTaskPreviews {
         MacRegressionPreviews.render(to: dir)
         MacChatPreviews.render(to: dir)
         MacActionsPreviews.render(to: dir)
-        let (container, ids) = seeded()
+        let (container, ids) = renderFixture
         let chatScenes: [(String, AnyView)] = [
             ("craft-chat", AnyView(craftChat(ids))),
             ("craft-chat-empty", AnyView(craftChatEmpty)),

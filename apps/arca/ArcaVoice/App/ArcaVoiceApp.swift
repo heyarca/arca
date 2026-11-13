@@ -277,9 +277,13 @@ struct MacShellCommands: Commands {
     @FocusedValue(\.macInspectorEnabled) private var inspectorEnabled
 
     var body: some Commands {
-        CommandGroup(after: .newItem) {
-            Button(L("새 녹음", "New recording")) { perform?(.record) }
-                .keyboardShortcut("n", modifiers: .command).disabled(perform == nil)
+        CommandGroup(before: .newItem) {
+            if let perform {
+                Button(L("새 녹음", "New recording")) { perform(.record) }
+                    .keyboardShortcut("n", modifiers: .command)
+            } else {
+                Button(L("새 녹음", "New recording")) {}.disabled(true)
+            }
             Button(L("새 채팅", "New chat")) { perform?(.newChat) }.disabled(perform == nil)
         }
         CommandGroup(replacing: .appSettings) {

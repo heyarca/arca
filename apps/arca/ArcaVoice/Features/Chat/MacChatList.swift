@@ -42,9 +42,30 @@ struct MacConversationSummary: Identifiable {
     }
 }
 
+struct MacChatLogSnapshot: Equatable {
+    let conversationID: String
+    let role: String
+    let text: String
+    let createdAt: Date
+    let project: String?
+    let hasImage: Bool
+    let taskUIDs: String?
+
+    init(_ entry: ChatLogEntry) {
+        conversationID = entry.conversationId
+        role = entry.roleRaw
+        text = entry.text
+        createdAt = entry.createdAt
+        project = entry.projectName
+        hasImage = entry.imageData != nil
+        taskUIDs = entry.taskUIDs
+    }
+}
+
 struct MacChatList: View {
     @Environment(\.colorScheme) private var colorScheme
-    let conversations: [MacConversationSummary]
+    let entries: [ChatLogEntry]
+    @State private var conversations: [MacConversationSummary] = []
     let selectedID: String?
     let onNew: () -> Void
     let onOpen: (String) -> Void
@@ -114,6 +135,9 @@ struct MacChatList: View {
         .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 12)
         .frame(width: 300).frame(maxHeight: .infinity)
         .foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+        .onChange(of: entries.map(MacChatLogSnapshot.init), initial: true) { _, _ in
+            conversations = MacConversationSummary.summaries(entries)
+        }
     }
 
     private func row(_ conversation: MacConversationSummary) -> some View {

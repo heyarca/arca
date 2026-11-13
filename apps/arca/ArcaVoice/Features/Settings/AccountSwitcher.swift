@@ -31,6 +31,7 @@ enum AccountSwitcher {
 
 /// The sidebar's account chip: who is logged in, switch, log out.
 struct AccountChip: View {
+    @Environment(\.colorScheme) private var colorScheme
     var compact = false
     @State private var showingDevices = false
     @State private var accounts = AccountSwitcher.all
@@ -70,8 +71,15 @@ struct AccountChip: View {
                     .frame(width: compact ? 32 : 28, height: compact ? 32 : 28)
                     .background(LinearGradient(colors: [Color(hex: 0x8E96A8), Color(hex: 0x565D6E)],
                                                startPoint: .top, endPoint: .bottom), in: Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
-                    .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5).padding(-1.5))
+                    .shadow(color: Color.adaptive(light: 0x101113, dark: 0x000000)
+                        .opacity(colorScheme == .dark ? 0.48 : 0.12), radius: 10, y: 3)
+                    .overlay(alignment: .topTrailing) {
+                        if compact && RelaySync.shared.lastError != nil {
+                            Circle().fill(ArcaTheme.o1).frame(width: 6, height: 6)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 if !compact {
                 Text(current.displayName)
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
@@ -91,7 +99,12 @@ struct AccountChip: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help(compact ? L("계정 · 기기 및 동기화 상태", "Account · Devices and sync status") : current.displayName)
+        .help(compact ? RelaySync.shared.lastError.map {
+            L("기기끼리 동기화하지 못하고 있어요. (\($0))", "Devices aren't syncing. (\($0))")
+        } ?? L("계정 · 기기 및 동기화 상태", "Account · Devices and sync status") : current.displayName)
+        .accessibilityValue(compact ? RelaySync.shared.lastError.map {
+            L("동기화 오류: \($0)", "Sync error: \($0)")
+        } ?? "" : "")
         .popover(isPresented: $showingDevices) {
             DevicePresenceBar().padding(16).frame(width: 340)
                 .background(ArcaTheme.bg).arcaLegacyDark()

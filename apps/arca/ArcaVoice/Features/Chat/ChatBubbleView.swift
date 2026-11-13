@@ -7,8 +7,8 @@ import AppKit
 
 /// One message in any ARCA chat surface, drawn with the shared Crafted
 /// components: user and assistant text as 22 pt bubbles, assistant replies
-/// with markdown, and task cards as action cards. Works on both schemes —
-/// the Mac chat window resolves the same tokens dark.
+/// with markdown, and task cards as action cards. Supports light and dark
+/// appearance on iPhone and Mac.
 struct ChatBubbleView: View {
     let message: ChatMessage
     var compact = false

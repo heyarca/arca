@@ -6,6 +6,13 @@ import Observation
 
 @MainActor
 enum MacChatPreviews {
+    private static let container: ModelContainer = {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+                             SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+                             ReplyProposal.self, ActionProposal.self])
+        return try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }()
+
     static func entries(_ state: String = "figma") -> [ChatLogEntry] {
         if state == "empty" { return [] }
         let rows: [(String, String, String?, TimeInterval)] = state == "long-ko" ? [
@@ -30,7 +37,7 @@ enum MacChatPreviews {
     }
 
     static func list(_ state: String) -> some View {
-        MacChatList(conversations: MacConversationSummary.summaries(entries(state)), selectedID: "chat-0",
+        MacChatList(entries: entries(state), selectedID: "chat-0",
                     onNew: {}, onOpen: { _ in }, onAssign: { _, _ in }, onNewProject: { _ in }, onDelete: { _ in })
     }
 
@@ -59,10 +66,14 @@ enum MacChatPreviews {
         var recomputations = 0
         var seconds: Double = 0
 
-        init(count: Int) {
+        init(count: Int, turns: Int) {
+            let start = Date.now
             entries = (0..<count).flatMap { index in
-                [ChatLogEntry(role: "user", text: "Conversation \(index)", conversationId: "probe-\(index)"),
-                 ChatLogEntry(role: "assistant", text: "The **latest message** has a [source](https://example.invalid) and a clear next step.", conversationId: "probe-\(index)")]
+                (0..<turns).map { turn in
+                    ChatLogEntry(role: turn.isMultiple(of: 2) ? "user" : "assistant",
+                                 text: turn == 0 ? "Conversation \(index)" : "The **latest message** has a [source](https://example.invalid) and a clear next step.",
+                                 conversationId: "probe-\(index)", createdAt: start.addingTimeInterval(Double(turn)))
+                }
             }
         }
 
@@ -76,22 +87,44 @@ enum MacChatPreviews {
 
     static func measureSummaryInvalidation(to directory: URL) {
         var lines = ["Observation probe: 30 live ChatSession message mutations; persisted ChatLogEntry rows unchanged."]
-        for count in [100, 300] {
+        for (count, turns) in [(100, 12), (300, 14)] {
             for before in [true, false] {
-                let probe = SummaryProbe(count: count)
+                let probe = SummaryProbe(count: count, turns: turns)
                 let chat = ChatSession()
                 for _ in 0..<30 {
                     withObservationTracking {
-                        if before { _ = chat.messages.isEmpty }
-                        _ = MacConversationSummary.summaries(probe.entries)
+                        if before {
+                            _ = chat.messages.isEmpty
+                            _ = MacConversationSummary.summaries(probe.entries)
+                        } else {
+                            _ = probe.entries.map(MacChatLogSnapshot.init)
+                        }
                     } onChange: {
                         MainActor.assumeIsolated { probe.recompute() }
                     }
                     chat.appendPreviewMessage()
                 }
                 precondition(probe.recomputations == (before ? 30 : 0))
-                lines.append("\(before ? "before" : "after") conversations=\(count) mutations=30 summary-recomputations=\(probe.recomputations) summary-ms-per-mutation=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
+                lines.append("\(before ? "before" : "after") conversations=\(count) entries=\(probe.entries.count) mutations=30 summary-recomputations=\(probe.recomputations) summary-ms-per-mutation=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
             }
+        }
+        for (count, turns) in [(100, 12), (300, 14)] {
+            let probe = SummaryProbe(count: count, turns: turns)
+            for _ in 0..<30 { probe.recompute() }
+            lines.append("resize-before conversations=\(count) entries=\(probe.entries.count) updates=30 summary-recomputations=\(probe.recomputations) ms-per-update=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
+            let previous = probe.entries.map(MacChatLogSnapshot.init)
+            let start = ProcessInfo.processInfo.systemUptime
+            var reparses = 0
+            for _ in 0..<30 {
+                let current = probe.entries.map(MacChatLogSnapshot.init)
+                if current != previous {
+                    _ = MacConversationSummary.summaries(probe.entries)
+                    reparses += 1
+                }
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            precondition(reparses == 0)
+            lines.append("resize-after conversations=\(count) entries=\(probe.entries.count) updates=30 summary-recomputations=\(reparses) snapshot-ms-per-update=\(String(format: "%.3f", elapsed * 1000 / 30))")
         }
         try? lines.joined(separator: "\n").write(to: directory.appendingPathComponent("mac-chat-streaming-probe.txt"), atomically: true, encoding: .utf8)
     }
@@ -101,10 +134,7 @@ enum MacChatPreviews {
         measureSummaryInvalidation(to: dir)
         try? "PASS: conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
             to: dir.appendingPathComponent("mac-chat-model-checks.txt"), atomically: true, encoding: .utf8)
-        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
-                             SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
-                             ReplyProposal.self, ActionProposal.self])
-        let container = try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let container = Self.container
         let draft = TodoTask(title: "Email to Kim", actionKind: .send, source: "chat:preview")
         draft.state = .needsUser
         draft.resultMarkdown = "Fictional draft. Nothing has been sent."
@@ -146,7 +176,7 @@ enum MacChatPreviews {
             MacWindowPreviews.capture(CompanionHomeView.chatPreview(chat, showsInspector: true).modelContainer(container),
                 size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-\(suffix).png"))
-            MacWindowPreviews.capture(CompanionHomeView(initialSection: .chat).modelContainer(container),
+            MacWindowPreviews.capture(CompanionHomeView.preview(initialSection: .chat).modelContainer(container),
                 size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-new-\(suffix).png"))
             MacWindowPreviews.capture(ChatWindowView.preview(windowChat).modelContainer(container),
@@ -205,6 +235,25 @@ enum MacChatPreviews {
             MacWindowPreviews.capture(CompanionTodoRail().modelContainer(container),
                 size: NSSize(width: 374, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-approvals-\(scheme == .light ? "light" : "dark").png"))
+        }
+        let failedProposal = ActionProposal(kind: "task", source: "paste", sender: "Rowan", subject: "Fictional failed request",
+                                            summary: "This request could not finish.", question: "Try again?", payloadJSON: "{}")
+        failedProposal.stateRaw = "failed"
+        failedProposal.note = "Fictional failure. No request was sent."
+        let failedTask = TodoTask(title: "Fictional failed task", source: "preview")
+        failedTask.state = .failed
+        failedTask.resultMarkdown = "Fictional failure. Try again when the connection is ready."
+        let failedReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan", original: "Fictional message", draft: "Fictional draft")
+        failedReply.stateRaw = "failed"
+        for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(VStack(spacing: 20) {
+                ProposalCard(proposal: failedProposal)
+                TodoTaskRow(task: failedTask, level: .readOnly, adaptiveStyle: true)
+                ReplyApprovalRow(proposal: failedReply, adaptiveStyle: true)
+                Spacer(minLength: 0)
+            }.padding(20).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 460, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-warnings-\(scheme == .light ? "light" : "dark").png"))
         }
         for state in ["figma", "empty", "one", "long-ko", "many"] {
             for scheme in [ColorScheme.light, .dark] {

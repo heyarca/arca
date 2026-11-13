@@ -50,7 +50,7 @@ struct ChatWindowView: View {
             .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
         .background(MacWindowChrome())
         .toolbar {
-            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }.hidden()
         }
         .foregroundStyle(ArcaTheme.ink)
         .onAppear {

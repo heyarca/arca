@@ -376,7 +376,8 @@ struct TodoTaskRow: View {
             Text(task.resultMarkdown ?? "").font(.caption)
                 .foregroundStyle(adaptiveStyle ? ArcaTheme.dim : .white.opacity(0.6)).lineLimit(3)
         case .failed:
-            Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).font(.caption).foregroundStyle(.orange)
+            Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).font(.caption)
+                .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : .orange)
         default:
             EmptyView()
         }
