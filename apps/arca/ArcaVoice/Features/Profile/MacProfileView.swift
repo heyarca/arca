@@ -293,6 +293,8 @@ struct MacProfileView: View {
 }
 
 #if DEBUG
+import AppKit
+
 extension MacProfileView {
     static func fixture(_ state: String) -> MacProfileView {
         var profile = ArcaProfileClient.Profile()
@@ -307,8 +309,22 @@ extension MacProfileView {
         view._loading = State(initialValue: state == "loading")
         view._failed = State(initialValue: state == "error")
         view._loaded = State(initialValue: true)
-        view._readySkillCount = State(initialValue: 2)
+        view._readySkillCount = State(initialValue: state == "connected" ? 4 : 2)
+        if state == "connected" { view._hub = State(initialValue: ConnectorHub.profileFixture()) }
+        if state == "photo" { view._photo = State(initialValue: portrait()) }
         return view
+    }
+
+    private static func portrait() -> Data? {
+        let image = NSImage(size: NSSize(width: 96, height: 96), flipped: false) { bounds in
+            NSColor(calibratedRed: 0.93, green: 0.81, blue: 0.61, alpha: 1).setFill()
+            NSBezierPath(rect: bounds).fill()
+            NSColor(calibratedRed: 0.25, green: 0.39, blue: 0.58, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 29, y: 43, width: 38, height: 40)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 10, y: -24, width: 76, height: 74)).fill()
+            return true
+        }
+        return image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
     }
 
     private static func people(_ state: String) -> [BrainPerson] {

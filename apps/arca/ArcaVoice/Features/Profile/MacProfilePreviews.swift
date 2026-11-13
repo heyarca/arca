@@ -26,7 +26,7 @@ enum MacProfilePreviews {
         ProfileCraftFixtures.seedSession(in: container.mainContext)
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
-            for state in ["ready", "empty", "loading", "error", "long", "korean", "many"] {
+            for state in ["ready", "empty", "loading", "error", "long", "korean", "many", "connected", "photo"] {
                 ArcaLanguage.shared.set(state == "korean" ? .korean : .english)
                 MacWindowPreviews.capture(MacProfileView.fixture(state).modelContainer(container),
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
@@ -49,8 +49,10 @@ enum MacProfilePreviews {
             UserDefaults.standard.set(oldSeed, forKey: "arcaProfileSeed")
             UserDefaults.standard.set(oldScene, forKey: "arcaProfileScene")
             for (name, content) in [("skills", AnyView(SkillsView())), ("shop", AnyView(ShopView())),
-                                     ("skins", AnyView(SkinsView())), ("connectors", AnyView(ConnectorsView()))] {
-                MacWindowPreviews.capture(NavigationStack { content }.modelContainer(container),
+                                     ("skins", AnyView(SkinsView())), ("connectors", AnyView(ConnectorsView())),
+                                     ("calendar", AnyView(CalendarConnectView())), ("storage", AnyView(StorageSettingsView())),
+                                     ("edit", AnyView(ProfileView()))] {
+                MacWindowPreviews.capture(NavigationStack { content.macProfileDestination() }.modelContainer(container),
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-profile-\(name)-\(suffix).png"))
             }
