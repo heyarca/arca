@@ -71,6 +71,7 @@ struct ChatTabView: View {
             guard let conversationId = note.userInfo?["conversationId"] as? String else { return }
             voice.stopSpeaking()
             chat.endConversation()
+            pendingImage = nil
             let existing = log.filter { $0.conversationId == conversationId }
             let next = ChatSession(conversationId: conversationId)
             if !existing.isEmpty {
@@ -245,7 +246,6 @@ struct ChatTabView: View {
             scrollPosition.scrollTo(y: 0)
             isAwayFromLatest = false
             isAtLatest = true
-            pendingImage = nil
         }
         #if DEBUG && targetEnvironment(simulator)
         .onChange(of: isAwayFromLatest) { _, away in
@@ -371,7 +371,8 @@ struct ChatTabView: View {
                         sendDraft()
                     }
                 },
-                onImage: { data in
+                onImage: { [session = chat] data in
+                    guard session === chat else { return }
                     voice.stopSpeaking()
                     pendingImage = data
                     inputFocused = true
@@ -503,6 +504,7 @@ struct ChatTabView: View {
 
     private func startNewChat() {
         chat.endConversation()
+        pendingImage = nil
         chat = ChatSession()
         inputFocused = true
     }
@@ -510,6 +512,7 @@ struct ChatTabView: View {
     private func openConversation(_ id: String) {
         guard id != chat.conversationId else { return }
         chat.endConversation()
+        pendingImage = nil
         let next = ChatSession(conversationId: id)
         next.restore(from: log.filter { $0.conversationId == id })
         chat = next
