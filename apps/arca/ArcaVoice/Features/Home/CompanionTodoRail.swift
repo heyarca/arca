@@ -60,6 +60,7 @@ struct CompanionTodoRail: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(L("확인 패널 숨기기", "Hide inspector"))
+                    .help(L("확인 패널 숨기기", "Hide inspector"))
                 }
             }
             .padding(.leading, 4)
@@ -279,6 +280,7 @@ private struct CompanionInspectorTaskCard: View {
                 if !steps.isEmpty {
                     Text(L("\(steps.count)개 중 \(steps.filter { $0.status == .done }.count)개", "\(steps.filter { $0.status == .done }.count) of \(steps.count)"))
                         .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.mute)
                 }
             }
             .foregroundStyle(ArcaTheme.ink)
@@ -288,7 +290,7 @@ private struct CompanionInspectorTaskCard: View {
                     ForEach(steps) { step in
                         Capsule()
                             .fill(step.status == .done ? ArcaTheme.ink
-                                  : step.status == .running ? ArcaTheme.ember : ArcaTheme.surface3)
+                                  : step.status == .running ? ArcaTheme.ember : ActionsTimelineColors.empty)
                             .frame(height: 5)
                     }
                 }
