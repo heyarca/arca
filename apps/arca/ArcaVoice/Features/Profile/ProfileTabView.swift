@@ -409,7 +409,12 @@ struct ProfileIdentityAvatar: View {
         }
         .frame(width: size, height: size).clipShape(Circle())
         .overlay {
-            if personID == nil { Circle().stroke(.white.opacity(0.9), lineWidth: 1.5) }
+            if personID == nil {
+                Circle().stroke(.white.opacity(0.9), lineWidth: 1.5)
+                    #if os(macOS)
+                    .padding(-0.75)
+                    #endif
+            }
         }
         .shadow(color: .black.opacity(personID == nil ? 0.12 : 0), radius: 10, y: 3)
         .accessibilityHidden(true)
