@@ -11,6 +11,16 @@ struct MacProfileDevicesCard: View {
         presence.devices.contains(where: \.isSelf) ? presence.devices : [DevicePresence.selfHeartbeat()] + presence.devices
     }
 
+    private func tooltip(for device: DeviceHeartbeat) -> String {
+        if device.isSelf {
+            return L("지금 쓰고 있는 기기 · ARCA \(device.appVersion)",
+                     "The device you're using · ARCA \(device.appVersion)")
+        }
+        let ago = DevicePresenceBar.relativeLabel(device.lastSeenAt)
+        return L("\(device.displayName) · \(ago) 접속 · ARCA \(device.appVersion)",
+                 "\(device.displayName) · seen \(ago) · ARCA \(device.appVersion)")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(L("기기", "Devices"), systemImage: "desktopcomputer")
@@ -19,7 +29,7 @@ struct MacProfileDevicesCard: View {
             VStack(spacing: 0) {
                 ForEach(devices) { device in
                     HStack(spacing: 8) {
-                        Circle().fill(device.isSelf || device.isRecent() ? ConnectorPalette.green : ArcaTheme.mute)
+                        Circle().fill(device.isSelf || device.isRecent() ? Color.adaptive(light: 0x23A55A, dark: 0x4CD98A) : ArcaTheme.mute)
                             .frame(width: 6, height: 6)
                         Text(device.isSelf ? L("이 \(device.displayName)", "This \(device.displayName)") : device.displayName)
                             .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).lineLimit(1)
@@ -27,7 +37,7 @@ struct MacProfileDevicesCard: View {
                         Text(device.activityLine() ?? (device.isSelf ? L("사용 중", "Active") : DevicePresenceBar.relativeLabel(device.lastSeenAt, abbreviated: true)))
                             .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute).lineLimit(1)
                     }.frame(height: 32)
-                        .help("\(device.displayName) · ARCA \(device.appVersion) · \(DevicePresenceBar.relativeLabel(device.lastSeenAt))")
+                        .help(tooltip(for: device))
                 }
             }.padding(.horizontal, 14).padding(.vertical, 4)
                 .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20))

@@ -95,7 +95,7 @@ struct MacProfileView: View {
             ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
                 NavigationLink { ProfilePeopleView() } label: {
                     HStack(spacing: 0) {
-                        if let peopleCount { Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).foregroundStyle(ArcaTheme.mute) }
+                        if let peopleCount { Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).fontWeight(.regular).foregroundStyle(ArcaTheme.mute) }
                         Text(L("모두 보기", "See everyone"))
                     }.frame(maxWidth: .infinity, minHeight: 50)
                 }.buttonStyle(.plain)
@@ -110,14 +110,14 @@ struct MacProfileView: View {
             }
             ArcaActionCard(caption: L("메모리", "Memory"), symbol: "point.3.connected.trianglepath.dotted") {
                 Button { onNavigate(.memory) } label: {
-                    (Text(L("\(facts.count)개의 기억 · ", "\(facts.count) memories · ")).foregroundColor(ArcaTheme.mute) + Text(L("그래프 열기", "Open the graph")))
+                    (Text(L("\(facts.count)개의 기억 · ", "\(facts.count) memories · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("그래프 열기", "Open the graph")))
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }.buttonStyle(.plain)
             }
             if !ArcaEdition.isBeta {
                 ArcaActionCard(caption: L("컨디션", "Condition"), symbol: "waveform.path.ecg") {
                     Button { onNavigate(.condition) } label: {
-                        (Text(L("준비도 \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ", "Readiness \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ")).foregroundColor(ArcaTheme.mute) + Text(L("오늘 보기", "See today")))
+                        (Text(L("준비도 \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ", "Readiness \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("오늘 보기", "See today")))
                             .frame(maxWidth: .infinity, minHeight: 50)
                     }.buttonStyle(.plain)
                 }
@@ -182,6 +182,7 @@ struct MacProfileView: View {
                 ProfileCardTitle(title: L("설정", "Settings"), symbol: "gearshape")
                 Button { settings = true } label: {
                     Text("⌘,").arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                        .frame(height: 14)
                         .foregroundStyle(ArcaTheme.mute).padding(.horizontal, 6).padding(.vertical, 2)
                         .background(ArcaTheme.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
                 }.buttonStyle(.plain).accessibilityLabel(L("모든 설정", "All settings"))
@@ -207,7 +208,7 @@ struct MacProfileView: View {
                     Text(L("레벨 \(progress.level)", "Level \(progress.level)"))
                         .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     GeometryReader { geometry in
-                        Capsule().fill(ArcaTheme.surface3)
+                        Capsule().fill(Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45))
                             .overlay(alignment: .leading) {
                                 Capsule().fill(ArcaTheme.ember)
                                     .frame(width: geometry.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
@@ -235,7 +236,7 @@ struct MacProfileView: View {
                 NavigationLink { ConnectorsView().onDisappear(perform: reload) } label: {
                     HStack(spacing: 9) {
                         Image(systemName: slug == "GMAIL" ? "envelope" : slug == "SLACK" ? "number" : "calendar")
-                            .font(.system(size: 18)).foregroundStyle(ArcaTheme.dim)
+                            .font(.system(size: 18)).frame(width: 18).foregroundStyle(ArcaTheme.dim)
                         Text(slug == "GMAIL" ? "Gmail" : slug == "SLACK" ? "Slack" : "Google Calendar")
                         Spacer(minLength: 0)
                         Text(hub.accounts[slug] == nil ? L("연결", "Connect") : L("연결됨", "Connected"))
@@ -243,7 +244,8 @@ struct MacProfileView: View {
                         if hub.accounts[slug] != nil { Image(systemName: "chevron.right").foregroundStyle(ArcaTheme.mute) }
                     }.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .frame(height: 44).padding(.horizontal, 18)
-                        .overlay(alignment: .bottom) { if slug != "SLACK" { ArcaTheme.ink.opacity(0.07).frame(height: 1).padding(.horizontal, 18) } }
+                        .overlay(alignment: .bottom) { if slug != "SLACK" { ArcaTheme.line.frame(height: 1).padding(.horizontal, 18) } }
+                        .padding(.bottom, slug == "SLACK" ? 0 : 1)
                 }
             }
             Color.clear.frame(height: 6)

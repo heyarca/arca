@@ -303,17 +303,31 @@ struct ProfileSettingsRow: View {
     var separator = true
     var body: some View {
         ArcaListRow(height: 44, showsSeparator: separator) {
-            HStack(spacing: 8) {
+            HStack(spacing: profileDesktopGlass ? 9 : 8) {
                 Text(title)
                     #if os(macOS)
                     .lineLimit(1)
+                    .layoutPriority(1)
                     #endif
                 Spacer(minLength: 8)
-                if !value.isEmpty { Text(value).foregroundStyle(ArcaTheme.mute) }
+                if !value.isEmpty {
+                    Text(value).foregroundStyle(ArcaTheme.mute)
+                        #if os(macOS)
+                        .lineLimit(1)
+                        #endif
+                }
+                #if os(macOS)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                    .frame(width: 18).foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
+                #else
                 Image(systemName: "chevron.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
+                #endif
             }
             .contentShape(Rectangle())
         }
+        #if os(macOS)
+        .padding(.bottom, separator ? 1 : 0)
+        #endif
     }
 }
 
