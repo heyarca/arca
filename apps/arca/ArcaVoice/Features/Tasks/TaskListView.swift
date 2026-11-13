@@ -84,12 +84,30 @@ struct TaskListView: View {
         let args = ProcessInfo.processInfo.arguments
         #if targetEnvironment(simulator)
         if let mode = UserDefaults.standard.string(forKey: "arcaActionsSheetPreview"),
-           ["task", "result", "task-gone", "result-gone"].contains(mode) {
+           ["task", "result", "task-gone", "result-gone", "failed-draft", "failed-run", "running", "tossed"].contains(mode) {
             let task = TodoTask(title: "Fictional task", actionKind: .manual, source: "user")
             task.resultMarkdown = "Fixture result. Nothing was sent."
             context.insert(task)
+            if mode.hasPrefix("failed") {
+                task.state = .failed
+                task.actionKind = .send
+                context.insert(TaskStep(taskUID: task.uid, text: "Started", kind: .plan, at: .now.addingTimeInterval(-3)))
+                if mode == "failed-draft" {
+                    task.resultMarkdown = "To: juniper@example.com\n\nFictional Juniper draft. Nothing was sent."
+                    context.insert(TaskStep(taskUID: task.uid, text: "Draft ready", kind: .draft, at: .now.addingTimeInterval(-2)))
+                } else {
+                    task.resultMarkdown = "Execution failed before creating a draft."
+                }
+                context.insert(TaskStep(taskUID: task.uid, text: "Fictional delivery service is unavailable.", kind: .failed))
+            } else if mode == "running" || mode == "tossed" {
+                task.actionKind = .broad
+                task.state = mode == "running" ? .running : .tossed
+                task.resultMarkdown = nil
+            }
             try? context.save()
-            if mode.hasPrefix("result") {
+            if mode == "failed-draft", UserDefaults.standard.bool(forKey: "arcaActionsRetryPreview") {
+                handle(ActionsTaskInfo.hasDraftInLatestRun(task) ? .reviewTask(task) : .openTask(task))
+            } else if mode.hasPrefix("result") {
                 resultSheet = TaskReference(id: task.uid)
             } else {
                 taskSheet = TaskReference(id: task.uid)

@@ -138,6 +138,7 @@ struct HomeView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 18) {
                 if !isSearching {
@@ -172,12 +173,31 @@ struct HomeView: View {
                 } else {
                     WikiIndexView(embedded: true)
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                if UserDefaults.standard.bool(forKey: "arcaWikiPreview") {
+                    Color.clear.frame(height: 1).id("wiki-preview-bottom")
+                }
+                #endif
             }
             .frame(maxWidth: 408)
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            guard UserDefaults.standard.bool(forKey: "arcaWikiPreview") else { return }
+            AccountDefaults.set((1...18).map {
+                "## Fictional chapter \($0)\n\nNotes about the invented Juniper project, chapter \($0)."
+            }.joined(separator: "\n\n"), for: "userWikiMarkdown")
+            pane = .wiki
+            if UserDefaults.standard.bool(forKey: "arcaWikiPreviewBottom") {
+                try? await Task.sleep(for: .milliseconds(400))
+                proxy.scrollTo("wiki-preview-bottom", anchor: .bottom)
+            }
+        }
+        #endif
         }
         .scrollDismissesKeyboard(.interactively)
         .background(ArcaTheme.bg)
