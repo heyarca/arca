@@ -304,7 +304,8 @@ struct MacActionsContent: View {
                 if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task))
                     || (segment == .needsYou && task.state == .running && ActionsTaskInfo.hasDraftInLatestRun(task)) {
                     ActionsReviewBody(subject: .task(task), onSent: sent, onClose: { selection = nil },
-                                      onOpenRecording: onOpenRecording, desktop: true, project: project(task), onEvent: handle,
+                                      onOpenRecording: onOpenRecording, desktop: true, project: project(task),
+                                      sourceSession: sourceSession(task), onEvent: handle,
                                       focusRequest: selection?.id == task.uid ? reviewFocusRequest : nil)
                         .id(task.uid)
                 } else if task.state == .done {
@@ -392,6 +393,12 @@ struct MacActionsContent: View {
             detailHeader(L("완료", "Completed"))
             ScrollView { ActionsReceiptBody(subject: subject, project: project, onEvent: handle).padding(.top, 4) }
         }
+    }
+
+    private func sourceSession(_ task: TodoTask) -> RecordingSession? {
+        guard task.sourceRaw.hasPrefix("meeting:") else { return nil }
+        let directory = String(task.sourceRaw.dropFirst("meeting:".count))
+        return sessions.first { $0.directoryName == directory }
     }
 
     private func project(_ task: TodoTask) -> ActionsBoard.Project? {

@@ -90,6 +90,7 @@ struct ActionsReviewBody: View {
     #if os(macOS)
     var desktop = false
     var project: ActionsBoard.Project? = nil
+    var sourceSession: RecordingSession? = nil
     var onEvent: (ActionsEvent) -> Void = { _ in }
     var focusRequest: UUID? = nil
     @State private var showLegacyControls = false
@@ -806,20 +807,22 @@ private extension ActionsReviewBody {
                     }
                 }
             }
-        case .task:
-            if let project {
+        case .task(let task):
+            if let session = sourceSession ?? project?.session {
                 ArcaInfoCard {
-                    let when = project.session.createdAt.formatted(.dateTime.month().day().hour().minute()
+                    let when = session.createdAt.formatted(.dateTime.month().day().hour().minute()
                         .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")))
-                    desktopSourceHeader("\(project.session.title) · \(when)")
+                    desktopSourceHeader("\(session.title) · \(when)")
                     if let onOpenRecording {
-                        Button { onOpenRecording(project.session.directoryName) } label: {
-                            Text(L("\(project.session.title)에서 나온 일", "From \(project.session.title)"))
+                        Button { onOpenRecording(session.directoryName) } label: {
+                            Text(L("\(session.title)에서 나온 일", "From \(session.title)"))
                                 .underline().foregroundStyle(ArcaTheme.link)
                                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
                         }.buttonStyle(.plain)
                     }
                 }
+            } else if task.sourceRaw.hasPrefix("meeting:") {
+                sourceLine
             }
         }
     }

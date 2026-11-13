@@ -63,6 +63,12 @@ enum MacActionsPreviews {
         let noSource = TodoTask(title: "Draft without a linked source", actionKind: .draft, source: "user")
         noSource.state = .needsUser
         noSource.resultMarkdown = "Fictional draft for rowan@example.invalid. No source note is linked."
+        let sourceWithoutProject = RecordingSession(title: "Planning source without notes", source: .macMeeting,
+                                                    directoryName: "fixture-source-without-project")
+        let taskWithoutProject = TodoTask(title: "Follow-up without a project", actionKind: .draft,
+                                          source: "meeting:fixture-source-without-project")
+        taskWithoutProject.state = .needsUser
+        taskWithoutProject.resultMarkdown = "Fictional follow-up for rowan@example.invalid."
         let started = TodoTask(title: "Research fictional planning rooms", actionKind: .research, source: "user")
         started.state = .running
         started.resultMarkdown = "▸ Started"
@@ -105,6 +111,7 @@ enum MacActionsPreviews {
             capture("missing-attachment", MacActionsContent.preview(tasks: [], replies: [missingReply], proposals: [], sessions: []))
             capture("failed-task", MacActionsContent.preview(tasks: [failedTask], replies: [], proposals: [], sessions: []))
             capture("source-none", MacActionsContent.preview(tasks: [noSource], replies: [], proposals: [], sessions: []))
+            capture("meeting-no-project", MacActionsContent.preview(tasks: [taskWithoutProject], replies: [], proposals: [], sessions: [sourceWithoutProject]))
             capture("toss-running", MacActionsContent.preview(tasks: [started], replies: [], proposals: [], sessions: [], selection: .task(started)))
             capture("reply-plan", MacActionsContent.preview(tasks: [], replies: [planReply], proposals: [], sessions: []))
             capture("change", ActionsReviewBody.preview(subject: .proposal(reply), direction: "Use a shorter opening."),
