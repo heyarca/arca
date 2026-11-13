@@ -119,16 +119,11 @@ struct MacActionsContent: View {
     private var list: some View {
         VStack(spacing: 14) {
             HStack {
-                Menu {
+                ArcaTitleMenu(title: L("할 일", "Actions"), size: 22, lineHeight: 28,
+                              weight: .bold, tracking: -0.352) {
                     Button(L("받은 편지 다시 읽기", "Re-read inbox")) { onCommand(.refreshInbox) }
                     Button(L("메일이나 메시지 붙여넣기", "Paste a mail or message")) { onCommand(.pasteMessage) }
-                } label: {
-                    Text(L("할 일", "Actions"))
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .font(ArcaFont.font(22, weight: .bold))
-                .foregroundStyle(ArcaTheme.ink).tint(ArcaTheme.ink).fixedSize()
-                .accessibilityLabel(L("할 일 메뉴", "Actions menu"))
                 Spacer()
             }
             .padding(.leading, 8).frame(height: 44)
