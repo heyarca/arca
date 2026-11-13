@@ -31,7 +31,7 @@ enum CompanionTour {
                   body: L("화면 기록을 켜면 5분마다 화면을 보고 저녁에 하루 리포트를 써요.",
                           "Turn on Screen Recording and I'll check in every 5 minutes, then write a report in the evening."),
                   cta: nil),
-            .init(section: .library,
+            .init(section: .wiki,
                   title: L("라이브러리 · 위키", "Library · Wiki"),
                   body: L("기억이 쌓이면 여기서 한 번에 정리해요. ~/Documents/ARCA에 마크다운 파일로도 남아요.",
                           "As memory grows, I organize it here. It's also saved as markdown in ~/Documents/ARCA."),
@@ -48,8 +48,11 @@ enum CompanionTour {
                   cta: nil),
             .init(section: .profile,
                   title: L("프로필", "Profile"),
-                  body: L("계정, 연결된 앱과 기기를 관리해요. 설정과 스킬, 상점도 여기서 열 수 있어요.",
-                          "Manage your account, connected apps, and devices. Open Settings, Skills, and the Shop here too."),
+                  body: ArcaEdition.isBeta
+                    ? L("계정, 연결된 앱과 기기를 관리해요. 설정도 여기서 열 수 있어요.",
+                        "Manage your account, connected apps, and devices. Open Settings here too.")
+                    : L("계정, 연결된 앱과 기기를 관리해요. 설정과 스킬, 상점도 여기서 열 수 있어요.",
+                        "Manage your account, connected apps, and devices. Open Settings, Skills, and the Shop here too."),
                   cta: nil),
             .init(section: .library,
                   title: L("첫 녹음을 해볼게요", "Let's make your first recording"),

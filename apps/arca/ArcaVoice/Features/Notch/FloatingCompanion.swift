@@ -17,6 +17,9 @@ final class FloatingCompanionController {
     private let idleSize = NSSize(width: 220, height: 130)
     private let tourSize = NSSize(width: 620, height: 210)
     private var restingOrigin: NSPoint?
+    private var tourPetOffset: CGFloat = 0
+    private var tourAnchor: CGRect?
+    private var placedTourIndex: Int?
 
     init(services: AppServices) {
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: idleSize),
@@ -31,7 +34,17 @@ final class FloatingCompanionController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.becomesKeyOnlyIfNeeded = true
 
-        let hosting = NSHostingView(rootView: FloatingOrbView(services: services, tour: TourDirector.shared))
+        let hosting = NSHostingView(rootView: FloatingOrbView(
+            services: services, tour: TourDirector.shared,
+            onTourPetOffsetChange: { [weak self] offset in
+                guard let self, self.tourPetOffset != offset else { return }
+                self.tourPetOffset = offset
+                guard TourDirector.shared.isActive,
+                      self.placedTourIndex == TourDirector.shared.index,
+                      let anchor = self.tourAnchor else { return }
+                self.fly(to: anchor)
+            }
+        ))
         hosting.frame = NSRect(origin: .zero, size: idleSize)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
@@ -58,11 +71,15 @@ final class FloatingCompanionController {
 
     /// Tour: grow to fit the bubble and glide so the orb sits just right of `anchor` (screen coords).
     private func fly(to anchor: CGRect?) {
+        tourAnchor = anchor
+        placedTourIndex = TourDirector.shared.index
         if restingOrigin == nil { restingOrigin = panel.frame.origin }
         panel.isMovableByWindowBackground = false
         var target = NSRect(origin: panel.frame.origin, size: tourSize)
         if let anchor {
-            target.origin = NSPoint(x: anchor.maxX + 6, y: anchor.midY - tourSize.height / 2)
+            // AppKit's Y grows upward; raise the panel by the bottom-aligned pet's offset.
+            target.origin = NSPoint(x: anchor.maxX + 6,
+                                    y: anchor.midY - tourSize.height / 2 + tourPetOffset)
         } else if let screen = NSScreen.main {
             target.origin = NSPoint(x: screen.visibleFrame.midX - tourSize.width / 2, y: screen.visibleFrame.midY)
         }
@@ -82,6 +99,8 @@ final class FloatingCompanionController {
 
     /// Tour over: back to the small orb where it was resting.
     private func settle() {
+        tourAnchor = nil
+        placedTourIndex = nil
         let origin = restingOrigin ?? panel.frame.origin
         restingOrigin = nil
         let target = NSRect(origin: origin, size: idleSize)
@@ -169,9 +188,12 @@ final class TourDirector {
     }
 }
 
-struct FloatingOrbView: View {
+private struct FloatingOrbView: View {
+    private static let tourPetSize: CGFloat = 68
+
     @Bindable var services: AppServices
     @Bindable var tour: TourDirector
+    let onTourPetOffsetChange: (CGFloat) -> Void
     @State private var hovering = false
 
     private var isRecording: Bool { services.coordinator.phase != .idle }
@@ -179,7 +201,7 @@ struct FloatingOrbView: View {
     var body: some View {
         if tour.isActive, let step = tour.current {
             HStack(alignment: .bottom, spacing: 10) {
-                orb(size: 68)
+                orb(size: Self.tourPetSize)
                 FloatingTourBubble(
                     step: step,
                     stepCount: tour.steps.count,
@@ -190,6 +212,11 @@ struct FloatingOrbView: View {
                     onNext: { tour.next() }
                 )
                 .frame(width: 420)
+            }
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                (geometry.size.height - Self.tourPetSize) / 2
+            } action: { offset in
+                onTourPetOffsetChange(offset)
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
