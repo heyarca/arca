@@ -1,9 +1,7 @@
 import SwiftUI
 import AVFoundation
 import ArcaVoiceKit
-#if os(iOS)
 import Accelerate
-#endif
 
 /// Playback + cross-device transfer for a session's recording. Channel-split
 /// sessions (mic + system audio) play both files in lockstep so the meeting
@@ -14,7 +12,6 @@ struct SessionAudioBar: View {
     @State private var playback = SessionPlayback()
     @State private var relay = AudioRelay.shared
 
-    #if os(iOS)
     @State private var hasCheckedLocalFiles = false
     @State private var waveformPeaks: [Float]?
     @State private var waveformSourceFiles: [SessionWaveformFile] = []
@@ -30,85 +27,34 @@ struct SessionAudioBar: View {
             activity: relay.state(for: session.directoryName)
         )
     }
-    #endif
 
     private var localFiles: [URL] {
-        #if os(iOS)
         waveformSourceFiles.map(\.url)
-        #else
-        session.audioAssets
-            .map { SessionPaths.resolve(relativePath: $0.relativePath) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-        #endif
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        craftedBody
     }
 
-    #if os(macOS)
-    private var macBody: some View {
+    private var craftedBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if session.audioAssets.isEmpty, session.duration > 0 {
-                purgedRow
-            } else if localFiles.isEmpty {
-                downloadRow
-            } else {
-                macPlayerRow
-                sendRow
-            }
-            statusRow
-        }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-        .onDisappear { playback.stop() }
-    }
-
-    private var macPlayerRow: some View {
-        HStack(spacing: 12) {
-            Button {
-                playback.toggle(files: localFiles)
-            } label: {
-                Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.tint)
-            }
-            .buttonStyle(.arcaPress)
-
-            VStack(spacing: 3) {
-                Slider(
-                    value: Binding(
-                        get: { playback.progress },
-                        set: { playback.seek(to: $0, files: localFiles) }),
-                    in: 0...1)
-                HStack {
-                    Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond)))
-                    Spacer()
-                    Text(Duration.seconds(playback.duration).formatted(.time(pattern: .minuteSecond)))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    #endif
-
-    #if os(iOS)
-    private var iosBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+            #if os(macOS)
             playerRow
+                .contextMenu {
+                    if !localFiles.isEmpty { sendRow }
+                }
+            #else
+            playerRow
+            #endif
             if hasCheckedLocalFiles {
                 if session.audioAssets.isEmpty, session.duration > 0 {
                     ArcaInfoCard { purgedRow }
                 } else if localFiles.isEmpty {
                     ArcaInfoCard { downloadRow }
                 } else {
+                    #if os(iOS)
                     sendRow.padding(.horizontal, 8)
+                    #endif
                 }
             }
             statusRow.padding(.horizontal, 8)
@@ -162,13 +108,19 @@ struct SessionAudioBar: View {
                 .fixedSize()
         }
         .padding(.leading, 8)
+        #if os(macOS)
+        .padding(.trailing, 18)
+        #else
         .padding(.trailing, 16)
+        #endif
         .frame(height: 52)
+        #if os(macOS)
+        .arcaGlass(radius: 26, desktop: true)
+        #else
         .arcaGlass(radius: 26)
+        #endif
         .disabled(localFiles.isEmpty)
     }
-
-    #endif
 
     private var sendRow: some View {
         Button {
@@ -247,7 +199,6 @@ struct SessionAudioBar: View {
     }
 }
 
-#if os(iOS)
 private struct SessionWaveformSeekBar: View {
     let peaks: [Float]
     let progress: Double
@@ -260,7 +211,15 @@ private struct SessionWaveformSeekBar: View {
         GeometryReader { geometry in
             Canvas { context, size in
                 let barWidth: CGFloat = 3
+                #if os(macOS)
+                let gap: CGFloat = 3.4
+                let radius: CGFloat = 1.5
+                let unplayed = Color.adaptive(light: 0xC3C6CE, dark: 0x4A4D55)
+                #else
                 let gap: CGFloat = 2.5
+                let radius: CGFloat = 1
+                let unplayed = ArcaTheme.mute.opacity(0.4)
+                #endif
                 let count = min(peaks.count, max(1, Int((size.width + gap) / (barWidth + gap))))
                 let totalWidth = CGFloat(count) * barWidth + CGFloat(count - 1) * gap
                 let leading = (size.width - totalWidth) / 2
@@ -276,9 +235,9 @@ private struct SessionWaveformSeekBar: View {
                         height: height
                     )
                     context.fill(
-                        Path(roundedRect: rect, cornerRadius: 1),
+                        Path(roundedRect: rect, cornerRadius: radius),
                         with: .color(Double(index) / Double(count) < progress
-                            ? ArcaTheme.ink : ArcaTheme.mute.opacity(0.4))
+                            ? ArcaTheme.ink : unplayed)
                     )
                 }
             }
@@ -408,7 +367,7 @@ private actor SessionWaveformCache {
     }
 }
 
-#if DEBUG
+#if os(iOS) && DEBUG
 /// Synthetic PCM for DEBUG screenshots; no player, microphone or audio session.
 enum SessionAudioWaveformFixture {
     enum Failure: Error {
@@ -433,7 +392,6 @@ enum SessionAudioWaveformFixture {
         }
     }
 }
-#endif
 #endif
 
 /// Plays 1..n audio files of one session in sync (mic + system channels).
