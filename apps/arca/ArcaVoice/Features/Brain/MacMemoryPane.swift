@@ -31,24 +31,23 @@ struct MacMemoryPane: View {
                     filters
                     ScrollView(.horizontal, showsIndicators: false) { filters }
                 }
-                GeometryReader { geometry in
-                    ZStack(alignment: .topTrailing) {
-                        if engine.nodes.isEmpty {
-                            emptyState
-                        } else {
-                            MacMemoryGraph(engine: engine, search: search)
-                        }
-                        if let id = engine.selectedNode, let node = engine.node(id) {
-                            selectedMemory(node)
-                                .frame(width: min(394, geometry.size.width))
-                                .padding(.top, 8)
-                        }
+                ZStack {
+                    if engine.nodes.isEmpty {
+                        emptyState
+                    } else {
+                        MacMemoryGraph(engine: engine, search: search)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contextMenu { graphMenu }
                 }
+                .contextMenu { graphMenu }
                 .frame(maxWidth: 1160, maxHeight: 640)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .topTrailing) {
+                    if let id = engine.selectedNode, let node = engine.node(id) {
+                        selectedMemory(node)
+                            .frame(width: 394)
+                            .padding(.top, 8)
+                    }
+                }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         }
@@ -170,11 +169,14 @@ struct MacMemoryPane: View {
         return ArcaInfoCard {
             ViewThatFits(in: .vertical) {
                 memoryFields(node, text: text, linkedNodes: linkedNodes, insightLines: insightLines)
+                    .fixedSize(horizontal: false, vertical: true)
                 ScrollView {
                     memoryFields(node, text: text, linkedNodes: linkedNodes, insightLines: insightLines)
                 }
+                .frame(height: 440)
             }
-            .frame(maxHeight: 440)
+            .frame(maxHeight: 440, alignment: .top)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .shadow(color: .black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 6, y: 2)
         .shadow(color: .black.opacity(scheme == .dark ? 0.4 : 0.1), radius: 32, y: 12)
