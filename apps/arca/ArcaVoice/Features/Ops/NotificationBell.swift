@@ -13,7 +13,7 @@ struct MacPasteMessageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(L("메일이나 메시지 붙여넣기", "Paste a mail or message"), systemImage: "doc.on.clipboard")
+                Label(L("받은 메시지", "Inbox"), systemImage: "doc.on.clipboard")
                     .font(.system(.headline, weight: .bold))
                 Spacer()
                 if engine.isWorking { ProgressView().controlSize(.small) }
@@ -24,7 +24,7 @@ struct MacPasteMessageView: View {
                 .frame(height: 110)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 8))
 
             if let error = engine.lastError {
                 Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
@@ -41,6 +41,7 @@ struct MacPasteMessageView: View {
                 .foregroundStyle(.secondary)
                 Spacer()
                 Button(L("닫기", "Close")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(L("읽고 제안하기", "Read and propose")) {
                     let text = pasted
                     pasted = ""
@@ -51,6 +52,8 @@ struct MacPasteMessageView: View {
         }
         .padding(16)
         .frame(width: 420)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
     }
 }
 
