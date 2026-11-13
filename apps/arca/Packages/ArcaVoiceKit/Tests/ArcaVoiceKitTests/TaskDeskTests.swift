@@ -230,6 +230,26 @@ import Testing
         #expect(desk.waiting.isEmpty)
     }
 
+    @Test func successfulSendKeepsEvidenceAfterManualCompletion() async throws {
+        let context = try makeContext()
+        let gate = Gate()
+        let desk = TaskDesk(context: context, work: { _, _, _ in .needsApproval("Fictional draft") }, send: { task in
+            await gate.wait(task.title)
+            return "Fictional delivery accepted"
+        })
+        let item = task(context, "Fictional Juniper message", .send)
+        item.state = .needsUser
+        item.resultMarkdown = "Reviewed fictional draft"
+        let sending = Task { await desk.approve(item) }
+        await until { gate.waiters[item.title] != nil }
+        item.state = .done
+        gate.open(item.title)
+        await sending.value
+        #expect(item.state == .done)
+        #expect(item.resultMarkdown?.contains("Fictional delivery accepted") == true)
+        #expect(desk.steps(for: item.uid).last?.kind == .done)
+    }
+
     @Test func routerFallsBackToAnswerAndClampsAttach() {
         let bad = Data("{}".utf8)
         #expect(ChatRouter.parse(bad, runningCount: 0) == .answer)
