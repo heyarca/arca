@@ -46,6 +46,14 @@ struct MacMemoryPane: View {
                     filters
                     ScrollView(.horizontal, showsIndicators: false) { filters }
                 }
+                if let error = engine.lastError {
+                    Text(error)
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .padding(12)
+                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+                        .frame(maxWidth: 394)
+                        .accessibilityLabel(L("연결 오류: ", "Connection error: ") + error)
+                }
                 ZStack {
                     if engine.nodes.isEmpty {
                         emptyState
@@ -68,16 +76,6 @@ struct MacMemoryPane: View {
         }
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
-        .overlay(alignment: .topTrailing) {
-            if let error = engine.lastError {
-                Text(error)
-                    .arcaTypography(size: 13, lineHeight: 16)
-                    .padding(12)
-                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-                    .frame(maxWidth: 394).padding(.top, 64).padding(.trailing, 16)
-                    .accessibilityLabel(L("연결 오류: ", "Connection error: ") + error)
-            }
-        }
         .task { engine.load(context: context) }
         .onAppear { if !search.isEmpty { searchExpanded = true } }
         .onChange(of: search) { _, query in
