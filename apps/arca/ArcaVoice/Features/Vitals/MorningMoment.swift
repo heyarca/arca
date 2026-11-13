@@ -80,13 +80,11 @@ struct MorningMomentCard: View {
                 }
             }
 
-            Divider()
-
-                #if os(macOS)
-                .overlay(ArcaTheme.line)
-                #else
-                .overlay(.white.opacity(0.07))
-                #endif
+            #if os(macOS)
+            Divider().overlay(ArcaTheme.line)
+            #else
+            Divider().overlay(.white.opacity(0.07))
+            #endif
 
             VStack(alignment: .leading, spacing: 7) {
                 ForEach(lines, id: \.text) { line in

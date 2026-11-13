@@ -104,13 +104,13 @@ struct VitalsView: View {
                 } else {
                     ForEach(scores.drivers, id: \.self) { driver in
                         HStack(alignment: .top, spacing: 6) {
-                            Circle()
-                                #if os(macOS)
-                                .fill(ArcaTheme.mute)
-                                #else
-                                .fill(.white.opacity(0.3))
-                                #endif
+                            #if os(macOS)
+                            Circle().fill(ArcaTheme.mute)
                                 .frame(width: 3, height: 3).padding(.top, 6)
+                            #else
+                            Circle().fill(.white.opacity(0.3))
+                                .frame(width: 3, height: 3).padding(.top, 6)
+                            #endif
                             Text(driver)
                                 #if os(macOS)
                                 .font(ArcaFont.font(13, weight: .regular))
@@ -215,12 +215,11 @@ struct VitalsView: View {
                 #endif
 
                 if let latest = latestMeasure {
-                    Divider()
-                        #if os(macOS)
-                        .overlay(ArcaTheme.line)
-                        #else
-                        .overlay(.white.opacity(0.08))
-                        #endif
+                    #if os(macOS)
+                    Divider().overlay(ArcaTheme.line)
+                    #else
+                    Divider().overlay(.white.opacity(0.08))
+                    #endif
                     HStack(spacing: ArcaSpacing.md) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(latest.focusDepth)")
@@ -703,13 +702,13 @@ struct VitalsView: View {
                     #endif
                 ForEach(items, id: \.self) { item in
                     HStack(alignment: .top, spacing: 6) {
-                        Circle()
-                            #if os(macOS)
-                            .fill(ArcaTheme.mute)
-                            #else
-                            .fill(.white.opacity(0.28))
-                            #endif
+                        #if os(macOS)
+                        Circle().fill(ArcaTheme.mute)
                             .frame(width: 3, height: 3).padding(.top, 6)
+                        #else
+                        Circle().fill(.white.opacity(0.28))
+                            .frame(width: 3, height: 3).padding(.top, 6)
+                        #endif
                         Text(item)
                             #if os(macOS)
                             .font(ArcaFont.font(13, weight: .regular))
