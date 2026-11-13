@@ -191,12 +191,13 @@ struct ReplyApprovalRow: View {
                 PlanStepList(steps: plan, adaptiveStyle: adaptiveStyle) {
                     await ActionPlanRunner.run(proposal, context: context)
                 }
+                .padding(.vertical, 2)
                 #else
                 PlanStepList(steps: plan) {
                     await ActionPlanRunner.run(proposal, context: context)
                 }
-                #endif
                 .padding(.vertical, 2)
+                #endif
             }
             if proposal.sourceRaw == "gmail" {
                 // The literal send target — the question above is model text,
