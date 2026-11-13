@@ -219,9 +219,15 @@ struct CalendarConnectView: View {
             }
         }
         .padding(14)
+        #if os(macOS)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .strokeBorder(active ? SettingsStatusColor.success.opacity(0.5) : ArcaTheme.line))
+        #else
         .background(.white.opacity(active ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14)
             .strokeBorder(active ? Color.green.opacity(0.5) : .white.opacity(0.08)))
+        #endif
     }
 
     private func connectGoogle() async {
