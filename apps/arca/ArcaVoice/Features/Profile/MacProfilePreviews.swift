@@ -36,6 +36,9 @@ enum MacProfilePreviews {
             MacWindowPreviews.capture(MacProfileView.fixture("long").modelContainer(container),
                 size: NSSize(width: 822, height: 698), scheme: scheme,
                 to: directory.appendingPathComponent("mac-profile-pane-compact-\(suffix).png"))
+            MacWindowPreviews.capture(MacProfileDevicesCard.fixture().padding(16).background(ArcaTheme.bg),
+                size: NSSize(width: 374, height: 176), scheme: scheme,
+                to: directory.appendingPathComponent("mac-profile-two-devices-\(suffix).png"))
             UserDefaults.standard.set(true, forKey: "arcaProfileSeed")
             for scene in ["person", "person-declined", "person-unknown", "person-empty", "person-failure"] {
                 UserDefaults.standard.set(scene, forKey: "arcaProfileScene")

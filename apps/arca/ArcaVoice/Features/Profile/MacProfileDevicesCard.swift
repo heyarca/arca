@@ -11,6 +11,31 @@ struct MacProfileDevicesCard: View {
         presence.devices.contains(where: \.isSelf) ? presence.devices : [DevicePresence.selfHeartbeat()] + presence.devices
     }
 
+    var body: some View {
+        MacProfileDevicesContent(devices: devices, error: relay.lastError) {
+            if showsSyncDetails {
+                if presence.peers.isEmpty {
+                    Text(L("아이폰에서 ARCA를 열면 여기에 함께 보여요", "Open ARCA on your iPhone and it shows up here"))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+                }
+                if let peer = presence.activePeer, let activity = peer.activityLine() {
+                    Text(L("\(peer.displayName)에서 \(activity)", "\(activity) on your \(peer.displayName)"))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                }
+                if relay.lastError == nil, let at = relay.lastSyncAt {
+                    Text(L("\(DevicePresenceBar.relativeLabel(at)) 동기화했어요", "Synced \(DevicePresenceBar.relativeLabel(at))"))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+                }
+            }
+        }
+    }
+}
+
+private struct MacProfileDevicesContent<Details: View>: View {
+    var devices: [DeviceHeartbeat]
+    var error: String?
+    @ViewBuilder var details: () -> Details
+
     private func tooltip(for device: DeviceHeartbeat) -> String {
         if device.isSelf {
             return L("지금 쓰고 있는 기기 · ARCA \(device.appVersion)",
@@ -42,28 +67,27 @@ struct MacProfileDevicesCard: View {
             }.padding(.horizontal, 14).padding(.vertical, 4)
                 .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20))
                 .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ArcaTheme.ink.opacity(0.05)))
-            if let error = relay.lastError {
+            if let error {
                 Label(L("기기끼리 동기화하지 못하고 있어요. 네트워크를 확인해 주세요. (\(error))",
                         "Devices aren't syncing. Check your network. (\(error))"), systemImage: "exclamationmark.triangle")
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
             }
-            if showsSyncDetails {
-                if presence.peers.isEmpty {
-                    Text(L("아이폰에서 ARCA를 열면 여기에 함께 보여요", "Open ARCA on your iPhone and it shows up here"))
-                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
-                }
-                if let peer = presence.activePeer, let activity = peer.activityLine() {
-                    Text(L("\(peer.displayName)에서 \(activity)", "\(activity) on your \(peer.displayName)"))
-                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                }
-                if relay.lastError == nil, let at = relay.lastSyncAt {
-                    Text(L("\(DevicePresenceBar.relativeLabel(at)) 동기화했어요", "Synced \(DevicePresenceBar.relativeLabel(at))"))
-                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
-                }
-            }
+            details()
         }.padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
             .frame(maxWidth: 342).background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
             .foregroundStyle(ArcaTheme.ink)
     }
 }
+
+#if DEBUG
+extension MacProfileDevicesCard {
+    static func fixture() -> some View {
+        MacProfileDevicesContent(devices: [
+            DevicePresence.selfHeartbeat(),
+            DeviceHeartbeat(device: "iphone", lastSeenAt: .now.addingTimeInterval(-120),
+                            appVersion: "Fictional", systemVersion: "Fictional")
+        ], error: nil) { EmptyView() }
+    }
+}
+#endif
 #endif
