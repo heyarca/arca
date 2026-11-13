@@ -182,8 +182,10 @@ struct ActionsTaskMenu: View {
                 Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
             }
         }
-        Button { finish(as: .done) } label: {
-            Label(L("완료", "Complete"), systemImage: "checkmark")
+        if task.state != .done {
+            Button { finish(as: .done) } label: {
+                Label(L("완료", "Complete"), systemImage: "checkmark")
+            }
         }
         Button(role: .destructive) { finish(as: .trashed) } label: {
             Label(L("삭제", "Delete"), systemImage: "trash")
@@ -191,7 +193,10 @@ struct ActionsTaskMenu: View {
     }
 
     private func finish(as state: TaskState) {
+        guard task.state != state else { return }
         #if os(iOS)
+        if state == .done { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        else { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
         ActionsTaskInfo.cancelLocalWork(task)
         #endif
         task.state = state

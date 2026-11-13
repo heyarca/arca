@@ -43,7 +43,9 @@ struct ActionsProjectCard: View {
             }
         }
         .contextMenu {
-            if let task = project.primary { ActionsTaskMenu(task: task, onEvent: onEvent) }
+            if let task = project.primary {
+                Section(task.title) { ActionsTaskMenu(task: task, onEvent: onEvent) }
+            }
         }
     }
 
