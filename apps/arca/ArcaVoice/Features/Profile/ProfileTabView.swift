@@ -1255,6 +1255,17 @@ enum ProfileCraftFixtures {
 }
 
 #if os(macOS)
+extension ProfilePersonView {
+    static func fixture(_ scene: String) -> ProfilePersonView {
+        let person = ProfileCraftFixtures.person
+        var view = ProfilePersonView(person: person)
+        view._detail = State(initialValue: scene == "person-failure" ? nil : ProfileCraftFixtures.detail(for: person))
+        view._loading = State(initialValue: false)
+        view._failed = State(initialValue: scene == "person-failure")
+        return view
+    }
+}
+
 @MainActor
 enum ProfileCraftPreviews {
     static func renderAll(into directory: URL) {

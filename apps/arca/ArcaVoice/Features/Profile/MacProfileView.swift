@@ -72,6 +72,7 @@ struct MacProfileView: View {
             .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry) }
             .navigationDestination(isPresented: $shop) { ShopView() }
             .task { await refresh() }
+            .onDisappear { loaded = false }
             .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
                 loaded = false
                 Task { await refresh() }
@@ -82,9 +83,6 @@ struct MacProfileView: View {
         .onChange(of: settings) { _, value in if !value, destination == .settings { onNavigate(.profile) } }
         .onChange(of: skills) { _, value in if !value, destination == .skills { onNavigate(.profile) } }
         .onChange(of: shop) { _, value in if !value, destination == .shop { onNavigate(.profile) } }
-        .onChange(of: editing) { _, value in
-            if !value { loaded = false; Task { await refresh() } }
-        }
     }
 
     private var firstColumn: some View {

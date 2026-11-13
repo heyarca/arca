@@ -57,7 +57,7 @@ extension MacProfileView {
             UserDefaults.standard.set(true, forKey: "arcaProfileSeed")
             for scene in ["person", "person-declined", "person-unknown", "person-empty", "person-failure"] {
                 UserDefaults.standard.set(scene, forKey: "arcaProfileScene")
-                MacWindowPreviews.capture(NavigationStack { ProfilePersonView(person: ProfileCraftFixtures.person) }.modelContainer(container),
+                MacWindowPreviews.capture(NavigationStack { ProfilePersonView.fixture(scene) }.modelContainer(container),
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-profile-\(scene)-\(suffix).png"))
             }
