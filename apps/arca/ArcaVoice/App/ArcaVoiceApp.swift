@@ -90,6 +90,7 @@ struct ArcaVoiceApp: App {
         .modelContainer(container)
         #if os(macOS)
         .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1440, height: 900)
         .commands { MacShellCommands() }
         #endif
@@ -101,6 +102,8 @@ struct ArcaVoiceApp: App {
                 .id(language.generation)
         }
         .modelContainer(container)
+        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 520, height: 680)
         .keyboardShortcut("j", modifiers: [.command, .shift])
         #endif
@@ -238,9 +241,9 @@ enum MacAppearance: String, CaseIterable, Identifiable {
     @MainActor
     func apply() {
         switch self {
-        case .system: NSApp.appearance = nil
-        case .light: NSApp.appearance = NSAppearance(named: .aqua)
-        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        case .system: NSApplication.shared.appearance = nil
+        case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         }
     }
 }

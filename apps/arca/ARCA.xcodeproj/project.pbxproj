@@ -278,6 +278,7 @@
 		8215C5E22B581C5DD5D11057 /* MeetingChatSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F842220B887A99DAB0CC81B2 /* MeetingChatSheet.swift */; };
 		821675514E0AF335504778BC /* ArcaVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51B238B02822DC0AE2DDFFD8 /* ArcaVoiceApp.swift */; };
 		832FD3FFDA572363F224694F /* MeetingDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CFD7C8B31277977558BF94E /* MeetingDetector.swift */; };
+		834E298B0F3666EE11FFF3DC /* MacProposalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC12FE9A2DA81CF2B8379B6 /* MacProposalViews.swift */; };
 		83533E48AC7218E00331343A /* MacPermissionCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66775A4E16A10D9E7C87C23A /* MacPermissionCoach.swift */; };
 		836275676F1DB6C6D2B8AF17 /* ArcaBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13458A1C6E13A9F88F9DE8D2 /* ArcaBlocks.swift */; };
 		83EF008D7767609011EB35EB /* StorageSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4641A269CC7CD4159C61976 /* StorageSettingsView.swift */; };
@@ -329,6 +330,7 @@
 		95D34F10E946443FB6E24BA0 /* ConnectorHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51DC533C114CBD275C79DF5 /* ConnectorHub.swift */; };
 		95E6808CF7292237E8DE9427 /* CompanionTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC68367DF6F2A00E8819A7B /* CompanionTour.swift */; };
 		95F26638142C47C082C1BE29 /* ArcaVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51B238B02822DC0AE2DDFFD8 /* ArcaVoiceApp.swift */; };
+		96BF26C1D4ADD58BB8CC66E0 /* MacProposalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC12FE9A2DA81CF2B8379B6 /* MacProposalViews.swift */; };
 		9866AAF1250EAAD2170FF643 /* MacActionsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42E327C133B4DFA97187DEA3 /* MacActionsPane.swift */; };
 		98C18122A8425CFE4539A672 /* PlusJakartaSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F07FAFE39E64E448DF721EEC /* PlusJakartaSans-Regular.ttf */; };
 		9924ECFD8F3DF295863EFC35 /* EngineFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E297C0A34F32907C8096A8 /* EngineFactory.swift */; };
@@ -377,7 +379,6 @@
 		AA4CA6D6E7EF96FCCA74FA84 /* ArcaFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B717CF3F6BF48F7571654F /* ArcaFont.swift */; };
 		AB46DD9B63F867D5DD5694F0 /* ArcaShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D332B736B216C92F9A7082 /* ArcaShortcuts.swift */; };
 		AC0B00B87125A20CE97FEEA0 /* ChatToolbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D845D88A34D4DCC1AEFCB5BB /* ChatToolbox.swift */; };
-		ACAA43DD26C2710CBDD31327 /* NotificationBell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54488392E83C5D2F055F1BF /* NotificationBell.swift */; };
 		ACC5533AC8013A7FAB2D6F6D /* MacPermissionCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66775A4E16A10D9E7C87C23A /* MacPermissionCoach.swift */; };
 		ACF819F7C62A22544A104409 /* Info-Beta.plist in Resources */ = {isa = PBXBuildFile; fileRef = 141CCF2F66F97F549D01285B /* Info-Beta.plist */; };
 		AD6A2C56B4F62DA397703386 /* RecordingDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7833128CAA4897EB4BC55CB9 /* RecordingDestination.swift */; };
@@ -387,7 +388,6 @@
 		B0B352F5C777C6A583690650 /* ObsidianExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47D3EC43CFA5109F60636F4 /* ObsidianExporter.swift */; };
 		B136378A7C63A0BEEB5D06B2 /* ScreenCapturePermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBC34E500207D5A68BA0EAE /* ScreenCapturePermission.swift */; };
 		B1627ACCBB68FE6A297A765F /* ChatToolbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D845D88A34D4DCC1AEFCB5BB /* ChatToolbox.swift */; };
-		B1CD4EDE8F5058096B8153DB /* NotificationBell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54488392E83C5D2F055F1BF /* NotificationBell.swift */; };
 		B21429B28BC93C8E843B1C5B /* BrainEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A2E73A6DB6F112E58F3F5A /* BrainEntry.swift */; };
 		B2479709FAC18C7B2D89FBAF /* CallLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D1849B6D1ACFACBAB57240 /* CallLabView.swift */; };
 		B2A1E9ECCA581865B8084316 /* VitalsRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 113834A824878A4554AD2328 /* VitalsRelay.swift */; };
@@ -461,6 +461,7 @@
 		D17554AFD89FA3DEBC8A4457 /* ChatTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D040B49523067F15BC91CA7 /* ChatTabView.swift */; };
 		D250D75DEF42750AB474C7CB /* DayLogEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53B4362BBD2FC58E2E45D475 /* DayLogEngine.swift */; };
 		D35564A6975FDACE5B30A7F0 /* MacChatPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5391B74D2FFE734315F4727 /* MacChatPane.swift */; };
+		D35B11F44ADF05E756D92336 /* MacProposalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC12FE9A2DA81CF2B8379B6 /* MacProposalViews.swift */; };
 		D470D8A3A70E7B441C9E5D8B /* VitalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEEF947D0CEDC84F37C7F8D /* VitalsView.swift */; };
 		D4A342E948D858AE87794949 /* ObsidianImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3579E1E01B619CAAF06566 /* ObsidianImporter.swift */; };
 		D4BAE0F2AEFCFB38C767664A /* ArcaLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 702C7B66059D3CCACE8ACDE9 /* ArcaLanguage.swift */; };
@@ -476,7 +477,6 @@
 		DA5734FDF5B7528A059808A2 /* AIAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E841908447784DC1D91F05B1 /* AIAccountView.swift */; };
 		DAFBC0BF0466741E8DFF3FEC /* ArcaManual.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */; };
 		DBD984802091724B3C097A09 /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
-		DC4A25D9832A91BE21AAF6FA /* NotificationBell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54488392E83C5D2F055F1BF /* NotificationBell.swift */; };
 		DCAEEBEB8BBA40678F030042 /* WatchLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD2C83E58AEB77B8852236DB /* WatchLocalization.swift */; };
 		DD5284EEA3864A8B74D5EBD5 /* NotchAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124BC3BE9E2377DC2DC7DDC4 /* NotchAgent.swift */; };
 		DD62BEE8A6C3FEF001E8135E /* GoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3032A2E637E47889988C282 /* GoogleSignIn.swift */; };
@@ -739,6 +739,7 @@
 		BBC40917FDD347DC1817C3A8 /* LibraryTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTabView.swift; sourceTree = "<group>"; };
 		BC278547B59354CA3624B45D /* ChatPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatPanel.swift; sourceTree = "<group>"; };
 		BC41829B6BEE8B993A3C5FC0 /* CompanionGenesis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionGenesis.swift; sourceTree = "<group>"; };
+		BCC12FE9A2DA81CF2B8379B6 /* MacProposalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacProposalViews.swift; sourceTree = "<group>"; };
 		C05EC8DE279C3EEDF20375A6 /* ARCA-Test.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ARCA-Test.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0DDCF20A4A4EA9B0B6B9FD0 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		C22048F7D139B6DD943BAB8A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -774,7 +775,6 @@
 		E0D01F1B4CB7F151B2E9EE5C /* ArcaVoiceKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ArcaVoiceKit; path = Packages/ArcaVoiceKit; sourceTree = SOURCE_ROOT; };
 		E37C83D49E48C2C908912BF5 /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
 		E4D8DCE930FE2F4A70415494 /* ZoneSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSources.swift; sourceTree = "<group>"; };
-		E54488392E83C5D2F055F1BF /* NotificationBell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationBell.swift; sourceTree = "<group>"; };
 		E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingCompanion.swift; sourceTree = "<group>"; };
 		E73E085FACD8737E55E64D84 /* Analytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Analytics.swift; sourceTree = "<group>"; };
 		E7EDE2779A0CC4CC9D5DADF3 /* NotionDBAutoSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionDBAutoSync.swift; sourceTree = "<group>"; };
@@ -1058,7 +1058,7 @@
 			children = (
 				A5B14D4BC1777B3D6288A88F /* ActionPlanRunner.swift */,
 				6374B4731CD9794ADC3D1902 /* AmbientOps.swift */,
-				E54488392E83C5D2F055F1BF /* NotificationBell.swift */,
+				BCC12FE9A2DA81CF2B8379B6 /* MacProposalViews.swift */,
 				B9EE7FD61A7FCB124D824768 /* OpsViews.swift */,
 				96B2CBF93C5CC21FC4946997 /* PlanViews.swift */,
 				9CC3F34FA123DBE59A89954C /* ProposalEngine.swift */,
@@ -1748,6 +1748,7 @@
 				1DDC31D1C2DB4BE74CBF293E /* MacChatPreviews.swift in Sources */,
 				2546F0C2BA65F2C1A5D534FA /* MacOnboardingGate.swift in Sources */,
 				83533E48AC7218E00331343A /* MacPermissionCoach.swift in Sources */,
+				96BF26C1D4ADD58BB8CC66E0 /* MacProposalViews.swift in Sources */,
 				5707E27CAB2A58DBEDA6F9B5 /* MeetingChatSheet.swift in Sources */,
 				8A1A7E6C21D7BE3646CEBFA6 /* MeetingDelegation.swift in Sources */,
 				4EE2B9574DCB7996EE23DA2C /* MeetingDetector.swift in Sources */,
@@ -1758,7 +1759,6 @@
 				60BA35F3F4FCF453FA95CFB5 /* NotchAgent.swift in Sources */,
 				3183F8E4165DF3D2BDEB5797 /* NotchView.swift in Sources */,
 				D86438E55D509DB70F3E420A /* NotchWindowController.swift in Sources */,
-				B1CD4EDE8F5058096B8153DB /* NotificationBell.swift in Sources */,
 				C59700E228CB354F3B9C93C1 /* NotionDBAutoSync.swift in Sources */,
 				3F912A22A9BE2C7452C08199 /* ObsidianAutoImport.swift in Sources */,
 				B0B352F5C777C6A583690650 /* ObsidianExporter.swift in Sources */,
@@ -1926,6 +1926,7 @@
 				0C31027E9125D7199D567956 /* MacChatPreviews.swift in Sources */,
 				4B7502399FFA6BDC0326E4FD /* MacOnboardingGate.swift in Sources */,
 				ACC5533AC8013A7FAB2D6F6D /* MacPermissionCoach.swift in Sources */,
+				D35B11F44ADF05E756D92336 /* MacProposalViews.swift in Sources */,
 				73F160F7D7F3796B876048AF /* MeetingChatSheet.swift in Sources */,
 				D6182F5CB02733891032677D /* MeetingDelegation.swift in Sources */,
 				9D4E15F80647F2399BB43FC4 /* MeetingDetector.swift in Sources */,
@@ -1936,7 +1937,6 @@
 				CFB46A60755F5B0D8452FEF3 /* NotchAgent.swift in Sources */,
 				9994D5A60E66A2FB059938AF /* NotchView.swift in Sources */,
 				8E0CC13FCAF29F7CFB1A48C2 /* NotchWindowController.swift in Sources */,
-				DC4A25D9832A91BE21AAF6FA /* NotificationBell.swift in Sources */,
 				801A933869C8C63F63CA6E70 /* NotionDBAutoSync.swift in Sources */,
 				C28F915E28669660B31E54B5 /* ObsidianAutoImport.swift in Sources */,
 				F2DB196BE9E7EB724781D972 /* ObsidianExporter.swift in Sources */,
@@ -2091,6 +2091,7 @@
 				0D3EE4A5BC41250370559ADA /* MacChatPreviews.swift in Sources */,
 				C7F8362013B099962AC5CCE0 /* MacOnboardingGate.swift in Sources */,
 				7F26B56122162B8D5376DB7F /* MacPermissionCoach.swift in Sources */,
+				834E298B0F3666EE11FFF3DC /* MacProposalViews.swift in Sources */,
 				8215C5E22B581C5DD5D11057 /* MeetingChatSheet.swift in Sources */,
 				C795953E3208B4C7D07892F9 /* MeetingDelegation.swift in Sources */,
 				832FD3FFDA572363F224694F /* MeetingDetector.swift in Sources */,
@@ -2101,7 +2102,6 @@
 				DD5284EEA3864A8B74D5EBD5 /* NotchAgent.swift in Sources */,
 				E19C450617B87E3941822AA2 /* NotchView.swift in Sources */,
 				35EC6F3ACDDB4563A573E73E /* NotchWindowController.swift in Sources */,
-				ACAA43DD26C2710CBDD31327 /* NotificationBell.swift in Sources */,
 				8742FFD28FCE0046ABBC1D9D /* NotionDBAutoSync.swift in Sources */,
 				A8F968B50847620BF10146A7 /* ObsidianAutoImport.swift in Sources */,
 				4D8D4024DAC7671D6C7D3C5C /* ObsidianExporter.swift in Sources */,

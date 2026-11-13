@@ -12,7 +12,6 @@ enum MacShellMetrics {
     static let sidebarWidth: CGFloat = 232
     static let inspectorWidth: CGFloat = 374
     static let separator = ArcaTheme.ink.opacity(0.07)
-    static let toolbarButtonSize: CGFloat = 36
 }
 
 enum CompanionHomeViewModel {
@@ -73,7 +72,8 @@ struct CompanionHomeView: View {
     @State private var chat = ChatSession()
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
-    @State private var inboxPresentation = MacInboxPresentation()
+    @State private var showPasteMessage = false
+    @State private var pastedMessage = ""
     @State private var showRightRail = false
     @State private var memorySearch = ""
     @State private var remark = MemoryRemarkProvider()
@@ -121,6 +121,7 @@ struct CompanionHomeView: View {
                     .fill(railDocked ? Color.clear : MacShellMetrics.separator)
                     .frame(width: 1)
             }
+            .compositingGroup()
             .shadow(color: railDocked ? .clear : .black.opacity(0.5), radius: 18, x: -6)
             .transition(.move(edge: .trailing).combined(with: .opacity))
     }
@@ -144,8 +145,7 @@ struct CompanionHomeView: View {
             }
         }
         .padding(1)
-        .frame(minWidth: Self.minWindowWidth, minHeight: 700)
-        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: Self.minWindowWidth, minHeight: 648)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
             // One rail instance for both layouts — docked it sits in the
@@ -161,6 +161,9 @@ struct CompanionHomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
             .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
         .background(MacWindowChrome())
+        .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        }
         .foregroundStyle(ArcaTheme.ink)
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.
@@ -257,8 +260,8 @@ struct CompanionHomeView: View {
         .focusedSceneValue(\.macShellCommand, handle)
         .focusedSceneValue(\.macInspectorEnabled, mode != .tasks)
         .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
-        .sheet(isPresented: $inboxPresentation.isPresented) {
-            MacPasteMessageView(pasted: $inboxPresentation.pasted)
+        .sheet(isPresented: $showPasteMessage) {
+            MacPasteMessageView(pasted: $pastedMessage)
         }
         .alert(L("새 프로젝트", "New project"), isPresented: Binding(
             get: { projectDialogConversationId != nil },
@@ -309,10 +312,10 @@ struct CompanionHomeView: View {
         }
         .environment(coordinator)
         .onDisappear { chat.endConversation() }
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private func handle(_ command: MacShellCommand) {
-        inboxPresentation.handle(command)
         switch command {
         case .record: startNewRecording()
         case .newChat:
@@ -324,9 +327,10 @@ struct CompanionHomeView: View {
             guard mode != .tasks else { return }
             withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
         case .refreshInbox:
+            showPasteMessage = true
             Task { await AmbientOps.shared.harvest(context: modelContext, force: true) }
         case .pasteMessage:
-            break
+            showPasteMessage = true
         }
     }
 
@@ -543,9 +547,14 @@ struct CompanionHomeView: View {
                     mode = .library
                 }
             } label: {
-                ArcaPet(size: 176, mood: coordinator.phase == .idle ? .idle : .listening,
-                        level: coordinator.micLevel)
-                    .frame(width: 240, height: 196)
+                ZStack {
+                    Ellipse().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                        .frame(width: 180, height: 180).blur(radius: 44)
+                        .allowsHitTesting(false)
+                    ArcaPet(size: 176, mood: coordinator.phase == .idle ? .idle : .listening,
+                            level: coordinator.micLevel)
+                }
+                .frame(width: 240, height: 196)
             }
             .buttonStyle(.arcaPress)
             .help(L("ARCA를 누르면 바로 녹음해요", "Tap ARCA to start recording"))
@@ -596,12 +605,10 @@ struct CompanionHomeView: View {
                             newProjectName = ""
                             projectDialogConversationId = id
                         }, onDelete: deleteConversation)
-            Divider().overlay(ArcaTheme.line)
-            if activeConversationId != nil && !chat.messages.isEmpty {
-                CompanionChatThread(chat: chat, compact: compactSidebar,
-                                    onShowInspector: showRightRail ? nil : { showRightRail = true },
-                                    onBack: endActiveConversation)
-            } else {
+            Rectangle().fill(ArcaTheme.line).frame(width: 1)
+            MacChatDetail(chat: chat, hasSelection: activeConversationId != nil, compact: compactSidebar,
+                          onShowInspector: showRightRail ? nil : { showRightRail = true },
+                          onBack: endActiveConversation) {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
                                   onShowInspector: showRightRail ? nil : { showRightRail = true },
@@ -636,19 +643,7 @@ struct CompanionHomeView: View {
                     ? L("녹음하기", "Record")
                     : L("녹음 중 · 화면 열기", "Recording · Open"),
                   systemImage: coordinator.phase == .idle ? "mic.fill" : "waveform")
-                .font(.system(size: 16.5, weight: .semibold)).tracking(-0.3)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 14)
-                .background(
-                    LinearGradient(colors: coordinator.phase == .idle
-                                   ? [Color(hex: 0xFF8238), ArcaTheme.emberDeep]
-                                   : [ArcaTheme.rec, ArcaTheme.rec],
-                                   startPoint: .top, endPoint: .bottom),
-                    in: Capsule()
-                )
-                .foregroundStyle(.white)
         }
-        .buttonStyle(.arcaPress)
     }
 
     private var memoryPane: some View {
@@ -768,7 +763,7 @@ private struct MacSidebarDevicePresence: View {
     }
 }
 
-private struct MacWindowChrome: NSViewRepresentable {
+struct MacWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ChromeView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
@@ -779,11 +774,6 @@ private struct MacWindowChrome: NSViewRepresentable {
             window?.titleVisibility = .hidden
             window?.backgroundColor = .clear
             window?.isOpaque = false
-            if let window, window.styleMask.contains(.titled), window.toolbar == nil {
-                window.toolbar = NSToolbar(identifier: "arca-window-chrome")
-                window.toolbarStyle = .unified
-                window.toolbar?.showsBaselineSeparator = false
-            }
         }
     }
 }
@@ -932,7 +922,6 @@ enum MacWindowPreviews {
         try? container.mainContext.save()
 
         let scenes: [(String, ArcaSection, RecordingSession?, Bool)] = [
-            ("chat", .chat, nil, false), ("chat-new", .home, nil, false),
             ("note", .library, session, false), ("record", .library, nil, true),
             ("actions", .tasks, nil, false), ("profile", .profile, nil, false),
             ("shell-profile-settings", .settings, nil, false), ("day", .day, nil, false),
@@ -971,9 +960,7 @@ enum MacWindowPreviews {
             capture(NavigationStack { SettingsView() }.modelContainer(container),
                     size: NSSize(width: 1440, height: 900), scheme: scheme,
                     to: directory.appendingPathComponent("mac-shell-settings-\(scheme == .light ? "light" : "dark").png"))
-            capture(ChatWindowView().modelContainer(container),
-                    size: NSSize(width: 520, height: 680), scheme: scheme,
-                    to: directory.appendingPathComponent("mac-chatwin-\(scheme == .light ? "light" : "dark").png"))
+
         }
     }
 

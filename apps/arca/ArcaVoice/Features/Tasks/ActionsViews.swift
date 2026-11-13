@@ -107,13 +107,13 @@ struct ActionsNeedsYouCard: View {
             if p.stateRaw == "failed" {
                 pill(muted: nil, emphasis: L("다시 보내기", "Send again")) { onEvent(.reviewProposal(p)) }
             } else {
-                pill(muted: L("초안 · ", "Draft · "),
-                     emphasis: p.sourceRaw == "gmail" ? L("메일 검토", "Review email")
-                        : L("검토하기", "Review")) { onEvent(.reviewProposal(p)) }
+                pill(muted: ChatDraftLabels.status + " · ",
+                     emphasis: p.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail
+                        : ChatDraftLabels.review) { onEvent(.reviewProposal(p)) }
             }
         case .draftTask(let t):
-            pill(muted: L("초안 · ", "Draft · "),
-                 emphasis: L("검토하기", "Review")) { onEvent(.reviewTask(t)) }
+            pill(muted: ChatDraftLabels.status + " · ",
+                 emphasis: ChatDraftLabels.review) { onEvent(.reviewTask(t)) }
         case .failedTask(let t):
             pill(muted: nil, emphasis: L("다시 시도", "Try again")) { retry(t) }
         case .manualTask(let t):

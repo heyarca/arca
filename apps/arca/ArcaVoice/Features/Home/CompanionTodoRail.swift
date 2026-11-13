@@ -42,15 +42,12 @@ struct CompanionTodoRail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Menu {
+                ArcaTitleMenu(title: L("확인이 필요해요", "Needs you"), size: 16, lineHeight: 20,
+                              weight: .semibold, tracking: -0.16) {
                     Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
                     Button(L("ARCA의 제안 \(suggestions.count)개", "\(suggestions.count) ARCA suggestions")) { showSuggestions = true }
                     Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
-                } label: {
-                    Text(L("확인이 필요해요", "Needs you"))
-                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help(L("할 일 추가 및 ARCA의 제안", "Add tasks and view ARCA suggestions"))
                 .accessibilityLabel(L("확인 패널 메뉴", "Needs you menu"))
                 .accessibilityValue(L("제안 \(suggestions.count)개", "\(suggestions.count) suggestions"))
@@ -58,7 +55,7 @@ struct CompanionTodoRail: View {
                 if let onHide {
                     Button(action: onHide) {
                         Image("MacInspector").renderingMode(.template).resizable()
-                            .frame(width: 18, height: 18)
+                            .frame(width: 20, height: 20)
                             .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
                     }
                     .buttonStyle(.plain)
@@ -184,7 +181,7 @@ struct CompanionTodoRail: View {
                             }
                         }
                         ForEach(proposals.filter { $0.stateRaw == "sent" }) { proposal in
-                            ReplyApprovalRow(proposal: proposal)
+                            ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -226,7 +223,9 @@ private struct CompanionInspectorTaskCard: View {
     var body: some View {
         Group {
             if task.state == .running {
-                runningCard
+                Button { expanded = true } label: { runningCard }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("작업 검토: \(task.title)", "Review task: \(task.title)"))
             } else {
                 ArcaActionCard(caption: task.title, symbol: isDraftReview ? "envelope" : "checklist",
                                captionNote: ActionsTaskInfo.urgencyAndDue(task),
@@ -335,7 +334,7 @@ private struct CompanionReplyCard: View {
             Button(L("답장 확인", "Review reply")) { expanded = true }
         }
         .popover(isPresented: $expanded) {
-            ReplyApprovalRow(proposal: proposal)
+            ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
                 .padding(16)
                 .frame(width: 420)
                 .foregroundStyle(ArcaTheme.ink)
@@ -365,9 +364,8 @@ private struct CompanionActionProposalCard: View {
             ProposalCard(proposal: proposal)
                 .padding(16)
                 .frame(width: 420)
-                .foregroundStyle(.white)
+                .foregroundStyle(ArcaTheme.ink)
                 .background(ArcaTheme.bg)
-                .arcaLegacyDark()
         }
     }
 }

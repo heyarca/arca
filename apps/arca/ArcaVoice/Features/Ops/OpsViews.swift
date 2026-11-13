@@ -105,6 +105,7 @@ struct BriefingCard: View {
 /// 네 (send it) / 아니요 (skip) / 기타 (type a direction, ARCA re-drafts).
 struct ReplyApprovalRow: View {
     @Bindable var proposal: ReplyProposal
+    var adaptiveStyle = false
     @Environment(\.modelContext) private var context
     // Unused in the body, but its presence re-renders the row when the user
     // switches the app language in Settings.
@@ -149,7 +150,7 @@ struct ReplyApprovalRow: View {
             }
         }
         .padding(10)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var card: some View {
@@ -242,7 +243,7 @@ struct ReplyApprovalRow: View {
                         .font(.caption)
                         .lineLimit(1...3)
                         .padding(8)
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                         .onSubmit(applyDirection)
                     Button(action: applyDirection) {
                         if revising {
@@ -267,7 +268,7 @@ struct ReplyApprovalRow: View {
                     Text(L("Change", ko: "바꾸기"))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: Capsule())
                         .foregroundStyle(showDirection ? ArcaSkins.current.mid : .secondary)
                 }
                 .buttonStyle(.arcaPress)
@@ -279,7 +280,7 @@ struct ReplyApprovalRow: View {
                     Text(L("No", ko: "아니요"))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: Capsule())
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.arcaPress)
