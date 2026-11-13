@@ -63,8 +63,13 @@ struct VitalsView: View {
     private var hero: some View {
         HStack(alignment: .center, spacing: ArcaSpacing.xl) {
             ZStack {
+                #if os(macOS)
+                FocusRing(score: vitals.ringScore, isLive: vitals.ringIsLive, lineWidth: 12, palette: .crafted)
+                    .frame(width: 132, height: 132)
+                #else
                 FocusRing(score: vitals.ringScore, isLive: vitals.ringIsLive, lineWidth: 12)
                     .frame(width: 132, height: 132)
+                #endif
                 VStack(spacing: 0) {
                     Text(vitals.ringScore.map(String.init) ?? "—")
                         #if os(macOS)
@@ -148,18 +153,39 @@ struct VitalsView: View {
 
     private var statRow: some View {
         HStack(spacing: ArcaSpacing.sm) {
+            #if os(macOS)
+            VitalsStatTile(title: L("준비도", "Readiness"), score: scores.readiness,
+                           caption: VitalsScoring.readinessLabel(scores.readiness),
+                           tint: FocusRing.tint(for: scores.readiness, palette: .crafted),
+                           systemImage: "bolt.heart")
+            #else
             VitalsStatTile(title: L("준비도", "Readiness"), score: scores.readiness,
                            caption: VitalsScoring.readinessLabel(scores.readiness),
                            tint: FocusRing.tint(for: scores.readiness),
                            systemImage: "bolt.heart")
+            #endif
+            #if os(macOS)
+            VitalsStatTile(title: L("스트레스", "Stress"), score: scores.stress,
+                           caption: VitalsScoring.stressLabel(scores.stress),
+                           tint: FocusRing.stressTint(for: scores.stress, palette: .crafted),
+                           systemImage: "waveform.path.ecg")
+            #else
             VitalsStatTile(title: L("스트레스", "Stress"), score: scores.stress,
                            caption: VitalsScoring.stressLabel(scores.stress),
                            tint: FocusRing.stressTint(for: scores.stress),
                            systemImage: "waveform.path.ecg")
+            #endif
+            #if os(macOS)
+            VitalsStatTile(title: L("수면", "Sleep"), score: scores.sleep,
+                           caption: VitalsScoring.sleepLabel(scores.sleep),
+                           tint: FocusRing.tint(for: scores.sleep, palette: .crafted),
+                           systemImage: "moon.zzz")
+            #else
             VitalsStatTile(title: L("수면", "Sleep"), score: scores.sleep,
                            caption: VitalsScoring.sleepLabel(scores.sleep),
                            tint: FocusRing.tint(for: scores.sleep),
                            systemImage: "moon.zzz")
+            #endif
         }
     }
 
@@ -228,7 +254,11 @@ struct VitalsView: View {
                                 #else
                                 .font(.system(size: 26, weight: .bold, design: .rounded))
                                 #endif
+                                #if os(macOS)
+                                .foregroundStyle(FocusRing.tint(for: latest.focusDepth, palette: .crafted))
+                                #else
                                 .foregroundStyle(FocusRing.tint(for: latest.focusDepth))
+                                #endif
                             Text(VitalsScoring.focusDepthLabel(latest.focusDepth))
                                 #if os(macOS)
                                 .font(ArcaFont.font(12, weight: .semibold))
@@ -678,7 +708,7 @@ struct VitalsView: View {
                         .padding(.horizontal, ArcaSpacing.lg)
                         .padding(.vertical, 8)
                         #if os(macOS)
-                        .background(ArcaTheme.surface, in: Capsule())
+                        .background(ArcaTheme.surface3, in: Capsule())
                         #else
                         .background(.white.opacity(0.10), in: Capsule())
                         #endif

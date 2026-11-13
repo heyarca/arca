@@ -64,9 +64,15 @@ struct MorningMomentCard: View {
                     onOpenCondition?()
                 } label: {
                     ZStack {
+                        #if os(macOS)
+                        FocusRing(score: vitals.ringScore, isLive: vitals.ringIsLive,
+                                  lineWidth: 5, trackOpacity: 0.10, palette: .crafted)
+                            .frame(width: 46, height: 46)
+                        #else
                         FocusRing(score: vitals.ringScore, isLive: vitals.ringIsLive,
                                   lineWidth: 5, trackOpacity: 0.10)
                             .frame(width: 46, height: 46)
+                        #endif
                         Text(vitals.ringScore.map(String.init) ?? "")
                             #if os(macOS)
                             .font(ArcaFont.font(15, weight: .bold))
@@ -148,19 +154,35 @@ struct MorningMomentCard: View {
 
         if let sleep = vitals.today?.metrics.sleep, sleep.asleepMinutes > 0 {
             let score = vitals.today?.scores.sleep
+            #if os(macOS)
+            result.append(Line(
+                symbol: "bed.double.fill",
+                text: L("어젯밤 \(sleep.durationLabel)\(score.map { " · 수면 점수 \($0)" } ?? "")",
+                        "Slept \(sleep.durationLabel)\(score.map { " · score \($0)" } ?? "")"),
+                tint: FocusRing.tint(for: score, palette: .crafted)))
+            #else
             result.append(Line(
                 symbol: "bed.double.fill",
                 text: L("어젯밤 \(sleep.durationLabel)\(score.map { " · 수면 점수 \($0)" } ?? "")",
                         "Slept \(sleep.durationLabel)\(score.map { " · score \($0)" } ?? "")"),
                 tint: FocusRing.tint(for: score)))
+            #endif
         }
 
         if let stress = vitals.today?.scores.stress {
+            #if os(macOS)
+            result.append(Line(
+                symbol: "waveform.path.ecg",
+                text: L("스트레스 \(stress) · \(VitalsScoring.stressLabel(stress))",
+                        "Stress \(stress) · \(VitalsScoring.stressLabel(stress))"),
+                tint: FocusRing.stressTint(for: stress, palette: .crafted)))
+            #else
             result.append(Line(
                 symbol: "waveform.path.ecg",
                 text: L("스트레스 \(stress) · \(VitalsScoring.stressLabel(stress))",
                         "Stress \(stress) · \(VitalsScoring.stressLabel(stress))"),
                 tint: FocusRing.stressTint(for: stress)))
+            #endif
         }
 
         let recovered = vitals.ledger.current

@@ -85,7 +85,7 @@ struct ZoneReportView: View {
     @ViewBuilder private var bodyLine: some View {
         if let score = vitals.ringScore {
             HStack(spacing: 6) {
-                FocusRing(score: score, isLive: false, lineWidth: 2.5, trackOpacity: 0.15)
+                FocusRing(score: score, isLive: false, lineWidth: 2.5, trackOpacity: 0.15, palette: .crafted)
                     .frame(width: 13, height: 13)
                 Text(L("몰입 준비도 \(score) · \(vitals.ringLabel)",
                        "Readiness \(score) · \(vitals.ringLabel)"))

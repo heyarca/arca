@@ -15,17 +15,25 @@ struct FocusRing: View {
     var isLive = false
     var lineWidth: CGFloat = 10
     var trackOpacity: Double = 0.10
+    #if os(macOS)
+    enum Palette { case original, crafted }
+    var palette: Palette = .original
+    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var breathing = false
 
+    #if os(macOS)
+    private var tint: Color { Self.tint(for: score, palette: palette) }
+    #else
     private var tint: Color { Self.tint(for: score) }
+    #endif
 
     var body: some View {
         ZStack {
             Circle()
                 #if os(macOS)
-                .stroke(ArcaTheme.ink.opacity(trackOpacity), lineWidth: lineWidth)
+                .stroke((palette == .crafted ? ArcaTheme.ink : Color.white).opacity(trackOpacity), lineWidth: lineWidth)
                 #else
                 .stroke(.white.opacity(trackOpacity), lineWidth: lineWidth)
                 #endif
@@ -45,7 +53,7 @@ struct FocusRing: View {
                 // dashes read as a loading spinner that never finishes.
                 Circle()
                     #if os(macOS)
-                    .stroke(ArcaTheme.ink.opacity(0.14), lineWidth: lineWidth)
+                    .stroke((palette == .crafted ? ArcaTheme.ink : Color.white).opacity(0.14), lineWidth: lineWidth)
                     #else
                     .stroke(.white.opacity(0.14), lineWidth: lineWidth)
                     #endif
@@ -77,16 +85,6 @@ struct FocusRing: View {
     /// Higher is better for readiness and focus depth, so the ramp runs from
     /// "rest now" red up through amber to the companion's own cyan.
     static func tint(for score: Int?) -> Color {
-        #if os(macOS)
-        guard let score else { return ArcaTheme.mute }
-        switch score {
-        case 80...: return ArcaTheme.link
-        case 65..<80: return ArcaTheme.speakerColors[2]
-        case 50..<65: return ArcaTheme.speakerColors[6]
-        case 35..<50: return ArcaTheme.o1
-        default: return ArcaTheme.recording
-        }
-        #else
         guard let score else { return .white.opacity(0.25) }
         switch score {
         case 80...: return ArcaTheme.pixel
@@ -95,18 +93,32 @@ struct FocusRing: View {
         case 35..<50: return Color(red: 0.98, green: 0.60, blue: 0.30)
         default: return ArcaTheme.recording
         }
-        #endif
     }
 
     /// Stress runs the other way — a high number is the bad one.
     static func stressTint(for score: Int?) -> Color {
-        #if os(macOS)
-        guard let score else { return ArcaTheme.mute }
-        #else
         guard let score else { return .white.opacity(0.25) }
-        #endif
         return tint(for: 100 - score)
     }
+    #if os(macOS)
+
+    static func tint(for score: Int?, palette: Palette) -> Color {
+        guard palette == .crafted else { return tint(for: score) }
+        guard let score else { return ArcaTheme.mute }
+        switch score {
+        case 80...: return ArcaTheme.link
+        case 65..<80: return ArcaTheme.speakerColors[2]
+        case 50..<65: return ArcaTheme.speakerColors[6]
+        case 35..<50: return ArcaTheme.o1
+        default: return ArcaTheme.recording
+        }
+    }
+
+    static func stressTint(for score: Int?, palette: Palette) -> Color {
+        guard let score else { return tint(for: nil, palette: palette) }
+        return tint(for: 100 - score, palette: palette)
+    }
+    #endif
 }
 
 /// A number with its label, sized for a row of three.
@@ -226,7 +238,7 @@ struct FocusWindowChart: View {
                     #if os(macOS)
                     .fill(window == nil
                           ? AnyShapeStyle(ArcaTheme.line)
-                          : AnyShapeStyle(FocusRing.tint(for: Int((window?.score ?? 0) * 100))
+                          : AnyShapeStyle(FocusRing.tint(for: Int((window?.score ?? 0) * 100), palette: .crafted)
                               .opacity(isHighlighted ? 1 : 0.72)))
                     #else
                     .fill(window == nil
