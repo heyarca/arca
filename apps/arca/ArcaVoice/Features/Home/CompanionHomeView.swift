@@ -59,7 +59,6 @@ enum CompanionHomeViewModel {
 struct CompanionHomeView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var services = AppServices.shared
-    @State private var vitals = VitalsEngine.shared
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
     @Query(sort: \MemoryFact.createdAt, order: .reverse) private var facts: [MemoryFact]
@@ -100,24 +99,22 @@ struct CompanionHomeView: View {
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
     static let minWindowWidth: CGFloat = 900
-    static let railDockWidth: CGFloat = 1240
+    static let railDockWidth: CGFloat = 1428
+    static let sidebarCollapseWidth: CGFloat = 1053
 
     /// Starts high so a wide window never flashes the floating rail on launch.
     @State private var shellWidth: CGFloat = 10_000
     private var railDocked: Bool { shellWidth >= Self.railDockWidth }
+    private var compactSidebar: Bool { shellWidth < Self.sidebarCollapseWidth }
 
-    /// The rail is inserted exactly once, in the trailing overlay, so its
-    /// @State (the in-progress draft) survives crossing the dock breakpoint
-    /// in either direction. Docked, it sits over the 300 pt column the
-    /// HStack reserves below it; narrow, drawer styling (opaque background,
-    /// leading edge, shadow) switches on. The styling changes through
-    /// modifier arguments — never by moving the rail between branches —
-    /// because a branch switch unmounts the view and wipes its state.
+    /// A single overlay instance keeps the in-progress draft when the inspector
+    /// changes between a reserved docked column and a narrow-window drawer.
     private var todoRail: some View {
         CompanionTodoRail()
             .frame(width: MacShellMetrics.inspectorWidth)
             .frame(maxHeight: .infinity)
-            .background(ArcaTheme.bg.opacity(railDocked ? 0 : 1).ignoresSafeArea())
+            .background(ArcaTheme.bg.ignoresSafeArea())
+            .arcaLegacyDark()
             .overlay(alignment: .leading) {
                 // A Divider outside a stack draws horizontally, across
                 // the middle of the drawer; this is the vertical edge.
@@ -132,7 +129,7 @@ struct CompanionHomeView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: MacShellMetrics.sidebarWidth)
+                .frame(width: compactSidebar ? 76 : MacShellMetrics.sidebarWidth)
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showRightRail && railDocked {
@@ -148,7 +145,7 @@ struct CompanionHomeView: View {
             }
         }
         .padding(1)
-        .frame(minWidth: Self.minWindowWidth)
+        .frame(minWidth: Self.minWindowWidth, minHeight: 700)
         .ignoresSafeArea(.container, edges: .top)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
@@ -321,8 +318,8 @@ struct CompanionHomeView: View {
             Button {
                 withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
             } label: {
-                Image(systemName: "sidebar.right")
-                    .font(.system(size: 18, weight: .medium))
+                Image("MacInspector").renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: 20, height: 20)
                     .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
             }
             .buttonStyle(.plain)
@@ -367,24 +364,33 @@ struct CompanionHomeView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 2) {
+            VStack(spacing: compactSidebar ? 4 : 2) {
                 ForEach(ArcaSection.macPrimary) { sidebarButton(mode: $0) }
             }
-            Text(L("이 Mac에서", "On this Mac"))
-                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                .foregroundStyle(ArcaTheme.mute)
-                .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 6)
-            VStack(spacing: 2) {
+            if compactSidebar {
+                Rectangle().fill(ArcaTheme.ink.opacity(0.10)).frame(width: 24, height: 1)
+                    .frame(maxWidth: .infinity).padding(.vertical, 4)
+            } else {
+                Text(L("이 Mac에서", "On this Mac"))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 6)
+            }
+            VStack(spacing: compactSidebar ? 4 : 2) {
                 ForEach(ArcaSection.macLocal) { sidebarButton(mode: $0) }
             }
             Spacer(minLength: 16)
-            VStack(spacing: 8) {
+            VStack(spacing: compactSidebar ? 4 : 8) {
                 sidebarRecordButton
-                MacSidebarDevicePresence()
-                AccountChip()
+                if !compactSidebar {
+                    MacSidebarDevicePresence(peers: DevicePresence.shared.peers,
+                                             syncError: RelaySync.shared.lastError)
+                }
+                AccountChip(compact: compactSidebar)
             }
+            .frame(maxWidth: .infinity)
         }
-        .padding(.top, 50).padding(.horizontal, 8).padding(.bottom, 8)
+        .padding(.top, 50).padding(.horizontal, 8).padding(.bottom, compactSidebar ? 10 : 8)
         .padding(1)
         .arcaGlass(radius: 18, floating: true, desktop: true)
         .padding(.leading, 8).padding(.vertical, 8)
@@ -393,8 +399,13 @@ struct CompanionHomeView: View {
     private var sidebarRecordButton: some View {
         Button(action: startNewRecording) {
             HStack(spacing: 8) {
-                Image(systemName: coordinator.phase == .idle ? "mic" : "waveform")
-                    .font(.system(size: 18, weight: .medium))
+                if coordinator.phase == .idle {
+                    Image("MacRecordMic").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 18, height: 18)
+                } else {
+                    Image(systemName: "waveform").font(.system(size: 18, weight: .medium))
+                }
+                if !compactSidebar {
                 Text(coordinator.phase == .idle ? L("녹음", "Record") : L("녹음 중 · 열기", "Recording · Open"))
                     .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                     .lineLimit(1)
@@ -403,13 +414,17 @@ struct CompanionHomeView: View {
                     .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                }
             }
-            .padding(.leading, 14).padding(.trailing, 10).frame(height: 44)
+            .padding(.leading, compactSidebar ? 0 : 14).padding(.trailing, compactSidebar ? 0 : 10)
+            .frame(width: compactSidebar ? 44 : nil, height: 44)
             .foregroundStyle(.white)
             .background(coordinator.phase == .idle ? ArcaTheme.ember : ArcaTheme.rec, in: Capsule())
         }
         .buttonStyle(.plain)
         .keyboardShortcut("n", modifiers: .command)
+        .help(coordinator.phase == .idle ? L("녹음 · ⌘N", "Record · ⌘N") : L("녹음 중 · 열기", "Recording · Open"))
+        .accessibilityLabel(coordinator.phase == .idle ? L("녹음", "Record") : L("녹음 중 · 열기", "Recording · Open"))
     }
 
     private func sidebarButton(mode item: CompanionHomeMode) -> some View {
@@ -421,6 +436,7 @@ struct CompanionHomeView: View {
         } label: {
             HStack(spacing: 9) {
                 sidebarGlyph(item).frame(width: 26, height: 26)
+                if !compactSidebar {
                 Text(item.macTitle)
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     .lineLimit(1)
@@ -431,8 +447,10 @@ struct CompanionHomeView: View {
                         .padding(.horizontal, 7).padding(.vertical, 1)
                         .foregroundStyle(.white).background(ArcaTheme.ember, in: Capsule())
                 }
+                }
             }
-            .padding(.leading, 9).padding(.trailing, 12).frame(height: 40)
+            .padding(.leading, compactSidebar ? 0 : 9).padding(.trailing, compactSidebar ? 0 : 12)
+            .frame(width: compactSidebar ? 44 : nil, height: compactSidebar ? 44 : 40)
             .background(mode.macPlace == item ? ArcaTheme.surface3 : .clear, in: Capsule())
             .foregroundStyle(ArcaTheme.ink)
             .contentShape(Capsule())
@@ -448,6 +466,7 @@ struct CompanionHomeView: View {
                     .allowsHitTesting(false)
             }
         }
+        .frame(maxWidth: .infinity)
         .contextMenu {
             if item == .chat {
                 Button(L("새 채팅", "New chat")) { handle(.newChat) }
@@ -466,6 +485,8 @@ struct CompanionHomeView: View {
             }
         }
         .help(item.macTitle)
+        .accessibilityLabel(item.macTitle)
+        .accessibilityValue(item == .tasks && needsUserCount > 0 ? "\(needsUserCount)" : "")
     }
 
     @ViewBuilder
@@ -476,9 +497,11 @@ struct CompanionHomeView: View {
         case .library, .tasks, .profile:
             Image(item == .library ? "TabLibrary" : item == .tasks ? "TabTasks" : "TabProfile")
                 .renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20)
+        case .day, .memory, .condition:
+            Image(item == .day ? "MacSidebarDay" : item == .memory ? "MacSidebarMemory" : "MacSidebarCondition")
+                .renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20)
         default:
-            Image(systemName: item == .day ? "sunrise" : item.symbol)
-                .font(.system(size: 20, weight: .medium))
+            Image(systemName: item.symbol).font(.system(size: 20, weight: .medium))
         }
     }
 
@@ -493,6 +516,7 @@ struct CompanionHomeView: View {
             CompanionTodoRail()
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 760)
+                .background(ArcaTheme.bg).arcaLegacyDark()
         case .memory:
             memoryPane.background(ArcaTheme.bg).arcaLegacyDark()
         case .day:
@@ -725,14 +749,14 @@ extension CompanionHomeView {
 }
 
 private struct MacSidebarDevicePresence: View {
-    @State private var presence = DevicePresence.shared
-    @State private var relay = RelaySync.shared
+    let peers: [DeviceHeartbeat]
+    let syncError: String?
     @State private var showingDetails = false
 
     var body: some View {
         Button { showingDetails.toggle() } label: {
             HStack(spacing: 7) {
-                Circle().fill(relay.lastError == nil ? ConnectorPalette.green : ArcaTheme.o1)
+                Circle().fill(syncError == nil ? ConnectorPalette.green : ArcaTheme.o1)
                     .frame(width: 6, height: 6)
                 (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
                  + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
@@ -752,8 +776,8 @@ private struct MacSidebarDevicePresence: View {
     }
 
     private var peerSummary: String {
-        guard let peer = presence.peers.first else { return "" }
-        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt))"
+        guard let peer = peers.first else { return "" }
+        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt, abbreviated: true))"
     }
 }
 
@@ -928,15 +952,34 @@ enum MacWindowPreviews {
             ("memory", .memory, nil, false), ("shell-condition", .condition, nil, false),
             ("shell-wiki", .wiki, nil, false), ("shell-skills", .skills, nil, false),
             ("shell-shop", .shop, nil, false), ("shell-library-empty", .library, nil, false),
-            ("compact", .chat, nil, false)
+            ("compact", .chat, nil, false), ("shell-inspector", .chat, nil, false),
+            ("shell-compact-inspector", .chat, nil, false)
         ]
         for scheme in [ColorScheme.light, .dark] {
+            let peer = DeviceHeartbeat(device: "iphone", lastSeenAt: .now.addingTimeInterval(-120),
+                                       appVersion: "Fixture", systemVersion: "Fixture")
+            let longPeer = DeviceHeartbeat(device: "Fictional Juniper studio workstation", lastSeenAt: .now.addingTimeInterval(-120),
+                                           appVersion: "Fixture", systemVersion: "Fixture")
+            capture(VStack(spacing: 20) {
+                MacSidebarDevicePresence(peers: [peer], syncError: nil)
+                MacSidebarDevicePresence(peers: [longPeer], syncError: nil)
+                MacSidebarDevicePresence(peers: [peer], syncError: "Fictional sync error")
+            }.frame(width: 206).padding(24).background(ArcaTheme.bg),
+                    size: NSSize(width: 254, height: 154), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-shell-device-fixtures-\(scheme == .light ? "light" : "dark").png"))
             for (key, section, selected, recorder) in scenes {
-                let size = key == "compact" ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
+                let size = key.contains("compact") ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
                 capture(CompanionHomeView(initialSection: section, selectedSession: selected,
-                                          showingRecorder: recorder)
+                                          showingRecorder: recorder, showingRightRail: key.contains("inspector"))
                     .modelContainer(container), size: size, scheme: scheme,
                     to: directory.appendingPathComponent("mac-\(key)-\(scheme == .light ? "light" : "dark").png"))
+            }
+            let empty = try! ModelContainer(for: schema,
+                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            for section in [ArcaSection.chat, .library, .tasks] {
+                capture(CompanionHomeView(initialSection: section).modelContainer(empty),
+                        size: NSSize(width: 1440, height: 900), scheme: scheme,
+                        to: directory.appendingPathComponent("mac-shell-empty-\(section.rawValue)-\(scheme == .light ? "light" : "dark").png"))
             }
             capture(NavigationStack { SettingsView() }.modelContainer(container),
                     size: NSSize(width: 1440, height: 900), scheme: scheme,
@@ -968,7 +1011,7 @@ enum MacWindowPreviews {
             window.displayIfNeeded()
             CATransaction.flush()
             guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-                pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
             bitmap.size = size
