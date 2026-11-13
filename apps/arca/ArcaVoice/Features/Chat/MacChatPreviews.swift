@@ -109,6 +109,13 @@ enum MacChatPreviews {
                 size: NSSize(width: 520, height: 680), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chatwin-\(suffix).png"))
         }
+        for size in [NSSize(width: 900, height: 700), NSSize(width: 1100, height: 800)] {
+            for scheme in [ColorScheme.light, .dark] {
+                MacWindowPreviews.capture(CompanionHomeView.chatPreview(windowChat, showsInspector: false).modelContainer(container),
+                    size: size, scheme: scheme,
+                    to: dir.appendingPathComponent("mac-chat-compact-\(Int(size.width))-\(scheme == .light ? "light" : "dark").png"))
+            }
+        }
         let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
                                   original: "Fictional request for a recap.", draft: "Fictional draft — nothing has been sent.")
         reply.subject = "Project recap"

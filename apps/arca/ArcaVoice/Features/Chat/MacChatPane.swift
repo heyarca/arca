@@ -7,13 +7,14 @@ import UniformTypeIdentifiers
 struct MacChatHeader: View {
     var thinking: Bool
     var showsIdentity = true
+    var compact = false
     var trailingReservedWidth: CGFloat = 0
     let onNew: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 0) {
-                Color.clear.frame(width: 125 + trailingReservedWidth, height: 43)
+                Color.clear.frame(width: (compact ? 90 : 125) + trailingReservedWidth, height: 43)
                 Spacer(minLength: 0)
                 if showsIdentity { identity }
                 Spacer(minLength: 0)
@@ -42,21 +43,27 @@ struct MacChatHeader: View {
 
     private var controls: some View {
         HStack(spacing: 8) {
-            ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser")) {
-                BrowserAgentWindow.present()
+            if !compact {
+                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser")) {
+                    BrowserAgentWindow.present()
+                }
+                .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
             }
-            .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
             if showsIdentity {
                 ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: onNew)
                     .accessibilityLabel(L("새 채팅", "New chat"))
+                    .contextMenu {
+                        Button(L("브라우저", "Browser")) { BrowserAgentWindow.present() }
+                    }
             }
-        }.frame(width: 125, alignment: .trailing)
+        }.frame(width: compact ? 90 : 125, alignment: .trailing)
     }
 }
 
 struct MacChatMessages: View {
     let messages: [ChatMessage]
     let dates: [UUID: Date]
+    var compact = false
     let onSaveNote: (String) -> Void
 
     var body: some View {
@@ -74,7 +81,7 @@ struct MacChatMessages: View {
                     }
                 }
                 .frame(maxWidth: 680)
-                .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 16)
+                .padding(.horizontal, compact ? 20 : 24).padding(.top, 4).padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -100,17 +107,18 @@ struct MacChatMessages: View {
 
 struct CompanionChatThread: View {
     @Bindable var chat: ChatSession
+    var compact = false
     var trailingReservedWidth: CGFloat = 0
     let onBack: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            MacChatHeader(thinking: chat.isThinking, trailingReservedWidth: trailingReservedWidth, onNew: onBack)
-            MacChatMessages(messages: chat.messages, dates: chat.messageDates, onSaveNote: saveAsNote)
+            MacChatHeader(thinking: chat.isThinking, compact: compact, trailingReservedWidth: trailingReservedWidth, onNew: onBack)
+            MacChatMessages(messages: chat.messages, dates: chat.messageDates, compact: compact, onSaveNote: saveAsNote)
             CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
                 .id(chat.conversationId)
                 .frame(maxWidth: 680)
-                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
+                .padding(.horizontal, compact ? 20 : 24).padding(.top, 8).padding(.bottom, 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ArcaTheme.bg)

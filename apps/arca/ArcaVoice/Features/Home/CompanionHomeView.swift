@@ -114,7 +114,6 @@ struct CompanionHomeView: View {
             .frame(width: MacShellMetrics.inspectorWidth)
             .frame(maxHeight: .infinity)
             .background(ArcaTheme.bg.ignoresSafeArea())
-            .arcaLegacyDark()
             .overlay(alignment: .leading) {
                 // A Divider outside a stack draws horizontally, across
                 // the middle of the drawer; this is the vertical edge.
@@ -612,11 +611,11 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil && !chat.messages.isEmpty {
-                CompanionChatThread(chat: chat, trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
+                CompanionChatThread(chat: chat, compact: compactSidebar, trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
                                     onBack: endActiveConversation)
             } else {
                 VStack(spacing: 0) {
-                    MacChatHeader(thinking: false, showsIdentity: false,
+                    MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
                                   trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
                                   onNew: startEmptyChat)
                     newChatGreeting

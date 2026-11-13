@@ -79,6 +79,9 @@ struct MacChatList: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("새 채팅", "New chat"))
                 .help(L("새 채팅", "New chat"))
+                .contextMenu {
+                    Button(L("브라우저", "Browser")) { BrowserAgentWindow.present() }
+                }
             }
             .padding(.leading, 8).padding(.trailing, 2).frame(height: 44)
             ScrollView {
