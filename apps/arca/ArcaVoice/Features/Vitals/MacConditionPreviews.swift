@@ -2,9 +2,25 @@
 import AppKit
 import SwiftData
 import SwiftUI
+import ArcaVoiceKit
 
 @MainActor
 enum MacConditionPreviews {
+    private static let recoveredLedger: FocusLedgerTrend = {
+        let calendar = Calendar(identifier: .gregorian)
+        let end = calendar.date(from: DateComponents(year: 2026, month: 11, day: 14, hour: 12))!
+        let rows = (0..<14).map { index in
+            let start = calendar.date(byAdding: .day, value: index - 13, to: end)!
+            let currentWeek = index >= 7
+            let session = FocusSession(startedAt: start,
+                endedAt: start.addingTimeInterval(currentWeek ? 45 * 60 : 30 * 60), source: "zone",
+                handledCount: currentWeek ? 2 : 1, interruptedCount: index.isMultiple(of: 3) ? 1 : 0)
+            return DailyVitals(day: VitalsFormat.dayKey(for: start, calendar: calendar), updatedAt: start,
+                               device: "mac", focusSessions: [session])
+        }
+        return FocusLedgerBuilder.trend(days: rows, loopsClosedCurrent: 5, loopsClosedPrevious: 3)
+    }()
+
     /// Run only through the sandboxed offscreen render entry point.
     static func render(to directory: URL, container: ModelContainer) {
         for scheme in [ColorScheme.light, .dark] {
@@ -13,6 +29,16 @@ enum MacConditionPreviews {
                 CompanionHomeView.preview(initialSection: .condition).modelContainer(container),
                 size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: directory.appendingPathComponent("mac-condition-empty-\(appearance).png"))
+            VitalsEngine.withPreviewLedger(recoveredLedger) {
+                MacWindowPreviews.capture(
+                    CompanionHomeView.preview(initialSection: .condition).modelContainer(container),
+                    size: NSSize(width: 1440, height: 900), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-condition-recovered-\(appearance).png"))
+                MacWindowPreviews.capture(
+                    RecoveredTimeCard().padding(20).frame(width: 680, height: 280).background(ArcaTheme.bg),
+                    size: NSSize(width: 680, height: 280), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-condition-recovered-card-\(appearance).png"))
+            }
 
             for state in ["empty", "populated", "long-ko"] {
                 MacWindowPreviews.capture(participants(state: state),

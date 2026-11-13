@@ -567,3 +567,20 @@ final class VitalsEngine {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
+
+#if os(macOS) && DEBUG
+extension VitalsEngine {
+    static func withPreviewLedger(_ ledger: FocusLedgerTrend, render: () -> Void) {
+        let engine = shared
+        let previousLedger = engine.ledger
+        let previousRefresh = engine.lastRefreshAt
+        engine.ledger = ledger
+        engine.lastRefreshAt = .now
+        defer {
+            engine.ledger = previousLedger
+            engine.lastRefreshAt = previousRefresh
+        }
+        render()
+    }
+}
+#endif
