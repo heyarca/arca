@@ -5,6 +5,8 @@ import ArcaVoiceKit
 
 struct MacGrowingTextEditor: NSViewRepresentable {
     @Binding var text: String
+    @Environment(\.colorScheme) private var colorScheme
+    var focusRequest = 0
     var minimumHeight: CGFloat = 20
     var maximumHeight: CGFloat = 160
 
@@ -31,13 +33,6 @@ struct MacGrowingTextEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.delegate = context.coordinator
         textView.setAccessibilityLabel(L("메모", "Rough notes"))
-        scrollView.documentView = textView
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.text = $text
-        guard let textView = scrollView.documentView as? NSTextView else { return }
         _ = ArcaFont.font(15)
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = 20
@@ -48,10 +43,33 @@ struct MacGrowingTextEditor: NSViewRepresentable {
             .paragraphStyle: paragraph,
             .kern: -0.15
         ]
+        context.coordinator.attributes = attributes
+        context.coordinator.colorScheme = colorScheme
         textView.typingAttributes = attributes
         textView.textColor = NSColor(ArcaTheme.ink)
-        if textView.string != text {
-            textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.text = $text
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        if context.coordinator.colorScheme != colorScheme, !textView.hasMarkedText() {
+            let color = NSColor(ArcaTheme.ink)
+            context.coordinator.attributes[.foregroundColor] = color
+            context.coordinator.colorScheme = colorScheme
+            textView.typingAttributes = context.coordinator.attributes
+            textView.textColor = color
+        }
+        if !textView.hasMarkedText(), textView.string != text {
+            textView.textStorage?.setAttributedString(
+                NSAttributedString(string: text, attributes: context.coordinator.attributes))
+        }
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            if textView.window?.firstResponder !== textView {
+                textView.window?.makeFirstResponder(textView)
+            }
         }
     }
 
@@ -72,6 +90,9 @@ struct MacGrowingTextEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        var colorScheme: ColorScheme?
+        var focusRequest = 0
         init(text: Binding<String>) { self.text = text }
 
         func textDidChange(_ notification: Notification) {
