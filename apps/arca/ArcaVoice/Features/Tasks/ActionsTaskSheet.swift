@@ -150,6 +150,9 @@ struct ActionsTaskSheet: View {
             if task.resultMarkdown?.isEmpty == false {
                 capsule(L("결과 보기", "View result"), prominent: false) { resultSheet = true }
             }
+            if task.state == .open && task.actionKind.isManual {
+                capsule(L("맡기기", "Hand off"), prominent: false) { TaskEngine.shared.start(task) }
+            }
             if task.state == .failed {
                 capsule(L("다시 시도", "Try again"), prominent: false) { TaskEngine.shared.start(task) }
             }
