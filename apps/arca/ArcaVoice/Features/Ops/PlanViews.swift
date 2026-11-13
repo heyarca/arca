@@ -183,8 +183,13 @@ struct CalendarConnectView: View {
             }
 
             if let note {
+                #if os(macOS)
+                Text(note).font(.caption).foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
+                #else
                 Text(note).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+                #endif
             }
             Spacer()
             Button(L("완료", "Done")) { dismiss() }
@@ -212,7 +217,11 @@ struct CalendarConnectView: View {
             if active {
                 Label(L("연결됨", "Connected"), systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.bold))
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.link)
+                    #else
                     .foregroundStyle(Color.green)
+                    #endif
             } else {
                 Button {
                     Task { await action() }
