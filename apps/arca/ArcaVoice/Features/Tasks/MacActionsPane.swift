@@ -39,6 +39,7 @@ struct MacActionsContent: View {
     @State private var segment: Segment = .needsYou
     @State private var selection: Selection?
     @State private var reviewFocusRequest: UUID?
+    @State private var focusNextAutomaticReview = true
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
     @State private var showQuickAdd = false
@@ -116,8 +117,6 @@ struct MacActionsContent: View {
                 } else if !visible.contains(where: { $0.id == task.uid }) {
                     selectAutomatically(visible.first)
                 }
-            } else if old != nil, state == TaskState.needsUser.rawValue {
-                requestAutomaticReviewFocus()
             }
         }
         .sheet(isPresented: $showQuickAdd) {
@@ -144,7 +143,7 @@ struct MacActionsContent: View {
             .padding(.leading, 8).frame(height: 44)
             HStack(spacing: 0) {
                 ForEach(Segment.allCases, id: \.self) { item in
-                    Button { segment = item; reviewFocusRequest = nil; selection = nil } label: {
+                    Button { segment = item; focusNextAutomaticReview = false; reviewFocusRequest = nil; selection = nil } label: {
                         Text(item.label)
                             .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                             .foregroundStyle(segment == item ? ArcaTheme.ink : ArcaTheme.mute)
@@ -282,23 +281,26 @@ struct MacActionsContent: View {
     }
 
     private func select(_ item: Selection) {
+        focusNextAutomaticReview = false
         selection = item
         reviewFocusRequest = isReview(item) ? UUID() : nil
     }
 
     private func selectAutomatically(_ item: Selection?) {
-        let preserveFieldFocus = editableFieldHasFocus
+        let mayFocus = focusNextAutomaticReview
+        focusNextAutomaticReview = false
         let changed = selection?.id != item?.id
         selection = item
         guard changed else { return }
         reviewFocusRequest = nil
-        if !preserveFieldFocus { requestAutomaticReviewFocus() }
+        guard mayFocus, !editableFieldHasFocus, let item, isReview(item) else { return }
+        reviewFocusRequest = UUID()
     }
 
-    private func requestAutomaticReviewFocus() {
-        guard reviewFocusRequest == nil, !editableFieldHasFocus,
-              let selection, isReview(selection) else { return }
-        reviewFocusRequest = UUID()
+    private func skippedReview() {
+        focusNextAutomaticReview = true
+        reviewFocusRequest = nil
+        selection = nil
     }
 
     private func focusRequest(for id: UUID) -> Binding<UUID?> {
@@ -326,14 +328,14 @@ struct MacActionsContent: View {
                 if reply.stateRaw == "sent" {
                     receipt(.proposal(reply))
                 } else {
-                    ActionsReviewBody(subject: .proposal(reply), onSent: sent, onClose: { selection = nil },
+                    ActionsReviewBody(subject: .proposal(reply), onSent: sent, onClose: skippedReview,
                                       onOpenRecording: onOpenRecording, desktop: true, onEvent: handle,
                                       focusRequest: focusRequest(for: reply.uid))
                         .id(reply.uid)
                 }
             case .task(let task):
                 if shouldReview(task) {
-                    ActionsReviewBody(subject: .task(task), onSent: sent, onClose: { selection = nil },
+                    ActionsReviewBody(subject: .task(task), onSent: sent, onClose: skippedReview,
                                       onOpenRecording: onOpenRecording, desktop: true, project: project(task),
                                       sourceSession: sourceSession(task), onEvent: handle,
                                       focusRequest: focusRequest(for: task.uid))
@@ -448,6 +450,7 @@ struct MacActionsContent: View {
         case .task(let task): id = task.uid
         }
         guard selection?.id == id, segment != .done else { return }
+        focusNextAutomaticReview = false
         reviewFocusRequest = nil
         segment = .done
         switch subject {
@@ -477,6 +480,7 @@ struct MacActionsContent: View {
         context.insert(task)
         try? context.save()
         draft = ""
+        focusNextAutomaticReview = false
         reviewFocusRequest = nil
         segment = .needsYou
         selection = .task(task)
