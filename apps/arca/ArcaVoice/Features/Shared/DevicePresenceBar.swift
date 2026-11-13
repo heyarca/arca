@@ -112,9 +112,10 @@ struct DevicePresenceBar: View {
     }
 
     /// "3분 전" / "3 minutes ago", in whichever language ARCA is speaking.
-    static func relativeLabel(_ date: Date, relativeTo now: Date = .now) -> String {
+    static func relativeLabel(_ date: Date, relativeTo now: Date = .now, abbreviated: Bool = false) -> String {
         if abs(now.timeIntervalSince(date)) < 60 { return L("방금", "just now") }
         let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = abbreviated ? .abbreviated : .full
         formatter.locale = Locale(identifier: ArcaLanguage.isKorean ? "ko_KR" : "en_US")
         return formatter.localizedString(for: date, relativeTo: now)
     }

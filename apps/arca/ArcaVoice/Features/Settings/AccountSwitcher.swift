@@ -77,8 +77,8 @@ struct AccountChip: View {
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 14, weight: .medium))
+                Image("MacAccountChevron").renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: 14, height: 14)
                     .foregroundStyle(ArcaTheme.mute)
                 }
             }
