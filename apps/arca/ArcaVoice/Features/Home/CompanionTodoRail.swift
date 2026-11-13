@@ -64,6 +64,7 @@ struct CompanionTodoRail: View {
                 }
             }
             .padding(.leading, 4)
+            .padding(.trailing, MacShellMetrics.toolbarReservedWidth)
             .frame(height: 43)
 
             ScrollView {

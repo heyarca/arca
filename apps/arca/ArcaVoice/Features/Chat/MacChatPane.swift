@@ -7,11 +7,12 @@ import UniformTypeIdentifiers
 struct MacChatHeader: View {
     var thinking: Bool
     var showsIdentity = true
+    var trailingReservedWidth: CGFloat = 0
     let onNew: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Color.clear.frame(width: 125, height: 43)
+            Color.clear.frame(width: 125 + trailingReservedWidth, height: 43)
             Spacer(minLength: 0)
             if showsIdentity {
                 VStack(spacing: -6) {
@@ -19,7 +20,7 @@ struct MacChatHeader: View {
                         .frame(width: 58, height: 58).zIndex(1)
                     Text(HatchedCompanion.load()?.name ?? "ARCA")
                         .arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
-                        .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5)
+                        .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: true)
                 }
                 .allowsHitTesting(false)
             }
@@ -34,6 +35,7 @@ struct MacChatHeader: View {
                         .accessibilityLabel(L("새 채팅", "New chat"))
                 }
             }.frame(width: 125)
+                .padding(.trailing, trailingReservedWidth)
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
         .foregroundStyle(ArcaTheme.ink)
@@ -55,7 +57,7 @@ struct MacChatMessages: View {
                                 .arcaTypography(size: 12, lineHeight: 18)
                                 .foregroundStyle(ArcaTheme.mute).frame(maxWidth: .infinity)
                         }
-                        ChatBubbleView(message: message, compact: true, showFace: false, onSaveNote: onSaveNote)
+                        ChatBubbleView(message: message, compact: true, showFace: false, showsMacPlan: true, onSaveNote: onSaveNote)
                             .id(message.id)
                     }
                 }
@@ -86,11 +88,12 @@ struct MacChatMessages: View {
 
 struct CompanionChatThread: View {
     @Bindable var chat: ChatSession
+    var trailingReservedWidth: CGFloat = 0
     let onBack: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            MacChatHeader(thinking: chat.isThinking, onNew: onBack)
+            MacChatHeader(thinking: chat.isThinking, trailingReservedWidth: trailingReservedWidth, onNew: onBack)
             MacChatMessages(messages: chat.messages, dates: chat.messageDates, onSaveNote: saveAsNote)
             CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
                 .id(chat.conversationId)
@@ -165,7 +168,7 @@ struct CompanionChatInput: View {
         }
         .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
         .frame(minHeight: 52)
-        .arcaGlass(radius: 26)
+        .arcaGlass(radius: 26, desktop: true)
         .foregroundStyle(ArcaTheme.ink)
         .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.image]) { result in
             do {

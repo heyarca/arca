@@ -337,7 +337,7 @@ struct CompanionHomeView: View {
         case .record: startNewRecording()
         case .newChat:
             endActiveConversation()
-            mode = .home
+            mode = .chat
         case .settings:
             mode = .settings
         case .inspector:
@@ -485,9 +485,7 @@ struct CompanionHomeView: View {
     @ViewBuilder
     private var centerPane: some View {
         switch mode {
-        case .home:
-            homeHero
-        case .chat:
+        case .home, .chat:
             chatPane
         case .condition:
             VitalsView().background(ArcaTheme.bg).arcaLegacyDark()
@@ -525,7 +523,7 @@ struct CompanionHomeView: View {
         }
     }
 
-    private var homeHero: some View {
+    private var newChatGreeting: some View {
         VStack(spacing: 18) {
             Button {
                 if coordinator.phase == .idle {
@@ -590,11 +588,14 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil && !chat.messages.isEmpty {
-                CompanionChatThread(chat: chat, onBack: endActiveConversation)
+                CompanionChatThread(chat: chat, trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
+                                    onBack: endActiveConversation)
             } else {
                 VStack(spacing: 0) {
-                    MacChatHeader(thinking: false, showsIdentity: false, onNew: startEmptyChat)
-                    homeHero
+                    MacChatHeader(thinking: false, showsIdentity: false,
+                                  trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
+                                  onNew: startEmptyChat)
+                    newChatGreeting
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
                         startNewConversation(text: text)
                     }, onSendImage: { text, image in

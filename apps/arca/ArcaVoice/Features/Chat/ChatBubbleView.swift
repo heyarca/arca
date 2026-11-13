@@ -13,6 +13,7 @@ struct ChatBubbleView: View {
     let message: ChatMessage
     var compact = false
     var showFace = true
+    var showsMacPlan = false
     var onSaveNote: ((String) -> Void)? = nil
 
     @State private var thoughtsExpanded = false
@@ -54,7 +55,7 @@ struct ChatBubbleView: View {
                 if !isUser { Spacer(minLength: 6) }
             }
             if !taskIDs.isEmpty {
-                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4) {
+                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4, showsMacPlan: showsMacPlan) {
                     cardDestination = $0
                 }
             }
@@ -274,12 +275,14 @@ private struct ChatLinkedCards: View {
     let taskIDs: [UUID]
     let isUser: Bool
     let topPadding: CGFloat
+    let showsMacPlan: Bool
     let onOpen: (ChatCardDestination) -> Void
 
-    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, onOpen: @escaping (ChatCardDestination) -> Void) {
+    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, showsMacPlan: Bool = false, onOpen: @escaping (ChatCardDestination) -> Void) {
         self.taskIDs = taskIDs
         self.isUser = isUser
         self.topPadding = topPadding
+        self.showsMacPlan = showsMacPlan
         self.onOpen = onOpen
         _tasks = Query(filter: #Predicate<TodoTask> { taskIDs.contains($0.uid) })
     }
@@ -315,7 +318,7 @@ private struct ChatLinkedCards: View {
                 #endif
                 ForEach(taskIDs.filter { id in tasks.contains { $0.uid == id } }, id: \.self) { id in
                     #if os(macOS)
-                    if let task = tasks.first(where: { $0.uid == id }), task.state == .running,
+                    if showsMacPlan, let task = tasks.first(where: { $0.uid == id }), task.state == .running,
                        let json = task.planJSON, let data = json.data(using: .utf8),
                        let plan = try? JSONDecoder().decode([PlanStep].self, from: data), !plan.isEmpty {
                         MacChatPlanCard(task: task, steps: plan) { onOpen(.task(id, .detail)) }

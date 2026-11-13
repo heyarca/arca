@@ -74,7 +74,7 @@ struct MacChatList: View {
                     .frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
                 Button(action: onNew) {
                     Image("MacCompose").renderingMode(.template).resizable().frame(width: 18, height: 18)
-                        .frame(width: 36, height: 36).arcaGlass(radius: 18)
+                        .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("새 채팅", "New chat"))
