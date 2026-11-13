@@ -52,6 +52,7 @@ struct MacChatHeader: View {
             if showsIdentity {
                 ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: onNew)
                     .accessibilityLabel(L("새 채팅", "New chat"))
+                    .accessibilityAction(named: Text(L("브라우저", "Browser"))) { BrowserAgentWindow.present() }
                     .contextMenu {
                         Button(L("브라우저", "Browser")) { BrowserAgentWindow.present() }
                     }

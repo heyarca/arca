@@ -613,12 +613,12 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil && !chat.messages.isEmpty {
-                CompanionChatThread(chat: chat, compact: compactSidebar, trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
+                CompanionChatThread(chat: chat, compact: compactSidebar, trailingReservedWidth: showRightRail || compactSidebar ? 0 : MacShellMetrics.toolbarReservedWidth,
                                     onBack: endActiveConversation)
             } else {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
-                                  trailingReservedWidth: showRightRail ? 0 : MacShellMetrics.toolbarReservedWidth,
+                                  trailingReservedWidth: showRightRail || compactSidebar ? 0 : MacShellMetrics.toolbarReservedWidth,
                                   onNew: startEmptyChat)
                     newChatGreeting
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
