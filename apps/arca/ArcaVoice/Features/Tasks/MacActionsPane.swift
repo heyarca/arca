@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import AppKit
 import SwiftData
 import ArcaVoiceKit
 
@@ -48,6 +49,7 @@ struct MacActionsContent: View {
     @State private var selection: Selection?
     @State private var reviewFocusRequest: UUID?
     @State private var draft = ""
+    @FocusState private var composerFocused: Bool
     @State private var showQuickAdd = false
     @State private var taskDetails: TodoTask?
     @State private var result: TodoTask?
@@ -114,20 +116,21 @@ struct MacActionsContent: View {
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
         .onChange(of: visible.map(\.id), initial: true) {
-            let next = active
-            if selection?.id != next?.id { reviewFocusRequest = nil }
-            selection = next
+            selectAutomatically(active)
         }
         .onChange(of: selectedReplyState) { _, state in
             if state == "sent", case .reply(let reply)? = selection { sent(.proposal(reply)) }
         }
         .onChange(of: selectedTaskState) { old, state in
-            guard state == TaskState.done.rawValue, case .task(let task)? = selection else { return }
-            if old == TaskState.running.rawValue {
-                sent(.task(task))
-            } else if !visible.contains(where: { $0.id == task.uid }) {
-                reviewFocusRequest = nil
-                selection = visible.first
+            guard case .task(let task)? = selection else { return }
+            if state == TaskState.done.rawValue {
+                if old == TaskState.running.rawValue {
+                    sent(.task(task))
+                } else if !visible.contains(where: { $0.id == task.uid }) {
+                    selectAutomatically(visible.first)
+                }
+            } else if old != nil, state == TaskState.needsUser.rawValue {
+                requestAutomaticReviewFocus()
             }
         }
         .sheet(isPresented: $showQuickAdd) {
@@ -193,6 +196,7 @@ struct MacActionsContent: View {
             }.scrollIndicators(.hidden)
             HStack(spacing: 11) {
                 TextField("", text: $draft)
+                    .focused($composerFocused)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .arcaPlaceholder(L("맡길 일을 적어주세요", "Hand something off"), isEmpty: draft.isEmpty)
@@ -275,15 +279,40 @@ struct MacActionsContent: View {
         Button { select(item) } label: { pillText(muted: muted, title: title) }.buttonStyle(.plain)
     }
 
+    private func isReview(_ item: Selection) -> Bool {
+        switch item {
+        case .reply(let reply): return ["proposed", "failed", "sending"].contains(reply.stateRaw)
+        case .task(let task): return shouldReview(task)
+        case .proposal: return false
+        }
+    }
+
+    private var editableFieldHasFocus: Bool {
+        if composerFocused || showQuickAdd { return true }
+        let responder = NSApplication.shared.keyWindow?.firstResponder
+        if let editor = responder as? NSTextView { return editor.isEditable }
+        if let field = responder as? NSTextField { return field.isEditable && field.isEnabled }
+        return false
+    }
+
     private func select(_ item: Selection) {
         selection = item
-        let isReview: Bool
-        switch item {
-        case .reply(let reply): isReview = ["proposed", "failed", "sending"].contains(reply.stateRaw)
-        case .task(let task): isReview = shouldReview(task)
-        case .proposal: isReview = false
-        }
-        reviewFocusRequest = isReview ? UUID() : nil
+        reviewFocusRequest = isReview(item) ? UUID() : nil
+    }
+
+    private func selectAutomatically(_ item: Selection?) {
+        let preserveFieldFocus = editableFieldHasFocus
+        let changed = selection?.id != item?.id
+        selection = item
+        guard changed else { return }
+        reviewFocusRequest = nil
+        if !preserveFieldFocus { requestAutomaticReviewFocus() }
+    }
+
+    private func requestAutomaticReviewFocus() {
+        guard reviewFocusRequest == nil, !editableFieldHasFocus,
+              let selection, isReview(selection) else { return }
+        reviewFocusRequest = UUID()
     }
 
     private func focusRequest(for id: UUID) -> Binding<UUID?> {
