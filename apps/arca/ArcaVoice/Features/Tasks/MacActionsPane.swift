@@ -29,16 +29,7 @@ struct MacActionsContent: View {
             }
         }
     }
-    enum Selection {
-        case task(TodoTask), reply(ReplyProposal), proposal(ActionProposal)
-        var id: UUID {
-            switch self {
-            case .task(let t): return t.uid
-            case .reply(let p): return p.uid
-            case .proposal(let p): return p.uid
-            }
-        }
-    }
+    typealias Selection = TodoTriage.NeedsYouItem
     let tasks: [TodoTask]
     let replies: [ReplyProposal]
     let proposals: [ActionProposal]
@@ -58,22 +49,18 @@ struct MacActionsContent: View {
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
 
     private var level: AutonomyLevel { AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly }
-    private var pendingReplies: [ReplyProposal] { replies.filter { ["proposed", "failed"].contains($0.stateRaw) } }
-    private var pendingProposals: [ActionProposal] { proposals.filter { ["proposed", "failed"].contains($0.stateRaw) } }
-    private var needsTasks: [TodoTask] {
-        tasks.filter { $0.state == .needsUser || $0.state == .failed
-            || ($0.state == .open && (TodoTriage.needsHuman($0) || !$0.isTossable(at: level))) }
-            .sorted(by: TodoTriage.humanOrder)
+    private var needsYou: [Selection] {
+        TodoTriage.needsYou(tasks: tasks, replies: replies, proposals: proposals, level: level)
     }
     private var suggestions: [TodoTask] {
-        tasks.filter { $0.state == .open && !TodoTriage.needsHuman($0) && $0.isTossable(at: level) }
+        let waiting = Set(needsYou.map(\.id))
+        return tasks.filter { $0.state == .open && !waiting.contains($0.uid) }
     }
     private var runningTasks: [TodoTask] { tasks.filter { $0.state == .running || $0.state == .tossed } }
     private var visible: [Selection] {
         switch segment {
         case .needsYou:
-            return pendingReplies.map(Selection.reply) + pendingProposals.map(Selection.proposal)
-                + needsTasks.map(Selection.task) + suggestions.map(Selection.task)
+            return needsYou + suggestions.map(Selection.task)
         case .running:
             return runningTasks.map(Selection.task) + replies.filter { $0.stateRaw == "sending" }.map(Selection.reply)
         case .done:

@@ -6,18 +6,15 @@ import ArcaVoiceKit
 struct CompanionTodoRail: View {
     var onHide: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
-    @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "failed" && $0.stateRaw != "trashed" },
-           sort: \TodoTask.createdAt, order: .reverse) private var openTasks: [TodoTask]
     @Query(sort: \TodoTask.updatedAt, order: .reverse) private var allTasks: [TodoTask]
-    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "sent" },
-           sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
-    private var proposals: [ReplyProposal] {
-        allProposals.filter { p in
-            p.stateRaw != "sent" || (p.planJSON != nil && (p.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600))
+    @Query(sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
+    private var sentProposals: [ReplyProposal] {
+        allProposals.filter {
+            $0.stateRaw == "sent" && $0.planJSON != nil
+                && ($0.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600)
         }
     }
-    @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
-           sort: \ActionProposal.createdAt, order: .reverse) private var actionProposals: [ActionProposal]
+    @Query(sort: \ActionProposal.createdAt, order: .reverse) private var actionProposals: [ActionProposal]
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
     @State private var draft = ""
     @State private var showProcessed = true
@@ -28,15 +25,15 @@ struct CompanionTodoRail: View {
     private var processed: [TodoTask] {
         allTasks.filter { $0.state == .done || $0.state == .failed }.prefix(8).map { $0 }
     }
-    private var humanTasks: [TodoTask] {
-        openTasks.filter { $0.state != .running && TodoTriage.needsHuman($0) }
-            .sorted(by: TodoTriage.humanOrder)
+    private var needsYou: [TodoTriage.NeedsYouItem] {
+        TodoTriage.needsYou(tasks: allTasks, replies: allProposals, proposals: actionProposals, level: level)
     }
     private var runningTasks: [TodoTask] {
-        openTasks.filter { $0.state == .running }
+        allTasks.filter { $0.state == .running || $0.state == .tossed }
     }
     private var suggestions: [TodoTask] {
-        openTasks.filter { $0.state != .running && !TodoTriage.needsHuman($0) }
+        let waiting = Set(needsYou.map(\.id))
+        return allTasks.filter { $0.state == .open && !waiting.contains($0.uid) }
     }
 
     var body: some View {
@@ -68,18 +65,16 @@ struct CompanionTodoRail: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(actionProposals) { proposal in
-                        CompanionActionProposalCard(proposal: proposal)
-                    }
-                    ForEach(proposals.filter { $0.stateRaw != "sent" }) { proposal in
-                        CompanionReplyCard(proposal: proposal)
-                    }
-                    if humanTasks.isEmpty && proposals.allSatisfy({ $0.stateRaw == "sent" }) && actionProposals.isEmpty {
+                    if needsYou.isEmpty {
                         emptyLine(L("지금 확인할 일이 없어요. 메일이 오면 일정과 마감을 읽어서 여기서 물어볼게요.",
                                     "Nothing needs you right now. When mail arrives, I’ll ask about dates and deadlines here."))
                     }
-                    ForEach(humanTasks) { task in
-                        CompanionInspectorTaskCard(task: task, level: level)
+                    ForEach(needsYou) { item in
+                        switch item {
+                        case .reply(let reply): CompanionReplyCard(proposal: reply)
+                        case .proposal(let proposal): CompanionActionProposalCard(proposal: proposal)
+                        case .task(let task): CompanionInspectorTaskCard(task: task, level: level)
+                        }
                     }
                     if !runningTasks.isEmpty {
                         sectionLabel(L("진행 중", "Running"), count: runningTasks.count)
@@ -168,12 +163,12 @@ struct CompanionTodoRail: View {
     private var processedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionLabel(L("대신 처리했어요", "Handled for you"),
-                         count: processed.count + proposals.filter { $0.stateRaw == "sent" }.count)
+                         count: processed.count + sentProposals.count)
                 .contextMenu {
                     Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
                 }
             if showProcessed {
-                if processed.isEmpty && !proposals.contains(where: { $0.stateRaw == "sent" }) {
+                if processed.isEmpty && sentProposals.isEmpty {
                     emptyLine(L("대신 처리한 일이 생기면 여기에 보여요.", "Tasks I handle for you show up here."))
                 } else {
                     VStack(spacing: 0) {
@@ -183,7 +178,7 @@ struct CompanionTodoRail: View {
                                 Rectangle().fill(ArcaTheme.line).frame(height: 1)
                             }
                         }
-                        ForEach(proposals.filter { $0.stateRaw == "sent" }) { proposal in
+                        ForEach(sentProposals) { proposal in
                             ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
                         }
                     }
