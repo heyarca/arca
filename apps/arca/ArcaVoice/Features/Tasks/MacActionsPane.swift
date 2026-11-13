@@ -47,6 +47,7 @@ struct MacActionsContent: View {
     @State var segment: Segment = .needsYou
     @State var selection: Selection?
     @State private var draft = ""
+    @State private var showQuickAdd = false
     @State private var taskDetails: TodoTask?
     @State private var result: TodoTask?
     @State private var replyControls: ReplyProposal?
@@ -104,6 +105,9 @@ struct MacActionsContent: View {
         .onChange(of: visible.map(\.id), initial: true) {
             selection = active
         }
+        .sheet(isPresented: $showQuickAdd) {
+            ActionsQuickAddSheet().frame(width: 460, height: 300)
+        }
         .sheet(item: $taskDetails) { task in
             ActionsTaskSheet(task: task) { selection = .task($0); taskDetails = nil }
                 .frame(width: 460, height: 640)
@@ -121,6 +125,7 @@ struct MacActionsContent: View {
             HStack {
                 ArcaTitleMenu(title: L("할 일", "Actions"), size: 22, lineHeight: 28,
                               weight: .bold, tracking: -0.352) {
+                    Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
                     Button(L("받은 편지 다시 읽기", "Re-read inbox")) { onCommand(.refreshInbox) }
                     Button(L("메일이나 메시지 붙여넣기", "Paste a mail or message")) { onCommand(.pasteMessage) }
                 }
@@ -347,7 +352,7 @@ struct MacActionsContent: View {
         case .result(let t): result = t
         case .completedHistory: segment = .done
         case .recording(let directory): onOpenRecording(directory)
-        case .addTask: break
+        case .addTask: showQuickAdd = true
         }
     }
 

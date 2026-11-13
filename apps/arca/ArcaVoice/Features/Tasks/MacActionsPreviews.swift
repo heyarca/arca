@@ -62,6 +62,7 @@ enum MacActionsPreviews {
             capture("running", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .running))
             capture("done", MacActionsContent(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .done))
             capture("empty", MacActionsContent(tasks: [], replies: [], proposals: [], sessions: []))
+            capture("quick-add", ActionsQuickAddSheet(), size: NSSize(width: 460, height: 300))
             capture("proposal", MacActionsContent(tasks: [], replies: [], proposals: [proposal], sessions: []))
             capture("narrow", MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions),
                     size: NSSize(width: 822, height: 700))
