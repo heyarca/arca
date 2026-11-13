@@ -357,9 +357,10 @@ struct CompanionHomeView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let actionCount = needsUserCount
+        return VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: compactSidebar ? 4 : 2) {
-                ForEach(ArcaSection.macPrimary) { sidebarButton(mode: $0) }
+                ForEach(ArcaSection.macPrimary) { sidebarButton(mode: $0, actionCount: actionCount) }
             }
             if compactSidebar {
                 Rectangle().fill(ArcaTheme.ink.opacity(0.10)).frame(width: 24, height: 1)
@@ -372,7 +373,7 @@ struct CompanionHomeView: View {
                     .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 6)
             }
             VStack(spacing: compactSidebar ? 4 : 2) {
-                ForEach(ArcaSection.macLocal) { sidebarButton(mode: $0) }
+                ForEach(ArcaSection.macLocal) { sidebarButton(mode: $0, actionCount: actionCount) }
             }
             Spacer(minLength: 16)
             VStack(spacing: compactSidebar ? 4 : 8) {
@@ -427,7 +428,7 @@ struct CompanionHomeView: View {
         }
     }
 
-    private func sidebarButton(mode item: CompanionHomeMode) -> some View {
+    private func sidebarButton(mode item: CompanionHomeMode, actionCount: Int) -> some View {
         Button {
             withAnimation(.spring(duration: 0.18)) {
                 navigate(to: item)
@@ -441,8 +442,8 @@ struct CompanionHomeView: View {
                         .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if item == .tasks && needsUserCount > 0 {
-                        Text("\(needsUserCount)")
+                    if item == .tasks && actionCount > 0 {
+                        Text("\(actionCount)")
                             .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                             .frame(height: 16)
                             .padding(.horizontal, 7).padding(.vertical, 1)
@@ -487,7 +488,7 @@ struct CompanionHomeView: View {
         }
         .help(item.macTitle)
         .accessibilityLabel(item.macTitle)
-        .accessibilityValue(item == .tasks && needsUserCount > 0 ? "\(needsUserCount)" : "")
+        .accessibilityValue(item == .tasks && actionCount > 0 ? "\(actionCount)" : "")
     }
 
     @ViewBuilder
