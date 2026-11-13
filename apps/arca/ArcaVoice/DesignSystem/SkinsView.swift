@@ -63,7 +63,9 @@ struct SkinsView: View {
                                 wearing = skin.id
                             }
                         }
+                        #if !os(macOS)
                         .opacity(CompanionProgress.shared.owns(skinId: skin.id) ? 1 : 0.45)
+                        #endif
                     }
                 }
                 .padding(.horizontal, 16)
@@ -115,6 +117,9 @@ private struct SkinCard: View {
                 ArcaFace(mood: isWorn ? .happy : .idle, size: 76, halo: false,
                          skinOverride: skin)
                     .frame(height: 84)
+                    #if os(macOS)
+                    .opacity(CompanionProgress.shared.owns(skinId: skin.id) ? 1 : 0.45)
+                    #endif
                 Text(skin.name)
                     #if os(macOS)
                     .font(ArcaFont.font(14, weight: .semibold))
