@@ -4,8 +4,6 @@ import SwiftData
 import ArcaVoiceKit
 
 struct CompanionTodoRail: View {
-    var onHide: (() -> Void)? = nil
-
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "failed" && $0.stateRaw != "trashed" },
            sort: \TodoTask.createdAt, order: .reverse) private var openTasks: [TodoTask]
@@ -43,25 +41,20 @@ struct CompanionTodoRail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text(L("확인이 필요해요", "Needs you"))
-                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                    .contextMenu {
-                        Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
-                        Button(L("ARCA의 제안", "ARCA suggestions")) { showSuggestions = true }
-                        Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
-                    }
-                Spacer()
-                if let onHide {
-                    Button(action: onHide) {
-                        Image(systemName: "sidebar.right")
-                            .font(.system(size: 20, weight: .medium))
-                            .frame(width: 36, height: 36)
-                            .arcaGlass(radius: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L("확인 패널 숨기기", "Hide inspector"))
-                    .accessibilityLabel(L("확인 패널 숨기기", "Hide inspector"))
+                Menu {
+                    Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
+                    Button(L("ARCA의 제안 \(suggestions.count)개", "\(suggestions.count) ARCA suggestions")) { showSuggestions = true }
+                    Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
+                } label: {
+                    Text(L("확인이 필요해요", "Needs you"))
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help(L("할 일 추가 및 ARCA의 제안", "Add tasks and view ARCA suggestions"))
+                .accessibilityLabel(L("확인 패널 메뉴", "Needs you menu"))
+                .accessibilityValue(L("제안 \(suggestions.count)개", "\(suggestions.count) suggestions"))
+                Spacer()
+
             }
             .padding(.leading, 4)
             .padding(.trailing, MacShellMetrics.toolbarReservedWidth)

@@ -11,34 +11,46 @@ struct MacChatHeader: View {
     let onNew: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            Color.clear.frame(width: 125 + trailingReservedWidth, height: 43)
-            Spacer(minLength: 0)
-            if showsIdentity {
-                VStack(spacing: -6) {
-                    ChatHeaderPetAvatar(thinking: thinking, listening: false)
-                        .frame(width: 58, height: 58).zIndex(1)
-                    Text(HatchedCompanion.load()?.name ?? "ARCA")
-                        .arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
-                        .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: true)
-                }
-                .allowsHitTesting(false)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 0) {
+                Color.clear.frame(width: 125 + trailingReservedWidth, height: 43)
+                Spacer(minLength: 0)
+                if showsIdentity { identity }
+                Spacer(minLength: 0)
+                controls.padding(.trailing, trailingReservedWidth)
             }
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser")) {
-                    BrowserAgentWindow.present()
-                }
-                .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
-                if showsIdentity {
-                    ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: onNew)
-                        .accessibilityLabel(L("새 채팅", "New chat"))
-                }
-            }.frame(width: 125)
-                .padding(.trailing, trailingReservedWidth)
+            HStack(alignment: .top, spacing: 8) {
+                if showsIdentity { identity }
+                Spacer(minLength: 0)
+                controls.padding(.trailing, trailingReservedWidth)
+            }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
         .foregroundStyle(ArcaTheme.ink)
+    }
+
+    private var identity: some View {
+        VStack(spacing: -6) {
+            ChatHeaderPetAvatar(thinking: thinking, listening: false)
+                .frame(width: 58, height: 58).zIndex(1)
+            Text(HatchedCompanion.load()?.name ?? "ARCA")
+                .arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
+                .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: true)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
+            ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser")) {
+                BrowserAgentWindow.present()
+            }
+            .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
+            if showsIdentity {
+                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: onNew)
+                    .accessibilityLabel(L("새 채팅", "New chat"))
+            }
+        }.frame(width: 125, alignment: .trailing)
     }
 }
 
