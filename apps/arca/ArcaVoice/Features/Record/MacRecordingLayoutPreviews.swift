@@ -18,13 +18,14 @@ enum MacRecordingLayoutPreviews {
             for (sizeName, size) in sizes {
                 for count in [2, 24] {
                     let key = "mac-record-workspace-\(sizeName)-\(count)-\(scheme == .light ? "light" : "dark")"
-                    let segments = (0..<count).map { index in
-                        LiveSegment(channel: index.isMultiple(of: 2) ? .microphone : .systemAudio,
-                                    text: index.isMultiple(of: 2)
-                                        ? "I'll send the fictional project recap and revised deck after this call."
-                                        : "I'll review the fictional contract draft by Friday.",
-                                    start: Double(872 + index * 12), end: Double(878 + index * 12),
-                                    isVolatile: false)
+                    let segments: [LiveSegment] = (0..<count).map { index -> LiveSegment in
+                        let channel: CaptureChannel = index.isMultiple(of: 2) ? .microphone : .systemAudio
+                        let text = index.isMultiple(of: 2)
+                            ? "I'll send the fictional project recap and revised deck after this call."
+                            : "I'll review the fictional contract draft by Friday."
+                        let start = Double(872 + index * 12)
+                        return LiveSegment(channel: channel, text: text, start: start,
+                                           end: start + 6, isVolatile: false)
                     }
                     let observation = RecordingLayoutObservation()
                     MacWindowPreviews.capture(
