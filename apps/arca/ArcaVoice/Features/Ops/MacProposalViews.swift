@@ -27,7 +27,7 @@ struct MacPasteMessageView: View {
                 .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 8))
 
             if let error = engine.lastError {
-                Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                Text(error).font(.caption).foregroundStyle(ArcaTheme.o1).lineLimit(2)
             }
 
             HStack {
@@ -106,7 +106,7 @@ struct ProposalCard: View {
 
             if proposal.stateRaw == "failed", let note = proposal.note {
                 Label(note, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(ArcaTheme.o1)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

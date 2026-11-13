@@ -232,6 +232,25 @@ enum MacChatPreviews {
                 size: NSSize(width: 374, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-approvals-\(scheme == .light ? "light" : "dark").png"))
         }
+        let failedProposal = ActionProposal(kind: "task", source: "paste", sender: "Rowan", subject: "Fictional failed request",
+                                            summary: "This request could not finish.", question: "Try again?", payloadJSON: "{}")
+        failedProposal.stateRaw = "failed"
+        failedProposal.note = "Fictional failure. No request was sent."
+        let failedTask = TodoTask(title: "Fictional failed task", source: "preview")
+        failedTask.state = .failed
+        failedTask.resultMarkdown = "Fictional failure. Try again when the connection is ready."
+        let failedReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan", original: "Fictional message", draft: "Fictional draft")
+        failedReply.stateRaw = "failed"
+        for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(VStack(spacing: 20) {
+                ProposalCard(proposal: failedProposal)
+                TodoTaskRow(task: failedTask, level: .readOnly, adaptiveStyle: true)
+                ReplyApprovalRow(proposal: failedReply, adaptiveStyle: true)
+                Spacer(minLength: 0)
+            }.padding(20).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 460, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-warnings-\(scheme == .light ? "light" : "dark").png"))
+        }
         for state in ["figma", "empty", "one", "long-ko", "many"] {
             for scheme in [ColorScheme.light, .dark] {
                 MacWindowPreviews.capture(list(state), size: NSSize(width: 300, height: 900), scheme: scheme,
