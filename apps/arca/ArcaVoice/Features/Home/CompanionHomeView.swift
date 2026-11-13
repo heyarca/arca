@@ -145,7 +145,7 @@ struct CompanionHomeView: View {
             }
         }
         .padding(1)
-        .frame(minWidth: Self.minWindowWidth, minHeight: 700)
+        .frame(minWidth: Self.minWindowWidth, minHeight: 648)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
             // One rail instance for both layouts — docked it sits in the
