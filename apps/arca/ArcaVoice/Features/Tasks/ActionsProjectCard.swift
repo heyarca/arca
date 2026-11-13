@@ -42,6 +42,9 @@ struct ActionsProjectCard: View {
                 taskRows
             }
         }
+        .contextMenu {
+            if let task = project.primary { ActionsTaskMenu(task: task, onEvent: onEvent) }
+        }
     }
 
     // MARK: Header
@@ -61,7 +64,8 @@ struct ActionsProjectCard: View {
                     .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                     .foregroundStyle(ArcaTheme.dim)
             }
-            Text(subtitle)
+            Text([subtitle, project.primary.flatMap { $0.state == .done ? nil : ActionsTaskInfo.urgencyAndDue($0) }]
+                .compactMap { $0 }.joined(separator: " · "))
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.dim)
                 .lineLimit(1)
@@ -269,6 +273,7 @@ struct ActionsProjectTaskRow: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         .onTapGesture { onEvent(.openTask(task)) }
+        .contextMenu { ActionsTaskMenu(task: task, onEvent: onEvent) }
         .onAppear { if isAsking { ActionsAskRow.markAsked(task) } }
         .onChange(of: isAsking) { _, asking in if asking { ActionsAskRow.markAsked(task) } }
     }

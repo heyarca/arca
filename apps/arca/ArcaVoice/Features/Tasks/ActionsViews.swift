@@ -57,8 +57,8 @@ struct ActionsNeedsYouCard: View {
 
     var body: some View {
         ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: context,
-                       captionNote: plainTask.map { ActionsTaskInfo.urgencyAndDue($0) },
-                       captionNoteAccent: plainTask.map { $0.urgency == .now || $0.urgency == .today } ?? false) {
+                       captionNote: cardTask.map { ActionsTaskInfo.urgencyAndDue($0) },
+                       captionNoteAccent: cardTask.map { $0.urgency == .now || $0.urgency == .today } ?? false) {
             actionButton
         }
         .contextMenu { contextActions }
@@ -73,11 +73,11 @@ struct ActionsNeedsYouCard: View {
         .accessibilityLabel(caption)
     }
 
-    private var plainTask: TodoTask? {
+    private var cardTask: TodoTask? {
         switch item {
         case .proposal: return nil
         case .draftTask(let task), .failedTask(let task), .manualTask(let task):
-            return task.sourceRaw.hasPrefix("meeting:") ? nil : task
+            return task
         }
     }
 
@@ -142,25 +142,8 @@ struct ActionsNeedsYouCard: View {
             Button { onEvent(.reviewProposal(p)) } label: {
                 Label(L("검토하기", "Review"), systemImage: "envelope.open")
             }
-        case .draftTask(let t):
-            Button { onEvent(.reviewTask(t)) } label: {
-                Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
-            }
-            Button { onEvent(.openTask(t)) } label: {
-                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
-            }
-        case .failedTask(let t), .manualTask(let t):
-            if t.state == .failed, ActionsTaskInfo.hasDraftInLatestRun(t) {
-                Button { onEvent(.reviewTask(t)) } label: {
-                    Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
-                }
-            }
-            Button { onEvent(.openTask(t)) } label: {
-                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
-            }
-            Button(role: .destructive, action: { delete(t) }) {
-                Label(L("삭제", "Delete"), systemImage: "trash")
-            }
+        case .draftTask(let t), .failedTask(let t), .manualTask(let t):
+            ActionsTaskMenu(task: t, onEvent: onEvent)
         }
     }
 
@@ -181,18 +164,41 @@ struct ActionsNeedsYouCard: View {
         RelaySync.shared.scheduleSync()
     }
 
-    /// Tombstone, not a hard delete — a hard delete resurrects on the next
-    /// relay pull because the other side still has the task.
-    private func delete(_ task: TodoTask) {
+
+
+}
+
+/// The same terminal actions on every Actions task surface.
+struct ActionsTaskMenu: View {
+    let task: TodoTask
+    let onEvent: (ActionsEvent) -> Void
+
+    var body: some View {
+        Button { onEvent(.openTask(task)) } label: {
+            Label(L("자세히 보기", "Details"), systemImage: "info.circle")
+        }
+        if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task)) {
+            Button { onEvent(.reviewTask(task)) } label: {
+                Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
+            }
+        }
+        Button { finish(as: .done) } label: {
+            Label(L("완료", "Complete"), systemImage: "checkmark")
+        }
+        Button(role: .destructive) { finish(as: .trashed) } label: {
+            Label(L("삭제", "Delete"), systemImage: "trash")
+        }
+    }
+
+    private func finish(as state: TaskState) {
         #if os(iOS)
         ActionsTaskInfo.cancelLocalWork(task)
         #endif
-        task.state = .trashed
+        task.state = state
         task.touch()
         try? task.modelContext?.save()
         RelaySync.shared.scheduleSync()
     }
-
 }
 
 // MARK: - Done card ("Sent 2:24 PM · View details")
@@ -216,9 +222,7 @@ struct ActionsDoneCard: View {
         .onTapGesture { onTap() }
         .contextMenu {
             if case .task(let t) = subject {
-                Button { onEvent(.openTask(t)) } label: {
-                    Label(L("자세히 보기", "Details"), systemImage: "info.circle")
-                }
+                ActionsTaskMenu(task: t, onEvent: onEvent)
                 if t.resultMarkdown?.isEmpty == false {
                     Button { onEvent(.result(t)) } label: {
                         Label(L("결과 보기", "View result"), systemImage: "doc.text")
@@ -317,14 +321,7 @@ struct ActionsWorkingRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { onEvent(.openTask(task)) }
-        .contextMenu {
-            Button { onEvent(.openTask(task)) } label: {
-                Label(L("자세히 보기", "Details"), systemImage: "info.circle")
-            }
-            Button(role: .destructive, action: delete) {
-                Label(L("삭제", "Delete"), systemImage: "trash")
-            }
-        }
+        .contextMenu { ActionsTaskMenu(task: task, onEvent: onEvent) }
         .analyticsPrivate()
         .onAppear { if isAsking { ActionsAskRow.markAsked(task) } }
         .onChange(of: isAsking) { _, asking in if asking { ActionsAskRow.markAsked(task) } }
@@ -359,18 +356,7 @@ struct ActionsWorkingRow: View {
         }
     }
 
-    private func delete() {
-        #if os(iOS)
-        arcaImpact(.rigid)
-        #endif
-        #if os(iOS)
-        ActionsTaskInfo.cancelLocalWork(task)
-        #endif
-        task.state = .trashed
-        task.touch()
-        try? task.modelContext?.save()
-        RelaySync.shared.scheduleSync()
-    }
+
 }
 
 /// "대신 처리할까요?" — the user's yes is the permission to act.
