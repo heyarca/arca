@@ -469,46 +469,6 @@ struct StateDot: View {
 
 /// The pet line at the top of the Mac chat window: the living pet and its
 /// name. The phone chat uses the floating header identity instead.
-struct ChatPetHeader: View {
-    var thinking: Bool
-    var listening: Bool = false
-    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" }) private var waiting: [TodoTask]
-    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "running" || $0.stateRaw == "tossed" }) private var active: [TodoTask]
-    @State private var celebrating = false
-
-    private var engine: TaskEngine { TaskEngine.shared }
-
-    /// Only chat tasks — a to-do from elsewhere shouldn't make the pet stare.
-    private var waitingOnChat: Bool { waiting.contains { $0.sourceRaw.hasPrefix("chat") } }
-
-    private var working: Bool { engine.runningCount > 0 || !active.isEmpty }
-
-    private var mood: PetMood {
-        if listening { return .listening }
-        if celebrating { return .done }
-        if working { return .working }
-        if waitingOnChat { return .needsYou }
-        return thinking ? .thinking : .idle
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ArcaPet(size: 32, mood: mood, onTap: {})
-            Text(HatchedCompanion.load()?.name ?? "ARCA")
-                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
-                .foregroundStyle(ArcaTheme.ink)
-            Spacer()
-        }
-        .onChange(of: engine.lastFinishedAt) { _, _ in
-            celebrating = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2.4))
-                celebrating = false
-            }
-        }
-    }
-}
-
 /// The chat composer in the Crafted shape: a 392x52 glass capsule with
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.
@@ -657,69 +617,6 @@ enum ChatTimestamp {
     }
 }
 
-/// Warm black, a burnt-orange glow low on the screen — the Mac chat window's
-/// room. The phone chat uses the neutral adaptive background.
-struct ArcaChatBackdrop: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drift = false
-
-    static let warmBlack = Color(red: 0.055, green: 0.043, blue: 0.035)
-
-    var body: some View {
-        ZStack {
-            Self.warmBlack
-            RadialGradient(colors: [ArcaTheme.ember.opacity(0.16), .clear],
-                           center: UnitPoint(x: 0.5, y: 1.05), startRadius: 0, endRadius: 520)
-            Grain()
-                .opacity(0.06)
-                .offset(x: drift ? -24 : 0, y: drift ? -36 : 0)
-                .drawingGroup()
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.linear(duration: 28).repeatForever(autoreverses: true)) { drift = true }
-        }
-    }
-
-    /// Fixed-seed specks, drawn once; the motion is the layer drifting.
-    private struct Grain: View {
-        var body: some View {
-            Canvas { context, size in
-                var seed: UInt64 = 0x9E3779B97F4A7C15
-                func next() -> CGFloat {
-                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                    return CGFloat(seed >> 40) / CGFloat(1 << 24)
-                }
-                for _ in 0..<Int(size.width * size.height / 90) {
-                    let rect = CGRect(x: next() * size.width, y: next() * size.height, width: 1.2, height: 1.2)
-                    context.fill(Path(rect), with: .color(.white.opacity(Double(next()))))
-                }
-            }
-            .padding(-60)
-        }
-    }
-}
-
-/// The three starter prompts in the chat's empty state.
-enum ChatStarters {
-    static var prompts: [String] { [
-        L("오늘 뭐 했는지 정리해줘", "Sum up what I did today"),
-        L("이번 주 할 일 중 급한 것부터 알려줘", "What's most urgent this week?"),
-        recentMeetings,
-    ] }
-
-    private static var recentMeetings: String {
-        #if os(iOS)
-        L("최근 회의에서 결정된 것들 알려줘", "What did we decide in recent meetings?")
-        #else
-        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?")
-        #endif
-    }
-}
-
-/// The pet in the chat's empty state: warm light behind a living pet.
 struct ChatEmptyPet: View {
     var onTap: (() -> Void)? = nil
 

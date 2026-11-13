@@ -289,7 +289,7 @@ enum ChatTaskPreviews {
 
     static var pets: some View {
         ZStack {
-            ArcaChatBackdrop()
+            ArcaBackground()
             VStack(spacing: 4) {
                 ForEach(Array(petStates.enumerated()), id: \.offset) { _, state in
                     HStack(spacing: 20) {

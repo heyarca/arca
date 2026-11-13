@@ -639,19 +639,7 @@ struct CompanionHomeView: View {
                     ? L("녹음하기", "Record")
                     : L("녹음 중 · 화면 열기", "Recording · Open"),
                   systemImage: coordinator.phase == .idle ? "mic.fill" : "waveform")
-                .font(.system(size: 16.5, weight: .semibold)).tracking(-0.3)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 14)
-                .background(
-                    LinearGradient(colors: coordinator.phase == .idle
-                                   ? [Color(hex: 0xFF8238), ArcaTheme.emberDeep]
-                                   : [ArcaTheme.rec, ArcaTheme.rec],
-                                   startPoint: .top, endPoint: .bottom),
-                    in: Capsule()
-                )
-                .foregroundStyle(.white)
         }
-        .buttonStyle(.arcaPress)
     }
 
     private var memoryPane: some View {
