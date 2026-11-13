@@ -65,11 +65,14 @@ struct SettingsView: View {
             #if os(iOS)
             simpleSections.listRowBackground(ArcaTheme.surface)
             #else
-            fullSections
+            fullSections.listRowBackground(ArcaTheme.surface)
             #endif
         }
         .formStyle(.grouped)
         #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #elseif os(macOS)
         .scrollContentBackground(.hidden)
         .background(ArcaTheme.bg)
         #endif

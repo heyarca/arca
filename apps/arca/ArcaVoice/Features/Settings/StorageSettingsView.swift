@@ -22,6 +22,8 @@ struct StorageSettingsView: View {
             }
             #if os(iOS)
             .listRowBackground(ArcaTheme.surface)
+            #elseif os(macOS)
+            .listRowBackground(ArcaTheme.surface)
             #endif
 
             Section {
@@ -58,10 +60,15 @@ struct StorageSettingsView: View {
             }
             #if os(iOS)
             .listRowBackground(ArcaTheme.surface)
+            #elseif os(macOS)
+            .listRowBackground(ArcaTheme.surface)
             #endif
         }
         .formStyle(.grouped)
         #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #elseif os(macOS)
         .scrollContentBackground(.hidden)
         .background(ArcaTheme.bg)
         #endif
