@@ -184,7 +184,7 @@ struct MacActionsContent: View {
             }.scrollIndicators(.hidden)
             HStack(spacing: 11) {
                 TextField("", text: $draft,
-                          prompt: Text(L("맡길 일을 적어주세요", "Hand something off")).foregroundStyle(ArcaTheme.placeholder))
+                          prompt: Text(L("맡길 일을 적어주세요", "Hand something off")).foregroundColor(ArcaTheme.placeholder))
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .onSubmit(add)
