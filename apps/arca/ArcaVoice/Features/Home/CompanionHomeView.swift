@@ -411,62 +411,6 @@ struct CompanionHomeView: View {
         .buttonStyle(.arcaPress)
     }
 
-    private var chatList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(projectGroups, id: \.name) { group in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(group.name)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .padding(.horizontal, 16)
-                        ForEach(group.conversations) { conversation in
-                            conversationButton(conversation)
-                        }
-                    }
-                }
-            }
-            .padding(.bottom, 12)
-        }
-    }
-
-    private func conversationButton(_ conversation: ConversationSummary) -> some View {
-        Button {
-            openConversation(conversation.id)
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(conversation.title)
-                    .font(.system(.callout, weight: .semibold))
-                    .lineLimit(1)
-                Text(L("\(conversation.count)턴 · \(conversation.lastAt.formatted(date: .omitted, time: .shortened))",
-                       "\(conversation.count) turns · \(conversation.lastAt.formatted(date: .omitted, time: .shortened))"))
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(activeConversationId == conversation.id ? ArcaTheme.surface3 : ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 11))
-        }
-        .buttonStyle(.arcaPress)
-        .contextMenu {
-            Menu(L("프로젝트 지정", "Assign project")) {
-                ForEach(projectNames, id: \.self) { project in
-                    Button(project) { assignProject(project, to: conversation.id) }
-                }
-                Divider()
-                Button(L("새 프로젝트", "New project")) {
-                    newProjectName = ""
-                    projectDialogConversationId = conversation.id
-                }
-            }
-            Button(L("삭제", "Delete"), role: .destructive) {
-                deleteConversation(conversation.id)
-            }
-        }
-        .padding(.horizontal, 10)
-    }
-
     @ViewBuilder
     private var centerPane: some View {
         switch mode {
@@ -548,30 +492,14 @@ struct CompanionHomeView: View {
     /// 채팅: 왼쪽에 대화 목록, 오른쪽에 대화 하나. 아이폰 채팅 탭과 같은 자리.
     private var chatPane: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(L("채팅", "Chats"))
-                        .font(.system(.title3, weight: .bold))
-                    Spacer()
-                    Button {
-                        startEmptyChat()
-                    } label: {
-                        Label(L("새 채팅", "New chat"), systemImage: "plus")
-                            .labelStyle(.titleAndIcon)
-                            .font(.system(.callout, weight: .semibold))
-                    }
-                    .buttonStyle(.arcaPress)
-                    .foregroundStyle(ArcaTheme.ember)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 18)
-                chatList
-            }
-            // 280 when there is room; down to 200 as the window narrows, so
-            // the thread keeps at least ~330 pt (at a flat 280 it got ~80).
-            .frame(minWidth: 200, idealWidth: 280, maxWidth: 280)
-            .layoutPriority(0)
-            .background(ArcaTheme.bg)
+            MacChatList(conversations: MacConversationSummary.summaries(chatLog),
+                        selectedID: activeConversationId,
+                        onNew: startEmptyChat, onOpen: openConversation,
+                        onAssign: assignProject,
+                        onNewProject: { id in
+                            newProjectName = ""
+                            projectDialogConversationId = id
+                        }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil {
                 CompanionChatThread(chat: chat, onBack: endActiveConversation)
@@ -702,42 +630,6 @@ struct CompanionHomeView: View {
         }
     }
 
-    private var projectGroups: [(name: String, conversations: [ConversationSummary])] {
-        let summaries = conversations
-        let ungrouped = L("일반", "General")
-        let grouped = Dictionary(grouping: summaries) { $0.projectName ?? ungrouped }
-        return grouped.keys.sorted { lhs, rhs in
-            if lhs == ungrouped { return false }
-            if rhs == ungrouped { return true }
-            return lhs.localizedCompare(rhs) == .orderedAscending
-        }.map { key in
-            (key, grouped[key]?.sorted { $0.lastAt > $1.lastAt } ?? [])
-        }
-    }
-
-    private var conversations: [ConversationSummary] {
-        Dictionary(grouping: chatLog) { $0.conversationId }.compactMap { id, entries in
-            guard let last = entries.max(by: { $0.createdAt < $1.createdAt }) else { return nil }
-            let firstUser = entries.first(where: { $0.roleRaw == "user" && !$0.text.isEmpty })?.text
-            return ConversationSummary(
-                id: id,
-                title: CompanionHomeLogic.conversationTitle(firstUserText: firstUser, fallbackText: last.text, maxCharacters: 28),
-                lastAt: last.createdAt,
-                count: entries.count,
-                projectName: entries.first(where: { $0.projectName?.isEmpty == false })?.projectName
-            )
-        }
-        .sorted { $0.lastAt > $1.lastAt }
-    }
-
-    private var projectNames: [String] {
-        let names = Set(chatLog.compactMap { entry -> String? in
-            guard let project = entry.projectName?.trimmingCharacters(in: .whitespacesAndNewlines), !project.isEmpty else { return nil }
-            return project
-        })
-        return names.sorted()
-    }
-
     private func startEmptyChat() {
         chat.endConversation()
         chat = ChatSession()
@@ -806,14 +698,6 @@ extension CompanionHomeView {
         let y = contentOriginOnScreen.y + (content.frame.height - rect.maxY)
         return CGRect(x: x, y: y, width: rect.width, height: rect.height)
     }
-}
-
-private struct ConversationSummary: Identifiable {
-    let id: String
-    let title: String
-    let lastAt: Date
-    let count: Int
-    let projectName: String?
 }
 
 private struct CompanionChatThread: View {
