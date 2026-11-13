@@ -172,7 +172,7 @@ struct ProfileTabView: View {
                 switch scene {
                 case "people": ProfilePeopleView()
                 #if os(iOS)
-                case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown", "person-recording", "person-recording-gone", "person-recorder", "person-recorder-stopped":
+                case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown", "person-recording", "person-recording-gone", "person-recorder", "person-recorder-stopped", "person-recorder-failed":
                     ProfilePersonView(person: ProfileCraftFixtures.person)
                 #endif
                 case "connections": ProfileConnectionsView(hub: hub)
@@ -687,7 +687,7 @@ struct ProfilePersonView: View {
                let recording = session(for: encounter) {
                 previewRecordingDirectory = recording.directory
             }
-            if ["person-recorder", "person-recorder-stopped"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
+            if ["person-recorder", "person-recorder-stopped", "person-recorder-failed"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
                !services.coordinator.isInertPreview {
                 services.coordinator.prepareInertRecordingPreview()
                 showRecorder = true
@@ -713,9 +713,12 @@ struct ProfilePersonView: View {
                 .environment(AppServices.shared.coordinator)
                 #if DEBUG && targetEnvironment(simulator)
                 .task {
-                    if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-recorder-stopped",
+                    if ["person-recorder-stopped", "person-recorder-failed"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
                        services.coordinator.isInertPreview {
                         await Task.yield()
+                        if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-recorder-failed" {
+                            services.coordinator.errorMessage = "Fictional recording could not be saved. No audio was captured."
+                        }
                         await services.coordinator.stop(modelContext: modelContext, ownerName: "Me")
                     }
                 }
