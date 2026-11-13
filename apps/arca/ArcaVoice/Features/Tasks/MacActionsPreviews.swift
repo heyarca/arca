@@ -54,7 +54,7 @@ enum MacActionsPreviews {
                 MacWindowPreviews.capture(view.modelContainer(container), size: size, scheme: scheme,
                                           to: dir.appendingPathComponent("mac-actions-\(name)-\(suffix).png"))
             }
-            MacWindowPreviews.capture(CompanionHomeView(initialSection: .tasks, showingRightRail: true)
+            MacWindowPreviews.capture(CompanionHomeView.preview(initialSection: .tasks, showingRightRail: true)
                 .modelContainer(container), size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-\(suffix).png"))
             capture("review", MacActionsContent(tasks: tasks, replies: [reply], proposals: [], sessions: sessions))

@@ -40,6 +40,8 @@ struct ActionsReviewScreen: View {
         .background(ArcaBackground())
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        #elseif os(macOS)
+        .navigationBarBackButtonHidden(true)
         #endif
         .analyticsPrivate()
     }
@@ -48,6 +50,7 @@ struct ActionsReviewScreen: View {
         ArcaFloatingHeader {
             #if os(macOS)
             ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: true) { dismiss() }
+                .keyboardShortcut("[", modifiers: .command)
             #else
             ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
             #endif

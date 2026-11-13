@@ -183,18 +183,21 @@ struct MacActionsContent: View {
             switch item {
             case .reply(let reply):
                 ArcaActionCard(caption: "\(reply.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(reply.author.isEmpty ? reply.channel : reply.author)",
-                               symbol: reply.stateRaw == "sent" ? "checkmark.circle" : "envelope") {
+                               symbol: reply.stateRaw == "sent" ? "checkmark.circle" : "envelope",
+                               symbolAsset: reply.stateRaw == "sent" ? nil : "MacChatMail") {
                     selectButton(item, title: reply.stateRaw == "sent" ? L("자세히 보기", "View details")
                         : reply.stateRaw == "sending" ? L("보내는 중", "Sending")
                         : ChatDraftLabels.status + " · " + (reply.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail : ChatDraftLabels.review))
                 }
             case .proposal(let proposal):
                 ArcaActionCard(caption: proposal.summary.isEmpty ? proposal.subject : proposal.summary,
-                               symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist") {
+                               symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist",
+                               symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : nil) {
                     selectButton(item, title: L("제안 확인", "Review action"))
                 }
             case .task(let task):
                 ArcaActionCard(caption: task.title, symbol: task.state == .done ? "checkmark.circle" : task.state == .needsUser ? "envelope" : "checklist",
+                               symbolAsset: task.state == .needsUser ? "MacChatMail" : nil,
                                captionNote: ActionsTaskInfo.urgencyAndDue(task),
                                captionNoteAccent: task.urgency == .now || task.urgency == .today) {
                     if suggestions.contains(where: { $0.uid == task.uid }) {
