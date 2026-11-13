@@ -25,7 +25,7 @@ struct CompanionTodoRail: View {
 
     private var level: AutonomyLevel { AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly }
     private var processed: [TodoTask] {
-        allTasks.filter { $0.state == .done || $0.state == .failed }.prefix(8).map { $0 }
+        allTasks.filter { $0.state == .done }.prefix(8).map { $0 }
     }
     private var needsYou: [TodoTriage.NeedsYouItem] {
         TodoTriage.needsYou(tasks: allTasks, replies: pendingReplies, proposals: actionProposals, level: level)
@@ -216,6 +216,7 @@ private struct CompanionInspectorTaskCard: View {
     let task: TodoTask
     let level: AutonomyLevel
     @State private var expanded = false
+    @State private var reviewingFailedDraft = false
 
     private var steps: [PlanStep] { ActionPlan.ordered(ActionPlan.decode(task.planJSON)) }
     private var isDraftReview: Bool { task.state == .needsUser }
@@ -223,21 +224,22 @@ private struct CompanionInspectorTaskCard: View {
     var body: some View {
         Group {
             if task.state == .running {
-                Button { expanded = true } label: { runningCard }
+                Button { reviewingFailedDraft = false; expanded = true } label: { runningCard }
                     .buttonStyle(.plain)
                     .accessibilityLabel(L("작업 검토: \(task.title)", "Review task: \(task.title)"))
             } else {
-                ArcaActionCard(caption: task.title, symbol: isDraftReview ? "envelope" : "checklist",
-                               symbolAsset: isDraftReview ? "MacChatMail" : nil,
+                ArcaActionCard(caption: task.title, symbol: task.state == .failed ? "exclamationmark.circle" : isDraftReview ? "envelope" : "checklist",
+                               symbolAsset: task.state == .failed ? "MacActionsAlert" : isDraftReview ? "MacChatMail" : nil,
                                captionNote: ActionsTaskInfo.urgencyAndDue(task),
                                captionNoteAccent: task.urgency == .now || task.urgency == .today) {
-                    Button { expanded = true } label: {
+                    Button { reviewingFailedDraft = false; expanded = true } label: {
                         HStack(spacing: 0) {
                             if isDraftReview {
                                 Text(ChatDraftLabels.status + " · ")
                                     .foregroundStyle(ArcaTheme.mute).fontWeight(.regular)
                             }
-                            Text(isDraftReview ? ChatDraftLabels.review : L("할 일 확인", "Review task"))
+                            Text(task.state == .failed ? L("다시 시도", "Try again")
+                                 : isDraftReview ? ChatDraftLabels.review : L("할 일 확인", "Review task"))
                         }
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .contentShape(Capsule())
@@ -247,25 +249,33 @@ private struct CompanionInspectorTaskCard: View {
             }
         }
         .contextMenu {
-            Button(L("할 일 확인", "Review task")) { expanded = true }
+            Button(L("할 일 확인", "Review task")) { reviewingFailedDraft = false; expanded = true }
         }
         .popover(isPresented: $expanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                if isDraftReview, let draft = task.resultMarkdown {
-                    ScrollView {
-                        Text(draft)
-                            .arcaTypography(size: 13, lineHeight: 18)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            if reviewingFailedDraft {
+                ActionsReviewScreen(subject: .task(task), onSent: { _ in expanded = false })
+                    .frame(width: 460, height: 640)
+            } else if task.state == .failed {
+                ActionsTaskSheet(task: task, onReview: { _ in reviewingFailedDraft = true })
+                    .frame(width: 460, height: 640)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    if isDraftReview, let draft = task.resultMarkdown {
+                        ScrollView {
+                            Text(draft)
+                                .arcaTypography(size: 13, lineHeight: 18)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 320)
                     }
-                    .frame(maxHeight: 320)
+                    TodoTaskRow(task: task, level: level, adaptiveStyle: true)
                 }
-                TodoTaskRow(task: task, level: level, adaptiveStyle: true)
+                .padding(16)
+                .frame(width: 420)
+                .foregroundStyle(ArcaTheme.ink)
+                .background(ArcaTheme.bg)
             }
-            .padding(16)
-            .frame(width: 420)
-            .foregroundStyle(ArcaTheme.ink)
-            .background(ArcaTheme.bg)
         }
     }
 
@@ -380,8 +390,8 @@ private struct CompanionHandledTaskRow: View {
     var body: some View {
         Button { showResult = true } label: {
             HStack(spacing: 10) {
-                Image(systemName: task.state == .failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(task.state == .failed ? ArcaTheme.ember : ArcaTheme.ink)
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(ArcaTheme.ink)
                     .font(.system(size: 18))
                 Text(task.title)
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
