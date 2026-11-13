@@ -323,6 +323,8 @@ struct ProfileSettingsRow: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.9)
                         .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    Spacer(minLength: 0)
                 }
                 #else
                 if !value.isEmpty { Text(value).foregroundStyle(ArcaTheme.mute) }
