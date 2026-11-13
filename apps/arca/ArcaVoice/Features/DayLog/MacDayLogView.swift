@@ -132,7 +132,7 @@ struct MacDayContent: View {
                         VStack(spacing: 12) { firstColumn; secondColumn }
                     }
                 }
-                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+                .padding(.horizontal, 15.5).padding(.top, 8).padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
             }
         }
