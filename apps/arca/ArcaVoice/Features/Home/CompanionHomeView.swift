@@ -407,6 +407,7 @@ struct CompanionHomeView: View {
             .background(coordinator.phase == .idle ? ArcaTheme.ember : ArcaTheme.rec, in: Capsule())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut("n", modifiers: .command)
         .help(coordinator.phase == .idle ? L("녹음 · ⌘N", "Record · ⌘N") : L("녹음 중 · 열기", "Recording · Open"))
         .accessibilityLabel(coordinator.phase == .idle ? L("녹음", "Record") : L("녹음 중 · 열기", "Recording · Open"))
     }
