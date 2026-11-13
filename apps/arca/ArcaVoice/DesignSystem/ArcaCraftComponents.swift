@@ -61,12 +61,13 @@ struct ArcaFloatingHeader<Leading: View, Center: View, Trailing: View>: View {
 
 struct ArcaHeaderTitlePill: View {
     var title: String
+    var desktop = false
 
     var body: some View {
         Text(title).arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
             .lineLimit(1).minimumScaleFactor(0.7)
             .padding(.horizontal, 16).frame(height: 42)
-            .arcaGlass(radius: 21)
+            .arcaGlass(radius: 21, desktop: desktop)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 }
