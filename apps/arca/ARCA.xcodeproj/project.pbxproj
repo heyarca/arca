@@ -377,6 +377,7 @@
 		AA1C226D82EC62F2EFA4C898 /* CompanionTodoRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5603962CB07B510CA77A1607 /* CompanionTodoRail.swift */; };
 		AA28F03E1B9D53033B6D43DB /* ArcaSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F3AC3E1E2C9593789B127B5 /* ArcaSkin.swift */; };
 		AA4CA6D6E7EF96FCCA74FA84 /* ArcaFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B717CF3F6BF48F7571654F /* ArcaFont.swift */; };
+		AABFAB44C10951D989761B96 /* ArcaPlaceholder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BFBAD4502483795391F2E5 /* ArcaPlaceholder.swift */; };
 		AB46DD9B63F867D5DD5694F0 /* ArcaShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D332B736B216C92F9A7082 /* ArcaShortcuts.swift */; };
 		AC0B00B87125A20CE97FEEA0 /* ChatToolbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D845D88A34D4DCC1AEFCB5BB /* ChatToolbox.swift */; };
 		ACC5533AC8013A7FAB2D6F6D /* MacPermissionCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66775A4E16A10D9E7C87C23A /* MacPermissionCoach.swift */; };
@@ -443,6 +444,7 @@
 		C6C3F8FB686C4D6793D39ADB /* FaceRecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F78A32E703ECAAC127268AFC /* FaceRecordView.swift */; };
 		C795953E3208B4C7D07892F9 /* MeetingDelegation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF842C8DFF404FC80539511 /* MeetingDelegation.swift */; };
 		C7DC1D1628D140A6F699FFAC /* SlackHarvestFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11200D2FA3477C00AE65A237 /* SlackHarvestFilter.swift */; };
+		C7EBDE5A781BBFA0B2434BC7 /* ArcaPlaceholder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BFBAD4502483795391F2E5 /* ArcaPlaceholder.swift */; };
 		C7F8362013B099962AC5CCE0 /* MacOnboardingGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2811B721CA690FB4D6214CBA /* MacOnboardingGate.swift */; };
 		C810FEF3E59368728C16B8C5 /* ArcaVoiceWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45CA137F6F45E228FF0612F1 /* ArcaVoiceWatchApp.swift */; };
 		C8186E58CBF6F0D18271714D /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2108C8890C2111D74F4D45 /* RootView.swift */; };
@@ -509,6 +511,7 @@
 		F27383C9CD5CE2D53DF656E0 /* DevicePresenceBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C836252A8CB8F19F63BB5339 /* DevicePresenceBar.swift */; };
 		F2DB196BE9E7EB724781D972 /* ObsidianExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47D3EC43CFA5109F60636F4 /* ObsidianExporter.swift */; };
 		F3091C5BA0C6CB27A3C1EBB3 /* ArcaHeaderRoundMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D35006FC9BC074D8447D58F /* ArcaHeaderRoundMenu.swift */; };
+		F30FFE46F681DF6CCEFC3EE6 /* ArcaPlaceholder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BFBAD4502483795391F2E5 /* ArcaPlaceholder.swift */; };
 		F336100BAB08C31DD593C25F /* AmbientOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6374B4731CD9794ADC3D1902 /* AmbientOps.swift */; };
 		F3E745C6272817671239CF28 /* SkinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785C78DA8EA61A38047E7465 /* SkinsView.swift */; };
 		F457979AD1DB2F9EC52DE621 /* IntentTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 080812F94A60EA101F0EB2BB /* IntentTagger.swift */; };
@@ -794,6 +797,7 @@
 		F523CD6A3D6CADC8B5C54D79 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		F671133D929BED4C87817350 /* ActionsCraftPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionsCraftPreviews.swift; sourceTree = "<group>"; };
 		F6A204C76F7B32931C350F74 /* ArcaCraftComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaCraftComponents.swift; sourceTree = "<group>"; };
+		F6BFBAD4502483795391F2E5 /* ArcaPlaceholder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaPlaceholder.swift; sourceTree = "<group>"; };
 		F78A32E703ECAAC127268AFC /* FaceRecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceRecordView.swift; sourceTree = "<group>"; };
 		F842220B887A99DAB0CC81B2 /* MeetingChatSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingChatSheet.swift; sourceTree = "<group>"; };
 		FA9F4A10CE0D04110189D99C /* ObsidianAutoImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObsidianAutoImport.swift; sourceTree = "<group>"; };
@@ -1269,6 +1273,7 @@
 				2D35006FC9BC074D8447D58F /* ArcaHeaderRoundMenu.swift */,
 				2479FA600EBDCFE8AB439467 /* ArcaLegacyDark.swift */,
 				FFC760782EFAD3FB05C470B6 /* ArcaPet.swift */,
+				F6BFBAD4502483795391F2E5 /* ArcaPlaceholder.swift */,
 				2F3AC3E1E2C9593789B127B5 /* ArcaSkin.swift */,
 				16F2EB7A5B10040606E35425 /* ArcaTheme.swift */,
 				7E98F100AC3F21FD12D986FB /* ArcaTitleMenu.swift */,
@@ -1687,6 +1692,7 @@
 				3B5D09ABE4716D6CC1F237E2 /* ArcaManual.swift in Sources */,
 				7F1ABD8255735C9C66A719D8 /* ArcaMarkdown.swift in Sources */,
 				C674B1B13289B9BA5B7C95EA /* ArcaPet.swift in Sources */,
+				C7EBDE5A781BBFA0B2434BC7 /* ArcaPlaceholder.swift in Sources */,
 				D15B3BBB53917611EFD193F5 /* ArcaSection.swift in Sources */,
 				AB46DD9B63F867D5DD5694F0 /* ArcaShortcuts.swift in Sources */,
 				AA28F03E1B9D53033B6D43DB /* ArcaSkin.swift in Sources */,
@@ -1865,6 +1871,7 @@
 				90696955372F173BAF4C9A68 /* ArcaManual.swift in Sources */,
 				2B68D00D73DECB51BCB675E6 /* ArcaMarkdown.swift in Sources */,
 				9D8F95C2CD3A49ED5BCDF59C /* ArcaPet.swift in Sources */,
+				F30FFE46F681DF6CCEFC3EE6 /* ArcaPlaceholder.swift in Sources */,
 				816ABA846AA793CC5178F403 /* ArcaSection.swift in Sources */,
 				69027D761CE5C84ACEDB8475 /* ArcaShortcuts.swift in Sources */,
 				61865228BC0D55E1A0C6FE63 /* ArcaSkin.swift in Sources */,
@@ -2030,6 +2037,7 @@
 				DAFBC0BF0466741E8DFF3FEC /* ArcaManual.swift in Sources */,
 				56F7E007A00D1DEB56DD25D7 /* ArcaMarkdown.swift in Sources */,
 				5CA1CAAB5E9313743E3D9DC2 /* ArcaPet.swift in Sources */,
+				AABFAB44C10951D989761B96 /* ArcaPlaceholder.swift in Sources */,
 				BE0B01AB120BA8117E65483C /* ArcaSection.swift in Sources */,
 				09FE18A010B9AF50B4B39575 /* ArcaShortcuts.swift in Sources */,
 				B0A2427C4D63562747905E7D /* ArcaSkin.swift in Sources */,
