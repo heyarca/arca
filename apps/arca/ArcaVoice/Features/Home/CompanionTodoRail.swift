@@ -8,14 +8,12 @@ struct CompanionTodoRail: View {
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "trashed" },
            sort: \TodoTask.updatedAt, order: .reverse) private var allTasks: [TodoTask]
-    @Query(filter: #Predicate<ReplyProposal> {
-        $0.stateRaw == "proposed" || $0.stateRaw == "failed" || ($0.stateRaw == "sent" && $0.planJSON != nil)
-    }, sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
+           sort: \ReplyProposal.createdAt, order: .reverse) private var pendingReplies: [ReplyProposal]
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "sent" && $0.planJSON != nil },
+           sort: \ReplyProposal.createdAt, order: .reverse) private var sentReplies: [ReplyProposal]
     private var sentProposals: [ReplyProposal] {
-        allProposals.filter {
-            $0.stateRaw == "sent" && $0.planJSON != nil
-                && ($0.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600)
-        }
+        sentReplies.filter { ($0.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600) }
     }
     @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
            sort: \ActionProposal.createdAt, order: .reverse) private var actionProposals: [ActionProposal]
@@ -30,7 +28,7 @@ struct CompanionTodoRail: View {
         allTasks.filter { $0.state == .done || $0.state == .failed }.prefix(8).map { $0 }
     }
     private var needsYou: [TodoTriage.NeedsYouItem] {
-        TodoTriage.needsYou(tasks: allTasks, replies: allProposals, proposals: actionProposals, level: level)
+        TodoTriage.needsYou(tasks: allTasks, replies: pendingReplies, proposals: actionProposals, level: level)
     }
     private var runningTasks: [TodoTask] {
         allTasks.filter { $0.state == .running || $0.state == .tossed }
