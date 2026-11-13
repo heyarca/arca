@@ -199,10 +199,11 @@ struct CompanionChatInput: View {
                         .buttonStyle(.plain).accessibilityLabel(L("첨부한 사진 삭제", "Remove attached photo"))
                     }
                 }
-                TextField(placeholder, text: $text, axis: .vertical)
+                TextField("", text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                 .lineLimit(1...maxLines)
+                .arcaPlaceholder(placeholder, isEmpty: text.isEmpty)
                 .onSubmit(send)
             }
             Button(action: send) {
