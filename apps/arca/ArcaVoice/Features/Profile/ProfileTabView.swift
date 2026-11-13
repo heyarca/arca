@@ -172,7 +172,7 @@ struct ProfileTabView: View {
                 switch scene {
                 case "people": ProfilePeopleView()
                 #if os(iOS)
-                case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown", "person-recording", "person-recording-gone":
+                case "person", "person-bottom", "person-failure", "person-empty", "person-declined", "person-unknown", "person-recording", "person-recording-gone", "person-recorder", "person-recorder-stopped":
                     ProfilePersonView(person: ProfileCraftFixtures.person)
                 #endif
                 case "connections": ProfileConnectionsView(hub: hub)
@@ -687,6 +687,11 @@ struct ProfilePersonView: View {
                let recording = session(for: encounter) {
                 previewRecordingDirectory = recording.directory
             }
+            if ["person-recorder", "person-recorder-stopped"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
+               !services.coordinator.isInertPreview {
+                services.coordinator.prepareInertRecordingPreview()
+                showRecorder = true
+            }
             #endif
             #endif
         }
@@ -706,6 +711,18 @@ struct ProfilePersonView: View {
                 services.sessionToOpen = saved
             })
                 .environment(AppServices.shared.coordinator)
+                #if DEBUG && targetEnvironment(simulator)
+                .task {
+                    if UserDefaults.standard.string(forKey: "arcaProfileScene") == "person-recorder-stopped",
+                       services.coordinator.isInertPreview {
+                        await Task.yield()
+                        await services.coordinator.stop(modelContext: modelContext, ownerName: "Me")
+                    }
+                }
+                #endif
+        }
+        .onChange(of: services.coordinator.phase) { _, phase in
+            if phase == .idle { showRecorder = false }
         }
         .quickLookPreview($contactPreviewURL)
         .onChange(of: contactPreviewURL) { _, url in

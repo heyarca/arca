@@ -23,8 +23,12 @@ enum ActionsRoute: Hashable {
 struct TaskListView: View {
     @Environment(\.modelContext) private var context
     @State private var path: [ActionsRoute] = []
-    @State private var taskSheet: TodoTask?
-    @State private var resultSheet: TodoTask?
+    private struct TaskReference: Identifiable {
+        let id: UUID
+    }
+
+    @State private var taskSheet: TaskReference?
+    @State private var resultSheet: TaskReference?
     @State private var showAdd = false
 
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != doneStateRaw && $0.stateRaw != trashedStateRaw },
@@ -55,8 +59,18 @@ struct TaskListView: View {
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ActionsRoute.self) { destination($0) }
         }
-        .sheet(item: $taskSheet) { ActionsTaskSheet(task: $0) }
-        .sheet(item: $resultSheet) { TaskResultSheet(task: $0) }
+        .sheet(item: $taskSheet) { reference in
+            ActionsTaskResolver(id: reference.id) { ActionsTaskSheet(task: $0) }
+                #if DEBUG && targetEnvironment(simulator)
+                .task { await debugDeleteSheetTaskIfRequested(reference.id) }
+                #endif
+        }
+        .sheet(item: $resultSheet) { reference in
+            ActionsTaskResolver(id: reference.id) { TaskResultSheet(task: $0) }
+                #if DEBUG && targetEnvironment(simulator)
+                .task { await debugDeleteSheetTaskIfRequested(reference.id) }
+                #endif
+        }
         .sheet(isPresented: $showAdd) { ActionsQuickAddSheet() }
         #if DEBUG
         .task { debugOpenRequestedScreen() }
@@ -68,6 +82,21 @@ struct TaskListView: View {
     /// seeded screens directly — Simulator screenshots have no way to tap.
     private func debugOpenRequestedScreen() {
         let args = ProcessInfo.processInfo.arguments
+        #if targetEnvironment(simulator)
+        if let mode = UserDefaults.standard.string(forKey: "arcaActionsSheetPreview"),
+           ["task", "result", "task-gone", "result-gone"].contains(mode) {
+            let task = TodoTask(title: "Fictional task", actionKind: .manual, source: "user")
+            task.resultMarkdown = "Fixture result. Nothing was sent."
+            context.insert(task)
+            try? context.save()
+            if mode.hasPrefix("result") {
+                resultSheet = TaskReference(id: task.uid)
+            } else {
+                taskSheet = TaskReference(id: task.uid)
+            }
+            return
+        }
+        #endif
         guard args.contains("-arcaOpenReview") || args.contains("-arcaOpenReceipt")
             || args.contains("-arcaOpenTaskReview") || args.contains("-arcaOpenHistory")
             || args.contains("-arcaOpenActionsRecording") || args.contains("-arcaOpenActionsGone") else { return }
@@ -102,6 +131,18 @@ struct TaskListView: View {
     }
     #endif
 
+    #if DEBUG && targetEnvironment(simulator)
+    private func debugDeleteSheetTaskIfRequested(_ id: UUID) async {
+        guard UserDefaults.standard.string(forKey: "arcaActionsSheetPreview")?.hasSuffix("-gone") == true else { return }
+        await Task.yield()
+        let query = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.uid == id })
+        if let task = try? context.fetch(query).first {
+            context.delete(task)
+            try? context.save()
+        }
+    }
+    #endif
+
     // MARK: Events
 
     private func handle(_ event: ActionsEvent) {
@@ -110,10 +151,10 @@ struct TaskListView: View {
         case .reviewTask(let t): path.append(.reviewTask(t.uid))
         case .receipt(let p): path.append(.receiptProposal(p.uid))
         case .receiptTask(let t):
-            if path.last == .receiptTask(t.uid) { resultSheet = t }
+            if path.last == .receiptTask(t.uid) { resultSheet = TaskReference(id: t.uid) }
             else { path.append(.receiptTask(t.uid)) }
-        case .openTask(let t): taskSheet = t
-        case .result(let t): resultSheet = t
+        case .openTask(let t): taskSheet = TaskReference(id: t.uid)
+        case .result(let t): resultSheet = TaskReference(id: t.uid)
         case .addTask: showAdd = true
         case .completedHistory: path.append(.completedHistory)
         case .recording(let directory): path.append(.recording(directory))
