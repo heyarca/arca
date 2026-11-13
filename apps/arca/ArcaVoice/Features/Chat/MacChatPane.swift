@@ -48,13 +48,13 @@ struct MacChatHeader: View {
     private var controls: some View {
         HStack(spacing: 8) {
             if !compact {
-                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser")) {
+                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser"), desktop: true) {
                     BrowserAgentWindow.present()
                 }
                 .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
             }
             if showsIdentity {
-                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: onNew)
+                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), desktop: true, action: onNew)
                     .accessibilityLabel(L("새 채팅", "New chat"))
                     .accessibilityAction(named: Text(L("브라우저", "Browser"))) { BrowserAgentWindow.present() }
                     .contextMenu {
@@ -77,7 +77,8 @@ struct MacChatHeader: View {
 struct MacChatMessages: View {
     let messages: [ChatMessage]
     let dates: [UUID: Date]
-    var compact = false
+    var horizontalPadding: CGFloat = 24
+    var bottomPadding: CGFloat = 16
     let onSaveNote: (String) -> Void
 
     var body: some View {
@@ -95,7 +96,7 @@ struct MacChatMessages: View {
                     }
                 }
                 .frame(maxWidth: 680)
-                .padding(.horizontal, compact ? 20 : 24).padding(.top, 4).padding(.bottom, 16)
+                .padding(.horizontal, horizontalPadding).padding(.top, 4).padding(.bottom, bottomPadding)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -145,7 +146,8 @@ struct CompanionChatThread: View {
     var body: some View {
         VStack(spacing: 0) {
             MacChatHeader(thinking: chat.isThinking, compact: compact, onShowInspector: onShowInspector, onNew: onBack)
-            MacChatMessages(messages: chat.messages, dates: chat.messageDates, compact: compact, onSaveNote: saveAsNote)
+            MacChatMessages(messages: chat.messages, dates: chat.messageDates,
+                            horizontalPadding: compact ? 20 : 24, onSaveNote: saveAsNote)
             CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
                 .id(chat.conversationId)
                 .frame(maxWidth: 680)
@@ -166,6 +168,7 @@ struct CompanionChatThread: View {
 struct CompanionChatInput: View {
     @Binding var text: String
     var placeholder = L("ARCA에게 말 걸기", "Talk to ARCA")
+    var maxLines = 4
     let onSend: () -> Void
     var onSendImage: ((Data) -> Void)? = nil
     @State private var attachment: Data?
@@ -179,7 +182,7 @@ struct CompanionChatInput: View {
             if onSendImage != nil {
                 Button { choosingImage = true } label: {
                     Image(systemName: "plus").font(.system(size: 20))
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain).accessibilityLabel(L("사진 첨부", "Attach photo"))
             }
@@ -198,19 +201,14 @@ struct CompanionChatInput: View {
                 TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
-                .lineLimit(1...4)
+                .lineLimit(1...maxLines)
                 .onSubmit(send)
-                .onKeyPress(keys: [.return], phases: .down) { key in
-                    if key.modifiers.contains(.shift) { return .ignored }
-                    send()
-                    return .handled
-                }
             }
             Button(action: send) {
                 Image(systemName: "arrow.up").font(.system(size: 18, weight: .medium))
                     .foregroundStyle(ArcaTheme.primaryGlyph)
                     .frame(width: 36, height: 36)
-                    .background(ArcaTheme.primaryButton.opacity(isEmpty && attachment == nil ? 0.35 : 1), in: Circle())
+                    .background(ArcaTheme.primaryButton, in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("보내기", "Send"))
@@ -219,7 +217,7 @@ struct CompanionChatInput: View {
         }
         .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
         .frame(minHeight: 52)
-        .arcaGlass(radius: 26, desktop: true)
+        .arcaGlass(radius: 26, floating: true, desktop: true)
         .foregroundStyle(ArcaTheme.ink)
         .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.image]) { result in
             do {
@@ -300,7 +298,7 @@ struct MacChatPlanCard: View {
                 }
                 HStack(spacing: 4) {
                     ForEach(steps) { step in
-                        Capsule().fill(step.status == .done ? ArcaTheme.ink : step.status == .running ? ArcaTheme.ember : ArcaTheme.line)
+                        Capsule().fill(step.status == .done ? ArcaTheme.ink : step.status == .running ? ArcaTheme.ember : ActionsTimelineColors.empty)
                             .frame(height: 5)
                     }
                 }
@@ -308,24 +306,33 @@ struct MacChatPlanCard: View {
                     ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                         HStack(alignment: .top, spacing: 12) {
                             VStack(spacing: 3) {
-                                ZStack {
-                                    Circle().strokeBorder(step.status == .done ? ArcaTheme.ink : ArcaTheme.line, lineWidth: 1.5)
-                                    if step.status == .done {
-                                        Circle().fill(ArcaTheme.ink)
-                                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(ArcaTheme.bg)
-                                    } else if step.status == .running {
-                                        Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
-                                    }
-                                }.frame(width: 18, height: 18)
+                                if step.status == .done {
+                                    Circle().fill(ArcaTheme.ink).frame(width: 18, height: 18)
+                                        .overlay {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(ArcaTheme.primaryGlyph)
+                                        }
+                                } else if step.status == .running {
+                                    Circle().fill(ArcaTheme.userBubble.opacity(0.65))
+                                        .frame(width: 18, height: 18)
+                                        .overlay { Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6) }
+                                } else {
+                                    Circle().strokeBorder(ActionsTimelineColors.rail, lineWidth: 1.5)
+                                        .frame(width: 18, height: 18)
+                                }
                                 if index < steps.count - 1 {
-                                    Rectangle().fill(ArcaTheme.line).frame(width: 1.5).frame(minHeight: 14)
+                                    RoundedRectangle(cornerRadius: 1).fill(ActionsTimelineColors.empty)
+                                        .frame(width: 1.5).frame(maxHeight: .infinity)
                                 }
                             }.frame(width: 18)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 1.5) {
                                 Text(step.title).arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.status == .running ? .medium : .regular, tracking: -0.15)
+                                    .foregroundStyle(step.status == .planned ? ArcaTheme.dim : ArcaTheme.ink)
                                 if let detail = step.error ?? step.skipReason ?? step.notes ?? (step.status == .running ? L("진행 중이에요", "In progress") : nil), !detail.isEmpty {
-                                    Text(detail).arcaTypography(size: 13, lineHeight: 16)
+                                    Text(detail).arcaTypography(size: 13, lineHeight: 16,
+                                        weight: step.status == .running ? .medium : .regular)
                                         .foregroundStyle(step.status == .running ? ArcaTheme.o1 : ArcaTheme.dim)
                                 }
                             }.padding(.bottom, index < steps.count - 1 ? 12 : 0)

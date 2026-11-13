@@ -43,6 +43,7 @@ struct MacConversationSummary: Identifiable {
 }
 
 struct MacChatList: View {
+    @Environment(\.colorScheme) private var colorScheme
     let conversations: [MacConversationSummary]
     let selectedID: String?
     let onNew: () -> Void
@@ -132,8 +133,19 @@ struct MacChatList: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(selectedID == conversation.id ? ArcaTheme.surface2 : .clear,
-                        in: RoundedRectangle(cornerRadius: 18))
+            .padding(selectedID == conversation.id ? 1 : 0)
+            .background {
+                if selectedID == conversation.id {
+                    RoundedRectangle(cornerRadius: 18)
+                        .fill(ArcaTheme.surface2)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18)
+                                .strokeBorder(ArcaTheme.ink.opacity(0.05), lineWidth: 1)
+                        }
+                        .shadow(color: colorScheme == .light ? ArcaTheme.ink.opacity(0.04) : .black.opacity(0.16),
+                                radius: 2, y: 1)
+                }
+            }
         }
         .buttonStyle(.arcaPress)
         .help(L("\(conversation.count)턴", "\(conversation.count) turns"))

@@ -33,13 +33,14 @@ struct ChatWindowView: View {
                 }
                 .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                MacChatMessages(messages: chat.messages, dates: chat.messageDates) { text in
+                MacChatMessages(messages: chat.messages, dates: chat.messageDates,
+                                horizontalPadding: 16, bottomPadding: 8) { text in
                     _ = try? ChatToolbox.saveNote(title: String(text.prefix(40)), markdown: text)
                 }
             }
-            CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
+            CompanionChatInput(text: $chat.draftText, maxLines: 6, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
                 .id(chat.conversationId)
-                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 20)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         }
         .padding(1)
         .frame(minWidth: 440, minHeight: 520)
