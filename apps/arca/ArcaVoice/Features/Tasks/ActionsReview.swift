@@ -629,10 +629,11 @@ private extension ActionsReviewBody {
                                 Button(L("작업 컨트롤", "Task controls")) { showLegacyControls = true }
                             }
                         } label: {
-                            Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium))
-                                .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
+                            Image(systemName: "ellipsis")
                         }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
                         .accessibilityLabel(L("더 보기", "More"))
                     }.frame(width: geometry.size.width >= 700 ? 150 : 43)
                 }
@@ -689,7 +690,7 @@ private extension ActionsReviewBody {
                     if let subjectLine { ArcaInfoField(label: L("제목", "Subject"), value: subjectLine) }
                 }
                 Rectangle().fill(ArcaTheme.line).frame(height: 1)
-                bodyText
+                desktopBodyText
                 if let attachment = attachmentName { ActionsAttachmentRow(name: attachment, path: attachmentPath) }
                 if canEdit {
                     Button { editing.toggle() } label: {
@@ -719,6 +720,21 @@ private extension ActionsReviewBody {
                 Text(L("받는 사람을 찾지 못했어요. 더 보기에서 초안을 복사하거나 공유해 주세요.",
                        "No recipient found. Use More to copy or share the draft."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            }
+        }
+    }
+
+    @ViewBuilder var desktopBodyText: some View {
+        if editing || (draftText.isEmpty && !hasTaskDraft) {
+            bodyText
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(draftText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, paragraph in
+                    Text(paragraph.isEmpty ? " " : paragraph)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
             }
         }
     }

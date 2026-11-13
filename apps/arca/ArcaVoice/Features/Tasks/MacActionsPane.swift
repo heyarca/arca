@@ -112,6 +112,8 @@ struct MacActionsContent: View {
                         .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
+                .foregroundStyle(ArcaTheme.ink)
                 .accessibilityLabel(L("할 일 메뉴", "Actions menu"))
                 Spacer()
             }
@@ -236,7 +238,7 @@ struct MacActionsContent: View {
                 }
             case .proposal(let proposal):
                 VStack(spacing: 0) {
-                    detailHeader(L("제안 확인", "Review action"))
+                    detailHeader(L("제안 확인", "Review action"), showsMenu: false)
                     ScrollView {
                         ProposalCard(proposal: proposal).padding(20).frame(maxWidth: 434)
                             .arcaLegacyDark().frame(maxWidth: .infinity)
@@ -254,14 +256,14 @@ struct MacActionsContent: View {
         }
     }
 
-    private func detailHeader(_ title: String) -> some View {
+    private func detailHeader(_ title: String, showsMenu: Bool = true) -> some View {
         HStack {
             Spacer()
             ArcaHeaderTitlePill(title: title)
             Spacer()
         }
         .overlay(alignment: .trailing) {
-            if let active {
+            if let active, showsMenu {
                 Menu {
                     switch active {
                     case .reply(let reply):
@@ -272,13 +274,14 @@ struct MacActionsContent: View {
                             Button(L("결과 보기", "View result")) { result = task }
                         }
                     case .proposal:
-                        Text(L("제안 컨트롤이 아래에 있어요", "Proposal controls are below"))
+                        EmptyView()
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium))
-                        .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
+                    Image(systemName: "ellipsis")
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
                 .accessibilityLabel(L("더 보기", "More"))
             }
         }
