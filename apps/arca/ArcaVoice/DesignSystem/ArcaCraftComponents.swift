@@ -306,12 +306,13 @@ struct ArcaListRow<Content: View>: View {
 }
 
 struct ArcaComposerShell<Content: View>: View {
+    var desktop = false
     @ViewBuilder var content: () -> Content
     var body: some View {
         HStack(spacing: 11, content: content)
             .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
             .frame(maxWidth: 392, minHeight: 52)
-            .arcaGlass(radius: 26, floating: true)
+            .arcaGlass(radius: 26, floating: true, desktop: desktop)
     }
 }
 
