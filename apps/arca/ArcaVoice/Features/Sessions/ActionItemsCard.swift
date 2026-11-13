@@ -118,30 +118,38 @@ struct ActionItemsCard: View {
         let item = entry.item
         let name = isOwner(item.assigneeName)
             ? ownerName : normalized(item.assigneeName) ?? L("담당자 없음", "Unassigned")
-        return HStack(alignment: .top, spacing: 10) {
-            SessionSpeakerAvatar(name: normalized(item.assigneeName) == nil ? "?" : name)
-            VStack(alignment: .leading, spacing: 1.33) {
-                Text(item.text)
-                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                    .foregroundStyle(ArcaTheme.ink)
-                    .textSelection(.enabled)
-                Text(item.due.map { name + " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? name)
-                    .arcaTypography(size: 13, lineHeight: 16)
-                    .foregroundStyle(ArcaTheme.dim)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                SessionSpeakerAvatar(name: normalized(item.assigneeName) == nil ? "?" : name)
+                VStack(alignment: .leading, spacing: 1.33) {
+                    Text(item.text)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.ink)
+                        .textSelection(.enabled)
+                    Text(item.due.map { name + " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? name)
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.dim)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if item.todoTaskUID != nil {
+                    Text(L("할 일에 있음", "In Actions"))
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.mute)
+                        .fixedSize()
+                } else if isOwner(item.assigneeName) {
+                    Button(L("넣기", "Add")) { linkItem(at: entry.index) }
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.o1)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .disabled(linkingIndices.contains(entry.index))
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if item.todoTaskUID != nil {
-                Text(L("할 일에 있음", "In Actions"))
-                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
-                    .foregroundStyle(ArcaTheme.mute)
-                    .fixedSize()
-            } else if isOwner(item.assigneeName) {
-                Button(L("넣기", "Add")) { linkItem(at: entry.index) }
-                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+            if let message = calendarErrors[entry.index] {
+                Text(message)
+                    .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.o1)
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .disabled(linkingIndices.contains(entry.index))
+                    .padding(.leading, 32)
             }
         }
         .contentShape(Rectangle())
@@ -150,12 +158,8 @@ struct ActionItemsCard: View {
                 editing = EditingDraft(index: entry.index, item: item)
             }
             macAddAll
-            if let message = calendarErrors[entry.index] {
-                Divider()
-                Text(message)
-            }
         }
-        .help(calendarErrors[entry.index] ?? L("오른쪽 클릭으로 할 일을 고칠 수 있어요", "Right-click to edit this to-do"))
+        .help(L("오른쪽 클릭으로 할 일을 고칠 수 있어요", "Right-click to edit this to-do"))
     }
 
     #endif
