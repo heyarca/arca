@@ -3,110 +3,45 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// The hover dashboard that drops out of the notch: our chat history on the
-/// left (with a way to keep talking), your live to-do tracker on the right
-/// (quick-add + ARCA's "Toss" for anything it can run itself), and Record /
-/// ZONE / app shortcuts up top. The main window stays the library; this is
-/// the ambient, always-one-hover-away surface.
 struct DashboardView: View {
     let agent: NotchAgent
+    @Environment(\.modelContext) private var context
     @State private var zone = AppServices.shared.zone
     @State private var relay = RelaySync.shared
     @State private var vitals = VitalsEngine.shared
+    @State private var ops = AmbientOps.shared
     @State private var usageSnapshot = AIUsageSnapshot.loading
-    // Unused in the body; forces a re-render when the app language changes.
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
 
     var body: some View {
-        VStack(spacing: 0) {
+        NotchDashboardLayout {
             topBar
-            Divider().overlay(.white.opacity(0.08))
-            HStack(spacing: 0) {
+        } chat: {
+            VStack(spacing: 10) {
+                NotchBriefingCard(briefing: ops.briefing, isBriefing: ops.isBriefing,
+                                  error: ops.lastError) {
+                    Task { await ops.generateBriefing(context: context) }
+                }
                 ChatLogColumn(agent: agent)
-                    .frame(maxWidth: .infinity)
-                Divider().overlay(.white.opacity(0.08))
-                TodoColumn()
-                    .frame(width: 340)
             }
-            .frame(maxHeight: .infinity)
-            Divider().overlay(.white.opacity(0.08))
-            HStack(alignment: .top, spacing: 12) {
+        } needsYou: {
+            TodoColumn()
+        } footer: {
+            HStack(spacing: 8) {
                 AIUsageMeter(snapshot: usageSnapshot)
-                Spacer()
+                Spacer(minLength: 8)
                 syncHealth
             }
-            .padding(.top, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 14)
-        .foregroundStyle(.white)
-        .task {
-            usageSnapshot = await AIUsageSnapshot.load()
-        }
+        .task { usageSnapshot = await AIUsageSnapshot.load() }
+        .onDisappear { agent.dashboardSourceDisappeared() }
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            miniEyes
-            Text("ARCA")
-                .font(.system(.subheadline, weight: .bold))
-            Spacer()
-            focusPill
-            recordButton
-            ZoneToggle(zone: zone)
-            Button {
-                agent.openApp()
-            } label: {
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 26, height: 26)
-                    .background(.white.opacity(0.12), in: Circle())
-            }
-            .buttonStyle(.arcaPress)
-            .help(L("ARCA 앱 열기", "Open the ARCA app"))
-        }
-        .padding(.vertical, 10)
-    }
-
-    private var recordButton: some View {
-        Button {
-            AppServices.shared.startRecording()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "mic.fill")
-                Text(L("녹음", "Record"))
-                    .font(.caption.weight(.semibold))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(ArcaTheme.recording.opacity(0.9), in: Capsule())
-        }
-        .buttonStyle(.arcaPress)
-        .help(L("녹음하기. 말하는 사람별로 바로 받아써요",
-                "Record. Transcribes live, by speaker"))
-    }
-
-    private var miniEyes: some View {
-        ArcaPetAvatar(size: 24)
-            .frame(width: 24, height: 24)
-    }
-
-    /// The body read, one glance from the notch. The number the Mac shows was
-    /// measured on the iPhone and arrived through the relay — macOS has no
-    /// HealthKit of its own, so an empty ring here means the phone hasn't synced
-    /// yet, not that the user is at zero.
-    private var focusPill: some View {
-        HStack(spacing: 5) {
-            FocusRing(score: vitals.ringScore, isLive: vitals.ringIsLive,
-                      lineWidth: 3, trackOpacity: 0.16)
-                .frame(width: 16, height: 16)
-            Text(vitals.ringScore.map(String.init) ?? "—")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(vitals.ringScore == nil ? .white.opacity(0.45) : .white)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(.white.opacity(0.10), in: Capsule())
-        .help(vitalsTooltip)
+        NotchDashboardHeader(score: vitals.ringScore, isLive: vitals.ringIsLive,
+                             vitalsTooltip: vitalsTooltip, zone: zone,
+                             onRecord: { AppServices.shared.startRecording() },
+                             onOpen: { agent.openApp() })
     }
 
     private var vitalsTooltip: String {
@@ -121,59 +56,232 @@ struct DashboardView: View {
         return line
     }
 
-    /// iPhone↔Mac relay health — a broken token or dead network used to fail
-    /// in total silence while the devices quietly drifted apart.
     @ViewBuilder private var syncHealth: some View {
         if let error = relay.lastError {
-            Label {
-                Text(L("동기화하지 못했어요. \(error)", "Couldn't sync. \(error)"))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } icon: {
-                Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-            }
-            .font(.caption)
-            .foregroundStyle(.orange)
-            .frame(maxWidth: 260, alignment: .trailing)
-            .help(error)
+            Label(L("동기화하지 못했어요. \(error)", "Couldn't sync. \(error)"),
+                  systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                .arcaTypography(size: 12, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.o1)
+                .lineLimit(1).frame(maxWidth: 260, alignment: .trailing)
+                .help(error)
         } else if let at = relay.lastSyncAt {
             Label {
-                // Split so the relative date keeps its live-updating Text style
-                // while both languages get their own word order.
                 Text("\(L("동기화", "Synced")) \(at, style: .relative)\(L(" 전", " ago"))")
             } icon: {
                 Image(systemName: "arrow.triangle.2.circlepath")
             }
-            .font(.caption)
-            .foregroundStyle(.white.opacity(0.45))
+            .arcaTypography(size: 12, lineHeight: 16)
+            .foregroundStyle(ArcaTheme.mute)
         }
+    }
+}
+
+struct NotchDashboardHeader: View {
+    let score: Int?
+    let isLive: Bool
+    let vitalsTooltip: String
+    let zone: ZoneEngine
+    var onRecord: () -> Void
+    var onOpen: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ArcaPetAvatar(size: 26).frame(width: 26, height: 26)
+            Text("ARCA").arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+            focusPill
+            Spacer()
+            Button(action: onRecord) {
+                Label(L("녹음", "Record"), systemImage: "mic")
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                    .padding(.leading, 11).padding(.trailing, 13).frame(height: 30)
+                    .background(ArcaTheme.ember, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.arcaPress)
+            .help(L("녹음하기. 말하는 사람별로 바로 받아써요", "Record. Transcribes live, by speaker"))
+            ZoneToggle(zone: zone)
+            Button(action: onOpen) {
+                Image(systemName: "macwindow")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 30, height: 30)
+                    .background(ArcaTheme.surface, in: Circle())
+            }
+            .buttonStyle(.arcaPress)
+            .help(L("ARCA 앱 열기", "Open the ARCA app"))
+        }
+    }
+
+    private var focusPill: some View {
+        HStack(spacing: 6) {
+            FocusRing(score: score, isLive: isLive,
+                      lineWidth: 3, trackOpacity: 0.16)
+                .frame(width: 18, height: 18)
+            Text(score.map(String.init) ?? "—")
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                .foregroundStyle(score == nil ? ArcaTheme.mute : ArcaTheme.ink)
+        }
+        .padding(.leading, 8).padding(.trailing, 10).frame(height: 30)
+        .background(ArcaTheme.surface, in: Capsule())
+        .help(vitalsTooltip)
+    }
+
+}
+
+struct NotchDashboardLayout<TopBar: View, Chat: View, NeedsYou: View, Footer: View>: View {
+    @ViewBuilder var topBar: () -> TopBar
+    @ViewBuilder var chat: () -> Chat
+    @ViewBuilder var needsYou: () -> NeedsYou
+    @ViewBuilder var footer: () -> Footer
+
+    var body: some View {
+        VStack(spacing: 10) {
+            topBar().frame(height: 44)
+            HStack(alignment: .top, spacing: 16) {
+                chat().frame(maxWidth: .infinity, maxHeight: .infinity)
+                needsYou().frame(width: 342).frame(maxHeight: .infinity)
+            }
+            .frame(maxHeight: .infinity)
+            footer().frame(height: 26)
+        }
+        .padding(.horizontal, 18).padding(.bottom, 14)
+        .foregroundStyle(ArcaTheme.ink)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+struct NotchBriefingCard: View {
+    let briefing: AmbientOps.Briefing?
+    let isBriefing: Bool
+    let error: String?
+    var generate: () -> Void
+    @State private var showDetails = false
+    @State private var showMenu = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ArcaPet(size: 22, mood: isBriefing ? .thinking : .idle, animated: isBriefing)
+                    .frame(width: 22, height: 22)
+                Button { showMenu = true } label: {
+                    Text(L("오늘", "Today"))
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                }
+                .buttonStyle(.plain)
+                .help(L("브리핑 생성 및 전체 보기", "Generate or read the full briefing"))
+                .notchDashboardPresentation(isPresented: showMenu)
+                .popover(isPresented: $showMenu) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button(briefing == nil ? L("하루 정리하기", "Brief me") : L("다시 정리하기", "Refresh")) {
+                            showMenu = false
+                            generate()
+                        }
+                        .disabled(isBriefing)
+                        Button(L("전체 브리핑 보기", "Show full briefing")) {
+                            showMenu = false
+                            showDetails = true
+                        }
+                    }
+                    .buttonStyle(.plain).padding(16)
+                    .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+                }
+                Spacer()
+                if let generated = briefing?.generatedAt {
+                    Text(generated, style: .time)
+                        .arcaTypography(size: 12, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.mute)
+                }
+            }
+            .notchDashboardPresentation(isPresented: showDetails)
+            .popover(isPresented: $showDetails) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let briefing {
+                            section(L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1, full: true)
+                            section(L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link, full: true)
+                            section(L("끝난 일", "Done"), items: briefing.done, tint: ArcaTheme.live, full: true)
+                        } else {
+                            Text(emptyMessage)
+                        }
+                        if let error { Text(error).foregroundStyle(ArcaTheme.o1) }
+                    }.padding(18)
+                }.frame(width: 480, height: 340).environment(\.colorScheme, .dark)
+            }
+            if isBriefing {
+                Text(L("하루를 정리하는 중이에요", "Reading your day"))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            } else if let briefing {
+                HStack(alignment: .top, spacing: 14) {
+                    section(L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1)
+                    section(L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link)
+                    section(L("끝난 일", "Done"), items: briefing.done, tint: ArcaTheme.live)
+                }
+            } else {
+                Button(action: generate) {
+                    Text(emptyMessage).arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.dim).multilineTextAlignment(.leading)
+                }.buttonStyle(.plain)
+            }
+            if let error {
+                Text(error).arcaTypography(size: 12, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.o1).lineLimit(2).help(error)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var emptyMessage: String {
+        L("누르면 캘린더, 남은 할 일, 오늘 녹음으로 하루를 정리해요.",
+          "Tap to lay out your day from your calendar, open to-dos and today's recordings.")
+    }
+
+    private func section(_ title: String, items: [String], tint: Color, full: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(tint)
+            ForEach(Array((full ? items : Array(items.prefix(2))).enumerated()), id: \.offset) { _, item in
+                Text("•  \(item)").arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim).lineLimit(full ? nil : 1).help(item)
+            }
+        }.frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
 // MARK: - AI usage meter
 
-private struct AIUsageMeter: View {
+struct AIUsageMeter: View {
     let snapshot: AIUsageSnapshot
+    @State private var showDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Label(L("AI 사용량", "AI Usage"), systemImage: "gauge.medium")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.82))
-                Spacer()
-                Text(snapshot.updatedLabel)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.42))
-            }
-
-            HStack(spacing: 8) {
-                ForEach(snapshot.items) { item in
+        HStack(spacing: 8) {
+            ForEach(snapshot.items.prefix(2)) { item in
+                Button { showDetails = true } label: {
                     UsagePill(item: item)
                 }
+                .buttonStyle(.plain)
+                .help("\(item.connectionLabel) · \(item.remainingLabel) · \(snapshot.updatedLabel)")
             }
         }
-        .frame(height: 62)
+        .notchDashboardPresentation(isPresented: showDetails)
+        .popover(isPresented: $showDetails) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(snapshot.updatedLabel).foregroundStyle(ArcaTheme.mute)
+                    ForEach(snapshot.items) { detail in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(detail.name).fontWeight(.semibold)
+                            Text(detail.connectionLabel)
+                            Text(detail.weeklyLabel)
+                            Text(detail.remainingLabel).foregroundStyle(ArcaTheme.mute)
+                        }
+                    }
+                }
+                .arcaTypography(size: 13, lineHeight: 18).padding(16)
+            }
+            .frame(width: 320, height: 360)
+            .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+        }
     }
 }
 
@@ -181,41 +289,18 @@ private struct UsagePill: View {
     let item: AIUsageItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(item.tint)
-                    .frame(width: 6, height: 6)
-                Text(item.name)
-                    .font(.caption2.weight(.bold))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(item.connectionLabel)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.54))
-                    .lineLimit(1)
-            }
-            Text(item.weeklyLabel)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.9))
-                .lineLimit(1)
-            Text(item.remainingLabel)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.white.opacity(0.46))
-                .lineLimit(1)
+        HStack(spacing: 6) {
+            Circle().fill(item.tint).frame(width: 6, height: 6)
+            Text(item.name).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            Text(item.weeklyLabel).arcaTypography(size: 12, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.mute)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(.white.opacity(0.06), lineWidth: 1)
-        }
+        .lineLimit(1).padding(.horizontal, 10).frame(height: 26)
+        .background(ArcaTheme.surface, in: Capsule())
     }
 }
 
-private struct AIUsageItem: Identifiable {
+struct AIUsageItem: Identifiable {
     let id: String
     let name: String
     let connectionLabel: String
@@ -224,7 +309,7 @@ private struct AIUsageItem: Identifiable {
     let tint: Color
 }
 
-private struct AIUsageSnapshot {
+struct AIUsageSnapshot {
     var items: [AIUsageItem]
     var updatedAt: Date?
 
@@ -411,72 +496,80 @@ private enum LocalAIUsageReader {
 
 private struct ChatLogColumn: View {
     let agent: NotchAgent
-    @Environment(\.modelContext) private var context
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            BriefingCard(compact: true)
-                .padding(.top, 6)
-            HStack {
-                Label(L("대화", "Chat"), systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.caption).foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                Button {
-                    agent.startBlankChat()
-                } label: {
-                    Label(L("새 대화", "New chat"), systemImage: "plus.bubble")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.arcaPress)
-                .foregroundStyle(ArcaTheme.idle)
-            }
-            .padding(.top, 6)
-
+        VStack(spacing: 10) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(log.suffix(40)) { entry in
-                            LogRow(entry: entry).id(entry.persistentModelID)
+                            NotchLogRow(text: entry.text, isUser: entry.roleRaw == "user")
+                                .id(entry.persistentModelID)
                         }
-                    }
-                    .padding(.trailing, 8)
+                    }.frame(maxWidth: .infinity)
                 }
                 .onAppear {
                     if let last = log.last { proxy.scrollTo(last.persistentModelID, anchor: .bottom) }
                 }
-            }
-            .overlay {
-                if log.isEmpty {
-                    Text(L("스크린샷을 노치에 끌어다 놓으면\n여기서 대화가 시작돼요.",
-                           "Drop a screenshot on the notch\nto start a chat here."))
-                        .font(.caption)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white.opacity(0.4))
+                .overlay {
+                    if log.isEmpty {
+                        Text(L("스크린샷을 노치에 끌어다 놓으면\n여기서 대화가 시작돼요.",
+                               "Drop a screenshot on the notch\nto start a chat here."))
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .multilineTextAlignment(.center).foregroundStyle(ArcaTheme.mute)
+                    }
                 }
             }
+            NotchChatComposer(startChat: { agent.startBlankChat() },
+                              startRecording: { AppServices.shared.startRecording() })
         }
-        .padding(.trailing, 12)
     }
 }
 
-private struct LogRow: View {
-    let entry: ChatLogEntry
-    private var isUser: Bool { entry.roleRaw == "user" }
+struct NotchLogRow: View {
+    let text: String
+    let isUser: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 0) {
             if isUser { Spacer(minLength: 30) }
-            Text(entry.text)
-                .font(.caption)
-                .foregroundStyle(isUser ? .white : .white.opacity(0.85))
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(
-                    isUser ? AnyShapeStyle(ArcaFace.ember.opacity(0.85)) : AnyShapeStyle(.white.opacity(0.08)),
-                    in: RoundedRectangle(cornerRadius: 10))
-                .frame(maxWidth: 300, alignment: isUser ? .trailing : .leading)
+            ArcaTextBubble(isUser: isUser) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: isUser ? 272 : 312, alignment: isUser ? .trailing : .leading)
             if !isUser { Spacer(minLength: 30) }
         }
+    }
+}
+
+struct NotchChatComposer: View {
+    var startChat: () -> Void
+    var startRecording: () -> Void
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Button(action: startChat) {
+                Image(systemName: "plus").font(.system(size: 20, weight: .medium))
+            }
+            .help(L("새 대화", "New chat"))
+            Button(action: startChat) {
+                Text(L("ARCA에게 물어보기", "Ask ARCA"))
+                    .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            Button(action: startRecording) {
+                Image(systemName: "mic").font(.system(size: 20, weight: .medium))
+            }
+            .help(L("녹음", "Record"))
+            ArcaPrimaryRoundButton(symbol: "waveform", label: L("녹음", "Record"), action: startRecording)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
+        .frame(height: 52)
+        .arcaGlass(radius: 26, floating: true, desktop: true)
     }
 }
 
@@ -492,11 +585,10 @@ private struct ZoneToggle: View {
             HStack(spacing: 6) {
                 Image(systemName: zone.isActive ? "moon.stars.fill" : "moon.stars")
                 Text(zone.isActive ? L("ZONE 종료", "End ZONE") : "ZONE")
-                    .font(.caption.weight(.semibold))
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(zone.isActive ? AnyShapeStyle(ArcaTheme.idle) : AnyShapeStyle(.white.opacity(0.12)),
-                        in: Capsule())
+            .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+            .padding(.leading, 11).padding(.trailing, 13).frame(height: 30)
+            .background(zone.isActive ? ArcaTheme.idle : ArcaTheme.surface, in: Capsule())
         }
         .buttonStyle(.arcaPress)
         .help(zone.isActive

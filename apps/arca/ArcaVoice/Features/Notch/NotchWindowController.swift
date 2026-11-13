@@ -73,6 +73,9 @@ final class NotchWindowController {
         let dropView = NotchDropView(frame: NSRect(origin: .zero, size: panelSize))
         dropView.agent = agent
         dropView.geometry = geometry
+        agent.isPointerInDashboard = { [weak dropView] in
+            dropView?.containsDashboardPointer ?? false
+        }
         dropView.translatesAutoresizingMaskIntoConstraints = true
         dropView.addSubview(hosting)
         panel.contentView = dropView
@@ -189,6 +192,12 @@ final class NotchWindowController {
                 owner: self, userInfo: nil)
             addTrackingArea(area)
             tracking = area
+        }
+
+        var containsDashboardPointer: Bool {
+            guard let window else { return false }
+            let point = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            return dashboardZone.contains(convert(point, from: nil))
         }
 
         private func handleHover(at point: CGPoint) {

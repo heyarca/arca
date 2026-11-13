@@ -17,13 +17,15 @@ final class FloatingCompanionController {
     private let idleSize = NSSize(width: 220, height: 130)
     private let tourSize = NSSize(width: 620, height: 210)
     private var restingOrigin: NSPoint?
+    private var tourPetOffset: CGFloat = 0
+    private var tourAnchor: CGRect?
+    private var placedTourIndex: Int?
 
     init(services: AppServices) {
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: idleSize),
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         panel.level = .floating
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -32,7 +34,17 @@ final class FloatingCompanionController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.becomesKeyOnlyIfNeeded = true
 
-        let hosting = NSHostingView(rootView: FloatingOrbView(services: services, tour: TourDirector.shared))
+        let hosting = NSHostingView(rootView: FloatingOrbView(
+            services: services, tour: TourDirector.shared,
+            onTourPetOffsetChange: { [weak self] offset in
+                guard let self, self.tourPetOffset != offset else { return }
+                self.tourPetOffset = offset
+                guard TourDirector.shared.isActive,
+                      self.placedTourIndex == TourDirector.shared.index,
+                      let anchor = self.tourAnchor else { return }
+                self.fly(to: anchor)
+            }
+        ))
         hosting.frame = NSRect(origin: .zero, size: idleSize)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
@@ -59,11 +71,15 @@ final class FloatingCompanionController {
 
     /// Tour: grow to fit the bubble and glide so the orb sits just right of `anchor` (screen coords).
     private func fly(to anchor: CGRect?) {
+        tourAnchor = anchor
+        placedTourIndex = TourDirector.shared.index
         if restingOrigin == nil { restingOrigin = panel.frame.origin }
         panel.isMovableByWindowBackground = false
         var target = NSRect(origin: panel.frame.origin, size: tourSize)
         if let anchor {
-            target.origin = NSPoint(x: anchor.maxX + 6, y: anchor.midY - tourSize.height / 2)
+            // AppKit's Y grows upward; raise the panel by the bottom-aligned pet's offset.
+            target.origin = NSPoint(x: anchor.maxX + 6,
+                                    y: anchor.midY - tourSize.height / 2 + tourPetOffset)
         } else if let screen = NSScreen.main {
             target.origin = NSPoint(x: screen.visibleFrame.midX - tourSize.width / 2, y: screen.visibleFrame.midY)
         }
@@ -83,6 +99,8 @@ final class FloatingCompanionController {
 
     /// Tour over: back to the small orb where it was resting.
     private func settle() {
+        tourAnchor = nil
+        placedTourIndex = nil
         let origin = restingOrigin ?? panel.frame.origin
         restingOrigin = nil
         let target = NSRect(origin: origin, size: idleSize)
@@ -171,92 +189,52 @@ final class TourDirector {
 }
 
 private struct FloatingOrbView: View {
+    private static let tourPetSize: CGFloat = 68
+
     @Bindable var services: AppServices
     @Bindable var tour: TourDirector
+    let onTourPetOffsetChange: (CGFloat) -> Void
     @State private var hovering = false
 
     private var isRecording: Bool { services.coordinator.phase != .idle }
 
     var body: some View {
         if tour.isActive, let step = tour.current {
-            HStack(alignment: .center, spacing: 6) {
-                orb(size: 64)
-                SpeechBubble {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(step.title)
-                            .font(.system(.headline, weight: .bold))
-                        Text(step.body)
-                            .font(.system(.callout))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 8) {
-                            HStack(spacing: 4) {
-                                ForEach(0..<tour.steps.count, id: \.self) { i in
-                                    Capsule().fill(i <= tour.index ? ArcaTheme.ember : .white.opacity(0.15))
-                                        .frame(width: i == tour.index ? 16 : 6, height: 5)
-                                }
-                            }
-                            Spacer()
-                            Button(L("건너뛰기", "Skip")) { tour.skip() }
-                                .buttonStyle(.plain)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
-                            if let cta = step.cta {
-                                Button { tour.startRecordingAndFinish() } label: {
-                                    Label(cta, systemImage: "waveform")
-                                        .font(.system(.callout, weight: .bold))
-                                        .padding(.horizontal, 14).padding(.vertical, 7)
-                                        .background(ArcaTheme.ember, in: Capsule())
-                                        .foregroundStyle(.white)
-                                }
-                                .buttonStyle(.arcaPress)
-                            } else {
-                                Button { tour.next() } label: {
-                                    Text(tour.isLast ? L("완료", "Done") : L("다음", "Next"))
-                                        .font(.system(.callout, weight: .bold))
-                                        .padding(.horizontal, 16).padding(.vertical, 7)
-                                        .background(ArcaTheme.ember, in: Capsule())
-                                        .foregroundStyle(.white)
-                                }
-                                .buttonStyle(.arcaPress)
-                            }
-                        }
-                    }
-                }
-                .frame(width: 500)
+            HStack(alignment: .bottom, spacing: 10) {
+                orb(size: Self.tourPetSize)
+                FloatingTourBubble(
+                    step: step,
+                    stepCount: tour.steps.count,
+                    index: tour.index,
+                    isLast: tour.isLast,
+                    onSkip: { tour.skip() },
+                    onRecord: { tour.startRecordingAndFinish() },
+                    onNext: { tour.next() }
+                )
+                .frame(width: 420)
+            }
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                (geometry.size.height - Self.tourPetSize) / 2
+            } action: { offset in
+                onTourPetOffsetChange(offset)
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
             HStack(spacing: 10) {
                 if hovering {
-                    HStack(spacing: 6) {
-                        Button {
+                    FloatingHoverPill(
+                        isRecording: isRecording,
+                        onRecord: {
                             if isRecording { services.stopRecording() } else { services.startRecording() }
-                        } label: {
-                            Image(systemName: isRecording ? "stop.fill" : "waveform")
-                                .font(.system(size: 13, weight: .bold))
-                                .frame(width: 30, height: 30)
-                                .foregroundStyle(isRecording ? ArcaTheme.recording : .white)
-                        }
-                        .buttonStyle(.plain)
-                        .help(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
-                        Button {
+                        },
+                        onChat: {
                             NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
-                        } label: {
-                            Image(systemName: "keyboard")
-                                .font(.system(size: 13, weight: .bold))
-                                .frame(width: 30, height: 30)
-                                .foregroundStyle(.white)
                         }
-                        .buttonStyle(.plain)
-                        .help(L("채팅 열기", "Open chat"))
-                    }
-                    .padding(.horizontal, 6)
-                    .background(ArcaTheme.surface2.opacity(0.95), in: Capsule())
+                    )
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                orb(size: 58)
+                orb(size: 76)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .padding(.trailing, 22)
@@ -265,16 +243,14 @@ private struct FloatingOrbView: View {
         }
     }
 
-    /// The orb, with generous transparent room around it so its halo never
-    /// meets the panel edge (a clipped glow reads as a dark square).
     private func orb(size: CGFloat) -> some View {
         Button {
             NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
         } label: {
-            ArcaPet(size: size * 1.25,
+            ArcaPet(size: size,
                     mood: isRecording ? .listening : (tour.isActive ? .excited : .idle),
                     level: services.coordinator.micLevel, desktopCompanion: true)
-                .frame(width: size * 1.6, height: size * 1.6)
+                .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
         .help(L("눌러서 대화하고, 끌어서 옮겨요", "Click to talk, drag to move"))
@@ -291,37 +267,114 @@ private struct FloatingOrbView: View {
     }
 }
 
-/// A speech bubble whose tail points left, at the orb.
-private struct SpeechBubble<Content: View>: View {
-    @ViewBuilder let content: () -> Content
+struct FloatingHoverPill: View {
+    let isRecording: Bool
+    let onRecord: () -> Void
+    let onChat: () -> Void
 
     var body: some View {
-        content()
-            .padding(16)
-            .background(
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(ArcaTheme.surface.opacity(0.97))
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(ArcaTheme.ember.opacity(0.45))
-                    BubbleTail()
-                        .fill(ArcaTheme.surface.opacity(0.97))
-                        .frame(width: 12, height: 20)
-                        .offset(x: -11)
-                }
-            )
-            .shadow(color: .black.opacity(0.45), radius: 20, y: 8)
+        HStack(spacing: 2) {
+            Button(action: onRecord) {
+                Image(systemName: isRecording ? "stop.fill" : "waveform")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .foregroundStyle(isRecording ? ArcaTheme.recording : ArcaTheme.ink)
+                    .contentShape(Circle())
+            }
+            .help(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
+            .accessibilityLabel(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
+            Button(action: onChat) {
+                Image(systemName: "keyboard")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .contentShape(Circle())
+            }
+            .help(L("채팅 열기", "Open chat"))
+            .accessibilityLabel(L("채팅 열기", "Open chat"))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .arcaGlass(radius: 20, desktop: true)
     }
 }
 
-private struct BubbleTail: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        p.closeSubpath()
-        return p
+struct FloatingTourBubble: View {
+    let step: TourDirector.Step
+    let stepCount: Int
+    let index: Int
+    let isLast: Bool
+    let onSkip: () -> Void
+    let onRecord: () -> Void
+    let onNext: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(step.title)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                .foregroundStyle(ArcaTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(step.body)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    ForEach(0..<stepCount, id: \.self) { i in
+                        Capsule()
+                            .fill(i <= index ? ArcaTheme.ember : Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45))
+                            .frame(width: i == index ? 16 : 6, height: 5)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L("\(stepCount)단계 중 \(index + 1)단계", "Step \(index + 1) of \(stepCount)"))
+                Spacer(minLength: 0)
+                Button(L("건너뛰기", "Skip"), action: onSkip)
+                    .buttonStyle(.plain)
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                    .foregroundStyle(ArcaTheme.mute)
+                if let cta = step.cta {
+                    Button(action: onRecord) {
+                        Label(cta, systemImage: "waveform")
+                            .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                            .padding(.horizontal, 16)
+                            .frame(height: 32)
+                            .background(ArcaTheme.primaryButton, in: Capsule())
+                            .foregroundStyle(ArcaTheme.primaryGlyph)
+                    }
+                    .buttonStyle(.arcaPress)
+                } else {
+                    Button(action: onNext) {
+                        Text(isLast ? L("완료", "Done") : L("다음", "Next"))
+                            .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                            .padding(.horizontal, 16)
+                            .frame(height: 32)
+                            .background(ArcaTheme.primaryButton, in: Capsule())
+                            .foregroundStyle(ArcaTheme.primaryGlyph)
+                    }
+                    .buttonStyle(.arcaPress)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(width: 420, alignment: .leading)
+        .background {
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 6,
+                                               bottomTrailingRadius: 22, topTrailingRadius: 22,
+                                               style: .continuous)
+            shape.fill(ArcaTheme.control.opacity(scheme == .dark ? 0.92 : 0.9))
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(
+                    LinearGradient(colors: scheme == .light
+                        ? [ArcaTheme.ink.opacity(0.05), ArcaTheme.ink.opacity(0.13)]
+                        : [Color(hex: 0x6A6B6E).opacity(0.75), Color(hex: 0x5E5E60).opacity(0.55)],
+                        startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.20 : 0.05), radius: 2, y: 1)
+                .shadow(color: .black.opacity(scheme == .dark ? 0.32 : 0.08), radius: 24, y: 8)
+        }
     }
 }
 

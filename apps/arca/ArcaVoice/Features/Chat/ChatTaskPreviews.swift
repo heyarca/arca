@@ -331,6 +331,7 @@ enum ChatTaskPreviews {
         MacChatPreviews.render(to: dir)
         MacThisMacPreviews.render(to: dir)
         MacLibraryPreviews.render(to: dir)
+        NotchCraftPreviews.render(to: dir)
         let (container, ids) = renderFixture
         let chatScenes: [(String, AnyView)] = [
             ("craft-chat", AnyView(craftChat(ids))),
