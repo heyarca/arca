@@ -81,7 +81,7 @@ struct MacActionsContent: View {
     private var active: Selection? {
         if let selection {
             if visible.contains(where: { $0.id == selection.id }) { return selection }
-            if segment == .needsYou {
+            if segment != .done {
                 switch selection {
                 case .reply(let reply) where ["sending", "sent"].contains(reply.stateRaw): return selection
                 case .task(let task) where task.state == .running || task.state == .done: return selection
@@ -118,8 +118,13 @@ struct MacActionsContent: View {
         .onChange(of: selectedReplyState) { _, state in
             if state == "sent", case .reply(let reply)? = selection { sent(.proposal(reply)) }
         }
-        .onChange(of: selectedTaskState) { _, state in
-            if state == TaskState.done.rawValue, case .task(let task)? = selection { sent(.task(task)) }
+        .onChange(of: selectedTaskState) { old, state in
+            guard state == TaskState.done.rawValue, case .task(let task)? = selection else { return }
+            if old == TaskState.running.rawValue {
+                sent(.task(task))
+            } else {
+                selection = visible.first
+            }
         }
         .sheet(isPresented: $showQuickAdd) {
             ActionsQuickAddSheet().frame(width: 460, height: 300)
