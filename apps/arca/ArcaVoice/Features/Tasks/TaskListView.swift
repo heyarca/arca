@@ -60,7 +60,12 @@ struct TaskListView: View {
                 .navigationDestination(for: ActionsRoute.self) { destination($0) }
         }
         .sheet(item: $taskSheet) { reference in
-            ActionsTaskResolver(id: reference.id, inSheet: true) { ActionsTaskSheet(task: $0) }
+            ActionsTaskResolver(id: reference.id, inSheet: true) { task in
+                ActionsTaskSheet(task: task) { reviewed in
+                    taskSheet = nil
+                    handle(.reviewTask(reviewed))
+                }
+            }
                 #if DEBUG && targetEnvironment(simulator)
                 .task { await debugDeleteSheetTaskIfRequested(reference.id) }
                 #endif

@@ -446,6 +446,15 @@ enum ActionsTaskInfo {
     }
 
     @MainActor
+    static func failureReason(_ task: TodoTask) -> String? {
+        let steps = loggedSteps(task)
+        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
+        return steps[latestRun...].last {
+            $0.kind == .failed || $0.kind == .interrupted || $0.kind == .cancelled
+        }?.text ?? task.resultMarkdown
+    }
+
+    @MainActor
     static func hasDraftInLatestRun(_ task: TodoTask) -> Bool {
         let steps = loggedSteps(task)
         let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex

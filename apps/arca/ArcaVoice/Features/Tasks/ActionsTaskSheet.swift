@@ -11,6 +11,7 @@ import AppKit
 /// toss (with the ask), the plan's steps, and the result ARCA produced.
 struct ActionsTaskSheet: View {
     @Bindable var task: TodoTask
+    let onReview: (TodoTask) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
@@ -108,8 +109,7 @@ struct ActionsTaskSheet: View {
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.o1)
         case .failed:
-            if let failure = ActionsTaskInfo.loggedSteps(task).last(where: { $0.kind == .failed })?.text
-                ?? task.resultMarkdown {
+            if let failure = ActionsTaskInfo.failureReason(task) {
                 Text(ActionsTaskInfo.plainPreview(failure))
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.o1)
@@ -154,7 +154,10 @@ struct ActionsTaskSheet: View {
                 capsule(L("맡기기", "Hand off"), prominent: false) { TaskEngine.shared.start(task) }
             }
             if task.state == .failed {
-                capsule(L("다시 시도", "Try again"), prominent: false) { TaskEngine.shared.start(task) }
+                capsule(L("다시 시도", "Try again"), prominent: false) {
+                    if ActionsTaskInfo.hasDraftInLatestRun(task) { onReview(task) }
+                    else { TaskEngine.shared.start(task) }
+                }
             }
             switch task.state {
             case .done, .trashed:
