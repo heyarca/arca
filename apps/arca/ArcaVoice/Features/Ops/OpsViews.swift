@@ -47,7 +47,11 @@ struct ReplyApprovalRow: View {
             if let sentAt = proposal.sentAt {
                 Text(sentAt, style: .relative)
                     .font(.caption)
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
             }
         }
         .padding(10)
@@ -59,7 +63,11 @@ struct ReplyApprovalRow: View {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: proposal.sourceRaw == "gmail" ? "envelope.fill" : "bubble.left.fill")
                     .font(.caption)
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
+                    #else
                     .foregroundStyle(ArcaSkins.current.mid)
+                    #endif
                     .padding(.top, 1)
                 Text(questionText)
                     .font(.caption.weight(.bold))
@@ -67,7 +75,11 @@ struct ReplyApprovalRow: View {
                 Spacer()
                 Text(proposal.createdAt, style: .relative)
                     .font(.caption)
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
             }
             if proposal.stateRaw == "failed" {
                 Text(AmbientOps.shared.failureReasons[proposal.uid]
@@ -76,28 +88,47 @@ struct ReplyApprovalRow: View {
                     .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : .orange)
             }
             if !plan.isEmpty {
+                #if os(macOS)
+                PlanStepList(steps: plan, adaptiveStyle: adaptiveStyle) {
+                    await ActionPlanRunner.run(proposal, context: context)
+                }
+                .padding(.vertical, 2)
+                #else
                 PlanStepList(steps: plan) {
                     await ActionPlanRunner.run(proposal, context: context)
                 }
                 .padding(.vertical, 2)
+                #endif
             }
             if proposal.sourceRaw == "gmail" {
                 // The literal send target — the question above is model text,
                 // this is what actually goes on the envelope.
                 Label(proposal.channel, systemImage: "arrow.turn.up.right")
                     .font(.caption.weight(.semibold))
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                     .lineLimit(1)
             }
             if let subject = proposal.subject, !subject.isEmpty {
                 Text(subject)
                     .font(.caption.weight(.semibold))
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                     .lineLimit(1)
             }
             Text(proposal.original)
                 .font(.caption)
+                #if os(macOS)
+                .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                #else
                 .foregroundStyle(.secondary)
+                #endif
                 .lineLimit(2)
 
             if let attachmentName = proposal.attachmentName {
@@ -105,7 +136,11 @@ struct ReplyApprovalRow: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(ArcaSkins.current.mid.opacity(0.16), in: Capsule())
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
+                    #else
                     .foregroundStyle(ArcaSkins.current.mid)
+                    #endif
                     .lineLimit(1)
             }
 
@@ -118,7 +153,11 @@ struct ReplyApprovalRow: View {
                     Text(L("Draft", ko: "답장 초안"))
                         .font(.caption.weight(.semibold))
                 }
+                #if os(macOS)
+                .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                #else
                 .foregroundStyle(.secondary)
+                #endif
             }
             .buttonStyle(.arcaPress)
             .onAppear {
@@ -170,7 +209,11 @@ struct ReplyApprovalRow: View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: Capsule())
+                        #if os(macOS)
+                        .foregroundStyle(adaptiveStyle ? (showDirection ? ArcaTheme.o1 : ArcaTheme.dim) : (showDirection ? ArcaSkins.current.mid : .secondary))
+                        #else
                         .foregroundStyle(showDirection ? ArcaSkins.current.mid : .secondary)
+                        #endif
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(sending)
@@ -182,7 +225,11 @@ struct ReplyApprovalRow: View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: Capsule())
+                        #if os(macOS)
+                        .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                        #else
                         .foregroundStyle(.secondary)
+                        #endif
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(sending)
@@ -205,8 +252,16 @@ struct ReplyApprovalRow: View {
                             .font(.caption.weight(.bold))
                     }
                     .padding(.horizontal, 12).padding(.vertical, 5)
+                    #if os(macOS)
+                    .background(adaptiveStyle ? ArcaTheme.primaryButton : ArcaSkins.current.mid, in: Capsule())
+                    #else
                     .background(ArcaSkins.current.mid, in: Capsule())
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.primaryGlyph : .white)
+                    #else
                     .foregroundStyle(.white)
+                    #endif
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(sending || revising || proposal.draft.isEmpty)

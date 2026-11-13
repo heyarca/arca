@@ -205,6 +205,9 @@ struct ArcaActionCard<Action: View>: View {
     var caption: String
     var symbol: String
     var symbolAsset: String? = nil
+    var captionLineLimit: Int? = nil
+    var captionInsets = EdgeInsets()
+    var selected = false
     var trailingLabel: String? = nil
     var captionNote: String? = nil
     var captionNoteAccent = false
@@ -237,7 +240,7 @@ struct ArcaActionCard<Action: View>: View {
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                             }
                             Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                                .lineLimit(trailingLabel == nil ? nil : 1)
+                                .lineLimit(captionLineLimit ?? (trailingLabel == nil ? nil : 1))
                                 .layoutPriority(trailingLabel == nil ? 0 : 1)
                             if let trailingLabel {
                                 Spacer(minLength: 4)
@@ -251,6 +254,8 @@ struct ArcaActionCard<Action: View>: View {
                     }
                 }
                 .foregroundStyle(ArcaTheme.mute)
+                .frame(height: captionLineLimit == 1 ? 20 : nil)
+                .padding(captionInsets)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let captionNote {
                     Text(captionNote)
@@ -263,9 +268,17 @@ struct ArcaActionCard<Action: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
         }
+        .offset(x: selected ? 1.5 : 0, y: selected ? 1.5 : 0)
         .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
         .frame(maxWidth: 342, minHeight: 126)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(ArcaTheme.ink.opacity(0.85), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

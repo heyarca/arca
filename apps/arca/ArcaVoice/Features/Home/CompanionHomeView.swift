@@ -125,7 +125,7 @@ struct CompanionHomeView: View {
                 .frame(width: compactSidebar ? 76 : MacShellMetrics.sidebarWidth)
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if showRightRail && railDocked {
+            if showRightRail && mode != .tasks && railDocked {
                 // The rail itself lives in the trailing overlay — one
                 // instance, so its draft survives crossing the breakpoint.
                 // Docked, only its column is reserved here.
@@ -145,7 +145,7 @@ struct CompanionHomeView: View {
             // reserved trailing column; narrow it floats as a drawer over
             // the page. Drawer styling lives in todoRail above and only
             // switches on when the window is undocked.
-            if showRightRail {
+            if showRightRail && mode != .tasks {
                 todoRail
             }
         }
@@ -251,6 +251,7 @@ struct CompanionHomeView: View {
                 onRecord: { startNewRecording() })
         }
         .focusedSceneValue(\.macShellCommand, handle)
+        .focusedSceneValue(\.macInspectorEnabled, mode != .tasks)
         .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
         .sheet(isPresented: $showPasteMessage) {
             MacPasteMessageView(pasted: $pastedMessage)
@@ -320,6 +321,7 @@ struct CompanionHomeView: View {
         case .settings:
             mode = .settings
         case .inspector:
+            guard mode != .tasks else { return }
             withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
         case .refreshInbox:
             showPasteMessage = true
@@ -499,10 +501,12 @@ struct CompanionHomeView: View {
         case .condition:
             VitalsView().background(ArcaTheme.bg)
         case .tasks:
-            CompanionTodoRail()
-                .padding(.horizontal, 24)
-                .frame(maxWidth: 760)
-                .background(ArcaTheme.bg).arcaLegacyDark()
+            MacActionsPane(onCommand: handle) { directory in
+                guard let session = sessions.first(where: { $0.directoryName == directory }) else { return }
+                selectedSession = session
+                showRecorder = false
+                mode = .library
+            }
         case .memory:
             memoryPane.background(ArcaTheme.bg)
         case .day:

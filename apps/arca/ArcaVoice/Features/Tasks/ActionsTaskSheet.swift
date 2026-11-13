@@ -25,10 +25,17 @@ struct ActionsTaskSheet: View {
             VStack(spacing: 12) {
                 infoCard
                 if task.planJSON != nil {
+                    #if os(macOS)
+                    PlanStepList(steps: ActionPlan.decode(task.planJSON), adaptiveStyle: true) {
+                        await ActionPlanRunner.run(task, context: context)
+                    }
+                    .padding(.horizontal, 8)
+                    #else
                     PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
                         await ActionPlanRunner.run(task, context: context)
                     }
                     .padding(.horizontal, 8)
+                    #endif
                 }
                 buttons
             }
@@ -38,14 +45,29 @@ struct ActionsTaskSheet: View {
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
         .analyticsPrivate()
-        .sheet(isPresented: $resultSheet) { TaskResultSheet(task: task) }
+        .sheet(isPresented: $resultSheet) {
+            #if os(macOS)
+            TaskResultSheet(task: task).frame(width: 540, height: 640)
+            #else
+            TaskResultSheet(task: task)
+            #endif
+        }
     }
 
     private var header: some View {
         ArcaFloatingHeader {
+            #if os(macOS)
+            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
+            #endif
         } center: {
+            #if os(macOS)
+            ArcaHeaderTitlePill(title: L("할 일", "Task"), desktop: true)
+            #else
             ArcaHeaderTitlePill(title: L("할 일", "Task"))
+            #endif
         } trailing: {
             EmptyView()
         }
@@ -134,9 +156,15 @@ struct ActionsTaskSheet: View {
             Button {
                 withAnimation(.spring(duration: 0.22)) { showingResult.toggle() }
             } label: {
+                #if os(macOS)
+                Text(showingResult ? L("결과 접기", "Hide result")
+                                    : L("클릭해서 전체 보기", "Click to read it all"))
+                    .foregroundStyle(ArcaTheme.link)
+                #else
                 Text(showingResult ? L("결과 접기", "Hide result")
                                     : L("눌러서 전체 보기", "Tap to read it all"))
                     .foregroundStyle(ArcaTheme.link)
+                #endif
             }
             .buttonStyle(.plain)
         }
@@ -230,11 +258,20 @@ struct TaskResultSheet: View {
 
     var body: some View {
         ScrollView {
+            #if os(macOS)
+            MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                .foregroundStyle(ArcaTheme.ink)
+                .analyticsPrivate()
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            #else
             MarkdownText(result)
                 .analyticsPrivate()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
+            #endif
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
@@ -257,15 +294,24 @@ struct TaskResultSheet: View {
             .background(ArcaTheme.bg)
         }
         .presentationDetents([.medium, .large])
-        #endif
         .arcaLegacyDark()
+        #endif
     }
 
     private var header: some View {
         ArcaFloatingHeader {
+            #if os(macOS)
+            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
+            #endif
         } center: {
+            #if os(macOS)
+            ArcaHeaderTitlePill(title: task.title, desktop: true)
+            #else
             ArcaHeaderTitlePill(title: task.title)
+            #endif
         } trailing: {
             EmptyView()
         }
@@ -293,21 +339,40 @@ struct ActionsQuickAddSheet: View {
     var body: some View {
         VStack(spacing: 14) {
             ArcaFloatingHeader {
+                #if os(macOS)
+                ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                #else
                 ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
+                #endif
             } center: {
+                #if os(macOS)
+                ArcaHeaderTitlePill(title: L("할 일 추가", "Add a task"), desktop: true)
+                #else
                 ArcaHeaderTitlePill(title: L("할 일 추가", "Add a task"))
+                #endif
             } trailing: {
                 EmptyView()
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
             ArcaComposerShell {
+                #if os(macOS)
+                TextField("", text: $draftTitle)
+                    .focused($focused)
+                    .textFieldStyle(.plain)
+                    .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .arcaPlaceholder(L("할 일 적기", "Add a to-do"), isEmpty: draftTitle.isEmpty)
+                    .onSubmit(add)
+                #else
                 TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)
                     .focused($focused)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .foregroundStyle(ArcaTheme.ink)
                     .onSubmit(add)
+                #endif
                 ArcaPrimaryRoundButton(symbol: "plus", label: L("추가", "Add"), action: add)
                     .opacity(draftTitleIsEmpty ? 0.4 : 1)
                     .disabled(draftTitleIsEmpty)

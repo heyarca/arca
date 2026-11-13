@@ -256,7 +256,16 @@ private struct MacShellCommandKey: FocusedValueKey {
     typealias Value = (MacShellCommand) -> Void
 }
 
+private struct MacInspectorEnabledKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
 extension FocusedValues {
+    var macInspectorEnabled: Bool? {
+        get { self[MacInspectorEnabledKey.self] }
+        set { self[MacInspectorEnabledKey.self] = newValue }
+    }
+
     var macShellCommand: ((MacShellCommand) -> Void)? {
         get { self[MacShellCommandKey.self] }
         set { self[MacShellCommandKey.self] = newValue }
@@ -265,6 +274,7 @@ extension FocusedValues {
 
 struct MacShellCommands: Commands {
     @FocusedValue(\.macShellCommand) private var perform
+    @FocusedValue(\.macInspectorEnabled) private var inspectorEnabled
 
     var body: some Commands {
         CommandGroup(before: .newItem) {
@@ -284,7 +294,8 @@ struct MacShellCommands: Commands {
             Button(L("메일 다시 읽기", "Re-read inbox")) { perform?(.refreshInbox) }.disabled(perform == nil)
             Button(L("메일이나 메시지 붙여넣기…", "Paste a mail or message…")) { perform?(.pasteMessage) }.disabled(perform == nil)
             Divider()
-            Button(L("확인할 일 보기", "Toggle Needs you")) { perform?(.inspector) }.disabled(perform == nil)
+            Button(L("확인할 일 보기", "Toggle Needs you")) { perform?(.inspector) }
+                .disabled(perform == nil || inspectorEnabled != true)
         }
     }
 }
