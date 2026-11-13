@@ -285,7 +285,7 @@ struct AIUsageMeter: View {
     }
 }
 
-struct UsagePill: View {
+private struct UsagePill: View {
     let item: AIUsageItem
 
     var body: some View {
@@ -537,7 +537,7 @@ struct NotchLogRow: View {
             ArcaTextBubble(isUser: isUser) {
                 Text(text).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: isUser ? 304 : 340, alignment: isUser ? .trailing : .leading)
+            .frame(maxWidth: isUser ? 272 : 312, alignment: isUser ? .trailing : .leading)
             if !isUser { Spacer(minLength: 30) }
         }
     }

@@ -30,12 +30,17 @@ enum NotchCraftPreviews {
         container.mainContext.insert(proposal)
         try? container.mainContext.save()
         let geometry = NotchWindowController.NotchGeometry(notchWidth: 200, notchHeight: 32, hasNotch: true)
-        for key in ["idle", "recording", "prompt", "dashboard", "chat", "long", "korean", "error", "empty"] {
+        for key in ["idle", "recording", "prompt", "dashboard", "chat", "long", "korean", "error", "empty",
+                    "menu", "screenshot", "celebrate", "drop", "external-idle", "external-recording", "external-dashboard"] {
             let agent = NotchAgent()
             let coordinator = RecordingCoordinator()
-            if key == "recording" { coordinator.prepareInertRecordingPreview() }
+            if key == "recording" || key == "external-recording" { coordinator.prepareInertRecordingPreview() }
+            if key == "menu" { agent.toggleMenu() }
+            if key == "screenshot" { agent.offerScreenshot(URL(fileURLWithPath: "/tmp/fictional-preview.png")) }
+            if key == "celebrate" { agent.celebrate("Juniper recap") }
+            if key == "drop" { agent.setDropTargeting(true) }
             if key == "prompt" { agent.offerMeeting(label: "Juniper") }
-            if key == "dashboard" || key == "empty" { agent.hoverOpen() }
+            if key == "dashboard" || key == "empty" || key == "external-dashboard" { agent.hoverOpen() }
             if key == "error" { agent.showNotice("Couldn’t read the screenshot. Check your connection and try again.") }
             if ["chat", "long", "korean"].contains(key) {
                 agent.startBlankChat()
@@ -46,10 +51,12 @@ enum NotchCraftPreviews {
             }
             let data = key == "empty" ? emptyContainer : container
             let height: CGFloat = ["idle", "recording"].contains(key) ? 96 : key == "prompt" ? 150 : 560
+            let sceneGeometry = key.hasPrefix("external-")
+                ? NotchWindowController.NotchGeometry(notchWidth: 180, notchHeight: 0, hasNotch: false) : geometry
             for scheme in [ColorScheme.light, .dark] {
                 let view = ZStack(alignment: .top) {
                     desktop(scheme)
-                    NotchView(agent: agent, coordinator: coordinator, geometry: geometry)
+                    NotchView(agent: agent, coordinator: coordinator, geometry: sceneGeometry)
                         .modelContainer(data).environment(\.colorScheme, .dark)
                 }
                 capture(view, size: NSSize(width: 1512, height: height),

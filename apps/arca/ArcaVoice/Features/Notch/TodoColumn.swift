@@ -114,7 +114,7 @@ struct TodoColumn: View {
                         proposalCard(proposal)
                     }
                     ForEach(humanTasks) { task in
-                        NotchActionDetailCard(caption: task.title, symbol: "doc.text",
+                        NotchActionDetailCard(caption: task.title, symbol: "doc",
                                               status: taskStatus(task), actionTitle: L("할 일 보기", "Review task")) {
                             TodoTaskRow(task: task, level: level)
                         }
@@ -155,8 +155,9 @@ struct TodoColumn: View {
             actionTitle: L("답장 검토", "Review reply")) {
                 if proposal.stateRaw == "failed" {
                     failedRow(proposal)
+                } else {
+                    ReplyApprovalRow(proposal: proposal)
                 }
-                ReplyApprovalRow(proposal: proposal)
             }
     }
 

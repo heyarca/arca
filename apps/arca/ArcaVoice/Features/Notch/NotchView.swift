@@ -251,8 +251,8 @@ struct NotchView: View {
             .padding(.leading, 10)
         case .stopping:
             Text(L("마무리하는 중이에요", "Wrapping up"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                .foregroundStyle(ArcaTheme.dim)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(.black.opacity(0.85), in: Capsule())
                 .padding(.leading, 6)
@@ -302,13 +302,14 @@ struct NotchView: View {
                 ArcaPet(size: 30, mood: .listening, desktopCompanion: true)
                 if surface == .stopping {
                     Text(L("마무리하는 중이에요", "Wrapping up"))
-                        .font(.system(.callout, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.dim)
                 } else {
                     if let startedAt = coordinator.startedAt {
                         Text(startedAt, style: .timer)
-                            .font(.system(.callout, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                            .monospacedDigit()
+                            .foregroundStyle(ArcaTheme.ink)
                     }
                 }
                 Spacer()
@@ -320,7 +321,7 @@ struct NotchView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
-                            .background(.white.opacity(0.14), in: Circle())
+                            .background(ArcaTheme.surface, in: Circle())
                     }
                     .buttonStyle(.arcaPress)
                 }
@@ -349,8 +350,8 @@ struct NotchView: View {
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small).tint(.white)
                 Text(L("읽는 중이에요", "Reading"))
-                    .font(.system(.callout, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.ink)
                 Spacer()
             }
             .padding(.horizontal, 18)
@@ -371,8 +372,8 @@ struct NotchView: View {
                     .foregroundStyle(ArcaTheme.ember)
                     .symbolEffect(.bounce, options: .repeat(2))
                 Text(L("끝났어요: \(title)", "Done: \(title)"))
-                    .font(.system(.caption, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(1)
                 Spacer()
             }
@@ -401,9 +402,9 @@ struct NotchView: View {
                             Image(systemName: "photo.badge.plus")
                                 .font(.title2)
                             Text(L("여기에 놓아주세요", "Drop it here"))
-                                .font(.caption)
+                                .arcaTypography(size: 13, lineHeight: 18)
                         }
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(ArcaTheme.dim)
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
@@ -452,10 +453,10 @@ struct NotchView: View {
                            onDismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 17, weight: .medium))
                 .frame(width: 20, height: 20)
                 .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink)
