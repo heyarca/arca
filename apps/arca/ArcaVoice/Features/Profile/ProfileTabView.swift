@@ -1067,7 +1067,7 @@ private struct ProfileRecordingDestination: View {
             }
         }
         #if os(macOS)
-        .macProfileDestination(placement: .insertedHeader)
+        .macProfileDestination(placement: .leadingOverlay)
         #endif
         #if DEBUG && targetEnvironment(simulator)
         .task {
@@ -1291,6 +1291,12 @@ enum ProfileCraftFixtures {
             BrainPersonCommitment(id: "preview-promise", title: "Jiwoo reviews the contract draft", status: "accepted", due: "Friday", createdAt: .now)
         ]))
     }
+
+    #if os(macOS)
+    static func recordingDestination(directory: String) -> some View {
+        ProfileRecordingDestination(directory: directory)
+    }
+    #endif
 
     static func seedSession(in context: ModelContext) {
         let directory = "profile-preview-meeting"

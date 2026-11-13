@@ -53,9 +53,18 @@ enum MacProfilePreviews {
             UserDefaults.standard.set(oldScene, forKey: "arcaProfileScene")
             for width in [1206, 822] {
                 MacWindowPreviews.capture(
-                    MacProfileMemoryPushPreview().modelContainer(container),
+                    MacProfileDestinationPushPreview(destination: AnyView(BrainView()
+                        .background(ArcaTheme.bg.ignoresSafeArea())
+                        .macProfileDestination(placement: .leadingOverlay))).modelContainer(container),
                     size: NSSize(width: width, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-profile-memory-pushed-\(width)-\(suffix).png"))
+            }
+            for (state, recordingDirectory) in [("saved", "profile-preview-meeting"), ("unavailable", "fictional-missing-recording")] {
+                MacWindowPreviews.capture(MacProfileDestinationPushPreview(destination: AnyView(
+                    ProfileCraftFixtures.recordingDestination(directory: recordingDirectory)))
+                    .modelContainer(container),
+                    size: NSSize(width: 1206, height: 898), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-profile-recording-pushed-\(state)-\(suffix).png"))
             }
             for (name, content) in [("skills", AnyView(SkillsView())), ("shop", AnyView(ShopView())),
                                      ("skins", AnyView(SkinsView())), ("connectors", AnyView(ConnectorsView())),
@@ -69,16 +78,14 @@ enum MacProfilePreviews {
     }
 }
 
-private struct MacProfileMemoryPushPreview: View {
-    @State private var path = ["memory"]
+private struct MacProfileDestinationPushPreview: View {
+    let destination: AnyView
+    @State private var path = [true]
 
     var body: some View {
         NavigationStack(path: $path) {
-            Text("Settings fixture")
-                .navigationDestination(for: String.self) { _ in
-                    BrainView().background(ArcaTheme.bg.ignoresSafeArea())
-                        .macProfileDestination(placement: .leadingOverlay)
-                }
+            Text("Profile navigation fixture")
+                .navigationDestination(for: Bool.self) { _ in destination }
         }
     }
 }
