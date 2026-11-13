@@ -42,6 +42,7 @@ struct ChatTabView: View {
                 header
             }
             composerArea.padding(.top, 10)
+                .anchorPreference(key: ChatComposerBoundsKey.self, value: .bounds) { $0 }
         }
         .background(ArcaBackground())
         .onDisappear {

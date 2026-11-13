@@ -59,10 +59,11 @@ struct RootView: View {
                 }
                 .ignoresSafeArea(.all, edges: .bottom)
             }
-            .overlay(alignment: .bottom) {
+            .overlayPreferenceValue(ChatComposerBoundsKey.self) { composerBounds in
                 ArcaToastStack(toasts: $toasts)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom) + 12)
+                    .padding(.bottom, toastBottomPadding(in: geometry, composerBounds: composerBounds))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
@@ -213,6 +214,14 @@ struct RootView: View {
     #if os(iOS)
     // MARK: - Screenshot flow
 
+    private func toastBottomPadding(in geometry: GeometryProxy,
+                                    composerBounds: Anchor<CGRect>?) -> CGFloat {
+        if selectedTab == .chat, let composerBounds {
+            return max(0, geometry.size.height - geometry[composerBounds].minY) + 12
+        }
+        return max(0, 83 - geometry.safeAreaInsets.bottom) + 12
+    }
+
     private func showScreenshotOffer(onRead: @escaping () -> Void) {
         let offer = ArcaToast(text: L("방금 찍은 스크린샷을 읽을까요?", "Read the screenshot you just took?"),
                              actionTitle: L("읽기", "Read"), action: onRead)
@@ -339,6 +348,14 @@ struct RootView: View {
 }
 
 #if os(iOS)
+struct ChatComposerBoundsKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 private struct ReadingScreenshotKey: EnvironmentKey {
     static let defaultValue = false
 }
