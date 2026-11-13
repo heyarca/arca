@@ -7,17 +7,24 @@ struct MacMemoryPane: View {
     @Binding var search: String
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var scheme
-    @State private var engine: BrainEngine
+    @State private var engine = BrainEngine()
     @State private var searchExpanded = false
     @FocusState private var searchFocused: Bool
     @State private var pulseOn = false
     @State private var memoryToForget: String?
 
-    init(search: Binding<String>, engine: BrainEngine = BrainEngine()) {
+    init(search: Binding<String>) {
         _search = search
-        _engine = State(initialValue: engine)
         _searchExpanded = State(initialValue: !search.wrappedValue.isEmpty)
     }
+
+    #if DEBUG
+    static func preview(search: Binding<String>, engine: BrainEngine) -> MacMemoryPane {
+        var pane = MacMemoryPane(search: search)
+        pane._engine = State(initialValue: engine)
+        return pane
+    }
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {

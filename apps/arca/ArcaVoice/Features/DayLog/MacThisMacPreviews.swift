@@ -57,7 +57,7 @@ enum MacThisMacPreviews {
                 let memory = MacMemoryFixtures.make(state: state)
                 let shell = CompanionHomeView.preview(initialSection: .memory).modelContainer(memory.container)
                     .overlay(alignment: .trailing) {
-                        MacMemoryPane(search: .constant(""), engine: memory.engine)
+                        MacMemoryPane.preview(search: .constant(""), engine: memory.engine)
                             .modelContainer(memory.container).frame(width: 1206, height: 898).padding(.trailing, 1)
                     }
                 MacWindowPreviews.capture(shell, size: NSSize(width: 1440, height: 900), scheme: scheme,
