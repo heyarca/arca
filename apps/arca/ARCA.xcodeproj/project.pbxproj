@@ -76,6 +76,7 @@
 		29C617BF860550A479D20379 /* AccountSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17C7A0ED63FEA2911217C441 /* AccountSwitcher.swift */; };
 		2A540D8A36A52CF650EF0A35 /* RecordingIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A682151C405E802D8E34197D /* RecordingIntents.swift */; };
 		2A81322A19E2615CB0446F3C /* WatchDeepMeasure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD164BB91D6FD54D99D543D /* WatchDeepMeasure.swift */; };
+		2AA2F9BE285903C9DA63E024 /* MacActionsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */; };
 		2AD9043B5E625172D3567A2B /* ArcaCloudSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A1D09BE388A76F083A1E795 /* ArcaCloudSection.swift */; };
 		2B08901B1DE80BE8563B618B /* SummaryNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836DD8E5C0A97B2815EC4745 /* SummaryNotifier.swift */; };
 		2B5A1A1CEECAF38614C97F59 /* CalendarEventCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA024F3A5A5113B70C6C446 /* CalendarEventCreator.swift */; };
@@ -115,6 +116,7 @@
 		3EC4A0508B690429C9911FC2 /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2295B2F2A54A71248802D0A1 /* SessionListView.swift */; };
 		3EC807D465FD2308D8FA379C /* PlusJakartaSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 94BDC32C3A506CE9DE293059 /* PlusJakartaSans-SemiBold.ttf */; };
 		3EFBBDCFF0DBE94ED319FEBF /* CompanionTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC68367DF6F2A00E8819A7B /* CompanionTour.swift */; };
+		3EFEABC47E3EE7E5BBD33EA8 /* MacActionsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */; };
 		3F912A22A9BE2C7452C08199 /* ObsidianAutoImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9F4A10CE0D04110189D99C /* ObsidianAutoImport.swift */; };
 		40109CBFE9CA3EE10FFEABB3 /* ProfileTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D13B0FAA4D23419C7243B64 /* ProfileTabView.swift */; };
 		4116A32396F23A0D8E4D49F0 /* PassRetryScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D28C36173C5BEC1625F471 /* PassRetryScheduler.swift */; };
@@ -509,6 +511,7 @@
 		F5DD0AF91D01F97D3C400975 /* ShopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CAC9D8D176F80F0CFD86D7B /* ShopView.swift */; };
 		F5EC7D87CEDC1AE969D207E7 /* MorningMoment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A455369D5DD48B9F437A391 /* MorningMoment.swift */; };
 		F6B74A0485F13B83494860C2 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4FB406C7CD214415138E30 /* BackgroundRefresh.swift */; };
+		F6C47F68A9A02A94CAA1A75D /* MacActionsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */; };
 		F6D13CFD37436A8DB436E1DF /* ActionsTaskSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CDB404CF31AD0D95B8F58E1 /* ActionsTaskSheet.swift */; };
 		F7565F4CBBF8C6DFF113B1C0 /* StorageJanitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5BD3B94498FDBA634993D3 /* StorageJanitor.swift */; };
 		F77A7408E4C0900D683633F5 /* BrowserAgentWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69C443D872DC2F85C9D8C9D /* BrowserAgentWindow.swift */; };
@@ -746,6 +749,7 @@
 		D4641A269CC7CD4159C61976 /* StorageSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageSettingsView.swift; sourceTree = "<group>"; };
 		D51DC533C114CBD275C79DF5 /* ConnectorHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorHub.swift; sourceTree = "<group>"; };
 		D542E747D077AEB78F1FF7D0 /* ArcaCraftPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaCraftPreviews.swift; sourceTree = "<group>"; };
+		D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacActionsPreviews.swift; sourceTree = "<group>"; };
 		D7C41EE7D1BF8EBD222BF745 /* ChatBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatBubbleView.swift; sourceTree = "<group>"; };
 		D845D88A34D4DCC1AEFCB5BB /* ChatToolbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatToolbox.swift; sourceTree = "<group>"; };
 		D895BE50E2AF040D1F6F3637 /* MacChatPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacChatPreviews.swift; sourceTree = "<group>"; };
@@ -908,6 +912,7 @@
 				F4A073BCDDFEAA218C83A3F5 /* ActionsReview.swift */,
 				9CDB404CF31AD0D95B8F58E1 /* ActionsTaskSheet.swift */,
 				7D1AF19ACE52CD4929E95BA9 /* ActionsViews.swift */,
+				D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */,
 				0DF842C8DFF404FC80539511 /* MeetingDelegation.swift */,
 				A56B192B6C772E42CB6713D0 /* TaskEngine.swift */,
 				3A3CCCFF29D14A575824E7E2 /* TaskListView.swift */,
@@ -1719,6 +1724,7 @@
 				7BD8DE659AF6152FC713481B /* ImageDownscaler.swift in Sources */,
 				F4FD65445C7EE688A485781E /* IntentTagger.swift in Sources */,
 				DDF3733F3344AA1A379DC0E2 /* LibraryTabView.swift in Sources */,
+				F6C47F68A9A02A94CAA1A75D /* MacActionsPreviews.swift in Sources */,
 				249F177BD213F1429E2B594A /* MacChatList.swift in Sources */,
 				7C4356EA433E6B2B2CA654FA /* MacChatPane.swift in Sources */,
 				1DDC31D1C2DB4BE74CBF293E /* MacChatPreviews.swift in Sources */,
@@ -1893,6 +1899,7 @@
 				5A3B52C0E69C23F0A08D5095 /* ImageDownscaler.swift in Sources */,
 				E11A400F82C0DDB084BFD6FC /* IntentTagger.swift in Sources */,
 				369539F55BCB2121A550B6FE /* LibraryTabView.swift in Sources */,
+				3EFEABC47E3EE7E5BBD33EA8 /* MacActionsPreviews.swift in Sources */,
 				0F493245868B8B903B82F500 /* MacChatList.swift in Sources */,
 				62649BA99B1E0A76D4555694 /* MacChatPane.swift in Sources */,
 				0C31027E9125D7199D567956 /* MacChatPreviews.swift in Sources */,
@@ -2054,6 +2061,7 @@
 				3A4166CF0B0BF34BED219BB2 /* ImageDownscaler.swift in Sources */,
 				F457979AD1DB2F9EC52DE621 /* IntentTagger.swift in Sources */,
 				D87F4E6464CA99B367615412 /* LibraryTabView.swift in Sources */,
+				2AA2F9BE285903C9DA63E024 /* MacActionsPreviews.swift in Sources */,
 				7CB12156FE0382F7C7B4DEF8 /* MacChatList.swift in Sources */,
 				D35564A6975FDACE5B30A7F0 /* MacChatPane.swift in Sources */,
 				0D3EE4A5BC41250370559ADA /* MacChatPreviews.swift in Sources */,
