@@ -31,6 +31,8 @@ enum AccountSwitcher {
 
 /// The sidebar's account chip: who is logged in, switch, log out.
 struct AccountChip: View {
+    var compact = false
+    @State private var showingDevices = false
     @State private var accounts = AccountSwitcher.all
     @State private var current = AccountSwitcher.current
     @State private var confirmLogout = false
@@ -52,6 +54,9 @@ struct AccountChip: View {
                 }
             }
             Divider()
+            if compact {
+                Button(L("기기 및 동기화 상태", "Devices and sync status")) { showingDevices = true }
+            }
             Button(role: .destructive) {
                 confirmLogout = true
             } label: {
@@ -60,13 +65,14 @@ struct AccountChip: View {
         } label: {
             HStack(spacing: 10) {
                 Text(String(current.displayName.prefix(1)))
-                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .arcaTypography(size: compact ? 13 : 12, lineHeight: compact ? 17 : 16, weight: .semibold)
                     .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
+                    .frame(width: compact ? 32 : 28, height: compact ? 32 : 28)
                     .background(LinearGradient(colors: [Color(hex: 0x8E96A8), Color(hex: 0x565D6E)],
                                                startPoint: .top, endPoint: .bottom), in: Circle())
                     .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
                     .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                if !compact {
                 Text(current.displayName)
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     .lineLimit(1)
@@ -74,15 +80,22 @@ struct AccountChip: View {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(ArcaTheme.mute)
+                }
             }
             .foregroundStyle(ArcaTheme.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 6).padding(.trailing, 12).frame(height: 40)
+            .frame(maxWidth: compact ? 32 : .infinity, alignment: .leading)
+            .padding(.leading, compact ? 0 : 6).padding(.trailing, compact ? 0 : 12)
+            .frame(height: compact ? 32 : 40)
             .contentShape(Capsule())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .help(compact ? L("계정 · 기기 및 동기화 상태", "Account · Devices and sync status") : current.displayName)
+        .popover(isPresented: $showingDevices) {
+            DevicePresenceBar().padding(16).frame(width: 340)
+                .background(ArcaTheme.bg).arcaLegacyDark()
+        }
         .confirmationDialog(L("로그아웃할까요?", "Log out?"), isPresented: $confirmLogout) {
             Button(L("로그아웃하기", "Log out"), role: .destructive) {
                 AccountSwitcher.logOutToFreshAccount()
