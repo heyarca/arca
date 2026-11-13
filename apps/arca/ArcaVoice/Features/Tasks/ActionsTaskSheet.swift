@@ -352,11 +352,20 @@ struct ActionsQuickAddSheet: View {
             .padding(.top, 6)
             ArcaComposerShell {
                 #if os(macOS)
-                TextField("", text: $draftTitle, prompt: Text(L("할 일 적기", "Add a to-do")).foregroundColor(ArcaTheme.placeholder))
+                TextField("", text: $draftTitle)
                     .focused($focused)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .foregroundStyle(ArcaTheme.ink)
+                    .overlay(alignment: .leading) {
+                        if draftTitle.isEmpty {
+                            Text(L("할 일 적기", "Add a to-do"))
+                                .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                                .foregroundStyle(ArcaTheme.placeholder)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel(L("할 일 적기", "Add a to-do"))
                     .onSubmit(add)
                 #else
                 TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)

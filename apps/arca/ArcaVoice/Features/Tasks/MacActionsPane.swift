@@ -183,10 +183,18 @@ struct MacActionsContent: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.scrollIndicators(.hidden)
             HStack(spacing: 11) {
-                TextField("", text: $draft,
-                          prompt: Text(L("맡길 일을 적어주세요", "Hand something off")).foregroundColor(ArcaTheme.placeholder))
+                TextField("", text: $draft)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                    .overlay(alignment: .leading) {
+                        if draft.isEmpty {
+                            Text(L("맡길 일을 적어주세요", "Hand something off"))
+                                .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                                .foregroundStyle(ArcaTheme.placeholder)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel(L("맡길 일을 적어주세요", "Hand something off"))
                     .onSubmit(add)
                 ArcaPrimaryRoundButton(symbol: "arrow.up", label: L("할 일 추가", "Add task"), action: add)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
