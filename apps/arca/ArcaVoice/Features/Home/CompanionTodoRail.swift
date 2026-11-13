@@ -6,15 +6,19 @@ import ArcaVoiceKit
 struct CompanionTodoRail: View {
     var onHide: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
-    @Query(sort: \TodoTask.updatedAt, order: .reverse) private var allTasks: [TodoTask]
-    @Query(sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "trashed" },
+           sort: \TodoTask.updatedAt, order: .reverse) private var allTasks: [TodoTask]
+    @Query(filter: #Predicate<ReplyProposal> {
+        $0.stateRaw == "proposed" || $0.stateRaw == "failed" || ($0.stateRaw == "sent" && $0.planJSON != nil)
+    }, sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
     private var sentProposals: [ReplyProposal] {
         allProposals.filter {
             $0.stateRaw == "sent" && $0.planJSON != nil
                 && ($0.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600)
         }
     }
-    @Query(sort: \ActionProposal.createdAt, order: .reverse) private var actionProposals: [ActionProposal]
+    @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
+           sort: \ActionProposal.createdAt, order: .reverse) private var actionProposals: [ActionProposal]
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
     @State private var draft = ""
     @State private var showProcessed = true

@@ -60,9 +60,12 @@ struct CompanionHomeView: View {
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
     @Query(sort: \MemoryFact.createdAt, order: .reverse) private var facts: [MemoryFact]
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var chatLog: [ChatLogEntry]
-    @Query private var tasks: [TodoTask]
-    @Query private var actionProposals: [ActionProposal]
-    @Query private var replies: [ReplyProposal]
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "trashed" })
+    private var tasks: [TodoTask]
+    @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" })
+    private var actionProposals: [ActionProposal]
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" })
+    private var replies: [ReplyProposal]
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
 
     @State private var mode: CompanionHomeMode = .home
