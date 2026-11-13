@@ -5,11 +5,13 @@ import ArcaVoiceKit
 struct MacSidebarRecordingControl: View {
     let startedAt: Date?
     let isCapturing: Bool
+    let isStopping: Bool
     var compact = false
     let onOpen: () -> Void
     let onStop: () -> Void
 
     private var timerText: Text {
+        if isStopping { return Text(L("마무리하는 중이에요", "Finishing up")) }
         if isCapturing, let startedAt { return Text(startedAt, style: .timer) }
         return Text(L("일시 중지", "Paused"))
     }
@@ -30,6 +32,7 @@ struct MacSidebarRecordingControl: View {
             .accessibilityValue(timerText)
             .contextMenu {
                 Button(L("녹음 끝내기", "Stop recording"), action: onStop)
+                    .disabled(isStopping)
             }
         } else {
             HStack(spacing: 0) {
@@ -62,6 +65,7 @@ struct MacSidebarRecordingControl: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(isStopping)
                 .help(L("녹음 끝내기", "Stop recording"))
                 .accessibilityLabel(L("녹음 끝내기", "Stop recording"))
             }

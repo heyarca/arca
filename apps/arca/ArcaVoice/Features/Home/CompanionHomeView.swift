@@ -421,6 +421,7 @@ struct CompanionHomeView: View {
         } else {
             MacSidebarRecordingControl(startedAt: coordinator.startedAt,
                                        isCapturing: coordinator.captureHealth == .capturing,
+                                       isStopping: coordinator.phase == .stopping,
                                        compact: compactSidebar, onOpen: { startNewRecording() },
                                        onStop: { services.stopRecording() })
         }
@@ -898,9 +899,9 @@ enum MacWindowPreviews {
                     to: directory.appendingPathComponent("mac-sidebar-devices-\(scheme == .light ? "light" : "dark").png"))
             capture(VStack(spacing: 16) {
                 MacSidebarRecordingControl(startedAt: .now.addingTimeInterval(-1_122), isCapturing: false,
-                                           onOpen: {}, onStop: {}).frame(width: 206)
+                                           isStopping: false, onOpen: {}, onStop: {}).frame(width: 206)
                 MacSidebarRecordingControl(startedAt: .now.addingTimeInterval(-1_122), isCapturing: true,
-                                           compact: true, onOpen: {}, onStop: {})
+                                           isStopping: false, compact: true, onOpen: {}, onStop: {})
             }.padding(20).background(ArcaTheme.bg),
                     size: NSSize(width: 246, height: 144), scheme: scheme,
                     to: directory.appendingPathComponent("mac-record-sidebar-paused-compact-\(scheme == .light ? "light" : "dark").png"))
