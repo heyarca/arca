@@ -202,6 +202,7 @@ struct ArcaActionCard<Action: View>: View {
     var caption: String
     var symbol: String
     var symbolAsset: String? = nil
+    var captionLineLimit: Int? = nil
     var trailingLabel: String? = nil
     var captionNote: String? = nil
     var captionNoteAccent = false
@@ -234,7 +235,7 @@ struct ArcaActionCard<Action: View>: View {
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                             }
                             Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                                .lineLimit(trailingLabel == nil ? nil : 1)
+                                .lineLimit(captionLineLimit ?? (trailingLabel == nil ? nil : 1))
                                 .layoutPriority(trailingLabel == nil ? 0 : 1)
                             if let trailingLabel {
                                 Spacer(minLength: 4)
@@ -248,6 +249,7 @@ struct ArcaActionCard<Action: View>: View {
                     }
                 }
                 .foregroundStyle(ArcaTheme.mute)
+                .frame(height: captionLineLimit == 1 ? 20 : nil)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let captionNote {
                     Text(captionNote)
