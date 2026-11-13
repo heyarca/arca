@@ -76,6 +76,7 @@ struct CompanionHomeView: View {
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
     @State private var pasteMessageRequest = 0
+    @State private var showPasteMessage = false
     @State private var showRightRail = false
     @State private var memorySearch = ""
     @State private var remark = MemoryRemarkProvider()
@@ -261,6 +262,9 @@ struct CompanionHomeView: View {
         }
         .focusedSceneValue(\.macShellCommand, handle)
         .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
+        .sheet(isPresented: $showPasteMessage) {
+            MacPasteMessageView()
+        }
         .alert(L("새 프로젝트", "New project"), isPresented: Binding(
             get: { projectDialogConversationId != nil },
             set: { if !$0 { projectDialogConversationId = nil } }
@@ -341,9 +345,10 @@ struct CompanionHomeView: View {
         case .inspector:
             withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
         case .refreshInbox:
+            showPasteMessage = true
             Task { await AmbientOps.shared.harvest(context: modelContext, force: true) }
         case .pasteMessage:
-            pasteMessageRequest += 1
+            showPasteMessage = true
         }
     }
 

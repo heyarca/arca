@@ -3,6 +3,57 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
+/// Shared message input for the macOS shell and quick actions.
+struct MacPasteMessageView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var engine = ProposalEngine.shared
+    @State private var pasted = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(L("메일이나 메시지 붙여넣기", "Paste a mail or message"), systemImage: "doc.on.clipboard")
+                    .font(.system(.headline, weight: .bold))
+                Spacer()
+                if engine.isWorking { ProgressView().controlSize(.small) }
+            }
+
+            TextEditor(text: $pasted)
+                .font(.system(.callout))
+                .frame(height: 110)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+
+            if let error = engine.lastError {
+                Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
+            }
+
+            HStack {
+                Button {
+                    Task { await AmbientOps.shared.harvest(context: context, force: true) }
+                } label: {
+                    Label(L("메일 다시 읽기", "Re-read inbox"), systemImage: "arrow.clockwise")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button(L("닫기", "Close")) { dismiss() }
+                Button(L("읽고 제안하기", "Read and propose")) {
+                    let text = pasted
+                    pasted = ""
+                    Task { await engine.proposeFromPastedText(text, context: context) }
+                }
+                .disabled(pasted.trimmingCharacters(in: .whitespaces).isEmpty || engine.isWorking)
+            }
+        }
+        .padding(16)
+        .frame(width: 420)
+    }
+}
+
 /// Top-right bell: everything ARCA is waiting on you for. Proposals from
 /// inbound mail (a meeting to add, a deadline to track) stack here until
 /// answered; a fresh one also floats in as a toast for a few seconds. The
@@ -279,7 +330,7 @@ struct ProposalCard: View {
 }
 
 /// The newest unanswered proposal floats in top-right for a while, then
-/// retreats into the bell. Answering it here is the same as in the bell.
+/// remains in Needs you. Answering it here is the same as in Needs you.
 struct ProposalToast: View {
     @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" },
            sort: \ActionProposal.createdAt, order: .reverse) private var proposals: [ActionProposal]
@@ -302,7 +353,7 @@ struct ProposalToast: View {
                     }
                     .buttonStyle(.plain)
                     .padding(8)
-                    .help(L("벨에 남겨두기", "Keep in the bell"))
+                    .help(L("확인할 일에 남겨두기", "Keep in Needs you"))
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task(id: proposal.uid) {

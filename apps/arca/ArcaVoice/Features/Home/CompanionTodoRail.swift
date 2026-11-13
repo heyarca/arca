@@ -42,6 +42,11 @@ struct CompanionTodoRail: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Menu {
+                    Text(L("승인 대기 \(actionProposals.count + allProposals.filter { $0.stateRaw == "proposed" }.count)개",
+                           "\(actionProposals.count + allProposals.filter { $0.stateRaw == "proposed" }.count) approvals waiting"))
+                    Text(L("보낼 답장 \(allProposals.filter { $0.stateRaw == "proposed" }.count)개",
+                           "\(allProposals.filter { $0.stateRaw == "proposed" }.count) replies waiting"))
+                    Divider()
                     Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
                     Button(L("ARCA의 제안 \(suggestions.count)개", "\(suggestions.count) ARCA suggestions")) { showSuggestions = true }
                     Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
@@ -69,7 +74,8 @@ struct CompanionTodoRail: View {
                         CompanionReplyCard(proposal: proposal)
                     }
                     if humanTasks.isEmpty && proposals.allSatisfy({ $0.stateRaw == "sent" }) && actionProposals.isEmpty {
-                        emptyLine(L("지금 확인할 일이 없어요", "Nothing needs you right now"))
+                        emptyLine(L("지금 확인할 일이 없어요. 메일이 오면 일정과 마감을 읽어서 여기서 물어볼게요.",
+                                    "Nothing needs you right now. When mail arrives, I’ll ask about dates and deadlines here."))
                     }
                     ForEach(humanTasks) { task in
                         CompanionInspectorTaskCard(task: task, level: level)
