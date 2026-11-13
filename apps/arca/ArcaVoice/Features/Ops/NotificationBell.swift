@@ -91,7 +91,7 @@ struct ProposalCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(sourceLine)
                         .font(.system(.caption, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
                     Text(proposal.summary.isEmpty ? proposal.subject : proposal.summary)
                         .font(.system(.callout, weight: .semibold))
@@ -121,10 +121,14 @@ struct ProposalCard: View {
 
             if revising {
                 HStack(spacing: 8) {
-                    TextField(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"), text: $instruction)
+                    TextField(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"), text: $instruction,
+                              prompt: Text(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"))
+                                .foregroundStyle(ArcaTheme.placeholder))
                         .textFieldStyle(.roundedBorder)
+                        .foregroundStyle(ArcaTheme.ink)
                         .onSubmit(sendRevision)
                     Button(L("적용하기", "Apply"), action: sendRevision)
+                        .foregroundStyle(ArcaTheme.ink)
                         .disabled(instruction.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
             }
@@ -151,7 +155,7 @@ struct ProposalCard: View {
                     Text(L("아니요", "No"))
                         .font(.system(.callout, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(ArcaTheme.surface3, in: Capsule())
                 }
                 .buttonStyle(.arcaPress)
 
@@ -161,7 +165,7 @@ struct ProposalCard: View {
                     Text(L("바꾸기", "Change"))
                         .font(.system(.callout, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(.white.opacity(revising ? 0.14 : 0.08), in: Capsule())
+                        .background(revising ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
                 }
                 .buttonStyle(.arcaPress)
 
@@ -169,6 +173,7 @@ struct ProposalCard: View {
                 if busy || (engine.isWorking && revising) { ProgressView().controlSize(.small) }
             }
         }
+        .foregroundStyle(ArcaTheme.ink)
         .padding(14)
         .background(ArcaTheme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(tint.opacity(0.4)))
@@ -207,7 +212,7 @@ struct ProposalCard: View {
         Label(text, systemImage: symbol)
             .font(.system(.caption, weight: .medium))
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(.white.opacity(0.07), in: Capsule())
+            .background(ArcaTheme.surface3, in: Capsule())
             .lineLimit(1)
     }
 
@@ -242,7 +247,7 @@ struct ProposalToast: View {
                     Button {
                         withAnimation { _ = dismissed.insert(proposal.uid) }
                     } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4))
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(ArcaTheme.mute)
                     }
                     .buttonStyle(.plain)
                     .padding(8)

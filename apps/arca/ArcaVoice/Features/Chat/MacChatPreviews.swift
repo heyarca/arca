@@ -190,6 +190,13 @@ enum MacChatPreviews {
                                       summary: "A document is ready to review.", question: "Add a review task?", payloadJSON: "{}")
         container.mainContext.insert(proposal)
         for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(VStack(spacing: 24) {
+                ProposalCard(proposal: proposal)
+                ProposalToast()
+                Spacer(minLength: 0)
+            }.padding(20).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 460, height: 700), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-proposal-contrast-\(scheme == .light ? "light" : "dark").png"))
             MacWindowPreviews.capture(CompanionTodoRail().modelContainer(container),
                 size: NSSize(width: 374, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-approvals-\(scheme == .light ? "light" : "dark").png"))

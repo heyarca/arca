@@ -367,9 +367,8 @@ private struct CompanionActionProposalCard: View {
             ProposalCard(proposal: proposal)
                 .padding(16)
                 .frame(width: 420)
-                .foregroundStyle(.white)
+                .foregroundStyle(ArcaTheme.ink)
                 .background(ArcaTheme.bg)
-                .arcaLegacyDark()
         }
     }
 }
