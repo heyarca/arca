@@ -49,6 +49,34 @@ enum MacActionsPreviews {
         container.mainContext.processPendingChanges()
         let tasks = [task, suggestion, running, done]
         let sessions = [seeds.seedMeeting]
+        let sentReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", threadTs: "fixture-sent",
+                                      author: "Rowan", original: "Fictional received message", draft: "Fictional sent reply")
+        sentReply.stateRaw = "sent"
+        sentReply.sentAt = .now.addingTimeInterval(-2700)
+        let missingReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+                                         original: reply.original, draft: reply.draft)
+        missingReply.attachmentName = "missing-fixture.pdf"
+        missingReply.attachmentPath = dir.appendingPathComponent("missing-fixture.pdf").path
+        let failedTask = TodoTask(title: "Prepare a fictional outline", actionKind: .draft, source: "preview")
+        failedTask.state = .failed
+        failedTask.resultMarkdown = "The fictional preparation could not finish. No draft was created."
+        let noSource = TodoTask(title: "Draft without a linked source", actionKind: .draft, source: "user")
+        noSource.state = .needsUser
+        noSource.resultMarkdown = "Fictional draft for rowan@example.invalid. No source note is linked."
+        let started = TodoTask(title: "Research fictional planning rooms", actionKind: .research, source: "user")
+        started.state = .running
+        started.resultMarkdown = "▸ Started"
+        let planReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", threadTs: "fixture-plan",
+                                      author: "Rowan", original: reply.original, draft: reply.draft)
+        var finishedStep = PlanStep(kind: .todo, title: "Saved fictional planning notes")
+        finishedStep.status = .done
+        var failedStep = PlanStep(kind: .calendar, title: "Check a fictional planning time")
+        failedStep.status = .failed
+        failedStep.error = "Fictional calendar failure"
+        planReply.planJSON = ActionPlan.encode([finishedStep, failedStep])
+        let sendingReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+                                         original: reply.original, draft: reply.draft)
+        sendingReply.stateRaw = "sending"
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             func capture(_ name: String, _ view: some View, size: NSSize = NSSize(width: 1208, height: 900)) {
@@ -58,6 +86,9 @@ enum MacActionsPreviews {
             MacWindowPreviews.capture(CompanionHomeView.preview(initialSection: .tasks, showingRightRail: true)
                 .modelContainer(container).defaultAppStorage(defaults), size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-\(suffix).png"))
+            MacWindowPreviews.capture(CompanionHomeView.preview(initialSection: .tasks, showingRightRail: true)
+                .modelContainer(container).defaultAppStorage(defaults), size: NSSize(width: 900, height: 700), scheme: scheme,
+                to: dir.appendingPathComponent("mac-actions-narrow-window-\(suffix).png"))
             capture("review", MacActionsContent.preview(tasks: tasks, replies: [reply], proposals: [], sessions: sessions))
             capture("project", MacActionsContent.preview(tasks: tasks, replies: [], proposals: [], sessions: sessions))
             capture("running", MacActionsContent.preview(tasks: tasks, replies: [], proposals: [], sessions: sessions, segment: .running))
@@ -67,9 +98,23 @@ enum MacActionsPreviews {
             capture("proposal", MacActionsContent.preview(tasks: [], replies: [], proposals: [proposal], sessions: []))
             capture("narrow", MacActionsContent.preview(tasks: tasks, replies: [reply], proposals: [], sessions: sessions),
                     size: NSSize(width: 822, height: 700))
-            capture("reply-edit", ReplyApprovalRow(proposal: reply).padding(20)
+            capture("reply-edit", ReplyApprovalRow(proposal: reply, adaptiveStyle: true).padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
                     size: NSSize(width: 460, height: 700))
+            capture("sent-reply", MacActionsContent.preview(tasks: [], replies: [sentReply], proposals: [], sessions: [], segment: .done))
+            capture("missing-attachment", MacActionsContent.preview(tasks: [], replies: [missingReply], proposals: [], sessions: []))
+            capture("failed-task", MacActionsContent.preview(tasks: [failedTask], replies: [], proposals: [], sessions: []))
+            capture("source-none", MacActionsContent.preview(tasks: [noSource], replies: [], proposals: [], sessions: []))
+            capture("toss-running", MacActionsContent.preview(tasks: [started], replies: [], proposals: [], sessions: [], selection: .task(started)))
+            capture("reply-plan", MacActionsContent.preview(tasks: [], replies: [planReply], proposals: [], sessions: []))
+            capture("change", ActionsReviewBody.preview(subject: .proposal(reply), direction: "Use a shorter opening."),
+                    size: NSSize(width: 833, height: 900))
+            capture("review-edit", ActionsReviewBody.preview(subject: .proposal(reply), editing: true),
+                    size: NSSize(width: 833, height: 900))
+            capture("sending", ActionsReviewBody.preview(subject: .proposal(sendingReply), sending: true),
+                    size: NSSize(width: 833, height: 900))
+            capture("details", ActionsTaskSheet(task: task, onReview: { _ in }), size: NSSize(width: 460, height: 640))
+            capture("result", TaskResultSheet(task: done), size: NSSize(width: 540, height: 640))
         }
         reply.stateRaw = "failed"
         for scheme in [ColorScheme.light, .dark] {
