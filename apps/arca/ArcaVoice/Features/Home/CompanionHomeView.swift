@@ -195,14 +195,14 @@ struct CompanionHomeView: View {
                 .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
                 .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ArcaTheme.o1.opacity(0.5)))
                 .padding(.top, 12)
-                .padding(.horizontal, 20)
+                .padding(.leading, 100).padding(.trailing, 20)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(duration: 0.35), value: services.coordinator.errorMessage != nil)
         .overlay(alignment: .topTrailing) {
             ProposalToast()
-                .padding(.top, 12)
+                .padding(.top, 120)
                 .padding(.trailing, 20)
         }
         #if DEBUG
@@ -305,6 +305,10 @@ struct CompanionHomeView: View {
         .environment(coordinator)
         .onDisappear { chat.endConversation() }
         .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private func openInspector() {
+        withAnimation(.spring(duration: 0.25)) { showRightRail = true }
     }
 
     private func handle(_ command: MacShellCommand) {
@@ -598,11 +602,11 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Rectangle().fill(ArcaTheme.line).frame(width: 1)
             MacChatDetail(chat: chat, hasSelection: activeConversationId != nil, compact: compactSidebar,
-                          onShowInspector: showRightRail ? nil : { showRightRail = true },
+                          onShowInspector: showRightRail ? nil : openInspector,
                           onBack: endActiveConversation) {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
-                                  onShowInspector: showRightRail ? nil : { showRightRail = true },
+                                  onShowInspector: showRightRail ? nil : openInspector,
                                   onNew: startEmptyChat)
                     newChatGreeting
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
