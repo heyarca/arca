@@ -759,11 +759,15 @@ final class PetTilt {
 }
 #endif
 
-/// The small round avatar beside ARCA's words: the pet's face, still.
+/// The small round avatar beside ARCA's words. Static unless a caller supplies a pose.
 struct ArcaPetAvatar: View {
     var size: CGFloat = 30
+    var mood: PetMood = .idle
+    var t: Double = 0
+    var pose = PetPose()
+
     var body: some View {
-        ArcaPetFrame(size: size * 0.8, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false)
             .offset(y: size * 0.03)
             .frame(width: size, height: size)
             .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),

@@ -145,7 +145,9 @@ struct ChatTabView: View {
                 showConversations = true
             }
         } center: {
-            ArcaHeaderIdentity(name: companionName) { ArcaPetAvatar(size: 58) }
+            ArcaHeaderIdentity(name: companionName) {
+                ChatHeaderPetAvatar(thinking: chat.isThinking, listening: voice.isListening)
+            }
                 .allowsHitTesting(false)
         } trailing: {
             ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: startNewChat)

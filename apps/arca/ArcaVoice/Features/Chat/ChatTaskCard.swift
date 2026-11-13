@@ -777,3 +777,113 @@ private struct ScrollIf<Content: View>: View {
         if enabled { ScrollView { content } } else { content; Spacer(minLength: 0) }
     }
 }
+
+#if os(iOS)
+/// Owns task observation and animation so neither can invalidate the message list.
+struct ChatHeaderPetAvatar: View {
+    var thinking: Bool
+    var listening: Bool
+
+    var body: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = ChatHeaderPetFixture.launchMood {
+            ChatHeaderPetFrame(mood: fixture, snapshot: true)
+        } else {
+            liveAvatar
+        }
+        #else
+        liveAvatar
+        #endif
+    }
+
+    private var liveAvatar: some View {
+        ChatHeaderLivePet(thinking: thinking, listening: listening)
+    }
+}
+
+private struct ChatHeaderLivePet: View {
+    let thinking: Bool
+    let listening: Bool
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" }) private var waiting: [TodoTask]
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "running" || $0.stateRaw == "tossed" }) private var active: [TodoTask]
+    @State private var celebrationAt: Date?
+
+    private var engine: TaskEngine { TaskEngine.shared }
+
+    private var mood: PetMood {
+        if listening { return .listening }
+        if celebrationAt != nil { return .done }
+        if engine.runningCount > 0 || !active.isEmpty { return .working }
+        if waiting.contains(where: { $0.sourceRaw.hasPrefix("chat") }) { return .needsYou }
+        return thinking ? .thinking : .idle
+    }
+
+    var body: some View {
+        ChatHeaderPetFrame(mood: mood)
+            .onChange(of: engine.lastFinishedAt) { _, _ in
+                celebrationAt = .now
+            }
+            .task(id: celebrationAt) {
+                guard celebrationAt != nil else { return }
+                do {
+                    try await Task.sleep(for: .seconds(2.4))
+                    celebrationAt = nil
+                } catch {
+                    // A newer completion or disappearance cancels this celebration.
+                }
+            }
+    }
+}
+
+private struct ChatHeaderPetFrame: View {
+    let mood: PetMood
+    var snapshot = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var moodAt = Date.now
+
+    var body: some View {
+        Group {
+            if snapshot || reduceMotion {
+                frame(t: snapshot ? 0.3 : 0, moodAge: snapshot ? 0.3 : .infinity, still: reduceMotion)
+            } else {
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: scenePhase != .active)) { timeline in
+                    frame(t: timeline.date.timeIntervalSinceReferenceDate,
+                          moodAge: timeline.date.timeIntervalSince(moodAt))
+                }
+            }
+        }
+        .onChange(of: mood) { _, _ in moodAt = .now }
+    }
+
+    private func frame(t: Double, moodAge: Double, still: Bool = false) -> some View {
+        var pose = PetLife.pose(t: t, mood: mood, moodAge: moodAge)
+        if still {
+            pose.lid = 0
+            pose.height = 0
+            pose.squash = 0
+            pose.breath = 0
+        }
+        return ArcaPetAvatar(size: 58, mood: mood, t: t, pose: pose)
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+/// Fixed header-only scenes; never starts voice capture, chat, or a task.
+private enum ChatHeaderPetFixture {
+    static var launchMood: PetMood? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-arcaChatPetState"), args.indices.contains(index + 1) else { return nil }
+        switch args[index + 1] {
+        case "idle": return .idle
+        case "listening": return .listening
+        case "thinking": return .thinking
+        case "working": return .working
+        case "done": return .done
+        case "needsYou": return .needsYou
+        default: return nil
+        }
+    }
+}
+#endif
+#endif
