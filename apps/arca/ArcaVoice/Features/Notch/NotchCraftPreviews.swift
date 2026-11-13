@@ -189,9 +189,10 @@ enum NotchCraftPreviews {
         }
     }
 
-    private static func assertDashboardPresentationLifetime() {
+        private static func assertDashboardPresentationLifetime() {
         let agent = NotchAgent()
         let state = NotchPresentationProbeState()
+        let startedAt = ProcessInfo.processInfo.systemUptime
         agent.isPointerInDashboard = { state.pointerInside }
         let panel = NSPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: 240, height: 80),
                             styleMask: [.borderless], backing: .buffered, defer: false)
@@ -199,54 +200,88 @@ enum NotchCraftPreviews {
         panel.level = .statusBar
         panel.appearance = NSAppearance(named: .darkAqua)
         let host = NSHostingView(rootView: NotchPresentationProbe(state: state)
-            .environment(\.dashboardPresentation, agent.dashboardPresentationChanged))
+            .environment(\.dashboardPresentation, { id, presented in
+                agent.dashboardPresentationChanged(id: id, presented: presented)
+                if presented { state.deliveredHolds.insert(id) }
+                else { state.deliveredHolds.remove(id) }
+                assertionLog("flag=\(presented) elapsed=\(elapsed(since: startedAt)) mode=\(agent.mode)")
+            }))
         panel.contentView = host
         panel.orderBack(nil)
         host.layoutSubtreeIfNeeded()
 
         agent.hoverOpen()
         state.presented = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitForAssertion("first presentation delivered", agent: agent) { !state.deliveredHolds.isEmpty }
         agent.hoverClose()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .dashboard, "The presented flag must hold the dashboard")
+        assertStill(.dashboard, "presented popup holds outside", agent: agent)
+        let outsideDismissal = ProcessInfo.processInfo.systemUptime
         state.presented = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-        precondition(agent.mode == .idle, "Flag dismissal outside must resume the grace close")
+        waitForAssertion("outside dismissal delivered", agent: agent, since: outsideDismissal) { state.deliveredHolds.isEmpty }
+        waitForAssertion("outside dismissal closes", agent: agent, since: outsideDismissal) { agent.mode == .idle }
 
         agent.hoverOpen()
         state.pointerInside = true
         state.presented = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitForAssertion("inside presentation delivered", agent: agent) { !state.deliveredHolds.isEmpty }
         agent.hoverClose()
         state.presented = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .dashboard, "Dismissal must query the current inside pointer")
+        waitForAssertion("inside dismissal delivered", agent: agent) { state.deliveredHolds.isEmpty }
+        assertStill(.dashboard, "dismissal queries inside pointer", agent: agent)
         state.pointerInside = false
         agent.hoverClose()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-        precondition(agent.mode == .idle, "No-popup hover behavior must remain unchanged")
+        waitForAssertion("no-popup hover closes", agent: agent) { agent.mode == .idle }
 
         agent.hoverOpen()
         state.presented = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitForAssertion("removal presentation delivered", agent: agent) { !state.deliveredHolds.isEmpty }
         agent.hoverClose()
+        let anchorRemoval = ProcessInfo.processInfo.systemUptime
         state.anchorVisible = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-        precondition(agent.mode == .idle, "Anchor disappearance must release its hold")
+        waitForAssertion("anchor removal delivered", agent: agent, since: anchorRemoval) { state.deliveredHolds.isEmpty }
+        waitForAssertion("anchor removal closes", agent: agent, since: anchorRemoval) { agent.mode == .idle }
 
         state.presented = false
         state.anchorVisible = true
         agent.hoverOpen()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         state.presented = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        waitForAssertion("chat presentation delivered", agent: agent) { !state.deliveredHolds.isEmpty }
         agent.startBlankChat()
+        waitForAssertion("chat mode entered", agent: agent) { agent.mode == .chat }
         state.presented = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .chat, "Late flag dismissal must not change another mode")
+        waitForAssertion("late chat dismissal delivered", agent: agent) { state.deliveredHolds.isEmpty }
+        assertStill(.chat, "late dismissal preserves chat", agent: agent)
         panel.close()
-        print("Notch dashboard presentation-flag assertions passed")
+        assertionLog("presentation-flag assertions passed")
+    }
+
+    private static func waitForAssertion(_ name: String, agent: NotchAgent,
+                                         since beganAt: TimeInterval? = nil, condition: () -> Bool) {
+        let start = beganAt ?? ProcessInfo.processInfo.systemUptime
+        while !condition(), ProcessInfo.processInfo.systemUptime - start < 5 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let result = "\(name) elapsed=\(elapsed(since: start)) mode=\(agent.mode)"
+        assertionLog(result)
+        precondition(condition(), "\(result); condition did not hold within 5s")
+    }
+
+    private static func assertStill(_ mode: NotchAgent.Mode, _ name: String, agent: NotchAgent) {
+        let start = ProcessInfo.processInfo.systemUptime
+        while ProcessInfo.processInfo.systemUptime - start < 1 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let result = "\(name) elapsed=\(elapsed(since: start)) mode=\(agent.mode)"
+        assertionLog(result)
+        precondition(agent.mode == mode, "\(result); expected \(mode) after the grace interval")
+    }
+
+    private static func elapsed(since start: TimeInterval) -> String {
+        String(format: "%.3fs", ProcessInfo.processInfo.systemUptime - start)
+    }
+
+    private static func assertionLog(_ message: String) {
+        FileHandle.standardOutput.write(Data("notch-assert \(message)\n".utf8))
     }
 
     static func desktop(_ scheme: ColorScheme) -> some View {
@@ -291,6 +326,7 @@ private final class NotchPresentationProbeState {
     var presented = false
     var anchorVisible = true
     var pointerInside = false
+    var deliveredHolds: Set<UUID> = []
 }
 
 private struct NotchPresentationProbe: View {
