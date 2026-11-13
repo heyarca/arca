@@ -271,7 +271,10 @@ struct SettingsView: View {
             }
 
             NavigationLink {
-                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
             } label: {
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
@@ -441,6 +444,10 @@ struct SettingsView: View {
             accountSection
 
             #if os(macOS)
+            Section(L("AI 계정", "AI account")) {
+                NavigationLink { AIAccountView() } label: { Text(L("AI 계정", "AI account")) }
+                NavigationLink { ClaudeKeyView() } label: { Text(L("API 키", "API key")) }
+            }
             Section(L("외관", "Appearance")) {
                 Picker(L("외관", "Appearance"), selection: $appearance) {
                     ForEach(MacAppearance.allCases) { choice in
@@ -453,12 +460,18 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
-                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
                 } label: {
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
                 }
                 NavigationLink {
-                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
                 } label: {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
@@ -722,7 +735,10 @@ struct SettingsView: View {
                 Label(L("AI 계정", "AI account"), systemImage: "sparkles")
             }
             NavigationLink {
-                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
             } label: {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
             }

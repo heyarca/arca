@@ -1,0 +1,49 @@
+#if DEBUG && os(macOS)
+import SwiftUI
+import SwiftData
+import AppKit
+import ArcaVoiceKit
+
+extension MacProfileView {
+    static func fixture(_ state: String) -> MacProfileView {
+        var profile = ArcaProfileClient.Profile()
+        profile.displayName = state == "korean" ? "서하 윤" : "Mira Rowan"
+        profile.company = state == "long" ? "Fictional Juniper Research and Community Design Studio" : "Juniper Studio"
+        profile.headline = state == "korean" ? "사람과 에이전트가 함께 일하는 방법을 만들어요." : "Building thoughtful tools for people and their work."
+        return MacProfileView(onNavigate: { _ in }, onTry: { _ in },
+            profile: profile,
+            handles: state == "empty" ? [] : [ProfileCraftFixtures.handle],
+            recentPeople: state == "empty" ? [] : ProfileCraftFixtures.people,
+            peopleCount: state == "empty" ? 0 : ProfileCraftFixtures.people.count,
+            loading: state == "loading", failed: state == "error", loaded: true)
+    }
+}
+
+@MainActor
+ enum MacProfilePreviews {
+    static func render(to directory: URL) {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+            SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self,
+            MemoryFact.self, ReplyProposal.self, ActionProposal.self])
+        let container = try! ModelContainer(for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            for state in ["ready", "empty", "loading", "error", "long", "korean"] {
+                MacWindowPreviews.capture(MacProfileView.fixture(state).modelContainer(container),
+                    size: NSSize(width: 1206, height: 898), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-profile-pane-\(state)-\(suffix).png"))
+            }
+            MacWindowPreviews.capture(MacProfileView.fixture("long").modelContainer(container),
+                size: NSSize(width: 822, height: 698), scheme: scheme,
+                to: directory.appendingPathComponent("mac-profile-pane-compact-\(suffix).png"))
+            for (name, content) in [("skills", AnyView(SkillsView())), ("shop", AnyView(ShopView())),
+                                     ("skins", AnyView(SkinsView())), ("connectors", AnyView(ConnectorsView()))] {
+                MacWindowPreviews.capture(NavigationStack { content }.modelContainer(container),
+                    size: NSSize(width: 1206, height: 898), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-profile-\(name)-\(suffix).png"))
+            }
+        }
+    }
+}
+#endif
