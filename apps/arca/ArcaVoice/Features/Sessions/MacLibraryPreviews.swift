@@ -82,7 +82,12 @@ enum MacLibraryPreviews {
                 to: directory.appendingPathComponent("mac-library-wiki-\(scheme == .light ? "light" : "dark").png"))
         }
         let coordinator = AppServices.shared.coordinator
+        let previousNotes = coordinator.roughNotes
         coordinator.prepareInertRecordingPreview()
+        defer {
+            coordinator.resetInertRecordingPreview()
+            coordinator.roughNotes = previousNotes
+        }
         coordinator.roughNotes = "Ask about the timeline for the fictional project."
         for scheme in [ColorScheme.light, .dark] {
             MacWindowPreviews.capture(
