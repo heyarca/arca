@@ -229,6 +229,7 @@ private struct CompanionInspectorTaskCard: View {
                     .accessibilityLabel(L("작업 검토: \(task.title)", "Review task: \(task.title)"))
             } else {
                 ArcaActionCard(caption: task.title, symbol: isDraftReview ? "envelope" : "checklist",
+                               symbolAsset: isDraftReview ? "MacChatMail" : nil,
                                captionNote: ActionsTaskInfo.urgencyAndDue(task),
                                captionNoteAccent: task.urgency == .now || task.urgency == .today) {
                     Button { expanded = true } label: {
@@ -320,7 +321,8 @@ private struct CompanionReplyCard: View {
     }
 
     var body: some View {
-        ArcaActionCard(caption: caption, symbol: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left") {
+        ArcaActionCard(caption: caption, symbol: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left",
+                       symbolAsset: proposal.sourceRaw == "gmail" ? "MacChatMail" : nil) {
             Button { expanded = true } label: {
                 HStack(spacing: 0) {
                     Text(ChatDraftLabels.status + " · ")

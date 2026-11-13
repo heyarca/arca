@@ -58,9 +58,16 @@ struct ChatTaskCard: View {
     }
 
     private func card(_ task: TodoTask, _ chip: TaskChip) -> some View {
+        #if os(macOS)
+        ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind),
+                       symbolAsset: task.actionKind == .send ? "MacChatMail" : nil) {
+            pill(task, chip)
+        }
+        #else
         ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind)) {
             pill(task, chip)
         }
+        #endif
     }
 
     private static func symbol(for kind: TaskActionKind) -> String {
