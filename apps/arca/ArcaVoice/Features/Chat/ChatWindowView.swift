@@ -49,6 +49,9 @@ struct ChatWindowView: View {
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
             .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
         .background(MacWindowChrome())
+        .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        }
         .foregroundStyle(ArcaTheme.ink)
         .onAppear {
             guard !restored else { return }

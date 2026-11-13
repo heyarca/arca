@@ -161,6 +161,9 @@ struct CompanionHomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
             .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
         .background(MacWindowChrome())
+        .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        }
         .foregroundStyle(ArcaTheme.ink)
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.
@@ -773,11 +776,6 @@ struct MacWindowChrome: NSViewRepresentable {
             window?.titleVisibility = .hidden
             window?.backgroundColor = .clear
             window?.isOpaque = false
-            if let window, window.styleMask.contains(.titled), window.toolbar == nil {
-                window.toolbar = NSToolbar(identifier: "arca-window-chrome")
-                window.toolbarStyle = .unified
-                window.toolbar?.showsBaselineSeparator = false
-            }
         }
     }
 }

@@ -90,6 +90,7 @@ struct ArcaVoiceApp: App {
         .modelContainer(container)
         #if os(macOS)
         .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1440, height: 900)
         .commands { MacShellCommands() }
         #endif
@@ -102,6 +103,7 @@ struct ArcaVoiceApp: App {
         }
         .modelContainer(container)
         .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 520, height: 680)
         .keyboardShortcut("j", modifiers: [.command, .shift])
         #endif
