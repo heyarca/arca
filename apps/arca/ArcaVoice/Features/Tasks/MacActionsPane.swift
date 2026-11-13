@@ -119,17 +119,23 @@ struct MacActionsContent: View {
     private var list: some View {
         VStack(spacing: 14) {
             HStack {
-                Menu {
-                    Button(L("받은 편지 다시 읽기", "Re-read inbox")) { onCommand(.refreshInbox) }
-                    Button(L("메일이나 메시지 붙여넣기", "Paste a mail or message")) { onCommand(.pasteMessage) }
-                } label: {
-                    Text(L("할 일", "Actions"))
-                        .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
-                .foregroundStyle(ArcaTheme.ink)
-                .accessibilityLabel(L("할 일 메뉴", "Actions menu"))
+                Text(L("할 일", "Actions"))
+                    .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
+                    .hidden()
+                    .overlay {
+                        Menu {
+                            Button(L("받은 편지 다시 읽기", "Re-read inbox")) { onCommand(.refreshInbox) }
+                            Button(L("메일이나 메시지 붙여넣기", "Paste a mail or message")) { onCommand(.pasteMessage) }
+                        } label: { Color.clear }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel(L("할 일 메뉴", "Actions menu"))
+                    }
+                    .overlay(alignment: .leading) {
+                        Text(L("할 일", "Actions"))
+                            .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
+                            .foregroundStyle(ArcaTheme.ink).allowsHitTesting(false)
+                    }
                 Spacer()
             }
             .padding(.leading, 8).frame(height: 44)
