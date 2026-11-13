@@ -750,18 +750,21 @@ struct ProfilePersonView: View {
     }
 
     @ViewBuilder private var contactMenu: some View {
-    ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
-        Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
-    }
-    ForEach(current.emails, id: \.self) { email in
-        Button {
-            #if os(iOS)
-            UIPasteboard.general.string = email
-            #else
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(email, forType: .string)
-            #endif
-        
+        ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
+            Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
+        }
+        ForEach(current.emails, id: \.self) { email in
+            Button {
+                #if os(iOS)
+                UIPasteboard.general.string = email
+                #else
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(email, forType: .string)
+                #endif
+            } label: {
+                Label(L("이메일 복사: \(email)", "Copy email: \(email)"), systemImage: "doc.on.doc")
+            }
+        }
     }
 
     private func removeContactPreview() {
