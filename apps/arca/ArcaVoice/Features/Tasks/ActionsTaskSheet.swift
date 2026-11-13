@@ -84,9 +84,8 @@ struct ActionsTaskSheet: View {
         else if task.sourceRaw == "user" { parts.append(L("직접 적음", "You wrote it")) }
         if let due = task.dueAt {
             parts.append(TodoTriage.dueLabel(for: due).text)
-        } else {
-            parts.append(task.urgency.label)
         }
+        parts.append(task.urgency.label)
         return parts.joined(separator: " · ")
     }
 

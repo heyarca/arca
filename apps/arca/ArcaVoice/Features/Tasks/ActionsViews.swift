@@ -56,7 +56,9 @@ struct ActionsNeedsYouCard: View {
     let onEvent: (ActionsEvent) -> Void
 
     var body: some View {
-        ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: context) {
+        ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: context,
+                       captionNote: plainTask.map { ActionsTaskInfo.urgencyAndDue($0) },
+                       captionNoteAccent: plainTask.map { $0.urgency == .now || $0.urgency == .today } ?? false) {
             actionButton
         }
         .contextMenu { contextActions }
@@ -69,6 +71,14 @@ struct ActionsNeedsYouCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(caption)
+    }
+
+    private var plainTask: TodoTask? {
+        switch item {
+        case .proposal: return nil
+        case .draftTask(let task), .failedTask(let task), .manualTask(let task):
+            return task.sourceRaw.hasPrefix("meeting:") ? nil : task
+        }
     }
 
     private var caption: String {
@@ -294,6 +304,9 @@ struct ActionsWorkingRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title).lineLimit(2)
                         .foregroundStyle(ArcaTheme.ink)
+                    Text(ActionsTaskInfo.urgencyAndDue(task))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .foregroundStyle(task.urgency == .now || task.urgency == .today ? ArcaTheme.o1 : ArcaTheme.mute)
                     statusLine
                 }
                 Spacer(minLength: 0)
@@ -427,6 +440,11 @@ struct ActionsAskRow: View {
 // MARK: - Task facts shared by the sheet and rows
 
 enum ActionsTaskInfo {
+    static func urgencyAndDue(_ task: TodoTask) -> String {
+        [task.urgency.label, task.dueAt.map { TodoTriage.dueLabel(for: $0).text }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     #if os(iOS)
     @MainActor
     static func cancelLocalWork(_ task: TodoTask) {

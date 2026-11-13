@@ -194,41 +194,51 @@ struct ArcaActionCard<Action: View>: View {
     var caption: String
     var symbol: String
     var trailingLabel: String? = nil
+    var captionNote: String? = nil
+    var captionNoteAccent = false
     @ViewBuilder var action: () -> Action
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Group {
-                if dynamicTypeSize.isAccessibilitySize, let trailingLabel {
-                    HStack(alignment: .top, spacing: 7.33) {
-                        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(caption)
-                                .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(trailingLabel)
-                                .arcaTypography(size: 13, lineHeight: 16)
-                                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize, let trailingLabel {
+                        HStack(alignment: .top, spacing: 7.33) {
+                            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(caption)
+                                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(trailingLabel)
+                                    .arcaTypography(size: 13, lineHeight: 16)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                    }
-                } else {
-                    HStack(spacing: 7.33) {
-                        Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                        Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                            .lineLimit(trailingLabel == nil ? nil : 1)
-                            .layoutPriority(trailingLabel == nil ? 0 : 1)
-                        if let trailingLabel {
-                            Spacer(minLength: 4)
-                            Text(trailingLabel)
-                                .arcaTypography(size: 13, lineHeight: 16)
-                                .lineLimit(1)
-                                .layoutPriority(1)
-                                .multilineTextAlignment(.trailing)
+                    } else {
+                        HStack(spacing: 7.33) {
+                            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                .lineLimit(trailingLabel == nil ? nil : 1)
+                                .layoutPriority(trailingLabel == nil ? 0 : 1)
+                            if let trailingLabel {
+                                Spacer(minLength: 4)
+                                Text(trailingLabel)
+                                    .arcaTypography(size: 13, lineHeight: 16)
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                                    .multilineTextAlignment(.trailing)
+                            }
                         }
                     }
                 }
+                .foregroundStyle(ArcaTheme.mute)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let captionNote {
+                    Text(captionNote)
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .foregroundStyle(captionNoteAccent ? ArcaTheme.o1 : ArcaTheme.mute)
+                        .padding(.leading, 25.33)
+                }
             }
-            .foregroundStyle(ArcaTheme.mute)
-            .frame(maxWidth: .infinity, alignment: .leading)
             ArcaInsetPill(content: action)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)

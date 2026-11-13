@@ -89,7 +89,7 @@ struct TaskListView: View {
         let args = ProcessInfo.processInfo.arguments
         #if targetEnvironment(simulator)
         if let mode = UserDefaults.standard.string(forKey: "arcaActionsSheetPreview"),
-           ["task", "result", "task-gone", "result-gone", "failed-draft", "failed-run", "running", "tossed", "project-running"].contains(mode) {
+           ["task", "result", "task-gone", "result-gone", "failed-draft", "failed-run", "running", "tossed", "project-running", "plain-urgency", "task-due"].contains(mode) {
             let task = TodoTask(title: "Fictional task", actionKind: .manual, source: "user")
             task.resultMarkdown = "Fixture result. Nothing was sent."
             context.insert(task)
@@ -123,8 +123,18 @@ struct TaskListView: View {
                     assert(projects.first?.sendComplete == false)
                 }
             }
+            if mode == "plain-urgency" || mode == "task-due" {
+                task.title = "Fictional due task"
+                task.urgency = .today
+                task.dueAt = Calendar.current.date(byAdding: .day, value: 1, to: .now)
+                if mode == "plain-urgency" {
+                    let undated = TodoTask(title: "Fictional undated task", actionKind: .manual, source: "user")
+                    undated.urgency = .soon
+                    context.insert(undated)
+                }
+            }
             try? context.save()
-            if mode == "project-running" { return }
+            if mode == "project-running" || mode == "plain-urgency" { return }
             if mode == "failed-draft", UserDefaults.standard.bool(forKey: "arcaActionsRetryPreview") {
                 handle(ActionsTaskInfo.hasDraftInLatestRun(task) ? .reviewTask(task) : .openTask(task))
             } else if mode.hasPrefix("result") {
