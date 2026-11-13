@@ -326,6 +326,7 @@ enum ChatTaskPreviews {
         ActionsCraftPreviews.renderAll(into: dir)
         MacRegressionPreviews.render(to: dir)
         MacChatPreviews.render(to: dir)
+        MacActionsPreviews.render(to: dir)
         let (container, ids) = seeded()
         let chatScenes: [(String, AnyView)] = [
             ("craft-chat", AnyView(craftChat(ids))),
