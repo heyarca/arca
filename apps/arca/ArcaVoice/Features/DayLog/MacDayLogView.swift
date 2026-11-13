@@ -137,8 +137,9 @@ struct MacDayContent: View {
 
     private var status: some View {
         HStack(spacing: 7) {
-            Circle().fill(enabled ? ArcaTheme.speakerColors[2] : ArcaTheme.mute).frame(width: 7, height: 7)
-            Text(isToday ? (enabled ? L("하루를 기록하고 있어요", "Recording the day") : L("데이 트래커가 꺼져 있어요", "Day Tracker is off"))
+            Circle().fill(permissionNeeded ? ArcaTheme.o1 : enabled ? ArcaTheme.speakerColors[2] : ArcaTheme.mute).frame(width: 7, height: 7)
+            Text(isToday ? (permissionNeeded ? L("화면 기록을 허용해주세요", "Allow Screen Recording")
+                 : enabled ? L("하루를 기록하고 있어요", "Recording the day") : L("데이 트래커가 꺼져 있어요", "Day Tracker is off"))
                  : date.formatted(date: .abbreviated, time: .omitted))
                 .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
             if isToday && enabled && snapshotsEnabled {
