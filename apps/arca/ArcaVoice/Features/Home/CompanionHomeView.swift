@@ -85,13 +85,6 @@ struct CompanionHomeView: View {
     @State private var tourFocus: ArcaSection?
     @State private var sidebarFrames: [ArcaSection: CGRect] = [:]
 
-    init(initialSection: ArcaSection = .home, selectedSession: RecordingSession? = nil,
-         showingRecorder: Bool = false, showingRightRail: Bool = false) {
-        _mode = State(initialValue: initialSection)
-        _selectedSession = State(initialValue: selectedSession)
-        _showRecorder = State(initialValue: showingRecorder)
-        _showRightRail = State(initialValue: showingRightRail)
-    }
 
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
@@ -941,7 +934,7 @@ enum MacWindowPreviews {
                     to: directory.appendingPathComponent("mac-shell-device-fixtures-\(scheme == .light ? "light" : "dark").png"))
             for (key, section, selected, recorder) in scenes {
                 let size = key.contains("compact") ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
-                capture(CompanionHomeView(initialSection: section, selectedSession: selected,
+                capture(CompanionHomeView.preview(initialSection: section, selectedSession: selected,
                                           showingRecorder: recorder, showingRightRail: key.contains("inspector"))
                     .modelContainer(container), size: size, scheme: scheme,
                     to: directory.appendingPathComponent("mac-\(key)-\(scheme == .light ? "light" : "dark").png"))
@@ -949,7 +942,7 @@ enum MacWindowPreviews {
             let empty = try! ModelContainer(for: schema,
                 configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
             for section in [ArcaSection.chat, .library, .tasks] {
-                capture(CompanionHomeView(initialSection: section).modelContainer(empty),
+                capture(CompanionHomeView.preview(initialSection: section).modelContainer(empty),
                         size: NSSize(width: 1440, height: 900), scheme: scheme,
                         to: directory.appendingPathComponent("mac-shell-empty-\(section.rawValue)-\(scheme == .light ? "light" : "dark").png"))
             }
@@ -995,8 +988,18 @@ enum MacWindowPreviews {
 
 #if DEBUG && os(macOS)
 extension CompanionHomeView {
+    static func preview(initialSection: ArcaSection = .home, selectedSession: RecordingSession? = nil,
+                        showingRecorder: Bool = false, showingRightRail: Bool = false) -> CompanionHomeView {
+        var view = CompanionHomeView()
+        view._mode = State(initialValue: initialSection)
+        view._selectedSession = State(initialValue: selectedSession)
+        view._showRecorder = State(initialValue: showingRecorder)
+        view._showRightRail = State(initialValue: showingRightRail)
+        return view
+    }
+
     static func chatPreview(_ chat: ChatSession, showsInspector: Bool) -> CompanionHomeView {
-        var view = CompanionHomeView(initialSection: .chat, showingRightRail: showsInspector)
+        var view = CompanionHomeView.preview(initialSection: .chat, showingRightRail: showsInspector)
         view._chat = State(initialValue: chat)
         view._activeConversationId = State(initialValue: chat.conversationId)
         return view
