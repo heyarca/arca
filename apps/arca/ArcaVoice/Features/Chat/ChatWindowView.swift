@@ -9,6 +9,7 @@ import ArcaVoiceKit
 /// other conversation.
 struct ChatWindowView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.colorScheme) private var colorScheme
     @State private var chat: ChatSession
     @State private var restored = false
 
@@ -40,8 +41,14 @@ struct ChatWindowView: View {
                 .id(chat.conversationId)
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 20)
         }
+        .padding(1)
         .frame(minWidth: 440, minHeight: 520)
+        .ignoresSafeArea(.container, edges: .top)
         .background(ArcaTheme.bg)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
+        .background(MacWindowChrome())
         .foregroundStyle(ArcaTheme.ink)
         .onAppear {
             guard !restored else { return }

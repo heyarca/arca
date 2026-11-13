@@ -762,7 +762,7 @@ private struct MacSidebarDevicePresence: View {
     }
 }
 
-private struct MacWindowChrome: NSViewRepresentable {
+struct MacWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ChromeView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
