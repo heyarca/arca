@@ -48,6 +48,7 @@ final class NotchWindowController {
             defer: false
         )
         panel.level = .statusBar
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
@@ -60,6 +61,7 @@ final class NotchWindowController {
         // hosting tree's environment — the notch panel is outside the SwiftUI
         // scene, so nothing injects it for us.
         let root = NotchView(agent: agent, coordinator: coordinator, geometry: geometry)
+            .environment(\.colorScheme, .dark)
             .modelContainer(container)
             .tint(ArcaFace.ember)
         let hosting = FirstMouseHostingView(rootView: root)

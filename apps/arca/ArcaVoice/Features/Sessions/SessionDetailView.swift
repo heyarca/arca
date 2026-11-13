@@ -1577,6 +1577,7 @@ enum LibraryCraftPreviews {
 @MainActor
 enum MacRegressionPreviews {
     static func render(to directory: URL) {
+        MacWindowPreviews.render(to: directory)
         let markdown = """
         # Meeting notes
         The team reviewed the draft and agreed on the next step.
