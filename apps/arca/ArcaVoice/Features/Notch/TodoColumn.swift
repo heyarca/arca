@@ -276,6 +276,7 @@ struct TodoColumn: View {
 struct TodoTaskRow: View {
     @Bindable var task: TodoTask
     let level: AutonomyLevel
+    var adaptiveStyle = false
     @Environment(\.modelContext) private var context
     @State private var hovering = false
 
@@ -289,7 +290,7 @@ struct TodoTaskRow: View {
                     RelaySync.shared.scheduleSync()
                 } label: {
                     Image(systemName: task.state == .done ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(adaptiveStyle ? ArcaTheme.mute : .white.opacity(0.5))
                 }
                 .buttonStyle(.arcaPress)
 
@@ -320,7 +321,7 @@ struct TodoTaskRow: View {
                     if !task.autonomyRationale.isEmpty {
                         Text(task.autonomyRationale)
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(adaptiveStyle ? ArcaTheme.dim : .white.opacity(0.45))
                             .lineLimit(2)
                     }
                     statusLine
@@ -343,9 +344,9 @@ struct TodoTaskRow: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(adaptiveStyle ? ArcaTheme.mute : .white.opacity(0.55))
                             .frame(width: 20, height: 20)
-                            .background(.white.opacity(0.1), in: Circle())
+                            .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.1), in: Circle())
                     }
                     .buttonStyle(.arcaPress)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
@@ -356,7 +357,7 @@ struct TodoTaskRow: View {
             }
         }
         .padding(10)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+        .background(adaptiveStyle ? ArcaTheme.surface : .white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.15)) { hovering = inside }
         }
@@ -373,7 +374,7 @@ struct TodoTaskRow: View {
             }
         case .done where task.resultMarkdown != nil:
             Text(task.resultMarkdown ?? "").font(.caption)
-                .foregroundStyle(.white.opacity(0.6)).lineLimit(3)
+                .foregroundStyle(adaptiveStyle ? ArcaTheme.dim : .white.opacity(0.6)).lineLimit(3)
         case .failed:
             Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).font(.caption).foregroundStyle(.orange)
         default:
@@ -398,7 +399,7 @@ struct TodoTaskRow: View {
         } else if task.actionKind == .manual && task.state == .open && !task.autonomyRationale.isEmpty {
             Image(systemName: "person.fill")
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.35))
+                .foregroundStyle(adaptiveStyle ? ArcaTheme.mute : .white.opacity(0.35))
                 .help(L("직접 해야 하는 일이에요", "This one needs you"))
         }
     }

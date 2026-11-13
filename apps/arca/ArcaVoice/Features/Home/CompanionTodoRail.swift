@@ -4,13 +4,14 @@ import SwiftData
 import ArcaVoiceKit
 
 struct CompanionTodoRail: View {
+    var onHide: (() -> Void)? = nil
+
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "failed" && $0.stateRaw != "trashed" },
            sort: \TodoTask.createdAt, order: .reverse) private var openTasks: [TodoTask]
     @Query(sort: \TodoTask.updatedAt, order: .reverse) private var allTasks: [TodoTask]
     @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "sent" },
            sort: \ReplyProposal.createdAt, order: .reverse) private var allProposals: [ReplyProposal]
-    /// Open cards plus planned ones sent in the last 12 hours (folded summary).
     private var proposals: [ReplyProposal] {
         allProposals.filter { p in
             p.stateRaw != "sent" || (p.planJSON != nil && (p.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600))
@@ -25,73 +26,98 @@ struct CompanionTodoRail: View {
     private var processed: [TodoTask] {
         allTasks.filter { $0.state == .done || $0.state == .failed }.prefix(8).map { $0 }
     }
-    /// What the human actually has to look at — their own tasks and anything
-    /// waiting on their decision. Urgency → due date → newest.
     private var humanTasks: [TodoTask] {
-        openTasks.filter(TodoTriage.needsHuman).sorted(by: TodoTriage.humanOrder)
+        openTasks.filter { $0.state != .running && TodoTriage.needsHuman($0) }
+            .sorted(by: TodoTriage.humanOrder)
     }
-    /// ARCA's harvested suggestions — tucked behind a fold so they never bury
-    /// the real work.
+    private var runningTasks: [TodoTask] {
+        openTasks.filter { $0.state == .running }
+    }
     private var suggestions: [TodoTask] {
-        openTasks.filter { !TodoTriage.needsHuman($0) }
+        openTasks.filter { $0.state != .running && !TodoTriage.needsHuman($0) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(L("할 일", "To-dos"), systemImage: "checklist")
-                    .font(.system(.title3, weight: .bold))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(L("확인이 필요해요", "Needs you"))
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 Spacer()
+                if let onHide {
+                    Button(action: onHide) {
+                        Image(systemName: "sidebar.right")
+                            .font(.system(size: 20, weight: .medium))
+                            .frame(width: 36, height: 36)
+                            .arcaGlass(radius: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("확인 패널 숨기기", "Hide inspector"))
+                    .accessibilityLabel(L("확인 패널 숨기기", "Hide inspector"))
+                }
             }
-
-            quickAdd
+            .padding(.leading, 4)
+            .frame(height: 43)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if humanTasks.isEmpty {
+                    ForEach(proposals) { proposal in
+                        CompanionReplyCard(proposal: proposal)
+                    }
+                    if humanTasks.isEmpty && proposals.isEmpty {
                         emptyLine(L("지금 확인할 일이 없어요", "Nothing needs you right now"))
-                    } else {
-                        ForEach(humanTasks) { task in
-                            TodoTaskRow(task: task, level: level)
+                    }
+                    ForEach(humanTasks) { task in
+                        CompanionInspectorTaskCard(task: task, level: level)
+                    }
+                    if !runningTasks.isEmpty {
+                        sectionLabel(L("진행 중", "Running"), count: runningTasks.count)
+                        ForEach(runningTasks) { task in
+                            CompanionInspectorTaskCard(task: task, level: level)
                         }
                     }
-
-                    suggestionsSection
                     processedSection
-                    proposalsSection
+                    suggestionsSection
+                    quickAdd
                 }
-                .padding(.bottom, 18)
+                .padding(.bottom, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .foregroundStyle(ArcaTheme.ink)
+        .tint(ArcaTheme.ember)
+        .background(ArcaTheme.bg)
+    }
+
+    private func sectionLabel(_ title: String, count: Int, expanded: Bool? = nil) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+            Spacer()
+            Text(count.formatted()).monospacedDigit()
+            if let expanded {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
             }
         }
-        .padding(16)
-        .foregroundStyle(.white)
-        .background(Color.white.opacity(0.035))
+        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+        .foregroundStyle(ArcaTheme.mute)
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
     }
 
     @ViewBuilder private var suggestionsSection: some View {
         if !suggestions.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    withAnimation(.spring(duration: 0.25)) { showSuggestions.toggle() }
-                } label: {
-                    HStack {
-                        Label(L("제안 \(suggestions.count)개",
-                                suggestions.count == 1
-                                    ? "1 ARCA suggestion"
-                                    : "\(suggestions.count) ARCA suggestions"),
-                              systemImage: "sparkles")
-                        Spacer()
-                        Image(systemName: showSuggestions ? "chevron.down" : "chevron.right")
-                    }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.55))
-                }
-                .buttonStyle(.arcaPress)
-
-                if showSuggestions {
-                    ForEach(suggestions) { task in
-                        TodoTaskRow(task: task, level: level)
-                    }
+            Button {
+                withAnimation(.spring(duration: 0.25)) { showSuggestions.toggle() }
+            } label: {
+                sectionLabel(L("ARCA의 제안", "ARCA suggestions"), count: suggestions.count,
+                             expanded: showSuggestions)
+            }
+            .buttonStyle(.plain)
+            if showSuggestions {
+                ForEach(suggestions) { task in
+                    CompanionInspectorTaskCard(task: task, level: level)
                 }
             }
         }
@@ -101,79 +127,68 @@ struct CompanionTodoRail: View {
         HStack(spacing: 8) {
             TextField(L("맡길 일을 적어주세요", "Add something to hand off"), text: $draft)
                 .textFieldStyle(.plain)
-                .font(.system(.callout))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .arcaTypography(size: 13, lineHeight: 16)
                 .onSubmit(add)
             Button(action: add) {
                 Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaTheme.ember)
+                    .font(.system(size: 20))
+                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                     ? ArcaTheme.mute : ArcaTheme.ember)
             }
-            .buttonStyle(.arcaPress)
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("할 일 추가", "Add task"))
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .padding(16)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
     }
 
     private var processedSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 withAnimation(.spring(duration: 0.25)) { showProcessed.toggle() }
             } label: {
-                HStack {
-                    Label(L("대신 처리했어요", "Handled for you"), systemImage: "checkmark.seal.fill")
-                    Spacer()
-                    Image(systemName: showProcessed ? "chevron.down" : "chevron.right")
-                }
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.green)
+                sectionLabel(L("대신 처리했어요", "Handled for you"), count: processed.count,
+                             expanded: showProcessed)
             }
-            .buttonStyle(.arcaPress)
-
+            .buttonStyle(.plain)
             if showProcessed {
                 if processed.isEmpty {
                     emptyLine(L("대신 처리한 일이 생기면 여기에 보여요.", "Tasks I handle for you show up here."))
                 } else {
-                    ForEach(processed) { task in
-                        DisclosureGroup {
-                            Text(task.resultMarkdown ?? L("결과가 비어 있어요.",
-                                                          "The result came back empty."))
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.68))
-                                .textSelection(.enabled)
-                                .padding(.top, 4)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: task.state == .failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                    .foregroundStyle(task.state == .failed ? .orange : .green)
-                                Text(task.title)
-                                    .font(.caption)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(task.updatedAt, style: .relative)
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.42))
+                    VStack(spacing: 0) {
+                        ForEach(processed) { task in
+                            DisclosureGroup {
+                                Text(task.resultMarkdown ?? L("결과가 비어 있어요.", "The result came back empty."))
+                                    .arcaTypography(size: 13, lineHeight: 18)
+                                    .foregroundStyle(ArcaTheme.dim)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.bottom, 12)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: task.state == .failed
+                                          ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                        .foregroundStyle(task.state == .failed ? ArcaTheme.ember : ArcaTheme.ink)
+                                        .font(.system(size: 18))
+                                    Text(task.title)
+                                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Text(task.updatedAt, style: .relative)
+                                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                                        .foregroundStyle(ArcaTheme.mute)
+                                }
+                                .frame(minHeight: 40)
+                            }
+                            if task.id != processed.last?.id {
+                                Rectangle().fill(ArcaTheme.line).frame(height: 1)
                             }
                         }
-                        .padding(9)
-                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
                     }
-                }
-            }
-        }
-    }
-
-    private var proposalsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(L("답장 확인", "Replies to review"), systemImage: "bubble.left.and.text.bubble.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(ArcaTheme.ember)
-            if proposals.isEmpty {
-                emptyLine(L("확인할 답장이 생기면 여기에 보여요.", "Replies that need your OK show up here."))
-            } else {
-                ForEach(proposals) { proposal in
-                    ReplyApprovalRow(proposal: proposal)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
                 }
             }
         }
@@ -181,11 +196,11 @@ struct CompanionTodoRail: View {
 
     private func emptyLine(_ text: String) -> some View {
         Text(text)
-            .font(.caption)
-            .foregroundStyle(.white.opacity(0.42))
+            .arcaTypography(size: 13, lineHeight: 18)
+            .foregroundStyle(ArcaTheme.mute)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+            .padding(16)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
     }
 
     private func add() {
@@ -196,6 +211,122 @@ struct CompanionTodoRail: View {
         context.insert(task)
         try? context.save()
         Task { await TaskEngine.shared.classify(task) }
+    }
+}
+
+private struct CompanionInspectorTaskCard: View {
+    let task: TodoTask
+    let level: AutonomyLevel
+    @State private var expanded = false
+
+    private var steps: [PlanStep] { ActionPlan.ordered(ActionPlan.decode(task.planJSON)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: task.state == .running ? 10 : 20) {
+            HStack(spacing: 8) {
+                if task.state == .running {
+                    ArcaPet(size: 24, mood: .working).frame(width: 24, height: 24)
+                } else {
+                    Image(systemName: "checklist").font(.system(size: 18))
+                }
+                Text(task.title)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if task.state == .running && !steps.isEmpty {
+                    Text("\(steps.filter { $0.status == .done }.count)/\(steps.count)")
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                }
+            }
+            .foregroundStyle(task.state == .running ? ArcaTheme.ink : ArcaTheme.mute)
+
+            if task.state == .running && !steps.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(steps) { step in
+                        Capsule()
+                            .fill(step.status == .done ? ArcaTheme.ink
+                                  : step.status == .running ? ArcaTheme.ember : ArcaTheme.surface3)
+                            .frame(height: 5)
+                    }
+                }
+                .accessibilityLabel(L("완료한 단계 \(steps.filter { $0.status == .done }.count)개, 전체 \(steps.count)개",
+                                      "\(steps.filter { $0.status == .done }.count) of \(steps.count) steps completed"))
+            }
+
+            if task.state == .running, let currentStep = steps.first(where: { $0.status == .running }) {
+                Text(currentStep.label(korean: ArcaLanguage.isKorean))
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .lineLimit(1)
+            }
+
+            Button {
+                withAnimation(.spring(duration: 0.25)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    if let due = task.dueAt {
+                        Text(TodoTriage.dueLabel(for: due).text + " ·")
+                            .foregroundStyle(ArcaTheme.mute)
+                    }
+                    Text(expanded ? L("접기", "Hide details") : L("할 일 확인", "Review task"))
+                }
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(ArcaTheme.control, in: Capsule())
+                .overlay(Capsule().strokeBorder(ArcaTheme.line, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                TodoTaskRow(task: task, level: level, adaptiveStyle: true)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, task.state == .running ? 16 : 20)
+        .padding(.bottom, 16)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+    }
+}
+
+private struct CompanionReplyCard: View {
+    let proposal: ReplyProposal
+    @State private var expanded = false
+
+    private var caption: String {
+        if let subject = proposal.subject, !subject.isEmpty { return subject }
+        if !proposal.author.isEmpty { return proposal.author }
+        if !proposal.channel.isEmpty { return proposal.channel }
+        return L("답장 확인", "Reply to review")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Label(caption, systemImage: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left")
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.mute)
+                .lineLimit(1)
+            if proposal.stateRaw == "sent" {
+                ReplyApprovalRow(proposal: proposal)
+            } else {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(L("초안 ·", "Draft ·")).foregroundStyle(ArcaTheme.mute)
+                        Text(expanded ? L("접기", "Hide draft") : L("답장 확인", "Review reply"))
+                    }
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(ArcaTheme.control, in: Capsule())
+                    .overlay(Capsule().strokeBorder(ArcaTheme.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                if expanded { ReplyApprovalRow(proposal: proposal) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
     }
 }
 #endif
