@@ -76,8 +76,23 @@ struct ActionsReviewBody: View {
     @State private var revising = false
     @State private var failure: String?
     @State private var copied = false
+    #if os(macOS)
+    var desktop = false
+    var project: ActionsBoard.Project? = nil
+    var onEvent: (ActionsEvent) -> Void = { _ in }
+    @State private var showLegacyControls = false
+    @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
+    #endif
 
     var body: some View {
+        #if os(macOS)
+        if desktop { desktopReview } else { standardReview }
+        #else
+        standardReview
+        #endif
+    }
+
+    private var standardReview: some View {
         VStack(alignment: .leading, spacing: 12) {
             sourceLine
             infoCard
@@ -585,6 +600,181 @@ struct ActionsReviewBody: View {
         }
     }
 }
+
+
+#if os(macOS)
+private extension ActionsReviewBody {
+    var desktopReview: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: geometry.size.width >= 700 ? 150 : 43, height: 43)
+                    Spacer(minLength: 0)
+                    ArcaHeaderTitlePill(title: L("보내기 전 검토", "Review before sending"))
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Menu {
+                            if case .proposal = subject {
+                                Button(L("바꾸기", "Change")) { showDirection = true }
+                                Button(L("답장 컨트롤", "Reply controls")) { showLegacyControls = true }
+                            }
+                            if originalText != nil {
+                                Button(L("받은 내용 보기", "Show original")) { showingOriginal.toggle() }
+                            }
+                            Button(L("복사하기", "Copy")) { copyDraft(); copied = true }
+                            ShareLink(item: draftText) { Text(L("공유하기", "Share")) }
+                            if case .task(let task) = subject {
+                                ActionsTaskMenu(task: task, onEvent: onEvent)
+                                Button(L("작업 컨트롤", "Task controls")) { showLegacyControls = true }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium))
+                                .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
+                        }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel(L("더 보기", "More"))
+                    }.frame(width: geometry.size.width >= 700 ? 150 : 43)
+                }
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                ScrollView {
+                    if geometry.size.width >= 820 {
+                        HStack(alignment: .top, spacing: 12) {
+                            desktopDraft.frame(width: 394)
+                            desktopContext.frame(width: 394)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4).padding(.bottom, 12)
+                    } else {
+                        VStack(spacing: 12) {
+                            desktopDraft
+                            desktopContext
+                        }
+                        .frame(maxWidth: 394).padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4).padding(.bottom, 12)
+                    }
+                }
+                desktopFooter
+            }
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+        .focusable()
+        .onKeyPress(.return, phases: .down) { press in
+            guard press.modifiers.contains(.command), canSend, !sending, !revising else { return .ignored }
+            send()
+            return .handled
+        }
+        .popover(isPresented: $showLegacyControls) {
+            Group {
+                switch subject {
+                case .proposal(let proposal): ReplyApprovalRow(proposal: proposal)
+                case .task(let task):
+                    TodoTaskRow(task: task, level: AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly, adaptiveStyle: true)
+                }
+            }
+            .padding(20).frame(width: 420).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+        }
+        .analyticsPrivate()
+    }
+
+    var desktopDraft: some View {
+        VStack(spacing: 12) {
+            ArcaInfoCard {
+                cardHeader
+                ArcaInfoFields {
+                    if let target = sendTarget { ArcaInfoField(label: targetLabel, value: target) }
+                    if let subjectLine { ArcaInfoField(label: L("제목", "Subject"), value: subjectLine) }
+                }
+                Rectangle().fill(ArcaTheme.line).frame(height: 1)
+                bodyText
+                if let attachment = attachmentName { ActionsAttachmentRow(name: attachment, path: attachmentPath) }
+                if canEdit {
+                    Button { editing.toggle() } label: {
+                        Text(editing ? L("고치기 끝내기", "Done editing") : L("초안 고치기", "Edit draft"))
+                            .underline().foregroundStyle(ArcaTheme.link)
+                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    }.buttonStyle(.plain)
+                }
+            }
+            if showDirection {
+                ArcaInfoCard {
+                    TextField(L("바꿀 내용을 알려주세요", "Tell ARCA what to change"), text: $direction, axis: .vertical)
+                        .textFieldStyle(.plain).arcaTypography(size: 15, lineHeight: 20).onSubmit(applyDirection)
+                    Button(L("적용", "Apply"), action: applyDirection)
+                        .disabled(revising || sending || direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            if showingOriginal, let originalText {
+                ArcaInfoCard {
+                    Text(originalText).arcaTypography(size: 15, lineHeight: 20).textSelection(.enabled)
+                }
+            }
+            if let message = failure ?? previousFailure {
+                Text(message).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+            }
+            if sendTarget == nil {
+                Text(L("받는 사람을 찾지 못했어요. 더 보기에서 초안을 복사하거나 공유해 주세요.",
+                       "No recipient found. Use More to copy or share the draft."))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            }
+        }
+    }
+
+    var desktopContext: some View {
+        VStack(spacing: 12) {
+            sourceLine
+            if let project { ActionsProjectCard(project: project, onEvent: onEvent) }
+        }
+    }
+
+    var desktopFooter: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Text(sendCaption).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+                Spacer(minLength: 10)
+                desktopSendButtons
+            }
+            VStack(alignment: .trailing, spacing: 10) {
+                Text(sendCaption).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+                desktopSendButtons
+            }
+        }
+        .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 20)
+    }
+
+    var desktopSendButtons: some View {
+        HStack(spacing: 10) {
+            if case .proposal(let proposal) = subject, ["proposed", "failed"].contains(proposal.stateRaw) {
+                Button {
+                    guard !sending, !revising, ["proposed", "failed"].contains(proposal.stateRaw) else { return }
+                    AmbientOps.shared.skip(proposal, context: context)
+                    onClose()
+                } label: {
+                    Text(L("건너뛰기", "Skip"))
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .medium, tracking: -0.16)
+                        .frame(width: 110, height: 52).arcaGlass(radius: 26, desktop: true)
+                }.buttonStyle(.plain).disabled(sending || revising)
+            }
+            if canSend || sending {
+                Button(action: send) {
+                    HStack(spacing: 9) {
+                        if sending { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "paperplane").font(.system(size: 18)) }
+                        Text(sendLabel).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                        Text("⌘↩").arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(ArcaTheme.primaryGlyph.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .foregroundStyle(ArcaTheme.primaryGlyph).frame(width: 230, height: 52)
+                    .background(ArcaTheme.primaryButton, in: Capsule())
+                }.buttonStyle(.plain).disabled(sending || revising || !canSend)
+            }
+        }
+    }
+}
+#endif
 
 /// The draft body, editable in place — `@Bindable` needs its own view.
 struct ActionsDraftText: View {
