@@ -27,7 +27,11 @@ struct PlanStepList: View {
             }
         }
         .sheet(isPresented: $showCalendarConnect, onDismiss: { retry() }) {
+            #if os(macOS)
+            NavigationStack { CalendarConnectView() }.background(ArcaTheme.bg)
+            #else
             NavigationStack { CalendarConnectView() }.arcaLegacyDark()
+            #endif
         }
     }
 
