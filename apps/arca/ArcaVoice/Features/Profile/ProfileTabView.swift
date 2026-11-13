@@ -1283,6 +1283,15 @@ enum ProfileCraftFixtures {
 }
 
 #if os(macOS)
+extension ProfilePeopleView {
+    static func fixture() -> ProfilePeopleView {
+        var view = ProfilePeopleView()
+        view._people = State(initialValue: ProfileCraftFixtures.people)
+        view._loadedQuery = State(initialValue: "")
+        return view
+    }
+}
+
 extension ProfilePersonView {
     static func fixture(_ scene: String) -> ProfilePersonView {
         let person = ProfileCraftFixtures.person

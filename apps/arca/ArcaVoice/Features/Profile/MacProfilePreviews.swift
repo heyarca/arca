@@ -17,7 +17,9 @@ import ArcaVoiceKit
     static func render(to directory: URL) {
         let oldSeed = UserDefaults.standard.object(forKey: "arcaProfileSeed")
         let oldScene = UserDefaults.standard.object(forKey: "arcaProfileScene")
+        let oldLanguage = ArcaLanguage.shared.choice
         defer {
+            ArcaLanguage.shared.set(oldLanguage)
             UserDefaults.standard.set(oldSeed, forKey: "arcaProfileSeed")
             UserDefaults.standard.set(oldScene, forKey: "arcaProfileScene")
         }
@@ -25,10 +27,12 @@ import ArcaVoiceKit
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             for state in ["ready", "empty", "loading", "error", "long", "korean", "many"] {
+                ArcaLanguage.shared.set(state == "korean" ? .korean : .english)
                 MacWindowPreviews.capture(MacProfileView.fixture(state).modelContainer(container),
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-profile-pane-\(state)-\(suffix).png"))
             }
+            ArcaLanguage.shared.set(.english)
             MacWindowPreviews.capture(MacProfileView.fixture("long").modelContainer(container),
                 size: NSSize(width: 822, height: 698), scheme: scheme,
                 to: directory.appendingPathComponent("mac-profile-pane-compact-\(suffix).png"))
@@ -39,7 +43,7 @@ import ArcaVoiceKit
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-profile-\(scene)-\(suffix).png"))
             }
-            MacWindowPreviews.capture(NavigationStack { ProfilePeopleView() }.modelContainer(container),
+            MacWindowPreviews.capture(NavigationStack { ProfilePeopleView.fixture() }.modelContainer(container),
                 size: NSSize(width: 1206, height: 898), scheme: scheme,
                 to: directory.appendingPathComponent("mac-profile-people-\(suffix).png"))
             UserDefaults.standard.set(oldSeed, forKey: "arcaProfileSeed")
