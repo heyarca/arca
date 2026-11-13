@@ -150,11 +150,12 @@ struct ArcaTextBubble<Content: View>: View {
 }
 
 struct ArcaInfoCard<Content: View>: View {
+    var maxWidth: CGFloat = 394
     @ViewBuilder var content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12, content: content)
             .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 18)
-            .frame(maxWidth: 394, alignment: .leading)
+            .frame(maxWidth: maxWidth, alignment: .leading)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .foregroundStyle(ArcaTheme.ink)
     }
