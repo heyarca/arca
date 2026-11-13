@@ -474,8 +474,6 @@ struct StateDot: View {
     }
 }
 
-/// The pet line at the top of the Mac chat window: the living pet and its
-/// name. The phone chat uses the floating header identity instead.
 /// The chat composer in the Crafted shape: a 392x52 glass capsule with
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.
