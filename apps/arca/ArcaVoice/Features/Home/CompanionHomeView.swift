@@ -1029,7 +1029,7 @@ private struct CompanionDraftComposer: View {
     }
 }
 
-private #endif
+#endif
 
 
 #if DEBUG && os(macOS)
