@@ -51,6 +51,12 @@ enum MacProfilePreviews {
                 to: directory.appendingPathComponent("mac-profile-people-\(suffix).png"))
             UserDefaults.standard.set(oldSeed, forKey: "arcaProfileSeed")
             UserDefaults.standard.set(oldScene, forKey: "arcaProfileScene")
+            for width in [1206, 822] {
+                MacWindowPreviews.capture(
+                    MacProfileMemoryPushPreview().modelContainer(container),
+                    size: NSSize(width: width, height: 898), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-profile-memory-pushed-\(width)-\(suffix).png"))
+            }
             for (name, content) in [("skills", AnyView(SkillsView())), ("shop", AnyView(ShopView())),
                                      ("skins", AnyView(SkinsView())), ("connectors", AnyView(ConnectorsView())),
                                      ("calendar", AnyView(CalendarConnectView())), ("storage", AnyView(StorageSettingsView())),
@@ -59,6 +65,20 @@ enum MacProfilePreviews {
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-profile-\(name)-\(suffix).png"))
             }
+        }
+    }
+}
+
+private struct MacProfileMemoryPushPreview: View {
+    @State private var path = ["memory"]
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Text("Settings fixture")
+                .navigationDestination(for: String.self) { _ in
+                    BrainView().background(ArcaTheme.bg.ignoresSafeArea())
+                        .macProfileDestination(placement: .leadingOverlay)
+                }
         }
     }
 }

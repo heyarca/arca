@@ -137,7 +137,10 @@ struct ProfileTabView: View {
                         ProfileSettingsRow(title: L("연결된 앱", "Connected apps"), value: hub.lastError == nil ? "\(hub.accounts.count)" : "—")
                     }
                     NavigationLink {
-                        BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                        BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
                             .navigationTitle(L("메모리", "Memory"))
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)

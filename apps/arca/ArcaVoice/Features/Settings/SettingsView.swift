@@ -475,9 +475,12 @@ struct SettingsView: View {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
                 NavigationLink {
-                    BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
                     #if os(macOS)
-                    .macProfileDestination(placement: .insertedHeader)
+                    .macProfileDestination(placement: .leadingOverlay)
                     #endif
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
