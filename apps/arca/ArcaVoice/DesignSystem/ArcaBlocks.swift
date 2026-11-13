@@ -89,6 +89,28 @@ struct ArcaToastStack: View {
 
     var body: some View {
         let shown = Array(toasts.suffix(3))
+        Group {
+            #if os(iOS)
+            if expanded && dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 10) {
+                    ForEach(shown) { toast in card(toast) }
+                }
+            } else {
+                stackedCards(shown)
+            }
+            #else
+            stackedCards(shown)
+            #endif
+        }
+        #if os(iOS)
+        .frame(maxWidth: horizontalSizeClass == .regular ? 440 : .infinity)
+        #endif
+        .onTapGesture { withAnimation(.spring(duration: 0.4, bounce: 0.25)) { expanded.toggle() } }
+        .animation(.spring(duration: 0.4, bounce: 0.25), value: toasts)
+        .onChange(of: toasts.count) { _, n in if n <= 1 { expanded = false } }
+    }
+
+    private func stackedCards(_ shown: [ArcaToast]) -> some View {
         ZStack(alignment: .bottom) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, toast in
                 let depth = CGFloat(shown.count - 1 - i)   // 0 = front
@@ -101,12 +123,6 @@ struct ArcaToastStack: View {
             }
         }
         .frame(height: expanded ? CGFloat(max(shown.count, 1)) * 74 : nil, alignment: .bottom)
-        #if os(iOS)
-        .frame(maxWidth: horizontalSizeClass == .regular ? 440 : .infinity)
-        #endif
-        .onTapGesture { withAnimation(.spring(duration: 0.4, bounce: 0.25)) { expanded.toggle() } }
-        .animation(.spring(duration: 0.4, bounce: 0.25), value: toasts)
-        .onChange(of: toasts.count) { _, n in if n <= 1 { expanded = false } }
     }
 
     private func card(_ toast: ArcaToast) -> some View {
