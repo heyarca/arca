@@ -20,20 +20,23 @@ private struct MacProfileDestinationModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .navigationBarBackButtonHidden(true)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !hasBackHeader, placement == .insertedHeader {
+        Group {
+            if hasBackHeader {
+                content
+            } else if placement == .insertedHeader {
+                VStack(spacing: 0) {
                     HStack { backControl; Spacer(minLength: 0) }
                         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
-                        .background(ArcaTheme.bg)
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }
-            .overlay(alignment: .topLeading) {
-                if !hasBackHeader, placement == .leadingOverlay {
+                .background(ArcaTheme.bg)
+            } else {
+                content.overlay(alignment: .topLeading) {
                     backControl.padding(.leading, 16).padding(.top, 14)
                 }
             }
+        }
+        .navigationBarBackButtonHidden(true)
     }
 }
 
