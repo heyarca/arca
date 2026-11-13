@@ -202,8 +202,11 @@ struct SessionListView: View {
                         ArcaInfoCard {
                             Text(L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"))
                                 .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
-                            Button(L("녹음하기", "Record")) { AppServices.shared.startRecording() }
-                                .foregroundStyle(ArcaTheme.o1)
+                            Button { AppServices.shared.startRecording() } label: {
+                                ArcaInsetPill { Text(L("녹음하기", "Record")) }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("녹음하기", "Record"))
                         }
                     } else if macSessions.isEmpty && !hasLiveRecording {
                         Text(L("검색 결과가 없어요", "No matching recordings"))
