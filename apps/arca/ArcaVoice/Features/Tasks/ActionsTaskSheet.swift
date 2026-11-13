@@ -356,7 +356,7 @@ struct ActionsQuickAddSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
-            ArcaComposerShell {
+            ArcaComposerShell(desktop: true) {
                 #if os(macOS)
                 TextField("", text: $draftTitle)
                     .focused($focused)

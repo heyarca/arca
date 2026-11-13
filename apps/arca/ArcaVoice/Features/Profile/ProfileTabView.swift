@@ -887,10 +887,10 @@ struct ProfilePersonView: View {
             Link(destination: link.url) {
                 if let icon = link.icon {
                     Image(icon).resizable().renderingMode(.template).scaledToFit()
-                        .frame(width: 20, height: 20).frame(width: 44, height: 44).arcaGlass(radius: 22)
+                        .frame(width: 20, height: 20).frame(width: 44, height: 44).arcaGlass(radius: 22, desktop: profileDesktopGlass)
                 } else {
                     Text(link.label).arcaTypography(size: 13, lineHeight: 18, weight: .medium)
-                        .padding(.horizontal, 12).frame(minHeight: 44).arcaGlass(radius: 22)
+                        .padding(.horizontal, 12).frame(minHeight: 44).arcaGlass(radius: 22, desktop: profileDesktopGlass)
                 }
             }.buttonStyle(.plain).accessibilityLabel(link.label)
         }
