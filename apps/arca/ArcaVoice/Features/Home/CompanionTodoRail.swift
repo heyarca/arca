@@ -181,7 +181,7 @@ struct CompanionTodoRail: View {
                             }
                         }
                         ForEach(proposals.filter { $0.stateRaw == "sent" }) { proposal in
-                            ReplyApprovalRow(proposal: proposal)
+                            ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -334,7 +334,7 @@ private struct CompanionReplyCard: View {
             Button(L("답장 확인", "Review reply")) { expanded = true }
         }
         .popover(isPresented: $expanded) {
-            ReplyApprovalRow(proposal: proposal)
+            ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
                 .padding(16)
                 .frame(width: 420)
                 .foregroundStyle(ArcaTheme.ink)

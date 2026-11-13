@@ -177,6 +177,20 @@ enum MacChatPreviews {
                                   original: "Fictional request for a recap.", draft: "Fictional draft — nothing has been sent.")
         reply.subject = "Project recap"
         container.mainContext.insert(reply)
+        for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(VStack {
+                ReplyApprovalRow(proposal: reply, adaptiveStyle: true)
+                Spacer(minLength: 0)
+            }.padding(20).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 460, height: 640), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-reply-\(scheme == .light ? "light" : "dark").png"))
+        }
+        MacWindowPreviews.capture(VStack {
+            ReplyApprovalRow(proposal: reply)
+            Spacer(minLength: 0)
+        }.padding(20).background(ArcaTheme.bg).modelContainer(container),
+            size: NSSize(width: 460, height: 640), scheme: .dark,
+            to: dir.appendingPathComponent("mac-chat-reply-notch-default-dark.png"))
         let proposal = ActionProposal(kind: "task", source: "paste", sender: "Rowan", subject: "Fictional document review",
                                       summary: "A document is ready to review.", question: "Add a review task?", payloadJSON: "{}")
         container.mainContext.insert(proposal)
