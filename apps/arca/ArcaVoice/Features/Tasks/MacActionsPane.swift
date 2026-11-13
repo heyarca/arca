@@ -282,7 +282,7 @@ struct MacActionsContent: View {
                     detailHeader(L("제안 확인", "Review action"), showsMenu: false)
                     ScrollView {
                         ProposalCard(proposal: proposal).padding(20).frame(maxWidth: 434)
-                            .arcaLegacyDark().frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -300,7 +300,7 @@ struct MacActionsContent: View {
     private func detailHeader(_ title: String, showsMenu: Bool = true) -> some View {
         HStack {
             Spacer()
-            ArcaHeaderTitlePill(title: title)
+            ArcaHeaderTitlePill(title: title, desktop: true)
             Spacer()
         }
         .overlay(alignment: .trailing) {

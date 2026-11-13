@@ -46,9 +46,17 @@ struct ActionsReviewScreen: View {
 
     private var header: some View {
         ArcaFloatingHeader {
+            #if os(macOS)
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: true) { dismiss() }
+            #else
             ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+            #endif
         } center: {
+            #if os(macOS)
+            ArcaHeaderTitlePill(title: L("검토", "Review"), desktop: true)
+            #else
             ArcaHeaderTitlePill(title: L("검토", "Review"))
+            #endif
         } trailing: {
             EmptyView()
         }
@@ -610,7 +618,7 @@ private extension ActionsReviewBody {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: geometry.size.width >= 700 ? 150 : 43, height: 43)
                     Spacer(minLength: 0)
-                    ArcaHeaderTitlePill(title: L("보내기 전 검토", "Review before sending"))
+                    ArcaHeaderTitlePill(title: L("보내기 전 검토", "Review before sending"), desktop: true)
                     Spacer(minLength: 0)
                     HStack {
                         Spacer(minLength: 0)

@@ -43,9 +43,17 @@ struct ActionsTaskSheet: View {
 
     private var header: some View {
         ArcaFloatingHeader {
+            #if os(macOS)
+            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+            #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
+            #endif
         } center: {
+            #if os(macOS)
+            ArcaHeaderTitlePill(title: L("할 일", "Task"), desktop: true)
+            #else
             ArcaHeaderTitlePill(title: L("할 일", "Task"))
+            #endif
         } trailing: {
             EmptyView()
         }
@@ -263,9 +271,17 @@ struct TaskResultSheet: View {
 
     private var header: some View {
         ArcaFloatingHeader {
+            #if os(macOS)
+            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+            #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
+            #endif
         } center: {
+            #if os(macOS)
+            ArcaHeaderTitlePill(title: task.title, desktop: true)
+            #else
             ArcaHeaderTitlePill(title: task.title)
+            #endif
         } trailing: {
             EmptyView()
         }
@@ -293,9 +309,17 @@ struct ActionsQuickAddSheet: View {
     var body: some View {
         VStack(spacing: 14) {
             ArcaFloatingHeader {
+                #if os(macOS)
+                ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
+                #else
                 ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
+                #endif
             } center: {
+                #if os(macOS)
+                ArcaHeaderTitlePill(title: L("할 일 추가", "Add a task"), desktop: true)
+                #else
                 ArcaHeaderTitlePill(title: L("할 일 추가", "Add a task"))
+                #endif
             } trailing: {
                 EmptyView()
             }
