@@ -114,8 +114,8 @@ struct TodoColumn: View {
                         proposalCard(proposal)
                     }
                     ForEach(humanTasks) { task in
-                        NotchActionDetailCard(caption: task.title, symbol: "doc",
-                                              status: taskStatus(task), actionTitle: L("할 일 보기", "Review task")) {
+                        NotchActionDetailCard(caption: task.title, symbol: "doc.text",
+                                              symbolAsset: "MacNotchDocument", status: taskStatus(task), actionTitle: L("할 일 보기", "Review task")) {
                             TodoTaskRow(task: task, level: level)
                         }
                     }
@@ -319,6 +319,7 @@ struct TodoColumn: View {
 struct NotchActionDetailCard<Detail: View>: View {
     var caption: String
     var symbol: String
+    var symbolAsset: String? = nil
     var status: String?
     var actionTitle: String
     @ViewBuilder var detail: () -> Detail
@@ -326,7 +327,7 @@ struct NotchActionDetailCard<Detail: View>: View {
 
     var body: some View {
         Button { showingDetail = true } label: {
-            ArcaActionCard(caption: caption, symbol: symbol, trailingLabel: "") {
+            ArcaActionCard(caption: caption, symbol: symbol, symbolAsset: symbolAsset, trailingLabel: "") {
                 HStack(spacing: 0) {
                     if let status { Text("\(status) · ").foregroundStyle(ArcaTheme.mute) }
                     Text(actionTitle)
