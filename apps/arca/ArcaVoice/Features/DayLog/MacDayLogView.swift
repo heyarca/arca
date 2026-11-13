@@ -257,7 +257,7 @@ struct MacDayContent: View {
                             }
                         }
                     }.buttonStyle(.plain).help(session.title)
-                    if index < digests.count - 1 { Rectangle().fill(ArcaTheme.ink.opacity(0.07)).frame(height: 1).padding(.horizontal, 18) }
+                    if index < digests.count - 1 { Rectangle().fill(ArcaTheme.line).frame(height: 1).padding(.horizontal, 18) }
                 }
                 Color.clear.frame(height: 8)
             }

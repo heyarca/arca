@@ -45,7 +45,7 @@ struct MacBrowserContent<Page: View>: View {
                 .padding(.leading, 16).padding(.bottom, 16)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(ArcaTheme.ink.opacity(0.07)).frame(width: 1)
+            Rectangle().fill(ArcaTheme.line).frame(width: 1)
             sidePanel
         }
         .foregroundStyle(ArcaTheme.ink)
