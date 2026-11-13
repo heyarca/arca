@@ -71,13 +71,13 @@ struct ChatWindowView: View {
             HStack(spacing: 10) {
                 TextField(L("ARCA에게 물어보세요", "Ask ARCA"), text: $chat.draftText, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(.body, design: .rounded))
+                    .font(.system(.body))
                     .lineLimit(1...6)
                     .onSubmit { chat.send() }
                 Button { chat.send() } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 26))
-                        .foregroundStyle(chat.draftText.isEmpty ? .white.opacity(0.25) : ArcaSkins.current.mid)
+                        .foregroundStyle(chat.draftText.isEmpty ? .white.opacity(0.25) : ArcaTheme.ember)
                 }
                 .buttonStyle(.plain)
                 .disabled(chat.draftText.trimmingCharacters(in: .whitespaces).isEmpty)

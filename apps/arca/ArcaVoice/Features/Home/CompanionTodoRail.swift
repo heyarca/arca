@@ -40,7 +40,7 @@ struct CompanionTodoRail: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label(L("할 일", "To-dos"), systemImage: "checklist")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .font(.system(.title3, weight: .bold))
                 Spacer()
             }
 
@@ -101,7 +101,7 @@ struct CompanionTodoRail: View {
         HStack(spacing: 8) {
             TextField(L("맡길 일을 적어주세요", "Add something to hand off"), text: $draft)
                 .textFieldStyle(.plain)
-                .font(.system(.callout, design: .rounded))
+                .font(.system(.callout))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
@@ -109,7 +109,7 @@ struct CompanionTodoRail: View {
             Button(action: add) {
                 Image(systemName: "plus.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaSkins.current.hi)
+                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaTheme.ember)
             }
             .buttonStyle(.arcaPress)
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -168,7 +168,7 @@ struct CompanionTodoRail: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(L("답장 확인", "Replies to review"), systemImage: "bubble.left.and.text.bubble.right")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(ArcaSkins.current.hi)
+                .foregroundStyle(ArcaTheme.ember)
             if proposals.isEmpty {
                 emptyLine(L("확인할 답장이 생기면 여기에 보여요.", "Replies that need your OK show up here."))
             } else {

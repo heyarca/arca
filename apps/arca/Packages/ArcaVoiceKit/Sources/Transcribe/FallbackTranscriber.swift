@@ -16,12 +16,17 @@ public struct FallbackTranscriber: FinalTranscriber {
     private let primary: any FinalTranscriber
     private let fallback: any FinalTranscriber
     private let log: (@Sendable (String) -> Void)?
+    /// False when the primary's "no speech" is trustworthy (Scribe): running
+    /// whisper over a silent channel only buys its filler hallucinations.
+    private let fallbackOnEmpty: Bool
 
     public init(primary: any FinalTranscriber,
                 fallback: any FinalTranscriber,
+                fallbackOnEmpty: Bool = true,
                 log: (@Sendable (String) -> Void)? = nil) {
         self.primary = primary
         self.fallback = fallback
+        self.fallbackOnEmpty = fallbackOnEmpty
         self.log = log
     }
 
@@ -31,17 +36,17 @@ public struct FallbackTranscriber: FinalTranscriber {
         do {
             let transcript = try await primary.transcribe(
                 fileURL: fileURL, channel: channel, hints: hints)
-            if !transcript.segments.isEmpty { return transcript }
-            log?("transcribe: primary returned no speech on \(channel.rawValue), trying on-device")
+            if !transcript.segments.isEmpty || !fallbackOnEmpty { return transcript }
+            log?("transcribe: primary returned no speech on \(channel.rawValue), trying fallback")
         } catch {
             primaryFailure = error
-            log?("transcribe: primary failed on \(channel.rawValue) — \(error.localizedDescription), trying on-device")
+            log?("transcribe: primary failed on \(channel.rawValue) — \(error.localizedDescription), trying fallback")
         }
 
         do {
             let transcript = try await fallback.transcribe(
                 fileURL: fileURL, channel: channel, hints: hints)
-            log?("transcribe: on-device fallback produced \(transcript.segments.count) segment(s) on \(channel.rawValue)")
+            log?("transcribe: fallback produced \(transcript.segments.count) segment(s) on \(channel.rawValue)")
             return transcript
         } catch let fallbackError {
             // The primary error is the actionable one for the user (dead key,

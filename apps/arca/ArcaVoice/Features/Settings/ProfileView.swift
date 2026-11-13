@@ -1,0 +1,196 @@
+import SwiftUI
+import PhotosUI
+import ImageIO
+import ArcaVoiceKit
+
+/// Settings → 프로필. One screen, one job: who you are to ARCA.
+///
+/// Name, one-liner and company go to ARCA Cloud (`ArcaProfileClient`). The
+/// photo shown is the one you pick here (kept on this device — the server only
+/// stores a URL), else the Google picture the server already holds.
+struct ProfileView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("ownerName") private var ownerName = ""
+
+    @State private var profile = ArcaProfileClient.Profile()
+    @State private var loaded = false
+    @State private var saving = false
+    @State private var notice: String?
+    @State private var pickedItem: PhotosPickerItem?
+    @State private var localPhoto: Data? = ProfilePhotoStore.load()
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 12) {
+                    PhotosPicker(selection: $pickedItem, matching: .images) {
+                        avatar
+                    }
+                    .buttonStyle(.plain)
+                    Text(L("사진 바꾸기", "Change photo"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(ArcaTheme.o1)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
+
+            Section {
+                TextField(L("이름", "Name"), text: $profile.displayName)
+                    .textContentType(.name)
+                TextField(L("한 줄 소개", "One-line intro"), text: $profile.headline)
+                TextField(L("회사", "Company"), text: $profile.company)
+                    .textContentType(.organizationName)
+            } footer: {
+                Text(L("이름은 녹음 기록에서 내 말에 붙어요.", "Your name labels what you say in transcripts."))
+            }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
+
+            Section {
+                Button {
+                    save()
+                } label: {
+                    HStack {
+                        Spacer()
+                        if saving { ProgressView() } else { Text(L("저장", "Save")).fontWeight(.semibold) }
+                        Spacer()
+                    }
+                }
+                .disabled(saving || !loaded)
+                if let notice {
+                    Text(notice).font(.footnote).foregroundStyle(ArcaTheme.mute)
+                }
+            }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
+        }
+        .formStyle(.grouped)
+        #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #endif
+        .navigationTitle(L("프로필", "Profile"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { await load() }
+        .onChange(of: pickedItem) { _, item in
+            Task { await adopt(item) }
+        }
+    }
+
+    // MARK: - Avatar
+
+    private var avatar: some View {
+        Group {
+            if let localPhoto, let image = platformImage(localPhoto) {
+                image.resizable().scaledToFill()
+            } else if let url = URL(string: profile.avatarUrl), !profile.avatarUrl.isEmpty {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { initial }
+                }
+            } else {
+                initial
+            }
+        }
+        .frame(width: 96, height: 96)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(ArcaTheme.line2, lineWidth: 1))
+        .accessibilityLabel(L("프로필 사진", "Profile photo"))
+    }
+
+    private var initial: some View {
+        ZStack {
+            ArcaTheme.surface3
+            Text(String(profile.displayName.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
+                .font(.system(size: 36, weight: .semibold))
+                .foregroundStyle(ArcaTheme.o1)
+        }
+    }
+
+    private func platformImage(_ data: Data) -> Image? {
+        #if os(iOS)
+        UIImage(data: data).map(Image.init(uiImage:))
+        #else
+        NSImage(data: data).map(Image.init(nsImage:))
+        #endif
+    }
+
+    private func adopt(_ item: PhotosPickerItem?) async {
+        guard let item, let data = try? await item.loadTransferable(type: Data.self),
+              let small = ProfilePhotoStore.save(data) else { return }
+        localPhoto = small
+    }
+
+    // MARK: - Cloud
+
+    private func load() async {
+        let remote = await ArcaProfileClient.fetch()
+        if let remote { profile = remote }
+        // Nothing on the server yet: start from what Google told the app at
+        // sign-in, so the name field is never blank for a signed-in user.
+        if profile.displayName.isEmpty {
+            profile.displayName = AccountDefaults.string("cloudAccountName") ?? ""
+        }
+        if remote == nil { notice = L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach ARCA right now. Try saving again later.") }
+        loaded = true
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-profileDemo") {
+            profile = .init(displayName: "민성", headline: "회의를 기록으로 바꾸는 사람", company: "THE ZONE")
+            notice = nil
+        }
+        #endif
+    }
+
+    private func save() {
+        saving = true
+        notice = nil
+        Task { @MainActor in
+            let saved = await ArcaProfileClient.save(profile)
+            saving = false
+            guard let saved else {
+                notice = L("저장하지 못했어요. 다시 눌러주세요.", "Couldn't save. Tap to try again.")
+                return
+            }
+            profile = saved
+            let name = saved.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { ownerName = name }
+            dismiss()
+        }
+    }
+}
+
+/// The picked photo, downscaled to a small JPEG in Application Support.
+enum ProfilePhotoStore {
+    private static var url: URL? {
+        try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: true)
+            .appendingPathComponent("profile-photo.jpg")
+    }
+
+    static func load() -> Data? { url.flatMap { try? Data(contentsOf: $0) } }
+
+    /// Returns the stored (resized) bytes, or nil if the data isn't an image.
+    static func save(_ data: Data) -> Data? {
+        guard let url, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 512,
+              ] as CFDictionary),
+              let out = CFDataCreateMutable(nil, 0),
+              let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(dest, thumb, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        let bytes = out as Data
+        try? bytes.write(to: url, options: .atomic)
+        return bytes
+    }
+}

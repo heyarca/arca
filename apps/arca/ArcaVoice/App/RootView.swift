@@ -1,81 +1,113 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import Photos
+import UIKit
+import os
+#endif
 
 struct RootView: View {
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
     @State private var services = AppServices.shared
-    @State private var selectedSession: RecordingSession?
-    @State private var showSettings = false
-    @State private var showRecorder = false
     #if os(iOS)
-    @State private var selectedTab: AppTab = .home
+    @AppStorage("onboarded") private var onboarded = false
+    @State private var selectedTab: ArcaPhoneTab = .chat
     @State private var contextItem: SharedInbox.Item?
+    @State private var readingShot = false
+    @State private var toasts: [ArcaToast] = []
     #endif
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
-    #if os(iOS)
-    @State private var inbox = SharedInboxProcessor()
-    #endif
 
     private var coordinator: RecordingCoordinator { services.coordinator }
 
     var body: some View {
         #if os(iOS)
-        // Tab glyphs are ARCA's own (Assets: Tab*) — chunky and round like
-        // her, instead of thin, detailed SF Symbols.
-        TabView(selection: $selectedTab) {
-            Tab(value: AppTab.home) {
-                HomeView().analyticsScreen("홈")
-            } label: {
-                Label(L("홈", "Home"), image: "TabHome")
+        GeometryReader { geometry in
+            TabView(selection: $selectedTab) {
+                Tab(value: ArcaPhoneTab.chat) {
+                    ChatTabView().analyticsScreen("채팅")
+                        .toolbar(.hidden, for: .tabBar)
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                } label: { Label(L("채팅", "Chat"), image: "TabChat") }
+                Tab(value: ArcaPhoneTab.library) {
+                    LibraryTabView().analyticsScreen("라이브러리")
+                        .toolbar(.hidden, for: .tabBar)
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }
+                Tab(value: ArcaPhoneTab.actions) {
+                    TaskListView().analyticsScreen("할 일")
+                        .toolbar(.hidden, for: .tabBar)
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                } label: { Label(L("액션", "Actions"), image: "TabTasks") }
+                Tab(value: ArcaPhoneTab.profile) {
+                    ProfileTabView().analyticsScreen("프로필")
+                        .toolbar(.hidden, for: .tabBar)
+                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                } label: { Label(L("프로필", "Profile"), image: "TabProfile") }
             }
-            Tab(value: AppTab.chat) {
-                ChatTabView().analyticsScreen("채팅")
-            } label: {
-                Label(L("채팅", "Chat"), image: "TabChat")
-            }
-            Tab(value: AppTab.tasks) {
-                TaskListView().analyticsScreen("할 일")
-            } label: {
-                Label(L("할 일", "Tasks"), image: "TabTasks")
-            }
-            Tab(value: AppTab.brain) {
-                NavigationStack {
-                    BrainView().analyticsScreen("메모리").analyticsPrivate()
-                        .navigationTitle(L("메모리", "Memory"))
-                        .navigationBarTitleDisplayMode(.inline)
+            .overlay(alignment: .bottom) {
+                GeometryReader { _ in
+                    ArcaFloatingTabBar(selection: $selectedTab)
+                        .padding(.horizontal, 21).padding(.bottom, 21)
+                        .frame(maxWidth: .infinity)
+                        .background(ArcaTheme.bg)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                 }
-            } label: {
-                Label(L("메모리", "Memory"), image: "TabMemory")
+                .ignoresSafeArea(.all, edges: .bottom)
             }
-            Tab(value: AppTab.library) {
-                library.analyticsScreen("라이브러리")
-            } label: {
-                Label(L("라이브러리", "Library"), image: "TabLibrary")
+            .overlayPreferenceValue(ChatComposerBoundsKey.self) { composerBounds in
+                ArcaToastStack(toasts: $toasts)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, toastBottomPadding(in: geometry, composerBounds: composerBounds))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
-        // ARCA is a night creature: the home is painted dark, so every other
-        // tab follows or the app looks like two apps. One accent everywhere.
-        .preferredColorScheme(.dark)
-        .tint(ArcaTheme.emberDeep)
+        .background(ArcaTheme.bg).tint(ArcaTheme.o1)
+        .environment(\.isReadingScreenshot, readingShot)
+        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
+            OnboardingView { onboarded = true }
+        }
         .task {
             #if DEBUG
-            // `-arcaStartTab chat|tasks|brain|library` — Simulator screenshots.
+            // `-arcaStartTab chat|tasks|library|profile` — Simulator screenshots.
             if let tab = UserDefaults.standard.string(forKey: "arcaStartTab") {
                 try? await Task.sleep(for: .seconds(2))
-                selectedTab = ["chat": .chat, "tasks": .tasks, "brain": .brain, "library": .library][tab] ?? .home
+                selectedTab = ["chat": .chat, "tasks": .actions, "actions": .actions,
+                               "profile": .profile, "library": .library, "home": .library][tab] ?? .chat
             }
             #endif
+            #if DEBUG && targetEnvironment(simulator)
+            if UserDefaults.standard.bool(forKey: "arcaScreenshotOfferPreview") {
+                // Offer-only fixture: Read dismisses it without accessing Photos.
+                showScreenshotOffer(onRead: {})
+            }
+            #endif
+            RecordingActivityController.shared.startCompanion()
             presentPendingContextIfNeeded()
+            Task {
+                await VitalsEngine.shared.refresh()
+                await services.participantPrep.refreshDetectedMeeting()
+            }
             await RelaySync.shared.syncNow()
             await AmbientOps.shared.harvest(context: modelContext)
         }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+            guard coordinator.phase == .idle, !readingShot else { return }
+            showScreenshotOffer(onRead: { readLatestScreenshot() })
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                RecordingActivityController.shared.startCompanion()
                 presentPendingContextIfNeeded()
+                Task {
+                    await VitalsEngine.shared.refresh()
+                    await services.participantPrep.refreshDetectedMeeting()
+                }
                 Task {
                     await RelaySync.shared.syncNow()
                     await AmbientOps.shared.harvest(context: modelContext)
@@ -125,15 +157,14 @@ struct RootView: View {
                 selectedTab = .chat
                 services.voiceTurnRequested = true
             case "record":
-                selectedTab = .home
+                selectedTab = .library
                 if coordinator.phase == .idle { services.startRecording() }
             case "stop":
-                // arca://stop — Shortcuts, and the verification harness.
                 services.stopRecording()
             case "chat":
                 selectedTab = .chat
             case "home":
-                selectedTab = .home
+                selectedTab = .library
             case "context":
                 // The share extension just deep-linked us open — present the
                 // shared item's action sheet immediately.
@@ -183,7 +214,127 @@ struct RootView: View {
     }
 
     #if os(iOS)
-    enum AppTab: Hashable { case home, chat, tasks, brain, library }
+    // MARK: - Screenshot flow
+
+    private func toastBottomPadding(in geometry: GeometryProxy,
+                                    composerBounds: Anchor<CGRect>?) -> CGFloat {
+        if selectedTab == .chat, let composerBounds {
+            return max(0, geometry.size.height - geometry[composerBounds].minY) + 12
+        }
+        return max(0, 83 - geometry.safeAreaInsets.bottom) + 12
+    }
+
+    private func showScreenshotOffer(onRead: @escaping () -> Void) {
+        let offer = ArcaToast(text: L("방금 찍은 스크린샷을 읽을까요?", "Read the screenshot you just took?"),
+                             actionTitle: L("읽기", "Read"), action: onRead)
+        toasts.append(offer)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(12))
+            toasts.removeAll { $0.id == offer.id }
+        }
+    }
+
+    /// Grabs the newest screenshot from Photos and runs the vision pipeline —
+    /// same magic as the Mac notch, one tap instead of zero.
+    private func readLatestScreenshot() {
+        readingShot = true
+        RecordingActivityController.shared.note(
+            L("스크린샷을 읽는 중이에요", "Reading your screenshot"), for: 45)
+        Task { @MainActor in
+            defer { readingShot = false }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard status == .authorized || status == .limited else {
+                showShotResult(L("설정에서 사진 접근을 허용하면 스크린샷을 읽을 수 있어요.",
+                                 "Allow Photos access in Settings to read screenshots."),
+                               failed: true)
+                return
+            }
+            guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
+                showShotResult(L("설정에서 Anthropic 키를 넣으면 스크린샷을 읽을 수 있어요.",
+                                 "Add your Anthropic key in Settings to read screenshots."),
+                               failed: true)
+                return
+            }
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            options.fetchLimit = 1
+            options.predicate = NSPredicate(
+                format: "(mediaSubtype & %d) != 0",
+                PHAssetMediaSubtype.photoScreenshot.rawValue)
+            guard let asset = PHAsset.fetchAssets(with: .image, options: options).firstObject else {
+                showShotResult(L("사진에서 스크린샷을 찾지 못했어요.",
+                                 "Couldn't find a screenshot in Photos."),
+                               failed: true)
+                return
+            }
+            let image = await Self.loadFullQualityImage(for: asset)
+            guard let jpeg = image?.jpegData(compressionQuality: 0.7) else {
+                showShotResult(L("스크린샷을 불러오지 못했어요. iCloud 연결을 확인해 주세요.",
+                                 "Couldn't load the screenshot. Check your iCloud connection."),
+                               failed: true)
+                return
+            }
+            do {
+                let plan = try await ClaudeVisionPlanner(apiKey: key)
+                    .plan(imageData: jpeg, mediaType: "image/jpeg")
+                let record = RecordingSession(title: "📸 \(plan.title)", source: .screenshot)
+                record.state = .ready
+                let note = SessionNote()
+                note.summaryMarkdown = plan.insightMarkdown
+                note.actionItemsJSON = try? JSONEncoder().encode(plan.actionItems)
+                record.note = note
+                modelContext.insert(record)
+                try? modelContext.save()
+                showShotResult(plan.offerLine, failed: false)
+            } catch {
+                showShotResult(String(UserFacingError.message(for: error).prefix(140)), failed: true)
+            }
+        }
+    }
+
+    private func showShotResult(_ text: String, failed: Bool) {
+        UINotificationFeedbackGenerator().notificationOccurred(failed ? .warning : .success)
+        toasts.append(ArcaToast(text: text, failed: failed))
+        RecordingActivityController.shared.note(
+            failed ? L("스크린샷을 읽지 못했어요", "Couldn't read that screenshot") : text, for: 15)
+    }
+
+    /// Fetches the full-quality image, resuming exactly once no matter what
+    /// Photos delivers — degraded frame, iCloud error, cancellation, or
+    /// nothing at all (a 20s timeout backstops the continuation).
+    private static func loadFullQualityImage(for asset: PHAsset) async -> UIImage? {
+        await withCheckedContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            @Sendable func finish(_ image: UIImage?) {
+                let first = resumed.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                if first { continuation.resume(returning: image) }
+            }
+            let req = PHImageRequestOptions()
+            req.deliveryMode = .highQualityFormat
+            req.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImage(
+                for: asset, targetSize: CGSize(width: 1600, height: 1600),
+                contentMode: .aspectFit, options: req
+            ) { image, info in
+                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                let failed = info?[PHImageErrorKey] != nil
+                    || ((info?[PHImageCancelledKey] as? Bool) ?? false)
+                if failed {
+                    finish(nil)
+                } else if !degraded {
+                    finish(image)
+                }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(20))
+                finish(nil)
+            }
+        }
+    }
 
     /// The share extension raises a flag in the App Group; the next activation
     /// jumps straight into the context flow for the newest shared item.
@@ -196,124 +347,25 @@ struct RootView: View {
     }
     #endif
 
-    private var library: some View {
-        NavigationSplitView {
-            LibraryRoot(selection: $selectedSession)
-                .navigationTitle(L("라이브러리", "Library"))
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Label(L("설정", "Settings"), systemImage: "gearshape")
-                        }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            selectedSession = nil
-                            showRecorder = true
-                        } label: {
-                            Label(L("새 녹음", "New Recording"), systemImage: "mic.badge.plus")
-                        }
-                        .keyboardShortcut("n", modifiers: .command)
-                    }
-                }
-        } detail: {
-            if showRecorder || coordinator.phase != .idle {
-                RecordView { saved in
-                    showRecorder = false
-                    selectedSession = saved
-                }
-            } else if let selectedSession {
-                SessionDetailView(session: selectedSession)
-            } else {
-                ContentUnavailableView(
-                    L("녹음을 고르거나 새로 시작하세요", "Pick a recording or start a new one"),
-                    systemImage: "waveform.badge.mic",
-                    description: Text(L("⌘N을 누르면 바로 녹음이 시작돼요.", "Press ⌘N to start recording right away."))
-                )
-            }
-        }
-        .environment(coordinator)
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView()
-            }
-        }
-        .onChange(of: services.sessionToOpen) { _, session in
-            // Ambient surfaces (notch/island) ask us to show a session.
-            if let session {
-                showRecorder = false
-                selectedSession = session
-                services.sessionToOpen = nil
-            }
-        }
-        #if os(iOS)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { inbox.refresh() }
-        }
-        .task { inbox.refresh() }
-        .safeAreaInset(edge: .bottom) {
-            if let item = inbox.offering {
-                SharedOfferBanner(
-                    item: item,
-                    isWorking: inbox.isWorking,
-                    onGenerate: {
-                        Task {
-                            if let saved = await inbox.generate(modelContext: modelContext) {
-                                selectedSession = saved
-                            }
-                        }
-                    },
-                    onDismiss: { inbox.dismissCurrent() }
-                )
-                .padding(.horizontal)
-                .padding(.bottom, 8)
-            }
-        }
-        #endif
-    }
 }
 
 #if os(iOS)
-private struct SharedOfferBanner: View {
-    let item: SharedInbox.Item
-    let isWorking: Bool
-    let onGenerate: () -> Void
-    let onDismiss: () -> Void
+struct ChatComposerBoundsKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
 
-    private var label: String {
-        switch item.kind {
-        case .image: return L("공유한 이미지를 읽고 할 일로 정리할까요?", "Read the shared image and turn it into tasks?")
-        case .url: return L("공유한 링크를 할 일로 정리할까요?", "Turn the shared link into tasks?")
-        case .text: return L("공유한 내용을 할 일로 정리할까요?", "Turn what you shared into tasks?")
-        }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
     }
+}
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "sparkles")
-                .font(.title3)
-                .foregroundStyle(.green)
-            Text(label)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2)
-            Spacer()
-            if isWorking {
-                ProgressView()
-            } else {
-                Button(L("나중에 할게요", "Later"), action: onDismiss)
-                    .buttonStyle(.bordered)
-                Button(L("정리하기", "Organize"), action: onGenerate)
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .shadow(radius: 10, y: 3)
+private struct ReadingScreenshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var isReadingScreenshot: Bool {
+        get { self[ReadingScreenshotKey.self] }
+        set { self[ReadingScreenshotKey.self] = newValue }
     }
 }
 #endif

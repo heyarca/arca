@@ -56,6 +56,8 @@ targets:
     supportedDestinations: [iOS, macOS]
     sources:
       - path: ArcaVoice
+        excludes:
+          - Resources/Fonts/SOURCE.md
       - path: ArcaVoiceWidgets/RecordingIntents.swift
     dependencies:
       - package: ArcaVoiceKit
@@ -75,6 +77,14 @@ targets:
       path: ArcaVoice/Support/Info.plist
       properties:
         CFBundleDisplayName: ARCA
+        CFBundleVersion: "33"
+        UIAppFonts:
+          - PlusJakartaSans-Regular.ttf
+          - PlusJakartaSans-Medium.ttf
+          - PlusJakartaSans-SemiBold.ttf
+          - PlusJakartaSans-Bold.ttf
+        # Encryption is provided solely by Apple OS frameworks (CryptoKit/TLS).
+        ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
         NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
@@ -122,6 +132,8 @@ targets:
     supportedDestinations: [macOS]
     sources:
       - path: ArcaVoice
+        excludes:
+          - Resources/Fonts/SOURCE.md
       - path: ArcaVoiceWidgets/RecordingIntents.swift
     dependencies:
       - package: ArcaVoiceKit
@@ -163,6 +175,8 @@ targets:
     supportedDestinations: [macOS]
     sources:
       - path: ArcaVoice
+        excludes:
+          - Resources/Fonts/SOURCE.md
       - path: ArcaVoiceWidgets/RecordingIntents.swift
     dependencies:
       - package: ArcaVoiceKit
@@ -241,6 +255,12 @@ targets:
     dependencies:
       - package: ArcaVoiceKit
         product: ArcaVoiceKit
+    # A big or missing widget image becomes a gray square on the Lock Screen;
+    # fail the build instead (size, missing files, template tint, Image names).
+    preBuildScripts:
+      - name: Check widget assets
+        script: /bin/bash "$SRCROOT/scripts/check-widget-assets.sh" "$SRCROOT"
+        basedOnDependencyAnalysis: false
     info:
       path: ArcaVoiceWidgets/Info.plist
       properties:
@@ -251,6 +271,8 @@ targets:
       base:
         SWIFT_VERSION: "6.0"
         PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.widgets
+        # The asset check reads the catalog from the source tree.
+        ENABLE_USER_SCRIPT_SANDBOXING: false
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: Q85V836Q45
         GENERATE_INFOPLIST_FILE: false

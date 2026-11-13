@@ -78,7 +78,8 @@ public struct ClaudeSpeakerAttributor: SpeakerAttributor {
             // and the transcript just stays unattributed.
             "max_tokens": 8000,
             "system": Self.systemPrompt(ownerName: context.ownerName,
-                                        multiChannel: Set(turns.map(\.channel)).count > 1),
+                                        multiChannel: Set(turns.map(\.channel)).count > 1,
+                                        voiceTagged: turns.contains { $0.voice != nil }),
             "messages": [["role": "user", "content": Self.userPrompt(lines: lines, count: turns.count,
                                                                       context: context)]],
             "tools": [Self.toolDefinition],
@@ -119,15 +120,18 @@ public struct ClaudeSpeakerAttributor: SpeakerAttributor {
     static func numberedLines(_ turns: [SpeakerTurn]) -> String {
         let multiChannel = Set(turns.map(\.channel)).count > 1
         return turns.enumerated().map { index, turn in
-            let tag = multiChannel ? (turn.channel == .microphone ? " [mic]" : " [remote]") : ""
+            var tag = multiChannel ? (turn.channel == .microphone ? " [mic]" : " [remote]") : ""
+            if let voice = turn.voice { tag += " [voice \(voice)]" }
             let text = turn.text.replacingOccurrences(of: "\n", with: " ")
             return "\(index + 1)\(tag) \(text)"
         }.joined(separator: "\n")
     }
 
-    static func systemPrompt(ownerName: String, multiChannel: Bool) -> String {
+    static func systemPrompt(ownerName: String, multiChannel: Bool, voiceTagged: Bool = false) -> String {
         var lines = [
-            "You work out who said each line of a meeting transcript produced by speech recognition. There is no voice information — decide from the conversation itself.",
+            voiceTagged
+                ? "You work out who said each line of a meeting transcript produced by speech recognition. Lines carry a [voice N/id] tag from acoustic speaker separation: N is the recording section (about five minutes each), id the voice within it. The same tag is almost always the same person; the same id in different sections is NOT known to be the same person — link sections from the conversation. Trust the tags over conversational guesses, but separation sometimes splits one person into two ids or merges two similar voices; overrule a tag only when the conversation clearly contradicts it."
+                : "You work out who said each line of a meeting transcript produced by speech recognition. There is no voice information — decide from the conversation itself.",
             "",
             "Clues: questions and answers alternate between people; people address each other by name or title (\"민성씨\", \"대표님\"); self-introductions; an agreement like \"네, 제가 할게요\" answers someone else's request; honorific vs casual speech differs between speakers; a line that continues the previous sentence is usually the same speaker; a person tends to keep the topic they own.",
             "",

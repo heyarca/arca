@@ -1,24 +1,29 @@
 #if os(iOS)
 import SwiftUI
 import SwiftData
-import Photos
-import UIKit
-import os
 import ArcaVoiceKit
 
-/// iPhone home: ARCA itself. The spirit floats mid-screen — tap it and it
-/// listens (recording + live transcription), tap again to wrap up. Take a
-/// screenshot anywhere while the app is open and ARCA offers to read it.
+/// Library's companion hero and recording index. A tap records and a hold talks.
 struct HomeView: View {
+    @Binding var selection: RecordingSession?
+    private enum Pane: Hashable { case meetings, wiki }
+    @State private var pane: Pane = .meetings
+
+    var searchText: String
+    var isSearching: Bool
+
+    init(selection: Binding<RecordingSession?>, searchText: String = "", isSearching: Bool = false) {
+        _selection = selection
+        self.searchText = searchText
+        self.isSearching = isSearching
+    }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
-    @Environment(\.modelContext) private var context
+    @Environment(\.isReadingScreenshot) private var readingShot
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("onboarded") private var onboarded = false
     /// Shown only when the calendar says this is a meeting — see `tapFace`.
     @State private var showingParticipantPrep = false
-    @State private var readingShot = false
-    @State private var toasts: [ArcaToast] = []
+    @State private var isVisible = false
     /// When the pet last saw you; coming back after hours earns a greeting.
     @AppStorage("petLastSeen") private var petLastSeen: Double = 0
     @State private var greetUntil: Date?
@@ -59,7 +64,7 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 ArcaAvatarView(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", "\(askingTasks.count) things I can handle for you"))
+                    Text(L("대신 처리할 수 있는 일이 \(askingTasks.count)개 있어요", askingTasks.count == 1 ? "1 thing I can handle for you" : "\(askingTasks.count) things I can handle for you"))
                         .arcaText(.headline)
                         .foregroundStyle(ArcaTheme.ink)
                     Text(askingTasks.first?.title ?? "")
@@ -114,7 +119,7 @@ struct HomeView: View {
         }
         if tasksDoneToday > 0 { return L("오늘 할 일 \(tasksDoneToday)개를 대신 끝냈어요", "Finished \(tasksDoneToday) tasks for you today") }
         if todaysSessions == 0 { return L("오늘은 아직 들은 이야기가 없어요", "Nothing recorded yet today") }
-        return L("오늘 \(todaysSessions)번 같이 들었어요", "We've recorded \(todaysSessions) times today")
+        return L("오늘 \(todaysSessions)번 같이 들었어요", todaysSessions == 1 ? "We've recorded 1 time today" : "We've recorded \(todaysSessions) times today")
     }
 
     private func expire(_ until: Date?, _ clear: () -> Void) async {
@@ -132,65 +137,95 @@ struct HomeView: View {
         petLastSeen = now
     }
 
-    var body: some View {
-        ZStack {
-            ArcaBackground(glow: .init(x: 0.5, y: 0.34), intensity: 0.55)
+    private var libraryScroll: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                if !isSearching {
+                    VStack(spacing: 12) {
+                        ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
+                                onTap: tapFace, onLongPress: holdFace)
+                            .frame(width: 240, height: 196)
+                            .background {
+                                Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                                    .frame(width: 180, height: 180).blur(radius: 44)
+                                    .accessibilityHidden(true)
+                            }
+                            .accessibilityElement()
+                            .accessibilityLabel(L("ARCA", "ARCA"))
+                            .accessibilityHint(phase == .recording
+                                ? L("누르면 녹음을 끝내요", "Tap to stop recording")
+                                : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { tapFace() }
+                            .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
+                        LibraryProgressPill()
+                        statusLine
+                    }
+                    if !askingTasks.isEmpty { delegationCard }
+                    conditionCard
+                    ArcaSegmented(selection: $pane, options: [
+                        (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                    ])
+                }
+                if isSearching || pane == .meetings {
+                    SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                } else {
+                    WikiIndexView()
+                }
+                #if DEBUG && targetEnvironment(simulator)
+                if UserDefaults.standard.bool(forKey: "arcaWikiPreview") {
+                    Color.clear.frame(height: 1).id("wiki-preview-bottom")
+                }
+                #endif
+            }
+            .frame(maxWidth: 408)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+    }
 
-            // Scrolls now that the home carries the morning card and the section
-            // list. The hero still owns the first screenful; the cards peeking
-            // below are what tell you there's more down there.
-            GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: 22) {
-                    Spacer(minLength: 10)
-
-                // The pet is the button: tap records, hold talks. The only ring
-                // is the live mic level while recording — it shows ARCA hears you.
-                ArcaPet(size: 200, mood: petMood, level: services.coordinator.micLevel,
-                        onTap: tapFace, onLongPress: holdFace)
-                    .accessibilityElement()
-                    .accessibilityLabel(L("ARCA", "ARCA"))
-                    .accessibilityHint(phase == .recording
-                                       ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                                       : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { tapFace() }
-                    .frame(height: 236)
-
-                statusLine
-
-                Spacer(minLength: 10)
-
-                // One page, one job: tap to record. Below it, at most ONE
-                // next step — what ARCA is waiting to hear "네" on, else the
-                // way into 컨디션. Everything else lives on its own screen.
-                if phase == .idle {
-                    if !askingTasks.isEmpty {
-                        delegationCard
-                    } else {
-                        conditionCard
+    @ViewBuilder
+    private var page: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        ScrollViewReader { proxy in
+            libraryScroll
+                .task {
+                    if UserDefaults.standard.bool(forKey: "arcaParticipantPrepPreview") {
+                        services.participantPrep.prepareInertPreview()
+                        services.participantPrep.draft = "Juniper, Rowan"
+                        services.participantPrep.commitDraft()
+                        showingParticipantPrep = true
+                    }
+                    guard UserDefaults.standard.bool(forKey: "arcaWikiPreview") else { return }
+                    AccountDefaults.set((1...18).map {
+                        "## Fictional chapter \($0)\n\nNotes about the invented Juniper project, chapter \($0)."
+                    }.joined(separator: "\n\n"), for: "userWikiMarkdown")
+                    pane = .wiki
+                    if UserDefaults.standard.bool(forKey: "arcaWikiPreviewBottom") {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        proxy.scrollTo("wiki-preview-bottom", anchor: .bottom)
                     }
                 }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 28)
-                // The first screenful is the hero, centred: ARCA sat in the
-                // top third with a void under it.
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
-            }
         }
-        .overlay(alignment: .bottom) {
-            ArcaToastStack(toasts: $toasts)
-                .padding(.horizontal, 16).padding(.bottom, 12)
-        }
-        .task { await vitals.refresh() }
-        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
-            OnboardingView { onboarded = true }
+        #else
+        libraryScroll
+        #endif
+    }
+
+    var body: some View {
+        page
+        .scrollDismissesKeyboard(.interactively)
+        .background(ArcaTheme.bg)
+        .onChange(of: searchText) { _, text in
+            if !text.isEmpty { pane = .meetings }
         }
         .sheet(item: $openSection) { section in
             NavigationStack {
                 sectionScreen(section)
+                    .background(ArcaTheme.spiritNight.ignoresSafeArea())
+                    .arcaLegacyDark()
                     .navigationTitle(section.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -203,28 +238,18 @@ struct HomeView: View {
                     }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIApplication.userDidTakeScreenshotNotification)) { _ in
-            guard phase == .idle, !readingShot else { return }
-            let offer = ArcaToast(text: L("방금 찍은 스크린샷을 읽을까요?", "Read the screenshot you just took?"),
-                                  actionTitle: L("읽기", "Read"), action: { readLatestScreenshot() })
-            toasts.append(offer)
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(12))
-                toasts.removeAll { $0.id == offer.id }
-            }
-        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                RecordingActivityController.shared.startCompanion()
-                greetIfAway()
-            } else if phase == .background {
-                petLastSeen = Date.now.timeIntervalSince1970
-            }
+            if phase == .active { greetIfAway() }
+            else if phase == .background { petLastSeen = Date.now.timeIntervalSince1970 }
         }
-        .onAppear {
-            RecordingActivityController.shared.startCompanion()
-            greetIfAway()
+        .onAppear { isVisible = true; greetIfAway() }
+        .onDisappear { isVisible = false }
+        .onChange(of: services.pendingRoute) { _, route in
+            if route == "talk" || route == "chat" || route == "home" {
+                openSection = nil
+                showingParticipantPrep = false
+                showingTasks = false
+            }
         }
         .onChange(of: phase) { old, new in
             if old == .stopping, new == .idle, services.coordinator.errorMessage == nil {
@@ -234,15 +259,18 @@ struct HomeView: View {
         // Timed moods end by themselves.
         .task(id: greetUntil) { await expire(greetUntil) { greetUntil = nil } }
         .task(id: doneUntil) { await expire(doneUntil) { doneUntil = nil } }
-        // Looked up ahead of the tap, never during it: the phone's recording
-        // gesture has to stay instant.
-        .task { await services.participantPrep.refreshDetectedMeeting() }
         .sheet(isPresented: $showingParticipantPrep) {
             ParticipantPrepView(
                 prep: services.participantPrep,
                 meetingLabel: services.participantPrep.detectedMeeting?.title,
                 ownerName: services.ownerName,
                 onStart: {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if UserDefaults.standard.bool(forKey: "arcaParticipantPrepPreview") {
+                        showingParticipantPrep = false
+                        return
+                    }
+                    #endif
                     let planned = services.participantPrep.participants
                     showingParticipantPrep = false
                     services.startRecording(participants: planned)
@@ -251,7 +279,7 @@ struct HomeView: View {
                 .presentationDetents([.medium, .large])
         }
         .alert(L("녹음하지 못했어요", "Couldn't record"), isPresented: Binding(
-            get: { services.coordinator.errorMessage != nil },
+            get: { isVisible && services.coordinator.errorMessage != nil },
             set: { if !$0 { services.coordinator.errorMessage = nil } }
         )) {
             Button(L("확인", "OK")) { services.coordinator.errorMessage = nil }
@@ -285,7 +313,7 @@ struct HomeView: View {
             VStack(spacing: 10) {
                 if let startedAt = services.coordinator.startedAt {
                     Text(startedAt, style: .timer)
-                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .arcaTypography(size: 26, lineHeight: 32, weight: .semibold, tracking: -0.26)
                         .monospacedDigit()
                         .foregroundStyle(ArcaTheme.ink)
                 }
@@ -293,17 +321,14 @@ struct HomeView: View {
                     Text(L("소리가 잠깐 끊겼어요. 다시 이어서 녹음하고 있어요", "Audio paused for a moment — resuming"))
                         .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
                         .multilineTextAlignment(.center)
-                } else {
-                    Text(L("듣고 있어요", "Listening"))
-                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
                 }
                 // A plain, unmissable stop — tapping the pet also works.
                 Button { services.stopRecording() } label: {
                     Label(L("녹음 끝내기", "Stop recording"), systemImage: "stop.fill")
-                        .font(.system(.headline, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .arcaText(.headline)
+                        .foregroundStyle(ArcaTheme.ink)
                         .padding(.horizontal, 22).padding(.vertical, 12)
-                        .background(ArcaTheme.rec, in: Capsule())
+                        .background(ArcaTheme.surface, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -323,14 +348,14 @@ struct HomeView: View {
                         .foregroundStyle(ArcaTheme.ink)
                 } else {
                     Text(moodLine)
-                        .arcaText(.sub)
+                        .arcaText(.caption)
                         .foregroundStyle(ArcaTheme.dim)
                     // Two plain sentences: what a tap does, what a hold does.
                     VStack(spacing: 2) {
                         Text(L("누르면 녹음해요", "Tap to record")).foregroundStyle(ArcaTheme.ink)
                         Text(L("길게 누르면 대화해요", "Hold to talk")).foregroundStyle(ArcaTheme.ember)
                     }
-                    .arcaText(.title1)
+                    .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                 }
             }
             .multilineTextAlignment(.center)
@@ -353,6 +378,9 @@ struct HomeView: View {
                     openSection = .condition
                 }
             }
+        } else {
+            nextStep(title: L("컨디션", "Condition"),
+                     sub: L("눌러서 자세히 보기", "Tap for details")) { openSection = .condition }
         }
     }
 
@@ -397,109 +425,30 @@ struct HomeView: View {
             VitalsView()
         }
     }
+}
 
-    // MARK: - Screenshot flow
+struct LibraryProgressPill: View {
+    @State private var progress = CompanionProgress.shared
 
-    /// Grabs the newest screenshot from Photos and runs the vision pipeline —
-    /// same magic as the Mac notch, one tap instead of zero.
-    private func readLatestScreenshot() {
-        readingShot = true
-        RecordingActivityController.shared.note(
-            L("스크린샷을 읽는 중이에요", "Reading your screenshot"), for: 45)
-        Task { @MainActor in
-            defer { readingShot = false }
-            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            guard status == .authorized || status == .limited else {
-                showShotResult(L("설정에서 사진 접근을 허용하면 스크린샷을 읽을 수 있어요.",
-                                 "Allow Photos access in Settings to read screenshots."),
-                               failed: true)
-                return
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(L("레벨 \(progress.level)", "Lv \(progress.level)"))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            GeometryReader { geometry in
+                Capsule().fill(Color.adaptive(light: 0xDADCE2, dark: 0x353536))
+                Capsule().fill(ArcaTheme.ember)
+                    .frame(width: geometry.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
             }
-            guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
-                showShotResult(L("설정에서 Anthropic 키를 넣으면 스크린샷을 읽을 수 있어요.",
-                                 "Add your Anthropic key in Settings to read screenshots."),
-                               failed: true)
-                return
-            }
-            let options = PHFetchOptions()
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            options.fetchLimit = 1
-            options.predicate = NSPredicate(
-                format: "(mediaSubtype & %d) != 0",
-                PHAssetMediaSubtype.photoScreenshot.rawValue)
-            guard let asset = PHAsset.fetchAssets(with: .image, options: options).firstObject else {
-                showShotResult(L("사진에서 스크린샷을 찾지 못했어요.",
-                                 "Couldn't find a screenshot in Photos."),
-                               failed: true)
-                return
-            }
-            let image = await Self.loadFullQualityImage(for: asset)
-            guard let jpeg = image?.jpegData(compressionQuality: 0.7) else {
-                showShotResult(L("스크린샷을 불러오지 못했어요. iCloud 연결을 확인해 주세요.",
-                                 "Couldn't load the screenshot. Check your iCloud connection."),
-                               failed: true)
-                return
-            }
-            do {
-                let plan = try await ClaudeVisionPlanner(apiKey: key)
-                    .plan(imageData: jpeg, mediaType: "image/jpeg")
-                let record = RecordingSession(title: "📸 \(plan.title)", source: .screenshot)
-                record.state = .ready
-                let note = SessionNote()
-                note.summaryMarkdown = plan.insightMarkdown
-                note.actionItemsJSON = try? JSONEncoder().encode(plan.actionItems)
-                record.note = note
-                context.insert(record)
-                try? context.save()
-                showShotResult(plan.offerLine, failed: false)
-            } catch {
-                showShotResult(String(UserFacingError.message(for: error).prefix(140)), failed: true)
-            }
+            .frame(width: 96, height: 4)
+            .accessibilityHidden(true)
+            Text("\(progress.xpIntoLevel) / \(progress.xpPerLevel) XP")
+                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.mute)
         }
-    }
-
-    private func showShotResult(_ text: String, failed: Bool) {
-        UINotificationFeedbackGenerator().notificationOccurred(failed ? .warning : .success)
-        toasts.append(ArcaToast(text: text, failed: failed))
-        RecordingActivityController.shared.note(
-            failed ? L("스크린샷을 읽지 못했어요", "Couldn't read that screenshot") : text, for: 15)
-    }
-
-    /// Fetches the full-quality image, resuming exactly once no matter what
-    /// Photos delivers — degraded frame, iCloud error, cancellation, or
-    /// nothing at all (a 20s timeout backstops the continuation).
-    private static func loadFullQualityImage(for asset: PHAsset) async -> UIImage? {
-        await withCheckedContinuation { continuation in
-            let resumed = OSAllocatedUnfairLock(initialState: false)
-            @Sendable func finish(_ image: UIImage?) {
-                let first = resumed.withLock { done -> Bool in
-                    if done { return false }
-                    done = true
-                    return true
-                }
-                if first { continuation.resume(returning: image) }
-            }
-            let req = PHImageRequestOptions()
-            req.deliveryMode = .highQualityFormat
-            req.isNetworkAccessAllowed = true
-            PHImageManager.default().requestImage(
-                for: asset, targetSize: CGSize(width: 1600, height: 1600),
-                contentMode: .aspectFit, options: req
-            ) { image, info in
-                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                let failed = info?[PHImageErrorKey] != nil
-                    || ((info?[PHImageCancelledKey] as? Bool) ?? false)
-                if failed {
-                    finish(nil)
-                } else if !degraded {
-                    finish(image)
-                }
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(20))
-                finish(nil)
-            }
-        }
+        .foregroundStyle(ArcaTheme.ink)
+        .padding(.horizontal, 13).padding(.vertical, 7)
+        .arcaGlass(radius: 15)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

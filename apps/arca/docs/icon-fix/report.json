@@ -1,0 +1,11 @@
+{
+  "baseline_overflow_reproduced": true,
+  "asset_scales": 3,
+  "bounds_snapshots": 20,
+  "native_render": "PASS",
+  "iOS_arm64_component_compile": "PASS",
+  "record_timer_stop_pause_source_guards": "PASS",
+  "full_iOS_app_build": "NOT VERIFIED; separate xcodebuild gate required",
+  "native_png": "/tmp/arca-icon-evidence/before-after-native.png",
+  "iOS_object": "/tmp/arca-icon-evidence/ios-icon-components.o"
+}

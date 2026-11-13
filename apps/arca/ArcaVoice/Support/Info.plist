@@ -34,15 +34,17 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>33</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.</string>
-	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>메일에 온 일정을 캘린더에 넣어요.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>메일에 온 일정을 캘린더에 넣어요.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>수면·심박·HRV·활동을 읽고 언제 집중이 잘 되고 언제 쉬어야 하는지 알려드려요. 기기 밖으로 나가지 않아요.</string>
 	<key>NSHealthUpdateUsageDescription</key>
@@ -55,6 +57,13 @@
 	<string>녹음한 말을 글로 받아적어요.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>PlusJakartaSans-Regular.ttf</string>
+		<string>PlusJakartaSans-Medium.ttf</string>
+		<string>PlusJakartaSans-SemiBold.ttf</string>
+		<string>PlusJakartaSans-Bold.ttf</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

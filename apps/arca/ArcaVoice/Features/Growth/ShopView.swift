@@ -74,7 +74,7 @@ struct ShopView: View {
             }
             .padding(24)
         }
-        .background(Color(red: 0.03, green: 0.05, blue: 0.09).ignoresSafeArea())
+        .background(ArcaTheme.bg.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: .arcaSkinChanged)) { _ in
             wearing = ArcaSkins.current.id
         }

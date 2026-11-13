@@ -7,14 +7,19 @@ public struct SpeakerTurn: Sendable {
     public var start: TimeInterval
     public var end: TimeInterval
     public var channel: CaptureChannel
+    /// The engine's acoustic speaker id ("2/speaker_0" — chunk 2's first
+    /// voice), when it diarized. Survives the merge, which files every mic
+    /// line under the owner, so attribution can still tell voices apart.
+    public var voice: String?
 
     public init(speakerKey: String, text: String, start: TimeInterval,
-                end: TimeInterval, channel: CaptureChannel) {
+                end: TimeInterval, channel: CaptureChannel, voice: String? = nil) {
         self.speakerKey = speakerKey
         self.text = text
         self.start = start
         self.end = end
         self.channel = channel
+        self.voice = voice
     }
 }
 

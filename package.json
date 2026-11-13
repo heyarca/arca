@@ -13,6 +13,7 @@
     "slack-agent:smoke:owner-mention": "SLACK_AGENT_SMOKE_SCENARIO=owner-mention node scripts/slack-agent-smoke.mjs",
     "test:moments": "node --experimental-strip-types --test lib/moments/first-contact.test.ts",
     "test:max": "node --experimental-strip-types --test --test-force-exit lib/max/*.test.ts",
+    "test:transcription": "node --experimental-strip-types --test lib/transcription/scribe-segments.test.ts",
     "test:people": "node --experimental-strip-types --test lib/people/logic.test.ts && node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/people/store.test.ts",
     "check:people-bootstrap": "python3 scripts/people-bootstrap.py --check"
   },

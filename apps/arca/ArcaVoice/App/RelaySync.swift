@@ -163,6 +163,26 @@ final class RelaySync {
         defaults.set(pushedHashes, forKey: "relaySessionPushedHashes")
     }
 
+    // MARK: - Capture traces (why a recording paused)
+
+    /// Uploads the capture/recording trace of a finished recording next to the
+    /// session in arca-brain, so a recording that paused can be diagnosed from
+    /// the server. Lines are pre-filtered by `DebugTrace.captureLines`.
+    func uploadCaptureTrace(directoryName: String, since start: Date) {
+        Task { @MainActor in
+            guard let relay = GitHubRelay() else { return }
+            let lines = DebugTrace.captureLines(since: start)
+            guard !lines.isEmpty else { return }
+            let path = "traces/\(Self.deviceName)/\(directoryName).log"
+            do {
+                try await relay.pushRaw(Data(lines.joined(separator: "\n").utf8), path: path, sha: nil,
+                                        message: "capture trace from \(Self.deviceName)")
+            } catch {
+                DebugTrace.log("relay: capture trace upload failed — \(error)")
+            }
+        }
+    }
+
     // MARK: - Chats (one file per conversation)
 
     /// Keeps conversations on every device.

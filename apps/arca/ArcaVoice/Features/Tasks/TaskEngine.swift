@@ -130,6 +130,10 @@ final class TaskEngine {
                 switch task.actionKind {
                 case .research, .draft:
                     let result = try await runWithClaude(task)
+                    // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
+                    #if os(iOS)
+                    guard task.state != .done && task.state != .trashed else { return }
+                    #endif
                     task.resultMarkdown = result
                     task.state = .done
                     BrainClient.track("task_tossed")
@@ -155,6 +159,7 @@ final class TaskEngine {
                         // No Mac to hand it to: do the part ARCA can do here —
                         // the ready-to-send draft — and leave the send to the user.
                         let draft = try await runWithClaude(task, asDraft: true)
+                        guard task.state != .done && task.state != .trashed else { return }
                         task.resultMarkdown = L("초안을 준비했어요. 확인하고 보내 주세요.\n\n",
                                                 "Draft's ready. Check it and send it.\n\n") + draft
                         task.state = .needsUser
@@ -165,6 +170,10 @@ final class TaskEngine {
                     task.state = .needsUser
                 }
             } catch {
+                // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
+                #if os(iOS)
+                guard task.state != .done && task.state != .trashed else { return }
+                #endif
                 task.resultMarkdown = L("처리하지 못했어요. \(Self.friendlyMessage(for: error))",
                                         "Couldn't finish this. \(Self.friendlyMessage(for: error))")
                 task.state = .failed

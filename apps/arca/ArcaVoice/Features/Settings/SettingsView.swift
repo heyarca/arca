@@ -4,8 +4,14 @@ import ArcaVoiceKit
 import AppKit
 #endif
 
+enum SettingsStatusColor {
+    static let success = Color.adaptive(light: 0x237A3B, dark: 0x52DB73)
+}
+
 struct SettingsView: View {
+    #if os(macOS)
     @Environment(\.dismiss) private var dismiss
+    #endif
     @State private var language = ArcaLanguage.shared
     @AppStorage("ownerName") private var ownerName = "Me"
     @AppStorage("transcribeLocale") private var localeID = "auto"
@@ -49,6 +55,7 @@ struct SettingsView: View {
     @State private var newAccountEmail = ""
     @State private var accountNotice: String?
     @State private var openAIKey = ""
+    @State private var elevenLabsKey = ""
     @State private var anthropicKey = ""
     @State private var transcriptionEngine = EngineFactory.transcriptionEngine
     @State private var saved = false
@@ -56,25 +63,33 @@ struct SettingsView: View {
     var body: some View {
         Form {
             #if os(iOS)
-            simpleSections
+            simpleSections.listRowBackground(ArcaTheme.surface)
             #else
             fullSections
             #endif
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #endif
         .navigationTitle(L("설정", "Settings"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
-        #endif
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L("완료", "Done")) { dismiss() }
             }
         }
+        #endif
         .onAppear {
             reloadAccounts()
             loadScopedSettings()
             openAIKey = KeychainStore.get(.openAI) ?? ""
+            elevenLabsKey = KeychainStore.get(.elevenLabs) ?? ""
             // Only a key the user typed — never the ARCA Cloud grant, which "키 저장"
             // would otherwise save as an Anthropic key and break every call.
             anthropicKey = KeychainStore.get(.anthropic) ?? ""
@@ -98,12 +113,12 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
                         Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                            .foregroundStyle(granted ? ConnectorPalette.green : .orange)
+                            .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(permission.title)
                             Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
                                 .font(.caption)
-                                .foregroundStyle(granted ? ConnectorPalette.green : .orange)
+                                .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         }
                         Spacer()
                         if !granted {
@@ -127,7 +142,7 @@ struct SettingsView: View {
                             Text(L("허용했어요. 다시 시작하면 적용돼요.",
                                    "Allowed. Restart ARCA to apply it."))
                                 .font(.caption)
-                                .foregroundStyle(ConnectorPalette.green)
+                                .foregroundStyle(SettingsStatusColor.success)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
                                 .controlSize(.small)
@@ -179,7 +194,7 @@ struct SettingsView: View {
                         "This engine turns on by itself once you're online."),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ArcaTheme.o1)
             }
         } header: {
             Text(L("받아쓰기", "Transcription"))
@@ -205,7 +220,7 @@ struct SettingsView: View {
                             "Add a Composio key to link connectors"),
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ArcaTheme.o1)
                     Text(L("아래에 키와 사용자 ID를 넣어주세요. 맥에서는 ~/.arca/connections.json 파일이 있으면 자동으로 읽어요.",
                            "Enter a key and user ID below. On the Mac, ARCA reads ~/.arca/connections.json automatically."))
                         .font(.caption)
@@ -226,7 +241,7 @@ struct SettingsView: View {
                     Image(systemName: connector.symbol)
                         .frame(width: 20)
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                         ? ConnectorPalette.green : .secondary)
+                                         ? SettingsStatusColor.success : .secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(connector.displayName)
                         Text(connectorHub.accounts[connector.slug] != nil
@@ -234,7 +249,7 @@ struct SettingsView: View {
                              : L("미연결", "Not connected"))
                             .font(.caption)
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                             ? ConnectorPalette.green : .secondary)
+                                             ? SettingsStatusColor.success : .secondary)
                     }
                     Spacer()
                     if connectorHub.accounts[connector.slug] == nil {
@@ -246,13 +261,13 @@ struct SettingsView: View {
                         .disabled(!connectorHub.isConfigured || connectingSlug == connector.slug)
                     } else {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(ConnectorPalette.green)
+                            .foregroundStyle(SettingsStatusColor.success)
                     }
                 }
             }
 
             NavigationLink {
-                ConnectorsView()
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
             } label: {
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
@@ -423,17 +438,17 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
-                    ConnectorsView()
+                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 } label: {
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
                 }
                 NavigationLink {
-                    SkinsView()
+                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 } label: {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
                 NavigationLink {
-                    BrainView()
+                    BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
@@ -478,6 +493,11 @@ struct SettingsView: View {
             }
 
             Section(L("내 정보", "My Info")) {
+                NavigationLink {
+                    ProfileView()
+                } label: {
+                    Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
+                }
                 TextField(L("이름 (받아쓰기에서 내 말에 붙어요)",
                             "Your name (shown on what you say in transcripts)"),
                           text: $ownerName)
@@ -490,6 +510,7 @@ struct SettingsView: View {
 
             Section {
                 SecureField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"), text: $openAIKey)
+                SecureField(L("ElevenLabs API 키", "ElevenLabs API key"), text: $elevenLabsKey)
                 SecureField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"), text: $anthropicKey)
                 Button(saved ? L("저장했어요", "Saved") : L("키 저장하기", "Save keys")) {
                     #if os(iOS)
@@ -500,8 +521,8 @@ struct SettingsView: View {
             } header: {
                 Text(L("API 키", "API keys"))
             } footer: {
-                Text(L("키는 이 기기의 키체인에만 저장해요. 맥에서는 처음 실행할 때 ~/.arca/voice-keys.json의 키를 자동으로 불러와요. OpenAI 키는 정확한 받아쓰기와 화자 구분에 써요. Anthropic 키는 회의 요약과 노트 작성에 써요.",
-                       "Keys are saved only in this device's Keychain. On the Mac, keys in ~/.arca/voice-keys.json load automatically on first launch. The OpenAI key powers accurate transcription and speaker labels. The Anthropic key powers meeting summaries and notes."))
+                Text(L("키는 이 기기의 키체인에만 저장해요. 맥에서는 처음 실행할 때 ~/.arca/voice-keys.json의 키를 자동으로 불러와요. ElevenLabs 키는 회의 받아쓰기(Scribe)에, OpenAI 키는 받아쓰기 예비 엔진에, Anthropic 키는 회의 요약과 노트 작성에 써요.",
+                       "Keys are saved only in this device's Keychain. On the Mac, keys in ~/.arca/voice-keys.json load automatically on first launch. The ElevenLabs key powers meeting transcription (Scribe), the OpenAI key is the backup transcriber, and the Anthropic key powers meeting summaries and notes."))
             }
 
             transcriptionEngineSection
@@ -653,7 +674,11 @@ struct SettingsView: View {
     /// The phone's settings: one thing per row, no keys or engines on show.
     @ViewBuilder private var simpleSections: some View {
         Section {
-            TextField(L("이름", "Name"), text: $ownerName)
+            NavigationLink {
+                ProfileView()
+            } label: {
+                Label(ownerName.isEmpty ? L("프로필", "Profile") : ownerName, systemImage: "person.crop.circle")
+            }
             Picker(L("언어", "Language"), selection: Binding(
                 get: { language.choice },
                 set: { language.set($0) }
@@ -682,7 +707,7 @@ struct SettingsView: View {
                 Label(L("AI 계정", "AI account"), systemImage: "sparkles")
             }
             NavigationLink {
-                ConnectorsView()
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
             } label: {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
             }
@@ -694,8 +719,15 @@ struct SettingsView: View {
         }
         Section {
             NavigationLink(L("고급 설정", "Advanced")) {
-                Form { fullSections }
+                Form { fullSections.listRowBackground(ArcaTheme.surface) }
+                    #if os(iOS)
+                    .scrollContentBackground(.hidden)
+                    .background(ArcaTheme.bg)
+                    #endif
                     .navigationTitle(L("고급 설정", "Advanced"))
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
             }
         }
     }
@@ -723,7 +755,7 @@ struct SettingsView: View {
                 if let accountNotice {
                     Text(accountNotice)
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ArcaTheme.o1)
                 }
             }
 
@@ -793,6 +825,11 @@ struct SettingsView: View {
         } else {
             try? KeychainStore.set(openAIKey, for: .openAI)
         }
+        if elevenLabsKey.isEmpty {
+            KeychainStore.delete(.elevenLabs)
+        } else {
+            try? KeychainStore.set(elevenLabsKey, for: .elevenLabs)
+        }
         if anthropicKey.isEmpty {
             KeychainStore.delete(.anthropic)
         } else {
@@ -829,6 +866,7 @@ struct SettingsView: View {
         reloadAccounts()
         loadScopedSettings()
         openAIKey = KeychainStore.get(.openAI) ?? ""
+        elevenLabsKey = KeychainStore.get(.elevenLabs) ?? ""
         anthropicKey = ArcaCloud.anthropicKey ?? ""
         accountNotice = L("ARCA를 다시 시작하면 계정이 바뀌어요.",
                           "Restart ARCA to switch accounts.")
@@ -840,6 +878,7 @@ struct SettingsView: View {
         reloadAccounts()
         loadScopedSettings()
         openAIKey = KeychainStore.get(.openAI) ?? ""
+        elevenLabsKey = KeychainStore.get(.elevenLabs) ?? ""
         anthropicKey = ArcaCloud.anthropicKey ?? ""
         accountNotice = L("ARCA를 다시 시작하면 계정이 바뀌어요.",
                           "Restart ARCA to switch accounts.")

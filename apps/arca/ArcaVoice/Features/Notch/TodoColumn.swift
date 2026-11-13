@@ -62,7 +62,7 @@ struct TodoColumn: View {
                         Label(L("Needs your OK", ko: "확인이 필요해요"),
                               systemImage: "hand.raised.fill")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(ArcaSkins.current.mid)
+                            .foregroundStyle(ArcaTheme.ember)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(proposals) { proposal in
@@ -191,7 +191,7 @@ struct TodoColumn: View {
                         HStack(spacing: 5) {
                             if proposal.autoSent {
                                 Text(L("auto-handled", ko: "자동 처리"))
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .font(.system(size: 12, weight: .bold))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(.green.opacity(0.18), in: Capsule())
                                     .foregroundStyle(.green)
@@ -301,15 +301,15 @@ struct TodoTaskRow: View {
                         HStack(spacing: 5) {
                             if task.urgency == .now || task.urgency == .today {
                                 Text(task.urgency.label)
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .font(.system(size: 12, weight: .bold))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                    .background(ArcaSkins.current.hi.opacity(0.22), in: Capsule())
-                                    .foregroundStyle(ArcaSkins.current.hi)
+                                    .background(ArcaTheme.ember.opacity(0.22), in: Capsule())
+                                    .foregroundStyle(ArcaTheme.ember)
                             }
                             if let due = task.dueAt {
                                 let label = TodoTriage.dueLabel(for: due)
                                 Label(label.text, systemImage: "calendar")
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(label.tint.opacity(0.18), in: Capsule())
                                     .foregroundStyle(label.tint)
@@ -366,10 +366,10 @@ struct TodoTaskRow: View {
         switch task.state {
         case .running:
             HStack(spacing: 6) {
-                ArcaFace(mood: .working, size: 18, halo: false)
+                ArcaPet(size: 22, mood: .working)
                     .frame(width: 20, height: 20)
                 Text(L("ARCA가 하는 중이에요", "ARCA is on it")).font(.caption)
-                    .foregroundStyle(ArcaSkins.current.hi)
+                    .foregroundStyle(ArcaTheme.ember)
             }
         case .done where task.resultMarkdown != nil:
             Text(task.resultMarkdown ?? "").font(.caption)
