@@ -432,8 +432,11 @@ struct ActionsAskRow: View {
 
 enum ActionsTaskInfo {
     static func urgencyAndDue(_ task: TodoTask) -> String {
-        [task.urgency.label, task.dueAt.map { TodoTriage.dueLabel(for: $0).text }]
-            .compactMap { $0 }.joined(separator: " · ")
+        let urgency = task.urgency.label
+        guard let dueAt = task.dueAt else { return urgency }
+        let due = TodoTriage.dueLabel(for: dueAt).text
+        let deadline = L("마감: \(due)", "Due: \(due)")
+        return urgency == due ? deadline : "\(urgency) · \(deadline)"
     }
 
     #if os(iOS)

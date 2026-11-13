@@ -82,10 +82,7 @@ struct ActionsTaskSheet: View {
         var parts: [String] = []
         if task.sourceRaw.hasPrefix("meeting:") { parts.append(L("회의에서", "From a meeting")) }
         else if task.sourceRaw == "user" { parts.append(L("직접 적음", "You wrote it")) }
-        if let due = task.dueAt {
-            parts.append(TodoTriage.dueLabel(for: due).text)
-        }
-        parts.append(task.urgency.label)
+        parts.append(ActionsTaskInfo.urgencyAndDue(task))
         return parts.joined(separator: " · ")
     }
 

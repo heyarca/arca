@@ -250,16 +250,10 @@ struct ActionsProjectTaskRow: View {
                         .foregroundStyle(ArcaTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
-                        Text(task.urgency.label)
+                        Text(ActionsTaskInfo.urgencyAndDue(task))
                             .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                             .foregroundStyle(task.urgency == .now || task.urgency == .today
                                              ? ArcaTheme.o1 : ArcaTheme.mute)
-                        if let due = task.dueAt {
-                            let chip = TodoTriage.dueLabel(for: due)
-                            Text(chip.text)
-                                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                                .foregroundStyle(ArcaTheme.mute)
-                        }
                         if let plan = ActionsTaskInfo.planLine(task) {
                             Text(plan)
                                 .arcaTypography(size: 12, lineHeight: 16)
