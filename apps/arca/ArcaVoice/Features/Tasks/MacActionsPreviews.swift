@@ -103,7 +103,7 @@ enum MacActionsPreviews {
         window.displayIfNeeded()
         RunLoop.main.run(mode: .default, before: Date())
         func pressChange(_ value: Any) -> Bool {
-            guard let element = value as? NSAccessibility else { return false }
+            guard let element = value as? NSAccessibilityProtocol else { return false }
             if element.accessibilityRole() == .button,
                element.accessibilityLabel() == L("바꾸기", "Change") {
                 return element.accessibilityPerformPress()

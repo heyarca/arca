@@ -75,7 +75,16 @@ struct MacActionsContent: View {
         }
     }
     private var active: Selection? {
-        if let selection, visible.contains(where: { $0.id == selection.id }) { return selection }
+        if let selection {
+            if visible.contains(where: { $0.id == selection.id }) { return selection }
+            if segment == .needsYou {
+                switch selection {
+                case .reply(let reply) where reply.stateRaw == "sending": return selection
+                case .task(let task) where task.state == .running: return selection
+                default: break
+                }
+            }
+        }
         return visible.first
     }
 
@@ -89,6 +98,9 @@ struct MacActionsContent: View {
         }
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
+        .onChange(of: visible.map(\.id), initial: true) {
+            if selection == nil { selection = visible.first }
+        }
         .sheet(item: $taskDetails) { task in
             ActionsTaskSheet(task: task) { selection = .task($0); taskDetails = nil }
                 .frame(width: 460, height: 640)
@@ -186,7 +198,7 @@ struct MacActionsContent: View {
                     selectButton(item, title: task.state == .needsUser ? ChatDraftLabels.status + " · " + ChatDraftLabels.review
                         : task.state == .running || task.state == .tossed ? L("진행 상황", "View progress")
                         : task.state == .done ? L("결과 보기", "View result")
-                        : suggestions.contains(where: { $0.uid == task.uid }) ? L("ARCA에게 맡기기", "Let ARCA do it") : L("할 일 확인", "Review task"))
+                        : L("할 일 확인", "Review task"))
                 }
                 .contextMenu {
                     ActionsTaskMenu(task: task, onEvent: handle)
@@ -219,7 +231,8 @@ struct MacActionsContent: View {
                         .id(reply.uid)
                 }
             case .task(let task):
-                if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task)) {
+                if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task))
+                    || (segment == .needsYou && task.state == .running && task.resultMarkdown?.isEmpty == false) {
                     ActionsReviewBody(subject: .task(task), onSent: sent, onClose: { selection = nil },
                                       onOpenRecording: onOpenRecording, desktop: true, project: project(task), onEvent: handle)
                         .id(task.uid)
