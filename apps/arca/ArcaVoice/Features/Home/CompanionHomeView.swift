@@ -352,6 +352,7 @@ struct CompanionHomeView: View {
             } else {
                 Text(L("이 Mac에서", "On this Mac"))
                     .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .frame(height: 16)
                     .foregroundStyle(ArcaTheme.mute)
                     .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 6)
             }
@@ -391,6 +392,7 @@ struct CompanionHomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("⌘N")
                     .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                    .frame(height: 14)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
                 }
@@ -422,6 +424,7 @@ struct CompanionHomeView: View {
                 if item == .tasks && needsUserCount > 0 {
                     Text("\(needsUserCount)")
                         .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .frame(height: 16)
                         .padding(.horizontal, 7).padding(.vertical, 1)
                         .foregroundStyle(.white).background(ArcaTheme.ember, in: Capsule())
                 }
@@ -725,16 +728,27 @@ private struct MacSidebarDevicePresence: View {
 
     var body: some View {
         Button { showingDetails.toggle() } label: {
-            HStack(spacing: 7) {
-                Circle().fill(syncError == nil ? ConnectorPalette.green : ArcaTheme.o1)
-                    .frame(width: 6, height: 6)
-                (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
-                 + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
-                    .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Circle().fill(syncError == nil ? Color.adaptive(light: 0x23A55A, dark: 0x4CD98A) : ArcaTheme.o1)
+                        .frame(width: 6, height: 6)
+                    (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
+                     + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 14).padding(.trailing, 12).frame(height: 22)
+                if let syncError {
+                    Text(L("기기끼리 동기화하지 못하고 있어요. (\(syncError))",
+                           "Devices aren't syncing. (\(syncError))"))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.o1)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 14).padding(.trailing, 12)
+                }
             }
-            .padding(.leading, 14).padding(.trailing, 12).frame(height: 22)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -747,7 +761,17 @@ private struct MacSidebarDevicePresence: View {
 
     private var peerSummary: String {
         guard let peer = peers.first else { return "" }
-        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt, abbreviated: true))"
+        let now = Date.now
+        let lastSeen: String
+        if abs(now.timeIntervalSince(peer.lastSeenAt)) < 60 {
+            lastSeen = L("방금", "just now")
+        } else {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.unitsStyle = .short
+            formatter.locale = Locale(identifier: ArcaLanguage.isKorean ? "ko_KR" : "en_US")
+            lastSeen = formatter.localizedString(for: peer.lastSeenAt, relativeTo: now)
+        }
+        return " · \(peer.displayName) \(lastSeen)"
     }
 }
 
