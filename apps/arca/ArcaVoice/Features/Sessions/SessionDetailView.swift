@@ -32,7 +32,6 @@ struct SessionDetailView: View {
     @State private var resummarizeError: String?
     #if os(macOS)
     @State private var isSyncingNotion = false
-    @State private var showingNoteDetails = false
     @State private var showingParticipants = false
     #endif
 
@@ -178,6 +177,7 @@ struct SessionDetailView: View {
                                     Text(L("다시 요약하는 중이에요", "Summarizing again")).arcaText(.caption)
                                 }.foregroundStyle(ArcaTheme.mute)
                             }
+                            macSendFeedback
                             let layout = geometry.size.width >= 848
                                 ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
                                 : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
@@ -198,6 +198,7 @@ struct SessionDetailView: View {
                                 }.frame(maxWidth: 394, alignment: .leading)
                             }
                             .analyticsPrivate()
+                            macAdditionalNotes
                             ArcaInfoCard(maxWidth: 800) {
                                 transcriptSection(model: model)
                             }
@@ -228,12 +229,6 @@ struct SessionDetailView: View {
                     onAddParticipantOnly: addParticipantOnly(name:email:))
             }.padding(24).frame(minWidth: 480).background(ArcaTheme.bg)
         }
-        .sheet(isPresented: $showingNoteDetails) {
-            VStack(alignment: .trailing, spacing: 16) {
-                Button(L("닫기", "Done")) { showingNoteDetails = false }.keyboardShortcut(.cancelAction)
-                ScrollView { macAdditionalNotes.padding(4) }
-            }.padding(24).frame(width: 460, height: 600).background(ArcaTheme.bg)
-        }
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
         }
@@ -262,7 +257,7 @@ struct SessionDetailView: View {
     }
 
     private var macNoteMenu: some View {
-        Menu {
+        ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions")) {
             Button(L("회의록 복사", "Copy notes")) {
                 ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
             }
@@ -274,8 +269,6 @@ struct SessionDetailView: View {
             Button(L("받는 사람 고르기", "Choose recipients")) { showingEmailSheet = true }
                 .disabled(meetingNotes == nil)
             Button(L("참석자", "Participants")) { showingParticipants = true }
-            Button(L("논의와 내 노트", "Discussion and my notes")) { showingNoteDetails = true }
-                .disabled(session.note == nil)
             Divider()
             // Re-runs only the summarizer over the transcript already on disk —
             // no re-upload, no re-transcription. The escape hatch for a meeting
@@ -331,14 +324,7 @@ struct SessionDetailView: View {
                           || NotionDBAutoSync.databaseReference == nil)
                 .help(L("연결된 노션 데이터베이스에 이 회의 내용을 넣어요",
                         "Add this meeting to its row in your linked Notion database"))
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .help(L("노트 작업", "Note actions"))
-        .accessibilityLabel(L("노트 작업", "Note actions"))
     }
 
     private var macPageHeader: some View {
@@ -392,6 +378,28 @@ struct SessionDetailView: View {
                        "No notes yet. If a transcript is available, you can summarize it again."))
                     .arcaText(.sub)
             }
+        }
+    }
+
+    @ViewBuilder private var macSendFeedback: some View {
+        switch quickSend {
+        case .idle:
+            EmptyView()
+        case .sending:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L("회의록을 보내는 중이에요", "Sending meeting notes"))
+            }
+            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+        case .sent:
+            Label(L("회의록을 보냈어요", "Meeting notes sent"), systemImage: "checkmark.circle.fill")
+                .arcaText(.caption).foregroundStyle(ArcaTheme.ink)
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                Button(L("다시 보내기", "Try again"), action: sendNow).buttonStyle(.plain)
+            }
+            .arcaText(.caption).foregroundStyle(ArcaTheme.o1)
         }
     }
 
