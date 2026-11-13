@@ -208,7 +208,7 @@ struct MacProfileView: View {
                     Text(L("레벨 \(progress.level)", "Level \(progress.level)"))
                         .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     GeometryReader { geometry in
-                        Capsule().fill(Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45))
+                        Capsule().fill(ArcaTheme.progressTrack)
                             .overlay(alignment: .leading) {
                                 Capsule().fill(ArcaTheme.ember)
                                     .frame(width: geometry.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))

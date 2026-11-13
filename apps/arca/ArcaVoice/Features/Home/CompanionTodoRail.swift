@@ -288,7 +288,7 @@ private struct CompanionInspectorTaskCard: View {
                     ForEach(steps) { step in
                         Capsule()
                             .fill(step.status == .done ? ArcaTheme.ink
-                                  : step.status == .running ? ArcaTheme.ember : ActionsTimelineColors.empty)
+                                  : step.status == .running ? ArcaTheme.ember : ArcaTheme.progressTrack)
                             .frame(height: 5)
                     }
                 }

@@ -300,7 +300,7 @@ struct MacChatPlanCard: View {
                 }
                 HStack(spacing: 4) {
                     ForEach(steps) { step in
-                        Capsule().fill(step.status == .done ? ArcaTheme.ink : step.status == .running ? ArcaTheme.ember : ActionsTimelineColors.empty)
+                        Capsule().fill(step.status == .done ? ArcaTheme.ink : step.status == .running ? ArcaTheme.ember : ArcaTheme.progressTrack)
                             .frame(height: 5)
                     }
                 }
@@ -324,7 +324,7 @@ struct MacChatPlanCard: View {
                                         .frame(width: 18, height: 18)
                                 }
                                 if index < steps.count - 1 {
-                                    RoundedRectangle(cornerRadius: 1).fill(ActionsTimelineColors.empty)
+                                    RoundedRectangle(cornerRadius: 1).fill(ArcaTheme.progressTrack)
                                         .frame(width: 1.5).frame(maxHeight: .infinity)
                                 }
                             }.frame(width: 18)

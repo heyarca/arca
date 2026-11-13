@@ -324,7 +324,7 @@ struct FloatingTourBubble: View {
                 HStack(spacing: 4) {
                     ForEach(0..<stepCount, id: \.self) { i in
                         Capsule()
-                            .fill(i <= index ? ArcaTheme.ember : Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45))
+                            .fill(i <= index ? ArcaTheme.ember : ArcaTheme.progressTrack)
                             .frame(width: i == index ? 16 : 6, height: 5)
                     }
                 }

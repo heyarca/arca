@@ -287,7 +287,7 @@ private struct MacBrowserStepRow: View {
             .background(alignment: .topLeading) {
                 if !isLast {
                     GeometryReader { geometry in
-                        Rectangle().fill(Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45))
+                        Rectangle().fill(ArcaTheme.progressTrack)
                             .frame(width: 1.5, height: max(0, geometry.size.height - 21))
                             .offset(x: 8.25, y: 21)
                     }

@@ -8,7 +8,11 @@ import UIKit
 /// Timeline stroke/cell colors that the frozen palette doesn't carry.
 enum ActionsTimelineColors {
     /// Empty progress cells and rail connectors (#DADCE2 in the light pass).
+    #if os(macOS)
+    static let empty = ArcaTheme.progressTrack
+    #else
     static let empty = Color.adaptive(light: 0xDADCE2, dark: 0x3A3B40)
+    #endif
     /// The hollow "next" circle on the rail (#B4B8C1).
     static let rail = Color.adaptive(light: 0xB4B8C1, dark: 0x5E5E60)
 }

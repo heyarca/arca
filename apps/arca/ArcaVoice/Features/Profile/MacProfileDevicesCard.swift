@@ -54,7 +54,7 @@ private struct MacProfileDevicesContent<Details: View>: View {
             VStack(spacing: 0) {
                 ForEach(devices) { device in
                     HStack(spacing: 8) {
-                        Circle().fill(device.isSelf || device.isRecent() ? Color.adaptive(light: 0x23A55A, dark: 0x4CD98A) : ArcaTheme.mute)
+                        Circle().fill(device.isSelf || device.isRecent() ? ArcaTheme.live : ArcaTheme.mute)
                             .frame(width: 6, height: 6)
                         Text(device.isSelf ? L("이 \(device.displayName)", "This \(device.displayName)") : device.displayName)
                             .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).lineLimit(1)
