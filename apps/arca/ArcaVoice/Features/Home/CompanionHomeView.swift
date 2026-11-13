@@ -734,7 +734,7 @@ private struct MacSidebarDevicePresence: View {
         Button { showingDetails.toggle() } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
-                    Circle().fill(syncError == nil ? Color.adaptive(light: 0x23A55A, dark: 0x4CD98A) : ArcaTheme.o1)
+                    Circle().fill(syncError == nil ? ArcaTheme.live : ArcaTheme.o1)
                         .frame(width: 6, height: 6)
                     (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
                      + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
