@@ -4,65 +4,177 @@ import SwiftData
 import ArcaVoiceKit
 
 struct CompanionLibraryView: View {
-    @State private var services = AppServices.shared
+    @Environment(RecordingCoordinator.self) private var coordinator
     @Binding var selectedSession: RecordingSession?
     @Binding var showRecorder: Bool
+    @State private var showingWiki: Bool
+    @State private var searchText = ""
+    @State private var isSearching = false
+    @State private var wikiChapter: Int?
+    @FocusState private var searchFocused: Bool
 
-    private var coordinator: RecordingCoordinator { services.coordinator }
+    init(selectedSession: Binding<RecordingSession?>, showRecorder: Binding<Bool>, initiallyShowingWiki: Bool = false) {
+        _selectedSession = selectedSession
+        _showRecorder = showRecorder
+        _showingWiki = State(initialValue: initiallyShowingWiki)
+    }
 
     var body: some View {
-        // 다크 3분할 안에 NavigationSplitView를 중첩하면 사이드바가 겹쳐
-        // 깨져 보인다 — 평평한 2컬럼으로 렌더링한다.
         HStack(spacing: 0) {
-            SessionListView(selection: $selectedSession)
-                .scrollContentBackground(.hidden)
-                .frame(width: 300)
-            Divider()
-            Group {
-                // A recording in progress no longer locks the pane: pick another
-                // note and its transcript opens, with a pill to jump back to the
-                // live recorder. The recorder shows when nothing else is chosen.
-                if showRecorder || (coordinator.phase != .idle && selectedSession == nil) {
-                    RecordView { saved in
-                        showRecorder = false
-                        selectedSession = saved
-                    }
-                } else if let selectedSession {
-                    SessionDetailView(session: selectedSession)
-                        .overlay(alignment: .top) {
-                            if coordinator.phase != .idle {
-                                Button {
-                                    self.selectedSession = nil
-                                    showRecorder = true
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Circle().fill(ArcaTheme.recording).frame(width: 8, height: 8)
-                                        Text(L("녹음 중이에요 · 녹음 화면 보기", "Recording · Back to live view"))
-                                            .font(.caption.weight(.semibold))
-                                    }
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(.black.opacity(0.75), in: Capsule())
-                                    .overlay(Capsule().strokeBorder(ArcaTheme.recording.opacity(0.5)))
-                                }
-                                .buttonStyle(.arcaPress)
-                                .padding(.top, 10)
-                            }
-                        }
+            VStack(spacing: 14) {
+                listHeader
+                segments
+                if showingWiki {
+                    MacWikiChapterList(selection: $wikiChapter, searchText: searchText)
                 } else {
-                    ContentUnavailableView(
-                        L("녹음을 고르거나 새로 녹음하세요", "Pick a recording or start a new one"),
-                        systemImage: "waveform.badge.mic",
-                        description: Text(L("⌘N을 누르면 바로 녹음해요.",
-                                            "Press ⌘N to start recording."))
-                    )
+                    SessionListView(selection: $selectedSession, searchText: searchText,
+                                    isSearching: isSearching, showRecorder: $showRecorder)
+                }
+            }
+            .padding(.top, 14).padding(.horizontal, 12).padding(.bottom, 12)
+            .frame(width: 300)
+            .frame(maxHeight: .infinity, alignment: .top)
+            ArcaTheme.line.frame(width: 1)
+            Group {
+                if showingWiki {
+                    UserWikiScreen(chapterNumber: wikiChapter)
+                } else {
+                    recordingDetail
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // 세션을 클릭하면 녹음 대기 화면이 아니라 그 세션의 전사가 보여야 한다.
+        .background(ArcaTheme.bg)
         .onChange(of: selectedSession) { _, newValue in
-            if newValue != nil { showRecorder = false }
+            if newValue != nil {
+                showRecorder = false
+                showingWiki = false
+            }
         }
+        .onChange(of: showRecorder) { _, newValue in
+            if newValue { showingWiki = false }
+        }
+    }
+
+    private var listHeader: some View {
+        HStack(spacing: 8) {
+            if isSearching {
+                TextField(L("라이브러리 검색", "Search Library"), text: $searchText)
+                    .textFieldStyle(.plain)
+                    .arcaTypography(size: 15, lineHeight: 20)
+                    .focused($searchFocused)
+                    .onExitCommand { closeSearch() }
+            } else {
+                Text(L("라이브러리", "Library"))
+                    .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.352)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button {
+                if isSearching { closeSearch() }
+                else { isSearching = true; searchFocused = true }
+            } label: {
+                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 36, height: 36)
+                    .arcaGlass(radius: 18, desktop: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isSearching ? L("검색 닫기", "Close search") : L("검색", "Search"))
+            .help(isSearching ? L("검색 닫기", "Close search") : L("검색", "Search"))
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .padding(.leading, 8).padding(.trailing, 2)
+        .frame(height: 44)
+    }
+
+    private var segments: some View {
+        HStack(spacing: 0) {
+            segment(L("녹음", "Recordings"), wiki: false)
+            segment(L("위키", "Wiki"), wiki: true)
+        }
+        .padding(4)
+        .arcaGlass(radius: 22, desktop: true)
+    }
+
+    private func segment(_ title: String, wiki: Bool) -> some View {
+        Button {
+            showingWiki = wiki
+            if wiki { showRecorder = false }
+        } label: {
+            Text(title)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                .foregroundStyle(showingWiki == wiki ? ArcaTheme.ink : ArcaTheme.mute)
+                .frame(maxWidth: .infinity).frame(height: 36)
+                .background(showingWiki == wiki ? ArcaTheme.surface3 : .clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(showingWiki == wiki ? .isSelected : [])
+    }
+
+    @ViewBuilder private var recordingDetail: some View {
+        if showRecorder || (coordinator.phase != .idle && selectedSession == nil) {
+            RecordView { saved in
+                showRecorder = false
+                selectedSession = saved
+            }
+        } else if let selectedSession {
+            SessionDetailView(session: selectedSession)
+                .overlay(alignment: .top) {
+                    if coordinator.phase != .idle {
+                        Button {
+                            self.selectedSession = nil
+                            showRecorder = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(ArcaTheme.recording).frame(width: 8, height: 8)
+                                Text(L("녹음 중이에요 · 녹음 화면 보기", "Recording · Back to live view"))
+                                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                            }
+                            .foregroundStyle(ArcaTheme.ink)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .arcaGlass(radius: 18, desktop: true)
+                        }
+                        .buttonStyle(.arcaPress)
+                        .padding(.top, 64)
+                    }
+                }
+        } else {
+            ContentUnavailableView(
+                L("녹음을 고르거나 새로 녹음하세요", "Pick a recording or start a new one"),
+                systemImage: "waveform.badge.mic",
+                description: Text(L("⌘N을 누르면 바로 녹음해요.", "Press ⌘N to start recording."))
+            )
+        }
+    }
+
+    private func closeSearch() {
+        searchText = ""
+        isSearching = false
+        searchFocused = false
+    }
+}
+
+struct MacLibraryRowSurface: ViewModifier {
+    var selected: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(ArcaTheme.surface2)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(ArcaTheme.ink.opacity(0.05), lineWidth: 1)
+                        }
+                        .shadow(color: .black.opacity(scheme == .light ? 0.04 : 0.16), radius: 2, y: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 #endif

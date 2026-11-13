@@ -7,6 +7,10 @@ struct SessionListView: View {
     var embedded = false
     var searchText = ""
     var isSearching = false
+    #if os(macOS)
+    @Binding var showRecorder: Bool
+    @Environment(RecordingCoordinator.self) private var coordinator
+    #endif
     #if os(iOS)
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
@@ -14,6 +18,18 @@ struct SessionListView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecordingSession.createdAt, order: .reverse)
     private var sessions: [RecordingSession]
+
+    #if os(macOS)
+    init(selection: Binding<RecordingSession?>, embedded: Bool = false,
+         searchText: String = "", isSearching: Bool = false,
+         showRecorder: Binding<Bool> = .constant(false)) {
+        self._selection = selection
+        self.embedded = embedded
+        self.searchText = searchText
+        self.isSearching = isSearching
+        self._showRecorder = showRecorder
+    }
+    #endif
 
     private var filteredSessions: [RecordingSession] {
         sessions.filter { Self.matches($0, query: searchText) }
@@ -82,7 +98,11 @@ struct SessionListView: View {
         if embedded {
             embeddedList
         } else {
+            #if os(macOS)
+            macList
+            #else
             standardList
+            #endif
         }
     }
 
@@ -142,6 +162,196 @@ struct SessionListView: View {
             }
         }
     }
+
+    #if os(macOS)
+    private var hasLiveRecording: Bool { coordinator.phase != .idle }
+
+    private var macSessions: [RecordingSession] {
+        filteredSessions.filter { $0.directoryName != coordinator.activeDirectoryName }
+    }
+
+    private var macGroups: [DayGroup] {
+        var groups = Self.days(macSessions)
+        if hasLiveRecording && !groups.contains(where: { Calendar.current.isDateInToday($0.day) }) {
+            groups.insert(DayGroup(day: Calendar.current.startOfDay(for: .now), items: []), at: 0)
+        }
+        return groups
+    }
+
+    private var macList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if !recoverable.isEmpty {
+                    recoveryBanner.padding(12)
+                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24))
+                }
+                if !silent.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
+                              systemImage: "speaker.slash")
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                        Text(FinalPassRunner.silentRecordingMessage)
+                            .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+                    }
+                    .padding(12)
+                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24))
+                }
+                if sessions.isEmpty && !hasLiveRecording {
+                    ArcaInfoCard {
+                        Text(L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"))
+                            .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
+                        Button(L("녹음하기", "Record")) { AppServices.shared.startRecording() }
+                            .foregroundStyle(ArcaTheme.o1)
+                    }
+                } else if macSessions.isEmpty && !hasLiveRecording {
+                    Text(L("검색 결과가 없어요", "No matching recordings"))
+                        .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.mute).padding(12)
+                }
+                ForEach(macGroups, id: \.day) { group in
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text(macDayTitle(group.day))
+                            Spacer()
+                            Text("\(group.items.count + (hasLiveRecording && Calendar.current.isDateInToday(group.day) ? 1 : 0))")
+                                .monospacedDigit()
+                        }
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .foregroundStyle(ArcaTheme.mute).padding(.horizontal, 8)
+                        .accessibilityAddTraits(.isHeader)
+                        VStack(spacing: 2) {
+                            if hasLiveRecording && Calendar.current.isDateInToday(group.day) { macLiveRow }
+                            ForEach(group.items) { session in macRow(session) }
+                        }
+                        .padding(6)
+                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .focusable()
+        .onMoveCommand { direction in
+            guard !macSessions.isEmpty else { return }
+            let index = macSessions.firstIndex { $0.id == selection?.id }
+            if direction == .down {
+                selection = macSessions[min((index ?? -1) + 1, macSessions.count - 1)]
+            } else if direction == .up {
+                selection = macSessions[max((index ?? 1) - 1, 0)]
+            }
+        }
+        .onDeleteCommand {
+            if let selection, filteredSessions.contains(where: { $0.persistentModelID == selection.persistentModelID }) {
+                delete(selection)
+            }
+        }
+    }
+
+    private func macDayTitle(_ day: Date) -> String {
+        if Calendar.current.isDateInToday(day) { return L("오늘", "Today") }
+        if Calendar.current.isDateInYesterday(day) { return L("어제", "Yesterday") }
+        return day.formatted(.dateTime.month().day().weekday(.wide))
+    }
+
+    private var macLiveRow: some View {
+        Button {
+            selection = nil
+            showRecorder = true
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Circle().fill(ArcaTheme.ember).frame(width: 7, height: 7)
+                    Text(L("녹음 중", "Recording now"))
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                }
+                .foregroundStyle(ArcaTheme.ink)
+                Text(coordinator.phase == .stopping
+                     ? L("녹음을 저장하고 있어요.", "Finishing up.")
+                     : L("실시간으로 받아쓰고 있어요.", "Live transcript is running."))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                HStack(spacing: 6) {
+                    Image(systemName: "mic").font(.system(size: 13))
+                    if let startedAt = coordinator.startedAt {
+                        Text(startedAt, style: .timer).monospacedDigit().fixedSize()
+                        Text("·")
+                    }
+                    Text(L("이 Mac", "This Mac"))
+                }
+                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
+            }
+            .modifier(MacLibraryRowSurface(selected: showRecorder || selection == nil))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func macRow(_ session: RecordingSession) -> some View {
+        Button { selection = session; showRecorder = false } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(SessionTitle.display(session.title, createdAt: session.createdAt))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                if let excerpt = Self.excerpt(session) {
+                    Text(excerpt).arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: macSourceSymbol(session)).font(.system(size: 13))
+                    Text(macMetadata(session)).lineLimit(1)
+                }
+                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
+                if session.state == .processing {
+                    HStack(spacing: 4) {
+                        Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
+                        ShimmerText(text: L("정리하는 중이에요", "Writing it up"),
+                                    font: ArcaFont.font(12, weight: .medium),
+                                    base: ArcaTheme.o1, highlight: ArcaTheme.ink)
+                    }
+                }
+            }
+            .modifier(MacLibraryRowSurface(selected: !showRecorder && selection?.id == session.id))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
+            } label: { Label(L("회의록 복사", "Copy notes"), systemImage: "doc.on.doc") }
+            Button {
+                ArcaClipboard.copy(SessionClipboardText.transcript(for: session))
+            } label: { Label(L("받아쓰기 복사", "Copy transcript"), systemImage: "text.alignleft") }
+            .disabled(session.segments.isEmpty)
+            Button(role: .destructive) { delete(session) } label: {
+                Label(L("삭제", "Delete"), systemImage: "trash")
+            }
+        }
+    }
+
+    private func macSourceSymbol(_ session: RecordingSession) -> String {
+        switch session.source {
+        case .macMeeting: return "video"
+        case .watchMemo: return "applewatch"
+        case .dayLog: return "sunrise"
+        default: return "mic"
+        }
+    }
+
+    private func macMetadata(_ session: RecordingSession) -> String {
+        let time = session.createdAt.formatted(.dateTime.hour().minute())
+        let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes], width: .abbreviated))
+        let source: String
+        if let app = session.meetingApp, !app.isEmpty { source = app }
+        else {
+            switch session.source {
+            case .macMeeting: source = L("Mac 회의", "Mac meeting")
+            case .watchMemo: source = "Apple Watch"
+            case .dayLog: source = L("하루 기록", "Day log")
+            default: source = L("음성 메모", "Voice memo")
+            }
+        }
+        return "\(time) · \(duration) · \(source)"
+    }
+    #endif
 
     private var standardList: some View {
         List(selection: $selection) {
@@ -361,7 +571,7 @@ struct SessionListView: View {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 @MainActor
 enum LibraryPendingDrafts {
     static func tasks(for session: RecordingSession, from tasks: [TodoTask]) -> [TodoTask] {
