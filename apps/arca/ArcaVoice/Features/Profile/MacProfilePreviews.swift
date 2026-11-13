@@ -5,7 +5,7 @@ import AppKit
 import ArcaVoiceKit
 
 @MainActor
- enum MacProfilePreviews {
+enum MacProfilePreviews {
     private static let container: ModelContainer = {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
             SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self,

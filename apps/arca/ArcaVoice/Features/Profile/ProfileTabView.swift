@@ -1,7 +1,9 @@
 import SwiftUI
 import ArcaVoiceKit
 import SwiftData
+#if os(iOS)
 import QuickLook
+#endif
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
@@ -642,6 +644,7 @@ private struct ProfilePeopleGroups: View {
 }
 
 
+#if os(iOS)
 private struct ProfilePairedLink: View {
     let handle: ConnectHandle
     @State private var copied = false
@@ -671,19 +674,15 @@ private struct ProfilePairedLink: View {
         ShareLink(item: url) { ArcaInsetPill { Text(L("링크 공유", "Share link")) } }
             .buttonStyle(.plain)
         Button {
-            #if os(iOS)
             UIPasteboard.general.url = url
             copied = true
             UIAccessibility.post(notification: .announcement, argument: L("복사했어요", "Copied"))
-            #else
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
-            copied = true
-            #endif
         } label: { ArcaInsetPill { Text(copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) } }
             .buttonStyle(.plain)
     }
 }
+
+#endif
 
 private struct ProfileContactCard: Transferable {
     let person: BrainPerson
@@ -714,9 +713,11 @@ struct ProfilePersonView: View {
     @State private var loading = true
     @State private var failed = false
     @State private var showRecorder = false
+    #if os(iOS)
     @State private var contactPreviewURL: URL?
     @State private var contactPreviewDirectory: URL?
     @State private var contactExportError: String?
+    #endif
     @State private var services = AppServices.shared
     private var current: BrainPerson { detail?.person ?? person }
     private var firstName: String { current.name.split(separator: " ").first.map(String.init) ?? current.name }
@@ -772,7 +773,9 @@ struct ProfilePersonView: View {
         .task {
             await load()
             #if DEBUG
+            #if os(iOS)
             if UserDefaults.standard.bool(forKey: "arcaProfileContactPreview") { previewContact() }
+            #endif
             #if targetEnvironment(simulator)
             if ["person-recording", "person-recording-gone"].contains(UserDefaults.standard.string(forKey: "arcaProfileScene") ?? ""),
                previewRecordingDirectory == nil,
@@ -823,6 +826,7 @@ struct ProfilePersonView: View {
         .onChange(of: services.coordinator.phase) { _, phase in
             if phase == .idle, services.coordinator.errorMessage == nil { showRecorder = false }
         }
+        #if os(iOS)
         .quickLookPreview($contactPreviewURL)
         .onChange(of: contactPreviewURL) { _, url in
             if url == nil { removeContactPreview() }
@@ -831,6 +835,7 @@ struct ProfilePersonView: View {
             get: { contactExportError != nil }, set: { if !$0 { contactExportError = nil } }
         )) { Button(L("확인", "OK")) { contactExportError = nil } }
         message: { Text(contactExportError ?? "") }
+        #endif
         .analyticsPrivate()
     }
 
@@ -852,6 +857,7 @@ struct ProfilePersonView: View {
         }
     }
 
+    #if os(iOS)
     private func removeContactPreview() {
         guard let directory = contactPreviewDirectory else { return }
         try? FileManager.default.removeItem(at: directory)
@@ -873,6 +879,8 @@ struct ProfilePersonView: View {
             contactExportError = error.localizedDescription
         }
     }
+
+    #endif
 
     private var contact: some View {
         ArcaInfoCard {
@@ -1201,11 +1209,7 @@ struct ProfileConnectionsView: View {
                 ForEach(rows) { connector in
                     #if os(iOS)
                     if connected {
-                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
-                    #if os(macOS)
-                    .macProfileDestination()
-                    #endif
-.arcaLegacyDark() } label: {
+                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
                             connectorRow(connector, connected: true, last: connector.id == rows.last?.id)
                         }.buttonStyle(.plain)
                     } else {
@@ -1222,11 +1226,9 @@ struct ProfileConnectionsView: View {
                         }.buttonStyle(.plain).disabled(connecting != nil || !hub.isConfigured)
                     }
                     #else
-                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
-                    #if os(macOS)
-                    .macProfileDestination()
-                    #endif
- } label: {
+                    NavigationLink {
+                        ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                    } label: {
                         connectorRow(connector, connected: connected, last: connector.id == rows.last?.id)
                     }.buttonStyle(.plain)
                     #endif
