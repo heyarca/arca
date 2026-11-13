@@ -36,8 +36,6 @@ struct ProfileView: View {
             }
             #if os(iOS)
             .listRowBackground(ArcaTheme.surface)
-            #elseif os(macOS)
-            .listRowBackground(ArcaTheme.surface)
             #endif
 
             Section {
@@ -50,8 +48,6 @@ struct ProfileView: View {
                 Text(L("이름은 녹음 기록에서 내 말에 붙어요.", "Your name labels what you say in transcripts."))
             }
             #if os(iOS)
-            .listRowBackground(ArcaTheme.surface)
-            #elseif os(macOS)
             .listRowBackground(ArcaTheme.surface)
             #endif
 
@@ -71,8 +67,6 @@ struct ProfileView: View {
                 }
             }
             #if os(iOS)
-            .listRowBackground(ArcaTheme.surface)
-            #elseif os(macOS)
             .listRowBackground(ArcaTheme.surface)
             #endif
         }

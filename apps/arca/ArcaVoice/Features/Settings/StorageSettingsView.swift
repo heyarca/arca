@@ -22,8 +22,6 @@ struct StorageSettingsView: View {
             }
             #if os(iOS)
             .listRowBackground(ArcaTheme.surface)
-            #elseif os(macOS)
-            .listRowBackground(ArcaTheme.surface)
             #endif
 
             Section {
@@ -59,8 +57,6 @@ struct StorageSettingsView: View {
                        "After this period only the audio is removed. Transcripts, summaries, decisions and to-dos stay."))
             }
             #if os(iOS)
-            .listRowBackground(ArcaTheme.surface)
-            #elseif os(macOS)
             .listRowBackground(ArcaTheme.surface)
             #endif
         }
