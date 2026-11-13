@@ -8,6 +8,15 @@ import ArcaVoiceKit
 /// names again.
 typealias CompanionHomeMode = ArcaSection
 
+enum MacShellMetrics {
+    static let sidebarWidth: CGFloat = 232
+    static let inspectorWidth: CGFloat = 374
+    static let separator = ArcaTheme.ink.opacity(0.07)
+    static let toolbarButtonSize: CGFloat = 36
+    /// Bell + 8-point gap + inspector toggle + trailing inset. Bell is temporary.
+    static let toolbarReservedWidth: CGFloat = 96
+}
+
 enum CompanionHomeViewModel {
     static func ownerDisplayName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,20 +57,26 @@ enum CompanionHomeViewModel {
 }
 
 struct CompanionHomeView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
     @Query(sort: \MemoryFact.createdAt, order: .reverse) private var facts: [MemoryFact]
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var chatLog: [ChatLogEntry]
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "failed" && $0.stateRaw != "trashed" })
+    private var openTasks: [TodoTask]
+    @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" })
+    private var pendingActions: [ActionProposal]
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" })
+    private var pendingReplies: [ReplyProposal]
 
     @State private var mode: CompanionHomeMode = .home
     @State private var activeConversationId: String?
     @State private var chat = ChatSession()
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
-    @State private var showSettings = false
-    @State private var showSkins = false
+    @State private var pasteMessageRequest = 0
     @State private var showRightRail = false
     @State private var memorySearch = ""
     @State private var remark = MemoryRemarkProvider()
@@ -84,15 +99,7 @@ struct CompanionHomeView: View {
     private var coordinator: RecordingCoordinator { services.coordinator }
     private var ownerName: String { CompanionHomeViewModel.ownerDisplayName(services.ownerName) }
 
-    /// The window opens at this width, and now also stops here. Below it the
-    /// fixed columns (240 sidebar + a 300 list) leave the note page so little
-    /// room that its text wrapped one character per line. Height is left to
-    /// the content, as before.
     static let minWindowWidth: CGFloat = 900
-
-    /// The right rail takes 300 pt. Docked, it needs a window wide enough for
-    /// sidebar + list + a readable note beside it; below this it floats over
-    /// the page instead of crushing it (at 900 pt it left the note ~56 pt).
     static let railDockWidth: CGFloat = 1240
 
     /// Starts high so a wide window never flashes the floating rail on launch.
@@ -108,14 +115,14 @@ struct CompanionHomeView: View {
     /// because a branch switch unmounts the view and wipes its state.
     private var todoRail: some View {
         CompanionTodoRail()
-            .frame(width: 300)
+            .frame(width: MacShellMetrics.inspectorWidth)
             .frame(maxHeight: .infinity)
             .background(ArcaTheme.bg.opacity(railDocked ? 0 : 1).ignoresSafeArea())
             .overlay(alignment: .leading) {
                 // A Divider outside a stack draws horizontally, across
                 // the middle of the drawer; this is the vertical edge.
                 Rectangle()
-                    .fill(railDocked ? Color.clear : ArcaTheme.line)
+                    .fill(railDocked ? Color.clear : MacShellMetrics.separator)
                     .frame(width: 1)
             }
             .shadow(color: railDocked ? .clear : .black.opacity(0.5), radius: 18, x: -6)
@@ -125,9 +132,7 @@ struct CompanionHomeView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 240)
-                .background(ArcaTheme.bg)
-            Divider().overlay(ArcaTheme.line)
+                .frame(width: MacShellMetrics.sidebarWidth)
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showRightRail && railDocked {
@@ -135,14 +140,16 @@ struct CompanionHomeView: View {
                 // instance, so its draft survives crossing the breakpoint.
                 // Docked, only its column is reserved here.
                 Group {
-                    Divider().overlay(ArcaTheme.line)
+                    Rectangle().fill(MacShellMetrics.separator).frame(width: 1)
                     Color.clear
-                        .frame(width: 300)
+                        .frame(width: MacShellMetrics.inspectorWidth)
                 }
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .padding(1)
         .frame(minWidth: Self.minWindowWidth)
+        .ignoresSafeArea(.container, edges: .top)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { shellWidth = $0 }
         .overlay(alignment: .trailing) {
             // One rail instance for both layouts — docked it sits in the
@@ -154,7 +161,14 @@ struct CompanionHomeView: View {
             }
         }
         .background(ArcaBackground())
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
+        .background(MacWindowChrome())
         .foregroundStyle(ArcaTheme.ink)
+        .overlay(alignment: .topTrailing) {
+            shellToolbar.padding(.top, 16).padding(.trailing, 16)
+        }
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.
         .overlay(alignment: .top) {
@@ -183,14 +197,14 @@ struct CompanionHomeView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(ArcaTheme.dim)
                     }
                     .buttonStyle(.arcaPress)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.orange.opacity(0.5)))
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+                .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ArcaTheme.o1.opacity(0.5)))
                 .padding(.top, 12)
                 .padding(.horizontal, 20)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -235,7 +249,7 @@ struct CompanionHomeView: View {
             TourDirector.shared.start(
                 steps: CompanionTour.steps(companionName: name),
                 anchorFor: { section in
-                    guard let section, let rect = sidebarFrames[section] else { return nil }
+                    guard let section, let rect = sidebarFrames[section.macPlace] else { return nil }
                     return Self.screenRect(from: rect)
                 },
                 onFocus: { section in
@@ -247,15 +261,8 @@ struct CompanionHomeView: View {
                 },
                 onRecord: { startNewRecording() })
         }
-        .toolbar { toolbar }
+        .focusedSceneValue(\.macShellCommand, handle)
         .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack { SettingsView() }
-        }
-        .sheet(isPresented: $showSkins) {
-            SkinsView()
-                .frame(minWidth: 520, minHeight: 520)
-        }
         .alert(L("새 프로젝트", "New project"), isPresented: Binding(
             get: { projectDialogConversationId != nil },
             set: { if !$0 { projectDialogConversationId = nil } }
@@ -307,26 +314,38 @@ struct CompanionHomeView: View {
         .onDisappear { chat.endConversation() }
     }
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItem {
-            NotificationBell()
-        }
-        ToolbarItem {
+    private var shellToolbar: some View {
+        HStack(spacing: 8) {
+            NotificationBell(pasteMessageRequest: pasteMessageRequest)
+                .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
             Button {
                 withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
             } label: {
-                Label(L("오른쪽 레일", "Right rail"), systemImage: "sidebar.right")
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
             }
+            .buttonStyle(.plain)
+            .help(L("확인할 일 보기", "Toggle Needs you"))
+            .accessibilityLabel(L("확인할 일 보기", "Toggle Needs you"))
         }
-        // 녹음은 핵심 기능 — 어떤 모드에서도 ⌘N 한 번에 시작된다.
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                startNewRecording()
-            } label: {
-                Label(L("새로 녹음하기", "New recording"), systemImage: "mic.badge.plus")
-            }
-            .keyboardShortcut("n", modifiers: .command)
+        .foregroundStyle(ArcaTheme.ink)
+    }
+
+    private func handle(_ command: MacShellCommand) {
+        switch command {
+        case .record: startNewRecording()
+        case .newChat:
+            endActiveConversation()
+            mode = .home
+        case .settings:
+            mode = .settings
+        case .inspector:
+            withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
+        case .refreshInbox:
+            Task { await AmbientOps.shared.harvest(context: modelContext, force: true) }
+        case .pasteMessage:
+            pasteMessageRequest += 1
         }
     }
 
@@ -342,81 +361,125 @@ struct CompanionHomeView: View {
         }
     }
 
+    private var needsUserCount: Int {
+        openTasks.filter(TodoTriage.needsHuman).count + pendingActions.count + pendingReplies.count
+    }
+
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                ArcaAvatarView(size: 28)
-                Text("ARCA")
-                    .font(.system(.headline, weight: .black))
-                Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(spacing: 2) {
+                ForEach(ArcaSection.macPrimary) { sidebarButton(mode: $0) }
             }
-            .padding(.top, 18)
-            .padding(.horizontal, 16)
-
-            VStack(spacing: 4) {
-                ForEach(ArcaSection.macSidebar) { item in
-                    sidebarButton(mode: item)
-                        .background(GeometryReader { geo in
-                            Color.clear.preference(key: SidebarFramesKey.self, value: [item: geo.frame(in: .global)])
-                        })
-                        .overlay {
-                            if tourFocus == item {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(ArcaTheme.ember, lineWidth: 2)
-                                    .shadow(color: ArcaTheme.ember.opacity(0.7), radius: 8)
-                                    .transition(.opacity)
-                            }
-                        }
-                }
+            Text(L("이 Mac에서", "On this Mac"))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                .foregroundStyle(ArcaTheme.mute)
+                .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 6)
+            VStack(spacing: 2) {
+                ForEach(ArcaSection.macLocal) { sidebarButton(mode: $0) }
             }
-            .padding(.horizontal, 10)
-
-            DevicePresenceBar()
-                .padding(.horizontal, 16)
-
-            Spacer()
-
-            AccountChip()
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
-
-            Button {
-                showSettings = true
-            } label: {
-                Label(L("설정", "Settings"), systemImage: "gearshape")
-                    .font(.system(.callout, weight: .semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            Spacer(minLength: 16)
+            VStack(spacing: 8) {
+                sidebarRecordButton
+                MacSidebarDevicePresence()
+                AccountChip()
             }
-            .buttonStyle(.arcaPress)
-            .padding(16)
         }
+        .padding(.top, 50).padding(.horizontal, 8).padding(.bottom, 8)
+        .padding(1)
+        .arcaGlass(radius: 18, floating: true, desktop: true)
+        .padding(.leading, 8).padding(.vertical, 8)
+    }
+
+    private var sidebarRecordButton: some View {
+        Button(action: startNewRecording) {
+            HStack(spacing: 8) {
+                Image(systemName: coordinator.phase == .idle ? "mic" : "waveform")
+                    .font(.system(size: 18, weight: .medium))
+                Text(coordinator.phase == .idle ? L("녹음", "Record") : L("녹음 중 · 열기", "Recording · Open"))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("⌘N")
+                    .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+            }
+            .padding(.leading, 14).padding(.trailing, 10).frame(height: 44)
+            .foregroundStyle(.white)
+            .background(coordinator.phase == .idle ? ArcaTheme.ember : ArcaTheme.rec, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("n", modifiers: .command)
     }
 
     private func sidebarButton(mode item: CompanionHomeMode) -> some View {
         Button {
-            // Sidebar nav fires tens of times a session — kept brief so
-            // repeated clicks never feel like they're waiting on the UI.
             withAnimation(.spring(duration: 0.18)) {
                 mode = item
                 if item != .chat { activeConversationId = nil }
             }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: item.symbol)
-                    .frame(width: 18)
-                Text(item.title)
-                Spacer()
+            HStack(spacing: 9) {
+                sidebarGlyph(item).frame(width: 26, height: 26)
+                Text(item.macTitle)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if item == .tasks && needsUserCount > 0 {
+                    Text("\(needsUserCount)")
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .padding(.horizontal, 7).padding(.vertical, 1)
+                        .foregroundStyle(.white).background(ArcaTheme.ember, in: Capsule())
+                }
             }
-            .font(.system(.body, weight: .semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(self.mode == item ? ArcaTheme.surface3 : .clear, in: RoundedRectangle(cornerRadius: 12))
-            .foregroundStyle(self.mode == item ? ArcaTheme.ink : ArcaTheme.dim)
+            .padding(.leading, 9).padding(.trailing, 12).frame(height: 40)
+            .background(mode.macPlace == item ? ArcaTheme.surface3 : .clear, in: Capsule())
+            .foregroundStyle(ArcaTheme.ink)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.arcaPress)
+        .buttonStyle(.plain)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: SidebarFramesKey.self, value: [item: geo.frame(in: .global)])
+        })
+        .overlay {
+            if tourFocus?.macPlace == item {
+                Capsule().strokeBorder(ArcaTheme.ember, lineWidth: 2)
+                    .shadow(color: ArcaTheme.ember.opacity(0.7), radius: 8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contextMenu {
+            if item == .chat {
+                Button(L("새 채팅", "New chat")) { handle(.newChat) }
+                Button(L("채팅 창 열기", "Open chat window")) {
+                    NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
+                }
+            } else if item == .library {
+                Button(L("녹음", "Recordings")) { mode = .library }
+                Button(L("위키", "Wiki")) { mode = .wiki }
+            } else if item == .profile {
+                Button(L("설정", "Settings")) { handle(.settings) }
+                if !ArcaEdition.isBeta {
+                    Button(L("스킬", "Skills")) { mode = .skills }
+                    Button(L("상점", "Shop")) { mode = .shop }
+                }
+            }
+        }
+        .help(item.macTitle)
+    }
+
+    @ViewBuilder
+    private func sidebarGlyph(_ item: ArcaSection) -> some View {
+        switch item {
+        case .chat:
+            ArcaPetFrame(size: 26, t: 0, mood: .idle, pose: PetLife.pose(t: 0, mood: .idle))
+        case .library, .tasks, .profile:
+            Image(item == .library ? "TabLibrary" : item == .tasks ? "TabTasks" : "TabProfile")
+                .renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20)
+        default:
+            Image(systemName: item == .day ? "sunrise" : item.symbol)
+                .font(.system(size: 20, weight: .medium))
+        }
     }
 
     private var chatList: some View {
@@ -483,19 +546,20 @@ struct CompanionHomeView: View {
         case .chat:
             chatPane
         case .condition:
-            VitalsView()
+            VitalsView().background(ArcaTheme.bg).arcaLegacyDark()
         case .tasks:
             CompanionTodoRail()
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 760)
         case .memory:
-            memoryPane
+            memoryPane.background(ArcaTheme.bg).arcaLegacyDark()
         case .day:
             DayLogView { session in
                 selectedSession = session
                 showRecorder = false
                 mode = .library
             }
+            .background(ArcaTheme.bg).arcaLegacyDark()
         case .wiki:
             UserWikiView(ownerName: ownerName, facts: facts, sessions: sessions)
         case .library:
@@ -507,8 +571,13 @@ struct CompanionHomeView: View {
                 chat.draftText = prompt
                 chat.send()
             }
+            .background(ArcaTheme.bg).arcaLegacyDark()
         case .shop:
-            ShopView()
+            ShopView().background(ArcaTheme.bg).arcaLegacyDark()
+        case .profile:
+            ProfileTabView()
+        case .settings:
+            NavigationStack { SettingsView(embedded: true) }
         }
     }
 
@@ -633,69 +702,6 @@ struct CompanionHomeView: View {
         .buttonStyle(.arcaPress)
     }
 
-    private var statsRow: some View {
-        let earliest = CompanionHomeViewModel.earliestDate(sessions: sessions, facts: facts, chatEntries: chatLog)
-        let dayCount = CompanionHomeLogic.dayCount(since: earliest)
-        return HStack(spacing: 10) {
-            statChip(L("함께한 지 D+\(dayCount)일", "D+\(dayCount) together"),
-                     systemImage: "calendar.badge.clock")
-            statChip(L("기억 \(facts.count)개", "\(facts.count) memories"),
-                     systemImage: "brain.head.profile")
-            statChip(L("세션 \(sessions.count)개", "\(sessions.count) sessions"),
-                     systemImage: "waveform")
-            if !ArcaEdition.isBeta {
-                Button {
-                    withAnimation(.spring(duration: 0.18)) { mode = .condition }
-                } label: {
-                    statChip(vitals.ringScore.map { L("몰입 \($0)", "Focus \($0)") }
-                             ?? L("컨디션", "Condition"),
-                             systemImage: "bolt.heart")
-                }
-                .buttonStyle(.arcaPress)
-            }
-            Button {
-                showSkins = true
-            } label: {
-                statChip(L("스킨", "Skins"), systemImage: "sparkles")
-            }
-            .buttonStyle(.arcaPress)
-        }
-    }
-
-    private func statChip(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.system(.caption, weight: .bold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(ArcaTheme.surface, in: Capsule())
-            .foregroundStyle(.white.opacity(0.84))
-    }
-
-    private var recentHighlights: some View {
-        HStack(spacing: 10) {
-            ForEach(sessions.prefix(3)) { session in
-                Button {
-                    selectedSession = session
-                    showRecorder = false
-                    mode = .library
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(session.title)
-                            .font(.system(.caption, weight: .bold))
-                            .lineLimit(1)
-                        Text(session.createdAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.44))
-                    }
-                    .frame(width: 170, alignment: .leading)
-                    .padding(12)
-                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(.arcaPress)
-            }
-        }
-    }
-
     private var memoryPane: some View {
         VStack(spacing: 12) {
             TextField(L("기억 검색", "Search memories"), text: $memorySearch)
@@ -813,6 +819,59 @@ extension CompanionHomeView {
         let x = contentOriginOnScreen.x + rect.minX
         let y = contentOriginOnScreen.y + (content.frame.height - rect.maxY)
         return CGRect(x: x, y: y, width: rect.width, height: rect.height)
+    }
+}
+
+private struct MacSidebarDevicePresence: View {
+    @State private var presence = DevicePresence.shared
+    @State private var relay = RelaySync.shared
+    @State private var showingDetails = false
+
+    var body: some View {
+        Button { showingDetails.toggle() } label: {
+            HStack(spacing: 7) {
+                Circle().fill(relay.lastError == nil ? ConnectorPalette.green : ArcaTheme.o1)
+                    .frame(width: 6, height: 6)
+                (Text(L("이 Mac", "This Mac")).foregroundStyle(ArcaTheme.ink)
+                 + Text(peerSummary).foregroundStyle(ArcaTheme.mute))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 14).padding(.trailing, 12).frame(height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L("기기 및 동기화 상태", "Devices and sync status"))
+        .popover(isPresented: $showingDetails) {
+            DevicePresenceBar().padding(16).frame(width: 340)
+                .background(ArcaTheme.bg).arcaLegacyDark()
+        }
+    }
+
+    private var peerSummary: String {
+        guard let peer = presence.peers.first else { return "" }
+        return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt))"
+    }
+}
+
+private struct MacWindowChrome: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ChromeView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ChromeView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.titlebarAppearsTransparent = true
+            window?.titleVisibility = .hidden
+            window?.backgroundColor = .clear
+            window?.isOpaque = false
+            if let window, window.styleMask.contains(.titled), window.toolbar == nil {
+                window.toolbar = NSToolbar(identifier: "arca-window-chrome")
+                window.toolbarStyle = .unified
+                window.toolbar?.showsBaselineSeparator = false
+            }
+        }
     }
 }
 
@@ -1092,7 +1151,8 @@ enum MacWindowPreviews {
         let scenes: [(String, ArcaSection, RecordingSession?, Bool)] = [
             ("chat", .chat, nil, false), ("chat-new", .home, nil, false),
             ("note", .library, session, false), ("record", .library, nil, true),
-            ("actions", .tasks, nil, false), ("day", .day, nil, false),
+            ("actions", .tasks, nil, false), ("profile", .profile, nil, false),
+            ("shell-profile-settings", .settings, nil, false), ("day", .day, nil, false),
             ("memory", .memory, nil, false), ("shell-condition", .condition, nil, false),
             ("shell-wiki", .wiki, nil, false), ("shell-skills", .skills, nil, false),
             ("shell-shop", .shop, nil, false), ("shell-library-empty", .library, nil, false),

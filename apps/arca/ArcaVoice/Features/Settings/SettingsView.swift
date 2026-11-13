@@ -10,6 +10,7 @@ enum SettingsStatusColor {
 
 struct SettingsView: View {
     #if os(macOS)
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
     #endif
@@ -81,8 +82,10 @@ struct SettingsView: View {
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L("완료", "Done")) { dismiss() }
+            if !embedded {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("완료", "Done")) { dismiss() }
+                }
             }
         }
         #endif
