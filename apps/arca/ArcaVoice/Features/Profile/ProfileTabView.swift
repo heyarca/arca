@@ -1,10 +1,8 @@
 import SwiftUI
 import ArcaVoiceKit
-#if os(iOS)
 import SwiftData
 import QuickLook
 import UniformTypeIdentifiers
-#endif
 #if os(macOS)
 import AppKit
 #endif
@@ -281,7 +279,7 @@ private struct ProfileBackHeader: View {
     }
 }
 
-private struct ProfileCardTitle: View {
+struct ProfileCardTitle: View {
     var title: String
     var symbol: String
     var body: some View {
@@ -291,7 +289,7 @@ private struct ProfileCardTitle: View {
     }
 }
 
-private struct ProfileSettingsRow: View {
+struct ProfileSettingsRow: View {
     var title: String
     var value: String
     var separator = true
@@ -308,7 +306,7 @@ private struct ProfileSettingsRow: View {
     }
 }
 
-private struct ProfileIdentityAvatar: View {
+struct ProfileIdentityAvatar: View {
     var name: String
     var photo: Data? = nil
     var url = ""
@@ -360,7 +358,7 @@ private struct ProfileIdentityAvatar: View {
     }
 }
 
-private struct ProfileConnectLink: View {
+struct ProfileConnectLink: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ProfileCardTitle(title: "ARCA Connect", symbol: "person.crop.rectangle")
@@ -508,9 +506,7 @@ private struct ProfilePeopleGroups: View {
             ArcaListCard {
                 ForEach(rows) { person in
                     NavigationLink {
-                        #if os(iOS)
                         ProfilePersonView(person: person)
-                        #endif
                     } label: {
                         ArcaListRow(showsSeparator: person.id != rows.last?.id) {
                             HStack(spacing: 12) {
@@ -556,7 +552,6 @@ private struct ProfilePeopleGroups: View {
 }
 
 
-#if os(iOS)
 private struct ProfilePairedLink: View {
     let handle: ConnectHandle
     @State private var copied = false
@@ -586,9 +581,15 @@ private struct ProfilePairedLink: View {
         ShareLink(item: url) { ArcaInsetPill { Text(L("링크 공유", "Share link")) } }
             .buttonStyle(.plain)
         Button {
+            #if os(iOS)
             UIPasteboard.general.url = url
             copied = true
             UIAccessibility.post(notification: .announcement, argument: L("복사했어요", "Copied"))
+            #else
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            copied = true
+            #endif
         } label: { ArcaInsetPill { Text(copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) } }
             .buttonStyle(.plain)
     }
@@ -644,7 +645,14 @@ struct ProfilePersonView: View {
                         Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
                     }
                     ForEach(current.emails, id: \.self) { email in
-                        Button { UIPasteboard.general.string = email } label: {
+                        Button {
+                            #if os(iOS)
+                            UIPasteboard.general.string = email
+                            #else
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(email, forType: .string)
+                            #endif
+                        } label: {
                             Label(L("이메일 복사: \(email)", "Copy email: \(email)"), systemImage: "doc.on.doc")
                         }
                     }
@@ -781,11 +789,19 @@ struct ProfilePersonView: View {
                     VStack(alignment: .leading, spacing: 10) { socials }
                 }
             }
+            #if os(macOS)
+            ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
+                Text(L("연락처 카드 공유", "Share contact card")).underline()
+                    .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.link)
+                    .frame(minHeight: 44)
+            }.buttonStyle(.plain)
+            #else
             Button(action: previewContact) {
                 Text(L("연락처 카드 공유", "Share contact card")).underline()
                     .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.link)
                     .frame(minHeight: 44)
             }.buttonStyle(.plain)
+            #endif
         }
     }
 
@@ -997,7 +1013,6 @@ private struct ProfileRecordingDestination: View {
         #endif
     }
 }
-#endif
 
 private enum ProfilePersonDate {
     static func shortDate(_ date: Date) -> String {
@@ -1042,7 +1057,11 @@ struct ProfileConnectionsView: View {
             connections(connected: true)
             connections(connected: false)
             ArcaInfoCard {
-                NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
+                NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
+                } label: {
                     ArcaInsetPill { Text(L("연결 관리", "Manage connections")) }
                 }.buttonStyle(.plain)
             }
@@ -1073,7 +1092,11 @@ struct ProfileConnectionsView: View {
                 ForEach(rows) { connector in
                     #if os(iOS)
                     if connected {
-                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
+                        NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
+                } label: {
                             connectorRow(connector, connected: true, last: connector.id == rows.last?.id)
                         }.buttonStyle(.plain)
                     } else {
@@ -1090,7 +1113,11 @@ struct ProfileConnectionsView: View {
                         }.buttonStyle(.plain).disabled(connecting != nil || !hub.isConfigured)
                     }
                     #else
-                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark() } label: {
+                    NavigationLink { ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
+                } label: {
                         connectorRow(connector, connected: connected, last: connector.id == rows.last?.id)
                     }.buttonStyle(.plain)
                     #endif
@@ -1190,7 +1217,6 @@ private extension EnvironmentValues {
 
 @MainActor
 enum ProfileCraftFixtures {
-    #if os(iOS)
     static let handle = ConnectHandle(handle: "mira-preview", relayOwnerId: "preview-owner", linkedAt: .now)
     static func detail(for person: BrainPerson) -> BrainPersonDetail {
         guard person.id == Self.person.id else { return BrainPersonDetail(person: person) }
@@ -1220,7 +1246,6 @@ enum ProfileCraftFixtures {
         context.insert(session)
         try? context.save()
     }
-    #endif
 
     static let person = BrainPerson(
         id: "6f1c2b9e-1111-4222-8333-944455556666", slug: "people/jiwoo-kim", name: "Jiwoo Kim", company: "Voyager VC", role: "Partner",
