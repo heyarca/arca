@@ -8,6 +8,7 @@ struct MacProfileView: View {
     var onTry: (String) -> Void
     var destination: ArcaSection = .profile
     @Query private var facts: [MemoryFact]
+    @Environment(\.modelContext) private var modelContext
     @AppStorage("ownerName") private var ownerName = ""
     @AppStorage("notchStyle") private var notchStyle = "cozy"
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
@@ -266,6 +267,7 @@ struct MacProfileView: View {
         guard !loaded else { return }
         loaded = true
         loading = true
+        StorageJanitor.shared.measure(context: modelContext)
         photo = ProfilePhotoStore.load()
         let updatedProfile = await ArcaProfileClient.fetch()
         let updatedHandles = await PeopleClient.connectHandles()
