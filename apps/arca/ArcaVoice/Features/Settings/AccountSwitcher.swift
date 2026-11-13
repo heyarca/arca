@@ -93,8 +93,8 @@ struct AccountChip: View {
         .menuIndicator(.hidden)
         .help(compact ? L("계정 · 기기 및 동기화 상태", "Account · Devices and sync status") : current.displayName)
         .popover(isPresented: $showingDevices) {
-            DevicePresenceBar().padding(16).frame(width: 340)
-                .background(ArcaTheme.bg).arcaLegacyDark()
+            MacProfileDevicesCard(showsSyncDetails: true).padding(16).frame(width: 374)
+                .background(ArcaTheme.bg)
         }
         .confirmationDialog(L("로그아웃할까요?", "Log out?"), isPresented: $confirmLogout) {
             Button(L("로그아웃하기", "Log out"), role: .destructive) {

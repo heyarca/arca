@@ -25,8 +25,6 @@ struct MacProfileView: View {
     @State private var shop = false
     @State private var hub = ConnectorHub()
     @State private var progress = CompanionProgress.shared
-    @State private var presence = DevicePresence.shared
-    @State private var relay = RelaySync.shared
     @State private var language = ArcaLanguage.shared
 
     private var name: String {
@@ -251,28 +249,7 @@ struct MacProfileView: View {
     }
 
     private var devicesCard: some View {
-        let devices = presence.devices.contains(where: \.isSelf) ? presence.devices : [DevicePresence.selfHeartbeat()] + presence.devices
-        return VStack(alignment: .leading, spacing: 14) {
-            Label(L("기기", "Devices"), systemImage: "desktopcomputer")
-                .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15).foregroundStyle(ArcaTheme.mute)
-            VStack(spacing: 0) {
-                ForEach(devices) { device in
-                    HStack(spacing: 8) {
-                        Circle().fill(device.isSelf || device.isRecent() ? SettingsStatusColor.success : ArcaTheme.mute).frame(width: 6, height: 6)
-                        Text(device.isSelf ? L("이 Mac", "This Mac") : device.displayName)
-                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text(device.activityLine() ?? (device.isSelf ? L("사용 중", "Active") : DevicePresenceBar.relativeLabel(device.lastSeenAt, abbreviated: true)))
-                            .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute).lineLimit(1)
-                    }.frame(height: 32)
-                }
-            }.padding(.horizontal, 14).padding(.vertical, 4)
-                .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20))
-            if let error = relay.lastError {
-                Text(error).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
-            }
-        }.padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 16)
-            .frame(maxWidth: 342).background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+        MacProfileDevicesCard()
     }
 
     private func openDestination() {
