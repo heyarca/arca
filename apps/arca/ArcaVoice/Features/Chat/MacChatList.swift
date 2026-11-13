@@ -50,7 +50,6 @@ struct MacChatList: View {
     let onAssign: (String, String) -> Void
     let onNewProject: (String) -> Void
     let onDelete: (String) -> Void
-    @Environment(\.colorScheme) private var scheme
 
     private var groups: [(name: String, conversations: [MacConversationSummary])] {
         let general = L("일반", "General")

@@ -12,7 +12,6 @@ enum MacShellMetrics {
     static let sidebarWidth: CGFloat = 232
     static let inspectorWidth: CGFloat = 374
     static let separator = ArcaTheme.ink.opacity(0.07)
-    static let toolbarButtonSize: CGFloat = 36
 }
 
 enum CompanionHomeViewModel {
