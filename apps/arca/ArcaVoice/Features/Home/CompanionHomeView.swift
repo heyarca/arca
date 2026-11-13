@@ -312,14 +312,22 @@ struct CompanionHomeView: View {
         withAnimation(.spring(duration: 0.25)) { showRightRail = true }
     }
 
+    private func navigate(to section: CompanionHomeMode) {
+        guard mode != section else { return }
+        if mode.macPlace != section.macPlace {
+            _ = NSApplication.shared.keyWindow?.makeFirstResponder(nil)
+        }
+        mode = section
+    }
+
     private func handle(_ command: MacShellCommand) {
         switch command {
         case .record: startNewRecording()
         case .newChat:
             endActiveConversation()
-            mode = .chat
+            navigate(to: .chat)
         case .settings:
-            mode = .settings
+            navigate(to: .settings)
         case .inspector:
             guard mode != .tasks else { return }
             withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
@@ -337,7 +345,7 @@ struct CompanionHomeView: View {
         selectedSession = nil
         activeConversationId = nil
         showRecorder = true
-        mode = .library
+        navigate(to: .library)
         if coordinator.phase == .idle {
             services.startRecording()
         }
@@ -421,7 +429,7 @@ struct CompanionHomeView: View {
     private func sidebarButton(mode item: CompanionHomeMode) -> some View {
         Button {
             withAnimation(.spring(duration: 0.18)) {
-                mode = item
+                navigate(to: item)
                 if item != .chat { activeConversationId = nil }
             }
         } label: {
@@ -466,13 +474,13 @@ struct CompanionHomeView: View {
                     NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
                 }
             } else if item == .library {
-                Button(L("녹음", "Recordings")) { mode = .library }
-                Button(L("위키", "Wiki")) { mode = .wiki }
+                Button(L("녹음", "Recordings")) { navigate(to: .library) }
+                Button(L("위키", "Wiki")) { navigate(to: .wiki) }
             } else if item == .profile {
                 Button(L("설정", "Settings")) { handle(.settings) }
                 if !ArcaEdition.isBeta {
-                    Button(L("스킬", "Skills")) { mode = .skills }
-                    Button(L("상점", "Shop")) { mode = .shop }
+                    Button(L("스킬", "Skills")) { navigate(to: .skills) }
+                    Button(L("상점", "Shop")) { navigate(to: .shop) }
                 }
             }
         }
@@ -509,7 +517,7 @@ struct CompanionHomeView: View {
                 guard let session = sessions.first(where: { $0.directoryName == directory }) else { return }
                 selectedSession = session
                 showRecorder = false
-                mode = .library
+                navigate(to: .library)
             }
         case .memory:
             memoryPane.background(ArcaTheme.bg)
@@ -517,13 +525,13 @@ struct CompanionHomeView: View {
             DayLogView { session in
                 selectedSession = session
                 showRecorder = false
-                mode = .library
+                navigate(to: .library)
             }
             .background(ArcaTheme.bg)
         case .wiki, .library:
             CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder, mode: $mode)
         case .profile, .settings, .skills, .shop:
-            MacProfileView(onNavigate: { mode = $0 }, onTry: { prompt in
+            MacProfileView(onNavigate: { navigate(to: $0) }, onTry: { prompt in
                 // "Try it" drops the sample request into a fresh chat and sends it.
                 startEmptyChat()
                 chat.draftText = prompt
@@ -539,7 +547,7 @@ struct CompanionHomeView: View {
                     startNewRecording()
                 } else {
                     showRecorder = true
-                    mode = .library
+                    navigate(to: .library)
                 }
             } label: {
                 ZStack {
@@ -630,7 +638,7 @@ struct CompanionHomeView: View {
                 startNewRecording()
             } else {
                 showRecorder = true
-                mode = .library
+                navigate(to: .library)
             }
         } label: {
             Label(coordinator.phase == .idle
@@ -648,7 +656,7 @@ struct CompanionHomeView: View {
         chat.endConversation()
         chat = ChatSession()
         activeConversationId = chat.conversationId
-        mode = .chat
+        navigate(to: .chat)
     }
 
     private func startNewConversation(text: String, image: Data? = nil) {
@@ -656,7 +664,7 @@ struct CompanionHomeView: View {
         let next = ChatSession()
         chat = next
         activeConversationId = next.conversationId
-        mode = .chat
+        navigate(to: .chat)
         next.draftText = text
         if let image { next.send(image: image) } else { next.send() }
     }
@@ -667,7 +675,7 @@ struct CompanionHomeView: View {
         next.restore(from: chatLog.filter { $0.conversationId == id })
         chat = next
         activeConversationId = id
-        mode = .chat
+        navigate(to: .chat)
     }
 
     private func endActiveConversation() {
