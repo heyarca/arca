@@ -82,6 +82,10 @@ struct ArcaToast: Identifiable, Equatable {
 struct ArcaToastStack: View {
     @Binding var toasts: [ArcaToast]
     @State private var expanded = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
 
     var body: some View {
         let shown = Array(toasts.suffix(3))
@@ -97,6 +101,9 @@ struct ArcaToastStack: View {
             }
         }
         .frame(height: expanded ? CGFloat(max(shown.count, 1)) * 74 : nil, alignment: .bottom)
+        #if os(iOS)
+        .frame(maxWidth: horizontalSizeClass == .regular ? 440 : .infinity)
+        #endif
         .onTapGesture { withAnimation(.spring(duration: 0.4, bounce: 0.25)) { expanded.toggle() } }
         .animation(.spring(duration: 0.4, bounce: 0.25), value: toasts)
         .onChange(of: toasts.count) { _, n in if n <= 1 { expanded = false } }
@@ -108,7 +115,12 @@ struct ArcaToastStack: View {
             Text(toast.text)
                 .arcaText(.sub)
                 .foregroundStyle(toast.failed ? ArcaTheme.o1 : ArcaTheme.ink)
+                #if os(iOS)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                #else
                 .lineLimit(2)
+                #endif
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let title = toast.actionTitle, let action = toast.action {
                 Button(title) {
