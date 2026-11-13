@@ -43,11 +43,6 @@ struct CompanionTodoRail: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Menu {
-                    Text(L("승인 대기 \(actionProposals.count + allProposals.filter { $0.stateRaw == "proposed" }.count)개",
-                           "\(actionProposals.count + allProposals.filter { $0.stateRaw == "proposed" }.count) approvals waiting"))
-                    Text(L("보낼 답장 \(allProposals.filter { $0.stateRaw == "proposed" }.count)개",
-                           "\(allProposals.filter { $0.stateRaw == "proposed" }.count) replies waiting"))
-                    Divider()
                     Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
                     Button(L("ARCA의 제안 \(suggestions.count)개", "\(suggestions.count) ARCA suggestions")) { showSuggestions = true }
                     Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
