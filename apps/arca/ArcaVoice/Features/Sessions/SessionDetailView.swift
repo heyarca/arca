@@ -206,68 +206,6 @@ struct SessionDetailView: View {
         .scrollContentBackground(.hidden)
         .background { ArcaBackground() }
         .navigationTitle(displayTitle)
-        .toolbar {
-            // Re-runs only the summarizer over the transcript already on disk —
-            // no re-upload, no re-transcription. The escape hatch for a meeting
-            // whose notes were written by an older, shallower prompt.
-            ToolbarItem {
-                Button {
-                    resummarize()
-                } label: {
-                    if isResummarizing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
-                    }
-                }
-                .disabled(isResummarizing || session.segments.isEmpty)
-                .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
-                        "Rebuild the summary, decisions, and to-dos from the saved transcript"))
-            }
-            ToolbarItem {
-                Menu {
-                    Button {
-                        copyTranscript()
-                    } label: {
-                        Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
-                    }
-                    if let files = exportCache.files(for: session) {
-                        ShareLink(item: files.markdown) {
-                            Label(L("마크다운으로 내보내기 (.md)", "Export as Markdown (.md)"),
-                                  systemImage: "doc.richtext")
-                        }
-                        ShareLink(item: files.plainText) {
-                            Label(L("텍스트로 내보내기 (.txt)", "Export as text (.txt)"),
-                                  systemImage: "doc.plaintext")
-                        }
-                    }
-                } label: {
-                    Label(L("받아쓰기 공유하기", "Share transcript"), systemImage: "square.and.arrow.up")
-                }
-                .disabled(session.segments.isEmpty)
-                .help(L("받아쓰기를 복사하거나 파일로 내보내요",
-                        "Copy the transcript or export it as a file"))
-            }
-            // Also runs automatically after the quality pass when 커넥터's
-            // auto-update is on; this is the backfill path for meetings recorded
-            // before the database was linked.
-            ToolbarItem {
-                Button {
-                    guard !isSyncingNotion else { return }
-                    isSyncingNotion = true
-                    Task {
-                        defer { isSyncingNotion = false }
-                        await NotionDBAutoSync.runManually(record: session)
-                    }
-                } label: {
-                    Label(L("노션에 반영하기", "Update Notion"), systemImage: "tablecells")
-                }
-                .disabled(meetingNotes == nil || isSyncingNotion
-                          || NotionDBAutoSync.databaseReference == nil)
-                .help(L("연결된 노션 데이터베이스에 이 회의 내용을 넣어요",
-                        "Add this meeting to its row in your linked Notion database"))
-            }
-        }
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
         }
@@ -295,6 +233,72 @@ struct SessionDetailView: View {
         }
     }
 
+    private var macNoteMenu: some View {
+        Menu {
+            // Re-runs only the summarizer over the transcript already on disk —
+            // no re-upload, no re-transcription. The escape hatch for a meeting
+            // whose notes were written by an older, shallower prompt.
+                Button {
+                    resummarize()
+                } label: {
+                    if isResummarizing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
+                    }
+                }
+                .disabled(isResummarizing || session.segments.isEmpty)
+                .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
+                        "Rebuild the summary, decisions, and to-dos from the saved transcript"))
+                Menu {
+                    Button {
+                        copyTranscript()
+                    } label: {
+                        Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
+                    }
+                    if let files = exportCache.files(for: session) {
+                        ShareLink(item: files.markdown) {
+                            Label(L("마크다운으로 내보내기 (.md)", "Export as Markdown (.md)"),
+                                  systemImage: "doc.richtext")
+                        }
+                        ShareLink(item: files.plainText) {
+                            Label(L("텍스트로 내보내기 (.txt)", "Export as text (.txt)"),
+                                  systemImage: "doc.plaintext")
+                        }
+                    }
+                } label: {
+                    Label(L("받아쓰기 공유하기", "Share transcript"), systemImage: "square.and.arrow.up")
+                }
+                .disabled(session.segments.isEmpty)
+                .help(L("받아쓰기를 복사하거나 파일로 내보내요",
+                        "Copy the transcript or export it as a file"))
+            // Also runs automatically after the quality pass when 커넥터's
+            // auto-update is on; this is the backfill path for meetings recorded
+            // before the database was linked.
+                Button {
+                    guard !isSyncingNotion else { return }
+                    isSyncingNotion = true
+                    Task {
+                        defer { isSyncingNotion = false }
+                        await NotionDBAutoSync.runManually(record: session)
+                    }
+                } label: {
+                    Label(L("노션에 반영하기", "Update Notion"), systemImage: "tablecells")
+                }
+                .disabled(meetingNotes == nil || isSyncingNotion
+                          || NotionDBAutoSync.databaseReference == nil)
+                .help(L("연결된 노션 데이터베이스에 이 회의 내용을 넣어요",
+                        "Add this meeting to its row in your linked Notion database"))
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .help(L("노트 작업", "Note actions"))
+        .accessibilityLabel(L("노트 작업", "Note actions"))
+    }
+
     private var macHeader: some View {
         HStack(spacing: 12) {
             Text(session.createdAt, format: .dateTime.month().day().hour().minute())
@@ -312,6 +316,7 @@ struct SessionDetailView: View {
                     .foregroundStyle(ArcaFace.ember)
             }
             Spacer()
+            macNoteMenu
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)

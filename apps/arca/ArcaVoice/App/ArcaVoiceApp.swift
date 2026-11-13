@@ -88,6 +88,11 @@ struct ArcaVoiceApp: App {
                 .environment(\.locale, Locale(identifier: ArcaLanguage.isKorean ? "ko_KR" : "en_US"))
         }
         .modelContainer(container)
+        #if os(macOS)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1440, height: 900)
+        .commands { MacShellCommands() }
+        #endif
 
         #if os(macOS)
         // The chat in its own window — opened from the floating ARCA.
@@ -236,6 +241,43 @@ enum MacAppearance: String, CaseIterable, Identifiable {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+enum MacShellCommand { case record, newChat, settings, refreshInbox, pasteMessage, inspector }
+
+private struct MacShellCommandKey: FocusedValueKey {
+    typealias Value = (MacShellCommand) -> Void
+}
+
+extension FocusedValues {
+    var macShellCommand: ((MacShellCommand) -> Void)? {
+        get { self[MacShellCommandKey.self] }
+        set { self[MacShellCommandKey.self] = newValue }
+    }
+}
+
+struct MacShellCommands: Commands {
+    @FocusedValue(\.macShellCommand) private var perform
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button(L("새 녹음", "New recording")) { perform?(.record) }
+                .keyboardShortcut("n", modifiers: .command).disabled(perform == nil)
+            Button(L("새 채팅", "New chat")) { perform?(.newChat) }.disabled(perform == nil)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button(L("설정…", "Settings…")) { perform?(.settings) }
+                .keyboardShortcut(",", modifiers: .command).disabled(perform == nil)
+        }
+        CommandMenu(L("액션", "Actions")) {
+            Button(L("메일 다시 읽기", "Re-read inbox")) { perform?(.refreshInbox) }.disabled(perform == nil)
+            Button(L("메일이나 메시지 붙여넣기…", "Paste a mail or message…")) { perform?(.pasteMessage) }.disabled(perform == nil)
+            Divider()
+            Button(L("확인할 일 보기", "Toggle Needs you")) { perform?(.inspector) }.disabled(perform == nil)
         }
     }
 }

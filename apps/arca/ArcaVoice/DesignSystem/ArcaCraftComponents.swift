@@ -3,28 +3,33 @@ import SwiftUI
 struct ArcaGlassStyle: ViewModifier {
     var radius: CGFloat = 26
     var floating = false
+    var desktop = false
     var fill: Color = ArcaTheme.control
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            shape.fill(fill.opacity(0.9))
+            shape.fill(fill.opacity(desktop && scheme == .dark ? 0.92 : 0.9))
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.strokeBorder(
                     LinearGradient(colors: scheme == .light
                         ? [Color(hex: 0x101113).opacity(0.05), Color(hex: 0x101113).opacity(0.13)]
-                        : [Color(hex: 0x5E5E60), Color(hex: 0x656668)],
+                        : desktop
+                            ? [Color(hex: 0x6A6B6E).opacity(0.75), Color(hex: 0x5E5E60).opacity(0.55)]
+                            : [Color(hex: 0x5E5E60), Color(hex: 0x656668)],
                         startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                .shadow(color: .black.opacity(floating ? 0.08 : 0.06), radius: floating ? 24 : 14, y: floating ? 8 : 4)
+                .shadow(color: .black.opacity(desktop && scheme == .dark ? 0.20 : 0.05), radius: 2, y: 1)
+                .shadow(color: .black.opacity(desktop && scheme == .dark ? 0.24 : floating ? 0.08 : 0.06),
+                        radius: floating ? 24 : 14, y: floating ? 8 : 4)
         }
     }
 }
 
 extension View {
-    func arcaGlass(radius: CGFloat = 26, floating: Bool = false, fill: Color = ArcaTheme.control) -> some View {
-        modifier(ArcaGlassStyle(radius: radius, floating: floating, fill: fill))
+    func arcaGlass(radius: CGFloat = 26, floating: Bool = false, fill: Color = ArcaTheme.control,
+                   desktop: Bool = false) -> some View {
+        modifier(ArcaGlassStyle(radius: radius, floating: floating, desktop: desktop, fill: fill))
     }
 }
 

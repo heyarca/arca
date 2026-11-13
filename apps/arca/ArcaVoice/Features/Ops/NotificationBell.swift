@@ -9,6 +9,7 @@ import ArcaVoiceKit
 /// reply drafts in the right rail are counted too, so the badge is the one
 /// number for "things that need a yes or no".
 struct NotificationBell: View {
+    var pasteMessageRequest = 0
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
            sort: \ActionProposal.createdAt, order: .reverse) private var proposals: [ActionProposal]
@@ -29,7 +30,7 @@ struct NotificationBell: View {
                     .symbolRenderingMode(count > 0 ? .multicolor : .monochrome)
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 12, weight: .heavy))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                         .foregroundStyle(.black)
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(ArcaFace.ember, in: Capsule())
@@ -38,6 +39,10 @@ struct NotificationBell: View {
             }
         }
         .help(L("확인할 일", "Waiting on you"))
+        .onChange(of: pasteMessageRequest) { _, _ in
+            showPaste = true
+            open = true
+        }
         .popover(isPresented: $open, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {

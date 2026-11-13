@@ -14,8 +14,9 @@ enum BrowserAgentWindow {
 
     static func present() {
         if window == nil {
-            let hosting = NSHostingController(rootView: BrowserAgentView())
+            let hosting = NSHostingController(rootView: BrowserAgentView().environment(\.colorScheme, .dark))
             let w = NSWindow(contentViewController: hosting)
+            w.appearance = NSAppearance(named: .darkAqua)
             w.title = L("ARCA 브라우저", "ARCA Browser")
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.titlebarAppearsTransparent = true

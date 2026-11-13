@@ -58,26 +58,27 @@ struct AccountChip: View {
                 Label(L("로그아웃하고 새로 시작하기", "Log out and start fresh"), systemImage: "rectangle.portrait.and.arrow.right")
             }
         } label: {
-            // Same shape as the 설정 button below it, so the sidebar footer reads as one group.
-            HStack(spacing: 8) {
-                ZStack {
-                    Circle().fill(ArcaSkins.current.mid.opacity(0.25)).frame(width: 22, height: 22)
-                    Text(String(current.displayName.prefix(1)))
-                        .font(.system(.caption, design: .rounded, weight: .bold))
-                }
+            HStack(spacing: 10) {
+                Text(String(current.displayName.prefix(1)))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(LinearGradient(colors: [Color(hex: 0x8E96A8), Color(hex: 0x565D6E)],
+                                               startPoint: .top, endPoint: .bottom), in: Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
+                    .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
                 Text(current.displayName)
-                    .font(.system(.callout, design: .rounded, weight: .semibold))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .opacity(0.5)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(ArcaTheme.mute)
             }
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(ArcaTheme.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .padding(.leading, 6).padding(.trailing, 12).frame(height: 40)
+            .contentShape(Capsule())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
