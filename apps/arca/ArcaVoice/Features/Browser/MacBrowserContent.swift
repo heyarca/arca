@@ -1,0 +1,303 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+import ArcaVoiceKit
+
+/// Browser chrome and activity presentation, independent of the live web view.
+struct MacBrowserContent<Page: View>: View {
+    @Binding var addressText: String
+    @Binding var taskText: String
+    var currentURL: String
+    var currentTask: String
+    var status: String
+    var isRunning: Bool
+    var isAvailable: Bool
+    var canGoBack: Bool
+    var canGoForward: Bool
+    var pendingKind: BrowserAgent.Pending.Kind?
+    var pendingText: String?
+    var steps: [BrowserAgent.Step]
+    var lastResult: String
+    var goBack: () -> Void
+    var goForward: () -> Void
+    var reload: () -> Void
+    var navigate: () -> Void
+    var start: () -> Void
+    var stop: () -> Void
+    var resolvePending: (Bool) -> Void
+    @ViewBuilder var page: () -> Page
+    @FocusState private var addressFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                addressBar
+                GeometryReader { geometry in
+                    page()
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                        .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(ArcaTheme.line)
+                        }
+                }
+                .padding(.leading, 16).padding(.bottom, 16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Rectangle().fill(ArcaTheme.line).frame(width: 1)
+            sidePanel
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .tint(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+        .onChange(of: currentURL, initial: true) { _, url in
+            if !addressFocused { addressText = url }
+        }
+    }
+
+    private var addressBar: some View {
+        HStack(spacing: 8) {
+            Color.clear.frame(width: 64, height: 43)
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), action: goBack)
+                .disabled(!canGoBack)
+            ArcaHeaderRoundButton(symbol: "chevron.right", label: L("앞으로", "Forward"), action: goForward)
+                .disabled(!canGoForward)
+            HStack(spacing: 8) {
+                Image(systemName: URL(string: currentURL)?.scheme == "https" ? "lock" : "globe")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ArcaTheme.mute)
+                TextField(L("주소 또는 검색어", "Address or search"), text: $addressText)
+                    .textFieldStyle(.plain)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .focused($addressFocused)
+                    .onSubmit { navigate(); addressFocused = false }
+                Button(action: reload) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(ArcaTheme.mute)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("새로고침", "Reload"))
+            }
+            .padding(.horizontal, 14).frame(height: 42)
+            .arcaGlass(radius: 21)
+        }
+        .padding(.leading, 16).padding(.top, 14).padding(.bottom, 10)
+    }
+
+    private var sidePanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                ArcaPet(size: 28, mood: isRunning ? .thinking : .idle)
+                    .frame(width: 28, height: 28)
+                Text(isRunning ? L("ARCA가 작업 중이에요", "ARCA is working here") : L("ARCA에게 맡길 일", "Task for ARCA"))
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: isRunning ? stop : start) {
+                    Text(isRunning ? L("중단", "Stop") : L("시작하기", "Start"))
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                        .padding(.horizontal, 14).frame(height: 32)
+                        .arcaGlass(radius: 16)
+                }
+                .buttonStyle(.plain)
+                .disabled(!isRunning && (taskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !isAvailable))
+            }
+            .frame(height: 43)
+            taskCard
+            if let pendingKind, let pendingText {
+                approvalCard(kind: pendingKind, text: pendingText)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        stepsCard
+                        if !lastResult.isEmpty && !isRunning {
+                            ArcaInfoCard {
+                                Text(L("결과", "Result")).arcaText(.headline)
+                                Text(lastResult)
+                                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+                .onChange(of: steps.count) { _, _ in
+                    if let last = steps.last {
+                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+            }
+            Text(L("이 창에서 한 번 로그인하면 ARCA도 로그인 상태를 유지해요.",
+                   "Sign in once in this window and ARCA stays signed in."))
+                .arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.mute)
+        }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
+        .frame(width: 374)
+    }
+
+    private var taskCard: some View {
+        VStack(alignment: .leading, spacing: 1.33) {
+            Text(L("작업", "Task"))
+                .arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim)
+            if isRunning {
+                Text(currentTask)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                TextField(L("예: A4 복사용지 최저가 찾아줘", "e.g. find the cheapest A4 paper"),
+                          text: $taskText, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .lineLimit(2...4)
+                    .onSubmit(start)
+            }
+            if !isAvailable {
+                Text(L("설정에서 모델 키나 초대 코드를 넣으면 작업을 맡길 수 있어요. 지금은 브라우저로만 쓸 수 있어요.",
+                       "Add a model key or invite code in Settings to hand off tasks. For now you can just browse."))
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .padding(.top, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(ArcaTheme.line.opacity(scheme == .light ? 0.71 : 0))
+        }
+        .shadow(color: .black.opacity(scheme == .light ? 0.04 : 0), radius: 2, y: 1)
+    }
+
+    private func approvalCard(kind: BrowserAgent.Pending.Kind, text: String) -> some View {
+        ArcaActionCard(caption: text, symbol: kind == .approval ? "exclamationmark.circle" : "person") {
+            Button { resolvePending(true) } label: {
+                (Text(kind == .approval ? L("확인이 필요해요 · ", "Needs your OK · ") : L("직접 해주세요 · ", "Your turn · "))
+                    .foregroundStyle(ArcaTheme.mute)
+                 + Text(kind == .approval ? L("진행하기", "Go ahead") : L("다 했어요", "Done")))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .contextMenu {
+            Button(kind == .approval ? L("아니요", "No") : L("취소", "Cancel")) {
+                resolvePending(false)
+            }
+        }
+        .accessibilityAction(named: Text(kind == .approval ? L("아니요", "No") : L("취소", "Cancel"))) {
+            resolvePending(false)
+        }
+    }
+
+    private var stepsCard: some View {
+        ArcaInfoCard {
+            HStack(spacing: 8) {
+                Image(systemName: "checklist").font(.system(size: 20, weight: .medium))
+                Text(L("단계", "Steps"))
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                Spacer(minLength: 0)
+                Text("\(steps.count)")
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                    .foregroundStyle(ArcaTheme.dim)
+            }
+            if !status.isEmpty {
+                Text(status).arcaTypography(size: 13, lineHeight: 16)
+                    .foregroundStyle(pendingKind == nil ? ArcaTheme.dim : ArcaTheme.o1)
+            }
+            if steps.isEmpty {
+                Text(L("작업을 시작하면 ARCA가 하는 일이 여기에 한 단계씩 보여요.",
+                       "Each step ARCA takes shows up here."))
+                    .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(steps) { step in
+                        MacBrowserStepRow(step: step, isLast: step.id == steps.last?.id)
+                            .id(step.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MacBrowserStepRow: View {
+    let step: BrowserAgent.Step
+    var isLast: Bool
+    @State private var showsDetail = false
+
+    var body: some View {
+        Button { showsDetail = true } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(step.kind == .approval ? ArcaTheme.ember : ArcaTheme.primaryGlyph)
+                    .frame(width: 18, height: 18)
+                    .background(step.kind == .approval ? ArcaTheme.userBubble.opacity(0.65) : ArcaTheme.ink, in: Circle())
+                VStack(alignment: .leading, spacing: 1.33) {
+                    Text(step.label)
+                        .arcaTypography(size: 15, lineHeight: 20,
+                                        weight: step.kind == .approval ? .medium : .regular, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.ink)
+                        .lineLimit(1)
+                    if !step.detail.isEmpty {
+                        Text(step.detail).arcaTypography(size: 13, lineHeight: 16)
+                            .foregroundStyle(step.kind == .approval ? ArcaTheme.o1 : ArcaTheme.dim)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, isLast ? 0 : 12)
+            }
+            .background(alignment: .topLeading) {
+                if !isLast {
+                    GeometryReader { geometry in
+                        Rectangle().fill(ArcaTheme.line)
+                            .frame(width: 1.5, height: max(0, geometry.size.height - 21))
+                            .offset(x: 8.25, y: 21)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(L("단계 상세 보기", "Show step details")) { showsDetail = true }
+        }
+        .popover(isPresented: $showsDetail) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(step.label).arcaText(.headline)
+                    if !step.detail.isEmpty {
+                        Text(step.detail).arcaText(.sub)
+                    }
+                    if let thumbnail = step.thumbnail {
+                        Image(nsImage: thumbnail).resizable().scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .textSelection(.enabled)
+                .foregroundStyle(ArcaTheme.ink)
+                .padding(20)
+            }
+            .frame(width: 400, height: step.thumbnail == nil ? 220 : 420)
+            .background(ArcaTheme.bg)
+        }
+    }
+
+    private var symbol: String {
+        switch step.kind {
+        case .action: "cursorarrow.click"
+        case .thought: "bubble.left"
+        case .result: "checkmark"
+        case .error: "exclamationmark"
+        case .approval: "circle.fill"
+        case .info: "flag.fill"
+        }
+    }
+}
+#endif
