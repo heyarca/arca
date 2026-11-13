@@ -20,6 +20,8 @@ struct MacProfileView: View {
     @State private var loading = false
     @State private var failed = false
     @State private var loaded = false
+    @State private var refreshGeneration = 0
+    @State private var readySkillCount = 0
     @State private var editing = false
     @State private var settings = false
     @State private var skills = false
@@ -68,16 +70,12 @@ struct MacProfileView: View {
                 }
             }
             .background(ArcaTheme.bg).foregroundStyle(ArcaTheme.ink)
-            .navigationDestination(isPresented: $editing) { ProfileView() }
-            .navigationDestination(isPresented: $settings) { SettingsView(embedded: true) }
+            .navigationDestination(isPresented: $editing) { ProfileView().onDisappear(perform: reload) }
+            .navigationDestination(isPresented: $settings) { SettingsView(embedded: true).onDisappear(perform: reload) }
             .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry) }
             .navigationDestination(isPresented: $shop) { ShopView() }
-            .task { await refresh() }
-            .onDisappear { loaded = false }
-            .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-                loaded = false
-                Task { await refresh() }
-            }
+            .task(id: refreshGeneration) { await refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in reload() }
         }
         .onAppear { openDestination() }
         .onChange(of: destination) { _, _ in openDestination() }
@@ -173,7 +171,7 @@ struct MacProfileView: View {
             if failed {
                 Text(L("새로 불러오지 못했어요. 다시 시도해주세요.", "Couldn't refresh your profile. Try again."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                Button(L("다시 시도", "Try again")) { loaded = false; Task { await refresh() } }.buttonStyle(.plain)
+                Button(L("다시 시도", "Try again"), action: reload).buttonStyle(.plain)
             }
         }
     }
@@ -221,7 +219,7 @@ struct MacProfileView: View {
             }
             if !ArcaEdition.isBeta {
                 VStack(spacing: 0) {
-                    NavigationLink { SkillsView(onTry: onTry) } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: "\(SkillsView.catalog.filter { SkillsView.isAwake($0, accounts: hub.accounts) }.count) / \(SkillsView.catalog.count)") }
+                    NavigationLink { SkillsView(onTry: onTry) } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: L("\(SkillsView.catalog.count)개 중 \(readySkillCount)개", "\(readySkillCount) of \(SkillsView.catalog.count)")) }
                     NavigationLink { ShopView() } label: { ProfileSettingsRow(title: L("코트", "Coats"), value: L("\(progress.ownedSkinIds.count)개 보유", "\(progress.ownedSkinIds.count) owned"), separator: false) }
                 }.padding(.horizontal, -18)
             }
@@ -234,7 +232,7 @@ struct MacProfileView: View {
             ProfileCardTitle(title: L("연결된 앱", "Connected apps"), symbol: "link")
                 .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
             ForEach(["GMAIL", "GOOGLECALENDAR", "SLACK"], id: \.self) { slug in
-                NavigationLink { ConnectorsView() } label: {
+                NavigationLink { ConnectorsView().onDisappear(perform: reload) } label: {
                     HStack(spacing: 9) {
                         Image(systemName: slug == "GMAIL" ? "envelope" : slug == "SLACK" ? "number" : "calendar")
                             .font(.system(size: 18)).foregroundStyle(ArcaTheme.dim)
@@ -250,7 +248,7 @@ struct MacProfileView: View {
             }
             Color.clear.frame(height: 6)
         }.buttonStyle(.plain)
-        .contextMenu { NavigationLink { ConnectorsView() } label: { Text(L("모든 연결", "All connectors")) } }
+        .contextMenu { NavigationLink { ConnectorsView().onDisappear(perform: reload) } label: { Text(L("모든 연결", "All connectors")) } }
     }
 
     private var devicesCard: some View {
@@ -263,19 +261,30 @@ struct MacProfileView: View {
         shop = destination == .shop
     }
 
+    private func reload() {
+        loaded = false
+        refreshGeneration += 1
+    }
+
     private func refresh() async {
         guard !loaded else { return }
         loaded = true
         loading = true
-        StorageJanitor.shared.measure(context: modelContext)
+        failed = false
+        if StorageJanitor.shared.report == StorageJanitor.Report() {
+            StorageJanitor.shared.measure(context: modelContext)
+        }
         photo = ProfilePhotoStore.load()
         let updatedProfile = await ArcaProfileClient.fetch()
         let updatedHandles = await PeopleClient.connectHandles()
         let people = await PeopleClient.page()
+        guard !Task.isCancelled else { return }
         if let updatedProfile { profile = updatedProfile }
         if let updatedHandles { handles = updatedHandles.sorted { $0.handle.localizedStandardCompare($1.handle) == .orderedAscending } }
         if let people { recentPeople = people.people; peopleCount = people.nextOffset == nil ? people.people.count : nil }
         await hub.refresh()
+        guard !Task.isCancelled else { return }
+        readySkillCount = SkillsView.catalog.filter { SkillsView.isAwake($0, accounts: hub.accounts) }.count
         failed = updatedProfile == nil || updatedHandles == nil || people == nil
         loading = false
     }
@@ -296,6 +305,7 @@ extension MacProfileView {
         view._loading = State(initialValue: state == "loading")
         view._failed = State(initialValue: state == "error")
         view._loaded = State(initialValue: true)
+        view._readySkillCount = State(initialValue: 2)
         return view
     }
 
