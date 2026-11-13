@@ -201,6 +201,7 @@ struct ArcaActionCard<Action: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var caption: String
     var symbol: String
+    var symbolAsset: String? = nil
     var trailingLabel: String? = nil
     var captionNote: String? = nil
     var captionNoteAccent = false
@@ -211,7 +212,11 @@ struct ArcaActionCard<Action: View>: View {
                 Group {
                     if dynamicTypeSize.isAccessibilitySize, let trailingLabel {
                         HStack(alignment: .top, spacing: 7.33) {
-                            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            if let symbolAsset {
+                                Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
+                            } else {
+                                Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(caption)
                                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
@@ -223,7 +228,11 @@ struct ArcaActionCard<Action: View>: View {
                         }
                     } else {
                         HStack(spacing: 7.33) {
-                            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            if let symbolAsset {
+                                Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
+                            } else {
+                                Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                            }
                             Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                 .lineLimit(trailingLabel == nil ? nil : 1)
                                 .layoutPriority(trailingLabel == nil ? 0 : 1)
