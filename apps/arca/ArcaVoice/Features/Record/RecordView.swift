@@ -145,22 +145,9 @@ struct RecordView: View {
         #endif
     }
 
+    #if os(iOS)
     private var transcriptCard: some View {
         ArcaInfoCard {
-            #if os(macOS)
-            HStack(spacing: 8) {
-                Image(systemName: "captions.bubble")
-                    .font(.system(size: 20)).frame(width: 20, height: 20)
-                Text(L("실시간 받아쓰기", "Live transcript"))
-                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                Spacer(minLength: 8)
-                if let liveLanguageName {
-                    Text(liveLanguageName)
-                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
-                        .foregroundStyle(ArcaTheme.dim)
-                }
-            }
-            #else
             HStack(alignment: .firstTextBaseline) {
                 Label(L("실시간 받아쓰기", "Live transcript"), systemImage: "captions.bubble")
                     .arcaText(.headline)
@@ -170,106 +157,42 @@ struct RecordView: View {
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 }
             }
-            #endif
             if coordinator.displaySegments.isEmpty {
                 Text(L("말씀하시면 여기에 받아 적어요", "Your words will appear here as you speak"))
-                    #if os(macOS)
-                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                    #else
                     .arcaText(.body)
-                    #endif
                     .foregroundStyle(ArcaTheme.mute)
                     .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(coordinator.displaySegments) { segment in
-                        LiveSegmentRow(segment: segment).id(segment.id)
-                    }
-                }
-                #if os(macOS)
-                .textSelection(.enabled)
-                #endif
+                transcriptLines
             }
         }
     }
+
+    private var transcriptLines: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(coordinator.displaySegments) { segment in
+                LiveSegmentRow(segment: segment).id(segment.id)
+            }
+        }
+    }
+
+    #endif
 
     private var recordingHero: some View {
-        VStack(spacing: 10) {
-            ArcaPet(size: 176, mood: coordinator.phase == .stopping ? .thinking : .listening,
-                    level: heroMicLevel)
-                .frame(width: 240, height: 196)
-                .background {
-                    Circle().fill(heroGlow.opacity(0.22))
-                        .frame(width: 180, height: 180).blur(radius: 44)
-                        .accessibilityHidden(true)
-                }
-            if let startedAt = coordinator.startedAt {
-                Group {
-                    if isAudioFlowing {
-                        Text(startedAt, style: .timer)
-                    } else {
-                        Text(L("일시정지", "Paused"))
-                    }
-                }
-                .arcaTypography(size: 26, lineHeight: 32, weight: .semibold, tracking: -0.26)
-                .monospacedDigit()
-            }
-            HStack(spacing: 3) {
-                ForEach(recentLevels.indices, id: \.self) { index in
-                    Capsule().fill(ArcaTheme.ember)
-                        .frame(width: 3, height: 5 + CGFloat(displayedLevel(at: index)) * 29)
-                        #if os(macOS)
-                        .opacity(0.38 + 0.62 * sin(Double(index) / Double(recentLevels.count - 1) * .pi))
-                        #endif
-                }
-            }
-            .frame(height: 34)
-            #if os(iOS)
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .white.opacity(0.25), location: 0),
-                    .init(color: .white, location: 0.15),
-                    .init(color: .white, location: 0.85),
-                    .init(color: .white.opacity(0.25), location: 1)
-                ], startPoint: .leading, endPoint: .trailing)
-            }
-            #endif
-            .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
-            .accessibilityValue("\(Int(heroMicLevel * 100))%")
-            .accessibilityElement(children: .ignore)
-            #if DEBUG
-            .onAppear {
-                if coordinator.isInertPreview {
-                    recentLevels = Array(repeating: coordinator.micLevel, count: 40)
-                }
-            }
-            #endif
-            .onChange(of: coordinator.micLevel) { _, level in
-                recentLevels.removeFirst()
-                recentLevels.append(min(1, max(0, level)))
+        RecordingCaptureHero(isStopping: coordinator.phase == .stopping,
+                             startedAt: coordinator.startedAt, isAudioFlowing: isAudioFlowing,
+                             micLevel: coordinator.micLevel, recentLevels: recentLevels)
+        #if DEBUG
+        .onAppear {
+            if coordinator.isInertPreview {
+                recentLevels = Array(repeating: coordinator.micLevel, count: 40)
             }
         }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var heroMicLevel: Double {
-        #if os(macOS)
-        isAudioFlowing ? coordinator.micLevel : 0
-        #else
-        coordinator.micLevel
         #endif
-    }
-
-    private var heroGlow: Color {
-        Color(hex: 0xFF8A3D)
-    }
-
-    private func displayedLevel(at index: Int) -> Double {
-        #if os(macOS)
-        isAudioFlowing ? recentLevels[index] : 0
-        #else
-        recentLevels[index]
-        #endif
+        .onChange(of: coordinator.micLevel) { _, level in
+            recentLevels.removeFirst()
+            recentLevels.append(min(1, max(0, level)))
+        }
     }
 
     #if os(iOS)
@@ -336,38 +259,15 @@ struct RecordView: View {
         VStack(spacing: 0) {
             macHeader
             captureHealthBanner
-            GeometryReader { geometry in
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        let layout = geometry.size.width >= 848
-                            ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-                            : AnyLayout(VStackLayout(alignment: .center, spacing: 14))
-                        layout {
-                            VStack(spacing: 14) {
-                                recordingHero
-                                macSystemAudioControl
-                            }
-                            .frame(maxWidth: 394)
-                            VStack(spacing: 12) {
-                                transcriptCard
-                                macNotesCard
-                            }
-                            .frame(maxWidth: 394)
-                        }
-                        .frame(maxWidth: geometry.size.width >= 848 ? 800 : 394)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 12)
-                        .padding(.bottom, 16)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .onChange(of: coordinator.displaySegments.last?.text) {
-                        if let id = coordinator.displaySegments.last?.id {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo(id, anchor: .bottom)
-                            }
-                        }
-                    }
-                }
+            MacRecordingColumns {
+                macCaptureColumn
+            } transcript: { height in
+                MacLiveTranscriptCard(segments: coordinator.displaySegments,
+                                      languageName: liveLanguageName, height: height)
+            } notes: {
+                MacRecordingNotesCard(notes: Binding(
+                    get: { coordinator.roughNotes },
+                    set: { coordinator.roughNotes = $0 }))
             }
             Button(action: stopRecording) {
                 Text(coordinator.phase == .stopping
@@ -382,6 +282,14 @@ struct RecordView: View {
             .disabled(coordinator.phase == .stopping)
             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
         }
+    }
+
+    private var macCaptureColumn: some View {
+        VStack(spacing: 14) {
+            recordingHero
+            macSystemAudioControl
+        }
+        .frame(maxWidth: 394)
     }
 
     private var macHeader: some View {
@@ -438,25 +346,6 @@ struct RecordView: View {
             .background(ArcaTheme.surface, in: Capsule())
     }
 
-    private var macNotesCard: some View {
-        @Bindable var coordinator = coordinator
-        return ArcaInfoCard {
-            HStack(spacing: 8) {
-                Image(systemName: "square.and.pencil").font(.system(size: 20)).frame(width: 20, height: 20)
-                Text(L("메모", "Rough notes"))
-                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-            }
-            TextEditor(text: $coordinator.roughNotes)
-                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                .scrollContentBackground(.hidden)
-                .frame(height: 80)
-                .accessibilityLabel(L("메모", "Rough notes"))
-            Text(L("이야기하며 메모하세요. 녹음을 멈추면 ARCA가 정리해요.",
-                   "Type while you talk. ARCA cleans this up after you stop."))
-                .arcaTypography(size: 13, lineHeight: 16)
-                .foregroundStyle(ArcaTheme.mute)
-        }
-    }
     #endif
 
     #if os(iOS)
@@ -514,7 +403,85 @@ struct RecordView: View {
     }
 }
 
-private struct LiveSegmentRow: View {
+struct RecordingCaptureHero: View {
+    let isStopping: Bool
+    let startedAt: Date?
+    let isAudioFlowing: Bool
+    let micLevel: Double
+    let recentLevels: [Double]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ArcaPet(size: 176, mood: isStopping ? .thinking : .listening,
+                    level: heroMicLevel)
+                .frame(width: 240, height: 196)
+                .background {
+                    Circle().fill(heroGlow.opacity(0.22))
+                        .frame(width: 180, height: 180).blur(radius: 44)
+                        .accessibilityHidden(true)
+                }
+            if let startedAt = startedAt {
+                Group {
+                    if isAudioFlowing {
+                        Text(startedAt, style: .timer)
+                    } else {
+                        Text(L("일시정지", "Paused"))
+                    }
+                }
+                .arcaTypography(size: 26, lineHeight: 32, weight: .semibold, tracking: -0.26)
+                .monospacedDigit()
+            }
+            HStack(spacing: 3) {
+                ForEach(recentLevels.indices, id: \.self) { index in
+                    Capsule().fill(ArcaTheme.ember)
+                        .frame(width: 3, height: 5 + CGFloat(displayedLevel(at: index)) * 29)
+                        #if os(macOS)
+                        .opacity(0.38 + 0.62 * sin(Double(index) / Double(recentLevels.count - 1) * .pi))
+                        #endif
+                }
+            }
+            .frame(height: 34)
+            #if os(iOS)
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .white.opacity(0.25), location: 0),
+                    .init(color: .white, location: 0.15),
+                    .init(color: .white, location: 0.85),
+                    .init(color: .white.opacity(0.25), location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+            }
+            #endif
+            .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
+            .accessibilityValue("\(Int(heroMicLevel * 100))%")
+            .accessibilityElement(children: .ignore)
+
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var heroMicLevel: Double {
+        #if os(macOS)
+        isAudioFlowing ? micLevel : 0
+        #else
+        micLevel
+        #endif
+    }
+
+    private var heroGlow: Color {
+        Color(hex: 0xFF8A3D)
+    }
+
+    private func displayedLevel(at index: Int) -> Double {
+        #if os(macOS)
+        isAudioFlowing ? recentLevels[index] : 0
+        #else
+        recentLevels[index]
+        #endif
+    }
+
+}
+
+struct LiveSegmentRow: View {
     let segment: LiveSegment
 
     var body: some View {
