@@ -746,8 +746,8 @@ private struct MacSidebarDevicePresence: View {
         .buttonStyle(.plain)
         .help(L("기기 및 동기화 상태", "Devices and sync status"))
         .popover(isPresented: $showingDetails) {
-            DevicePresenceBar().padding(16).frame(width: 340)
-                .background(ArcaTheme.bg).arcaLegacyDark()
+            MacProfileDevicesCard(showsSyncDetails: true).padding(16).frame(width: 374)
+                .background(ArcaTheme.bg)
         }
     }
 
@@ -881,6 +881,12 @@ enum MacWindowPreviews {
             }.frame(width: 206).padding(24).background(ArcaTheme.bg),
                     size: NSSize(width: 254, height: 154), scheme: scheme,
                     to: directory.appendingPathComponent("mac-shell-device-fixtures-\(scheme == .light ? "light" : "dark").png"))
+            capture(VStack {
+                MacProfileDevicesCard(showsSyncDetails: true).padding(16)
+                Spacer(minLength: 0)
+            }.frame(width: 374).background(ArcaTheme.bg),
+                    size: NSSize(width: 374, height: 360), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-sidebar-devices-\(scheme == .light ? "light" : "dark").png"))
             for (key, section, selected, recorder) in scenes {
                 let size = key.contains("compact") ? NSSize(width: 900, height: 700) : NSSize(width: 1440, height: 900)
                 capture(CompanionHomeView.preview(initialSection: section, selectedSession: selected,
