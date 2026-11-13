@@ -105,10 +105,16 @@ enum MacActionsPreviews {
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         RunLoop.main.run(mode: .default, before: Date())
+        var accessibilityRows: [String] = []
         func pressChange(_ value: Any) -> Bool {
-            guard let element = value as? NSAccessibilityProtocol else { return false }
-            if element.accessibilityRole() == .button,
-               element.accessibilityLabel() == L("바꾸기", "Change") {
+            guard let element = value as? NSAccessibilityProtocol else {
+                accessibilityRows.append("Nonprotocol: \(type(of: value))")
+                return false
+            }
+            let labels = [element.accessibilityLabel(), element.accessibilityTitle(), element.accessibilityValue() as? String]
+                .compactMap { $0 }
+            accessibilityRows.append("\(String(describing: element.accessibilityRole())): \(labels)")
+            if element.accessibilityRole() == .button, labels.contains(L("바꾸기", "Change")) {
                 return element.accessibilityPerformPress()
             }
             return (element.accessibilityChildren() ?? []).contains(where: pressChange)
@@ -125,7 +131,7 @@ enum MacActionsPreviews {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
         }
-        try? "Change disclosure opened: \(pressed)\nNo Apply/Yes/Send invoked.\n".write(
+        try? ("Change disclosure opened: \(pressed)\nNo Apply/Yes/Send invoked.\n" + accessibilityRows.joined(separator: "\n")).write(
             to: url.deletingPathExtension().appendingPathExtension("txt"), atomically: true, encoding: .utf8)
         window.close()
     }
