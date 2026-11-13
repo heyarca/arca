@@ -326,7 +326,7 @@ struct TodoTaskRow: View {
                     }
                     statusLine
                     if task.planJSON != nil {
-                        PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
+                        PlanStepList(steps: ActionPlan.decode(task.planJSON), adaptiveStyle: adaptiveStyle) {
                             await ActionPlanRunner.run(task, context: context)
                         }
                         .padding(.top, 2)
@@ -370,7 +370,7 @@ struct TodoTaskRow: View {
                 ArcaPet(size: 22, mood: .working)
                     .frame(width: 20, height: 20)
                 Text(L("ARCA가 하는 중이에요", "ARCA is on it")).font(.caption)
-                    .foregroundStyle(ArcaTheme.ember)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaTheme.ember)
             }
         case .done where task.resultMarkdown != nil:
             Text(task.resultMarkdown ?? "").font(.caption)
