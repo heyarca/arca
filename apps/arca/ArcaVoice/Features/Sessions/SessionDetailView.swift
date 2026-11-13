@@ -1420,6 +1420,12 @@ enum LibraryCraftPreviews {
             title: L("투자사 미팅", "Investor call"), source: .voiceMemo,
             directoryName: directoryName,
             createdAt: Date(timeIntervalSince1970: 1_794_441_600))
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "arcaRecordingLongTitlePreview") {
+            session.title = L("가상의 주니퍼 프로젝트 회의에서 논의한 다음 분기 제품 계획과 고객 인터뷰 결과 및 후속 작업 담당자 확인",
+                              "Fictional Juniper project meeting about next quarter product plans, customer interview findings, and the owners of every follow-up action")
+        }
+        #endif
         session.state = .ready
         session.duration = 18 * 60 + 42
         let note = SessionNote()
