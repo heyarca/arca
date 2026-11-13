@@ -39,13 +39,13 @@ struct MacBrowserContent<Page: View>: View {
                         .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(ArcaTheme.line)
+                                .strokeBorder(ArcaTheme.ink.opacity(0.08))
                         }
                 }
                 .padding(.leading, 16).padding(.bottom, 16)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(ArcaTheme.line).frame(width: 1)
+            Rectangle().fill(ArcaTheme.ink.opacity(0.07)).frame(width: 1)
             sidePanel
         }
         .foregroundStyle(ArcaTheme.ink)
@@ -81,7 +81,7 @@ struct MacBrowserContent<Page: View>: View {
                 .accessibilityLabel(L("새로고침", "Reload"))
             }
             .padding(.horizontal, 14).frame(height: 42)
-            .arcaGlass(radius: 21)
+            .arcaGlass(radius: 21, desktop: true)
         }
         .padding(.leading, 16).padding(.top, 14).padding(.bottom, 10)
     }
@@ -98,7 +98,7 @@ struct MacBrowserContent<Page: View>: View {
                     Text(isRunning ? L("중단", "Stop") : L("시작하기", "Start"))
                         .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
                         .padding(.horizontal, 14).frame(height: 32)
-                        .arcaGlass(radius: 16)
+                        .arcaGlass(radius: 16, desktop: true)
                 }
                 .buttonStyle(.plain)
                 .disabled(!isRunning && (taskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !isAvailable))
@@ -168,7 +168,7 @@ struct MacBrowserContent<Page: View>: View {
         .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(ArcaTheme.line.opacity(scheme == .light ? 0.71 : 0))
+                .strokeBorder(ArcaTheme.ink.opacity(0.05))
         }
         .shadow(color: .black.opacity(scheme == .light ? 0.04 : 0), radius: 2, y: 1)
     }

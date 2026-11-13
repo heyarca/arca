@@ -14,7 +14,8 @@ enum MacMemoryFixtures {
     /// Every capture gets a separate store, including the empty state.
     static func make(state: String = "") -> (container: ModelContainer, engine: BrainEngine) {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
-                             SpeakerRecord.self, SessionNote.self, MemoryFact.self])
+                             SpeakerRecord.self, SessionNote.self, MemoryFact.self, TodoTask.self,
+                             TaskStep.self, ChatLogEntry.self, ReplyProposal.self, ActionProposal.self])
         let container = try! ModelContainer(for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         container.mainContext.autosaveEnabled = false
