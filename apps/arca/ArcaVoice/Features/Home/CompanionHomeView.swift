@@ -163,7 +163,9 @@ struct CompanionHomeView: View {
         .background(MacWindowChrome())
         .foregroundStyle(ArcaTheme.ink)
         .overlay(alignment: .topTrailing) {
-            shellToolbar.padding(.top, 16).padding(.trailing, 16)
+            if !compactSidebar || showRightRail {
+                shellToolbar.padding(.top, 16).padding(.trailing, 16)
+            }
         }
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.
