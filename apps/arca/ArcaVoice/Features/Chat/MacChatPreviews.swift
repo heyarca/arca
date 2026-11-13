@@ -175,6 +175,9 @@ enum MacChatPreviews {
                 to: dir.appendingPathComponent("mac-chat-compact-drawer-\(scheme == .light ? "light" : "dark").png"))
         }
         for scheme in [ColorScheme.light, .dark] {
+            MacWindowPreviews.capture(MacOnboardingGate { Color.clear }.modelContainer(container),
+                size: NSSize(width: 1440, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-onboarding-gate-\(scheme == .light ? "light" : "dark").png"))
             MacWindowPreviews.capture(MacPasteMessageView(pasted: .constant("")).modelContainer(container),
                 size: NSSize(width: 460, height: 320), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-paste-\(scheme == .light ? "light" : "dark").png"))

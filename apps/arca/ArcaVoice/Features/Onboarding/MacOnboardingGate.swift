@@ -27,6 +27,7 @@ struct MacOnboardingGate<Content: View>: View {
                 HatchOnboardingView {
                     withAnimation(.easeInOut(duration: 0.5)) { showOnboarding = false }
                 }
+                .arcaLegacyDark()
             case .some(false):
                 content()
             case .none:
