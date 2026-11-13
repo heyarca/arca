@@ -147,6 +147,10 @@ struct TaskListView: View {
                 task.resultMarkdown = "Fictional execution update. This is not a draft."
                 context.insert(TaskStep(taskUID: task.uid, text: "Later update", kind: .step, at: .now.addingTimeInterval(1)))
             }
+            if mode == "no-steps-failed", UserDefaults.standard.bool(forKey: "arcaActionsLongFailurePreview") {
+                task.resultMarkdown = (1...12).map { "Fictional failure detail \($0): the local preview did not execute any task or send any request." }
+                    .joined(separator: "\n\n") + "\n\nEnd of fictional failure details."
+            }
             try? context.save()
             if mode == "failed-draft" || mode == "toss-failed" { assert(ActionsTaskInfo.hasDraftInLatestRun(task)) }
             if ["failed-run", "no-steps-failed", "reopened-failed"].contains(mode) { assert(!ActionsTaskInfo.hasDraftInLatestRun(task)) }
@@ -156,7 +160,7 @@ struct TaskListView: View {
             if ["failed-draft", "toss-failed", "no-steps-failed", "reopened-failed", "failed-run"].contains(mode),
                UserDefaults.standard.bool(forKey: "arcaActionsRetryPreview") {
                 handle(ActionsTaskInfo.hasDraftInLatestRun(task) ? .reviewTask(task) : .openTask(task))
-            } else if mode.hasPrefix("result") {
+            } else if mode.hasPrefix("result") || UserDefaults.standard.bool(forKey: "arcaActionsResultPreview") {
                 resultSheet = TaskReference(id: task.uid)
             } else {
                 taskSheet = TaskReference(id: task.uid)

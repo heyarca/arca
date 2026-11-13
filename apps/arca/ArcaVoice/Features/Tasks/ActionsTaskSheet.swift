@@ -144,8 +144,7 @@ struct ActionsTaskSheet: View {
 
     private var buttons: some View {
         VStack(spacing: 8) {
-            if task.resultMarkdown?.isEmpty == false,
-               task.state != .failed || ActionsTaskInfo.hasDraftInLatestRun(task) {
+            if task.resultMarkdown?.isEmpty == false {
                 capsule(L("결과 보기", "View result"), prominent: false) { resultSheet = true }
             }
             if task.state == .open && task.actionKind.isManual {
