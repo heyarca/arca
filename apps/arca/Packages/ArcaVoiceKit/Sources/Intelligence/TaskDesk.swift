@@ -69,10 +69,18 @@ public final class TaskDesk {
         log(task.uid, L("승인 받음 — 보내는 중", "Approved — sending"), .step)
         do {
             let evidence = try await send(task)
+            // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
+            #if os(iOS)
+            guard task.state != .trashed else { return }
+            #endif
             task.resultMarkdown = (task.resultMarkdown ?? "") + "\n\n✓ " + evidence
             task.state = .done
             log(task.uid, evidence, .done)
         } catch {
+            // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
+            #if os(iOS)
+            guard task.state != .done && task.state != .trashed else { return }
+            #endif
             task.state = .failed
             log(task.uid, L("보내기 실패: ", "Send failed: ") + error.localizedDescription, .failed)
         }

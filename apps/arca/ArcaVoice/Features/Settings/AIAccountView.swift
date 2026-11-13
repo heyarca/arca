@@ -26,7 +26,7 @@ struct AIAccountView: View {
                    secondary: (L("API 키로 연결할게요", "Use an API key instead"), { showKey = true })) {
             BrandMark(slug: "openai", tile: .white, glyph: .black, size: 88)
         }
-        .background { ArcaBackground(glow: .init(x: 0.9, y: 0.06), intensity: 0.4) }
+        .background { ArcaBackground() }
         .navigationDestination(isPresented: $showKey) { ClaudeKeyView() }
         .navigationTitle(L("AI 계정", "AI account"))
         #if os(iOS)
@@ -68,7 +68,7 @@ struct ClaudeKeyView: View {
                 }
             }
         }
-        .background { ArcaBackground(glow: .init(x: 0.9, y: 0.06), intensity: 0.4) }
+        .background { ArcaBackground() }
         .navigationTitle(L("API 키", "API key"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

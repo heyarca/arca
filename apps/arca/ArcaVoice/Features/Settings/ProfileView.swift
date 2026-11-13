@@ -29,11 +29,14 @@ struct ProfileView: View {
                     .buttonStyle(.plain)
                     Text(L("사진 바꾸기", "Change photo"))
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(ArcaTheme.ember)
+                        .foregroundStyle(ArcaTheme.o1)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
 
             Section {
                 TextField(L("이름", "Name"), text: $profile.displayName)
@@ -44,6 +47,9 @@ struct ProfileView: View {
             } footer: {
                 Text(L("이름은 녹음 기록에서 내 말에 붙어요.", "Your name labels what you say in transcripts."))
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
 
             Section {
                 Button {
@@ -60,9 +66,19 @@ struct ProfileView: View {
                     Text(notice).font(.footnote).foregroundStyle(ArcaTheme.mute)
                 }
             }
+            #if os(iOS)
+            .listRowBackground(ArcaTheme.surface)
+            #endif
         }
         .formStyle(.grouped)
+        #if os(iOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        #endif
         .navigationTitle(L("프로필", "Profile"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task { await load() }
         .onChange(of: pickedItem) { _, item in
             Task { await adopt(item) }

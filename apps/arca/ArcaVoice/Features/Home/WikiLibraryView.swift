@@ -10,27 +10,6 @@ import ArcaVoiceKit
 // 사람들과의 관계 / 성향과 취향 / 최근 타임라인) so each chapter can be read as
 // its own page.
 
-/// The Library tab's sidebar column.
-struct LibraryRoot: View {
-    @Binding var selection: RecordingSession?
-    enum Pane: Hashable { case meetings, wiki }
-    /// 회의록 first: recording → notes is the app's core loop.
-    @State private var pane: Pane = .meetings
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ArcaSegmented(selection: $pane, options: [(.meetings, L("회의록", "Meetings")), (.wiki, L("위키", "Wiki"))])
-                .padding(.horizontal, ArcaSpacing.gutter)
-                .padding(.bottom, ArcaSpacing.md)
-            switch pane {
-            case .meetings: SessionListView(selection: $selection)
-            case .wiki: WikiIndexView()
-            }
-        }
-        .background { ArcaBackground(glow: .init(x: 0.85, y: 0.02), intensity: 0.4) }
-    }
-}
-
 struct WikiChapter: Identifiable, Hashable {
     let number: Int
     let title: String
@@ -102,38 +81,39 @@ struct WikiIndexView: View {
             // No wiki yet: the existing screen owns the generate flow.
             VStack(spacing: 0) {
                 TodayDigestCard(sessions: sessions)
-                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .padding(.bottom, 8)
                 UserWikiScreen()
             }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Today first: what happened today, then the long book.
-                    TodayDigestCard(sessions: sessions)
-                        .padding(.horizontal, -8)
-                        .padding(.bottom, 28)
-                    ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
-                                           "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
-                                 ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
-                    Text(meta).arcaText(.caption).monospacedDigit()
-                        .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
-
-                    VStack(spacing: 0) {
-                        ForEach(chapters) { chapter in
-                            treeRow(chapter)
-                            if chapter.number < chapters.count { ArcaTheme.line.frame(height: 1) }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .arcaCard()
-                    .padding(.top, 24)
-                    .padding(.horizontal, -8)
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 32)
-            }
-            .scrollContentBackground(.hidden)
+            indexBody
         }
+    }
+
+    private var indexBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Today first: what happened today, then the long book.
+            TodayDigestCard(sessions: sessions)
+                .padding(.horizontal, -8)
+                .padding(.bottom, 28)
+            ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
+                                   "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
+                         ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
+            Text(meta).arcaText(.caption).monospacedDigit()
+                .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
+
+            VStack(spacing: 0) {
+                ForEach(chapters) { chapter in
+                    treeRow(chapter)
+                    if chapter.number < chapters.count { ArcaTheme.line.frame(height: 1) }
+                }
+            }
+            .padding(.vertical, 4)
+            .arcaCard()
+            .padding(.top, 24)
+            .padding(.horizontal, -8)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 32)
     }
 
     private var meta: String {
@@ -216,7 +196,7 @@ struct WikiChapterPage: View {
             .padding(.top, 8)
         }
         .scrollContentBackground(.hidden)
-        .background { ArcaBackground(glow: .init(x: 0.8, y: 0), intensity: 0.45) }
+        .background { ArcaBackground() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -244,8 +224,8 @@ struct TodayDigestCard: View {
                 ArcaPet(size: 56, mood: .idle, animated: false)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L("오늘 정리", "Today")).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
-                    Text(L("오늘은 아직 기록이 없어요. 홈에서 눌러 녹음해보세요.",
-                           "Nothing recorded yet today. Tap ARCA on Home to record."))
+                    Text(L("오늘은 아직 기록이 없어요. 라이브러리에서 ARCA를 눌러 녹음해보세요.",
+                           "Nothing recorded yet today. Tap ARCA in Library to record."))
                         .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -341,7 +321,7 @@ struct TodayDigestPage: View {
             .padding(24)
         }
         .scrollContentBackground(.hidden)
-        .background { ArcaBackground(glow: .init(x: 0.85, y: 0.02), intensity: 0.4) }
+        .background { ArcaBackground() }
         .navigationTitle(L("오늘 정리", "Today"))
     }
 

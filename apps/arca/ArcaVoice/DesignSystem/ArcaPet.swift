@@ -294,6 +294,7 @@ struct ArcaPetFrame: View {
     /// 0…1 live mic level — listening rings swell with it.
     var level: Double = 0
     var showsShadow = true
+    var ornamentInk: Color? = nil
 
     var body: some View {
         let s = size
@@ -412,7 +413,7 @@ struct ArcaPetFrame: View {
         }
 
         let bright = pose.pupil > 1                    // listening / excited: taller, brighter
-        let w = r.width * (size < 64 ? 0.58 : 0.46) * Self.eyeScale
+        let w = r.width * 0.58 * Self.eyeScale
         var h = w * (bright ? 1.75 : 1.5)
         if mood == .thinking { h *= 0.86 }             // slight squint, still a pill
         if mood == .working { h *= 0.9 }
@@ -479,7 +480,12 @@ struct ArcaPetFrame: View {
         HStack(spacing: s * 0.035) {
             ForEach(0..<3, id: \.self) { i in
                 let b = max(0, sin((t * 4 - Double(i) * 0.7)))
-                Circle().fill(.white.opacity(0.55 + b * 0.45))
+                Circle()
+                    #if os(iOS)
+                    .fill((ornamentInk ?? ArcaTheme.ink).opacity(0.55 + b * 0.45))
+                    #else
+                    .fill(.white.opacity(0.55 + b * 0.45))
+                    #endif
                     .frame(width: s * 0.045, height: s * 0.045)
                     .offset(y: -b * s * 0.03)
             }
@@ -506,7 +512,11 @@ struct ArcaPetFrame: View {
                 let p = (t / 3.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                 Text("z")
                     .font(.system(size: s * (0.07 + p * 0.06), weight: .heavy, design: .rounded))
+                    #if os(iOS)
+                    .foregroundStyle((ornamentInk ?? ArcaTheme.ink).opacity(sin(p * .pi) * 0.8))
+                    #else
                     .foregroundStyle(.white.opacity(sin(p * .pi) * 0.8))
+                    #endif
                     .offset(x: s * (0.28 + p * 0.12 + sin(p * 6) * 0.02), y: -s * (0.12 + p * 0.3))
             }
         }
@@ -759,15 +769,23 @@ final class PetTilt {
 }
 #endif
 
-/// The small round avatar beside ARCA's words: the pet's face, still.
+/// The small round avatar beside ARCA's words. Static unless a caller supplies a pose.
 struct ArcaPetAvatar: View {
     var size: CGFloat = 30
+    var mood: PetMood = .idle
+    var t: Double = 0
+    var pose = PetPose()
+
     var body: some View {
-        ArcaPetFrame(size: size * 1.5, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
-            .offset(y: size * 0.12)
+        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false,
+                     ornamentInk: Color(hex: 0x101113))
+            .offset(y: size * 0.03)
             .frame(width: size, height: size)
-            .background(Color(red: 0.16, green: 0.09, blue: 0.06))
-            .clipShape(Circle())
+            .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),
+                                                        Color(red: 1, green: 221.0 / 255, blue: 194.0 / 255)],
+                                       startPoint: .top, endPoint: .bottom), in: Circle())
+            .overlay(Circle().strokeBorder(Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.07), lineWidth: 1))
+            .shadow(color: Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.1), radius: 10, y: 3)
             .accessibilityHidden(true)
     }
 }

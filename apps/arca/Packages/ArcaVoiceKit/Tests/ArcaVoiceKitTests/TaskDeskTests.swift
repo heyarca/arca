@@ -184,6 +184,72 @@ import Testing
         gate.open("견적서 정리")
     }
 
+    @Test(arguments: [TaskState.done, .trashed], [false, true])
+    func cancelledWorkerPreservesTerminalState(terminal: TaskState, fails: Bool) async throws {
+        let context = try makeContext()
+        let gate = Gate()
+        var finished = false
+        let desk = TaskDesk(context: context, work: { task, _, _ in
+            await gate.wait(task.title)
+            defer { finished = true }
+            if fails { throw NSError(domain: "FictionalWorker", code: 1) }
+            return .done("Late result")
+        }, send: { _ in "" })
+        let item = task(context, "Fictional Juniper task")
+        desk.start(item)
+        await until { gate.waiters[item.title] != nil }
+        desk.cancel(item)
+        item.state = terminal
+        gate.open(item.title)
+        await until { finished }
+        await settle()
+        #expect(item.state == terminal)
+        #expect(item.resultMarkdown == nil)
+        #expect(desk.runningCount == 0)
+    }
+
+    @Test(arguments: [TaskState.done, .trashed])
+    func cancelledQueuedTaskNeverStarts(terminal: TaskState) async throws {
+        let context = try makeContext()
+        let gate = Gate()
+        let desk = TaskDesk(context: context, maxConcurrent: 1, work: { task, _, _ in
+            await gate.wait(task.title)
+            return .done("Finished")
+        }, send: { _ in "" })
+        let running = task(context, "Fictional current task")
+        let queued = task(context, "Fictional queued task")
+        desk.start(running)
+        desk.start(queued)
+        await until { gate.waiters[running.title] != nil }
+        desk.cancel(queued)
+        queued.state = terminal
+        gate.open(running.title)
+        await until { desk.runningCount == 0 }
+        #expect(queued.state == terminal)
+        #expect(!gate.started.contains(queued.title))
+        #expect(desk.waiting.isEmpty)
+    }
+
+    @Test func successfulSendKeepsEvidenceAfterManualCompletion() async throws {
+        let context = try makeContext()
+        let gate = Gate()
+        let desk = TaskDesk(context: context, work: { _, _, _ in .needsApproval("Fictional draft") }, send: { task in
+            await gate.wait(task.title)
+            return "Fictional delivery accepted"
+        })
+        let item = task(context, "Fictional Juniper message", .send)
+        item.state = .needsUser
+        item.resultMarkdown = "Reviewed fictional draft"
+        let sending = Task { await desk.approve(item) }
+        await until { gate.waiters[item.title] != nil }
+        item.state = .done
+        gate.open(item.title)
+        await sending.value
+        #expect(item.state == .done)
+        #expect(item.resultMarkdown?.contains("Fictional delivery accepted") == true)
+        #expect(desk.steps(for: item.uid).last?.kind == .done)
+    }
+
     @Test func routerFallsBackToAnswerAndClampsAttach() {
         let bad = Data("{}".utf8)
         #expect(ChatRouter.parse(bad, runningCount: 0) == .answer)

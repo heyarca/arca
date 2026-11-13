@@ -5,14 +5,31 @@ import ArcaVoiceKit
 
 private let doneStateRaw = TaskState.done.rawValue
 private let trashedStateRaw = TaskState.trashed.rawValue
+private let skippedProposalRaw = "skipped"
 
-/// iPhone Tasks tab — the quest log. Toss anything ARCA can run on its own;
-/// the rest sits here waiting for you.
+/// Pushed destinations of the Actions tab.
+enum ActionsRoute: Hashable {
+    case reviewProposal(UUID)
+    case reviewTask(UUID)
+    case receiptProposal(UUID)
+    case receiptTask(UUID)
+    case completedHistory
+    case recording(String)
+}
+
+/// iPhone Actions tab — what needs the owner, what ARCA is doing, and the
+/// follow-up timeline of every meeting that still carries work. Toss
+/// anything ARCA can run on its own; the rest waits here.
 struct TaskListView: View {
     @Environment(\.modelContext) private var context
-    @AppStorage("autonomyLevel") private var autonomyLevelRaw = AutonomyLevel.readOnly.rawValue
-    @State private var draftTitle = ""
-    @State private var scope: TaskScope = .open
+    @State private var path: [ActionsRoute] = []
+    private struct TaskReference: Identifiable {
+        let id: UUID
+    }
+
+    @State private var taskSheet: TaskReference?
+    @State private var resultSheet: TaskReference?
+    @State private var showAdd = false
 
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != doneStateRaw && $0.stateRaw != trashedStateRaw },
            sort: \TodoTask.createdAt, order: .reverse)
@@ -23,516 +40,296 @@ struct TaskListView: View {
     private var completedTasks: [TodoTask]
 
     // proposed | sending | sent | failed — everything but skipped.
-    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw != "skipped" },
+    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw != skippedProposalRaw },
            sort: \ReplyProposal.createdAt, order: .reverse)
     private var allProposals: [ReplyProposal]
 
-    /// Open cards, plus planned cards sent in the last 12 hours — folded to
-    /// "답장 보냈어요 · 캘린더 등록 완료" so the loop visibly closes.
-    private var proposals: [ReplyProposal] {
-        allProposals.filter { p in
-            guard p.stateRaw == "sent" else { return true }
-            return p.planJSON != nil && (p.sentAt ?? .distantPast) > .now.addingTimeInterval(-12 * 3600)
-        }
-    }
+    @Query(sort: \RecordingSession.createdAt, order: .reverse)
+    private var sessions: [RecordingSession]
 
-    private var level: AutonomyLevel { AutonomyLevel(rawValue: autonomyLevelRaw) ?? .readOnly }
-
-    /// ARCA's own triage order: most urgent first, newest first within a tier.
-    private var orderedTasks: [TodoTask] {
-        tasks.sorted {
-            if $0.urgency.rank != $1.urgency.rank { return $0.urgency.rank < $1.urgency.rank }
-            return $0.createdAt > $1.createdAt
-        }
+    private var board: ActionsBoard {
+        ActionsBoard(proposals: allProposals, tasks: tasks,
+                     completedTasks: completedTasks, sessions: sessions)
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                quickAddBar
-                scopePicker
-                list
-            }
-            // Same night as every other tab — no blue.
-            .background { ArcaBackground(glow: .init(x: 0.25, y: 0.1), intensity: 0.4) }
-            .navigationTitle(L("할 일", "Tasks"))
-            .navigationBarTitleDisplayMode(.inline)
+        NavigationStack(path: $path) {
+            ActionsPageContent(board: board) { handle($0) }
+                .analyticsPrivate()
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: ActionsRoute.self) { destination($0) }
         }
-    }
-
-    private var quickAddBar: some View {
-        HStack(spacing: 10) {
-            TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .glassEffect(.regular.tint(.black.opacity(0.25)), in: RoundedRectangle(cornerRadius: 16))
-                .onSubmit(addTask)
-            Button(action: addTask) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(draftTitleIsEmpty ? Color.secondary : ArcaTheme.pixel)
-            }
-            .disabled(draftTitleIsEmpty)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-    }
-
-    private var draftTitleIsEmpty: Bool {
-        draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var scopePicker: some View {
-        Picker(L("할 일 범위", "Task scope"), selection: $scope) {
-            Text(L("진행 중", "Open")).tag(TaskScope.open)
-            Text(L("완료", "Done")).tag(TaskScope.done)
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
-    }
-
-    private var list: some View {
-        List {
-            if scope == .open {
-                ForEach(proposals) { proposal in
-                    ReplyApprovalRow(proposal: proposal)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .sheet(item: $taskSheet) { reference in
+            ActionsTaskResolver(id: reference.id, inSheet: true) { task in
+                ActionsTaskSheet(task: task) { reviewed in
+                    taskSheet = nil
+                    handle(.reviewTask(reviewed))
                 }
-                if tasks.isEmpty {
-                    emptyState
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .padding(.top, 30)
-                } else {
-                    ForEach(orderedTasks) { task in
-                        QuestRow(task: task, level: level)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            }
+                #if DEBUG && targetEnvironment(simulator)
+                .task { await debugDeleteSheetTaskIfRequested(reference.id) }
+                #endif
+        }
+        .sheet(item: $resultSheet) { reference in
+            ActionsTaskResolver(id: reference.id, inSheet: true) { TaskResultSheet(task: $0) }
+                #if DEBUG && targetEnvironment(simulator)
+                .task { await debugDeleteSheetTaskIfRequested(reference.id) }
+                #endif
+        }
+        .sheet(isPresented: $showAdd) { ActionsQuickAddSheet() }
+        #if DEBUG
+        .task { debugOpenRequestedScreen() }
+        #endif
+    }
+
+    #if DEBUG
+    /// `-arcaOpenReview` / `-arcaOpenReceipt` (Debug builds only): push the
+    /// seeded screens directly — Simulator screenshots have no way to tap.
+    private func debugOpenRequestedScreen() {
+        let args = ProcessInfo.processInfo.arguments
+        #if targetEnvironment(simulator)
+        if let mode = UserDefaults.standard.string(forKey: "arcaActionsSheetPreview"),
+           ["task", "result", "task-gone", "result-gone", "failed-draft", "failed-run", "running", "tossed", "project-running", "plain-urgency", "task-due", "later-step", "legacy-failure", "toss-failed", "no-steps-failed", "reopened-failed"].contains(mode) {
+            let task = TodoTask(title: "Fictional task", actionKind: .manual, source: "user")
+            task.resultMarkdown = "Fixture result. Nothing was sent."
+            context.insert(task)
+            if mode.hasPrefix("failed") || ["later-step", "legacy-failure", "toss-failed", "no-steps-failed", "reopened-failed"].contains(mode) {
+                task.state = .failed
+                task.actionKind = .send
+                let noPlan = mode == "toss-failed" || mode == "no-steps-failed"
+                if !noPlan {
+                    context.insert(TaskStep(taskUID: task.uid, text: "Started", kind: .plan, at: .now.addingTimeInterval(-3)))
+                }
+                if ["failed-draft", "later-step", "legacy-failure", "toss-failed", "reopened-failed"].contains(mode) {
+                    task.resultMarkdown = "To: juniper@example.com\n\nFictional Juniper draft. Nothing was sent."
+                    if !noPlan {
+                        context.insert(TaskStep(taskUID: task.uid, text: "Draft ready", kind: .draft, at: .now.addingTimeInterval(-2)))
                     }
+                } else {
+                    task.resultMarkdown = "Execution failed before creating a draft."
                 }
+                if mode != "no-steps-failed" {
+                    context.insert(TaskStep(taskUID: task.uid, text: "Working", kind: .step, at: .now.addingTimeInterval(-1)))
+                    context.insert(TaskStep(taskUID: task.uid, text: "Fictional delivery service is unavailable.",
+                                            kind: mode == "reopened-failed" ? .done : .failed))
+                }
+                if mode == "reopened-failed" { task.resultMarkdown = "Fictional rerun failed. This is not a draft." }
+            } else if ["running", "tossed", "project-running"].contains(mode) {
+                task.actionKind = .broad
+                task.state = mode == "tossed" ? .tossed : .running
+                task.resultMarkdown = nil
+                if mode == "project-running" {
+                    let meeting = RecordingSession(title: "Fictional Juniper meeting", source: .voiceMemo,
+                                                   directoryName: "fixture-juniper-meeting")
+                    meeting.note = SessionNote()
+                    context.insert(meeting)
+                    task.sourceRaw = "meeting:\(meeting.directoryName)"
+                    let completed = TodoTask(title: "Earlier fictional follow-up", actionKind: .send,
+                                             source: task.sourceRaw)
+                    completed.state = .done
+                    context.insert(completed)
+                    let projects = ActionsBoard.projects(sessions: [meeting], tasks: [completed, task])
+                    assert(projects.first?.primary?.uid == task.uid)
+                    assert(projects.first?.sendComplete == false)
+                }
+            }
+            if mode == "plain-urgency" || mode == "task-due" {
+                task.title = "Fictional due task"
+                task.urgency = .today
+                task.dueAt = Calendar.current.date(byAdding: .day, value: 1, to: .now)
+                if mode == "plain-urgency" {
+                    let undated = TodoTask(title: "Fictional undated task", actionKind: .manual, source: "user")
+                    undated.urgency = .soon
+                    context.insert(undated)
+                }
+            }
+            if mode == "later-step" {
+                task.resultMarkdown = "Fictional execution update. This is not a draft."
+                context.insert(TaskStep(taskUID: task.uid, text: "Later update", kind: .step, at: .now.addingTimeInterval(1)))
+            }
+            if mode == "no-steps-failed", UserDefaults.standard.bool(forKey: "arcaActionsLongFailurePreview") {
+                task.resultMarkdown = (1...12).map { "Fictional failure detail \($0): the local preview did not execute any task or send any request." }
+                    .joined(separator: "\n\n") + "\n\nEnd of fictional failure details."
+            }
+            try? context.save()
+            if mode == "failed-draft" || mode == "toss-failed" { assert(ActionsTaskInfo.hasDraftInLatestRun(task)) }
+            if ["failed-run", "no-steps-failed", "reopened-failed"].contains(mode) { assert(!ActionsTaskInfo.hasDraftInLatestRun(task)) }
+            if mode == "later-step" { assert(!ActionsTaskInfo.hasDraftInLatestRun(task)) }
+            if mode == "legacy-failure" { assert(ActionsTaskInfo.hasDraftInLatestRun(task)) }
+            if mode == "project-running" || mode == "plain-urgency" { return }
+            if ["failed-draft", "toss-failed", "no-steps-failed", "reopened-failed", "failed-run"].contains(mode),
+               UserDefaults.standard.bool(forKey: "arcaActionsRetryPreview") {
+                handle(ActionsTaskInfo.hasDraftInLatestRun(task) ? .reviewTask(task) : .openTask(task))
+            } else if mode.hasPrefix("result") || UserDefaults.standard.bool(forKey: "arcaActionsResultPreview") {
+                resultSheet = TaskReference(id: task.uid)
             } else {
-                Section {
-                    if completedTasks.isEmpty {
-                        completedEmptyState
-                            .frame(maxWidth: .infinity)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .padding(.top, 30)
-                    } else {
-                        ForEach(completedTasks) { task in
-                            CompletedQuestRow(task: task)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        }
-                    }
+                taskSheet = TaskReference(id: task.uid)
+            }
+            return
+        }
+        #endif
+        guard args.contains("-arcaOpenReview") || args.contains("-arcaOpenReceipt")
+            || args.contains("-arcaOpenTaskReview") || args.contains("-arcaOpenHistory")
+            || args.contains("-arcaOpenActionsRecording") || args.contains("-arcaOpenActionsGone") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            if args.contains("-arcaOpenHistory") { path = [.completedHistory] }
+            if args.contains("-arcaOpenActionsRecording"), let session = sessions.first {
+                path = [.recording(session.directoryName)]
+            }
+            if args.contains("-arcaOpenActionsGone") { path = [.recording("debug-missing-recording")] }
+            if args.contains("-arcaOpenTaskReview"), let task = tasks.first(where: { $0.state == .needsUser || $0.state == .failed }) {
+                path = [.reviewTask(task.uid)]
+            }
+            if args.contains("-arcaOpenReview"), let proposal = board.doneProposals.first {
+                path = [.reviewProposal(proposal.uid)]
+            }
+            if args.contains("-arcaOpenReview"), let first = board.needsYou.first {
+                switch first {
+                case .proposal(let p): path = [.reviewProposal(p.uid)]
+                case .draftTask(let t), .failedTask(let t), .manualTask(let t):
+                    path = [.reviewTask(t.uid)]
                 }
             }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    private var completedEmptyState: some View {
-        VStack(spacing: 12) {
-            ArcaMascot.full.image(width: 80)
-            Text(L("아직 끝낸 일이 없어요.", "Nothing finished yet."))
-                .font(.headline)
-                .foregroundStyle(.white)
-            Text(L("ARCA가 대신 끝낸 일은 결과와 함께 여기에 남아요.",
-                   "Tasks ARCA finishes for you show up here with the result."))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-        }
-    }
-
-    private enum TaskScope: String, Hashable {
-        case open
-        case done
-    }
-
-    private struct CompletedQuestRow: View {
-        @Bindable var task: TodoTask
-        @Environment(\.modelContext) private var context
-        @State private var showingResult = false
-
-        var body: some View {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(task.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                        Text(task.sourceLabel + task.updatedAt.formatted(
-                            .dateTime.month().day().hour().minute()
-                                .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US"))))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L("다시 열기", "Reopen")) {
-                        task.state = .open
-                        task.touch()
-                        try? context.save()
-                        RelaySync.shared.scheduleSync()
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-
-                if let result = task.resultMarkdown, !result.isEmpty {
-                    Text(result.plainPreview)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(6)
-                    Text(L("눌러서 전체 보기", "Tap to read it all"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(ArcaFace.ember)
-                } else {
-                    Text(L("직접 끝낸 일이에요.", "You finished this one."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(14)
-            .analyticsPrivate()
-            .contentShape(Rectangle())
-            .onTapGesture { if task.resultMarkdown?.isEmpty == false { showingResult = true } }
-            .sheet(isPresented: $showingResult) { TaskResultSheet(task: task) }
-            .glassEffect(.regular.tint(.black.opacity(0.25)), in: RoundedRectangle(cornerRadius: 18))
-            .swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    task.state = .trashed
-                    task.touch()
-                    try? context.save()
-                    RelaySync.shared.scheduleSync()
-                } label: {
-                    Label(L("삭제", "Delete"), systemImage: "trash")
+            if args.contains("-arcaOpenReceipt") {
+                if let task = board.doneTasks.first(where: { $0.sourceRaw.hasPrefix("meeting:") }) {
+                    path = [.receiptTask(task.uid)]
+                } else if let proposal = board.doneProposals.first {
+                    path = [.receiptProposal(proposal.uid)]
                 }
             }
         }
     }
+    #endif
 
-    private var emptyState: some View {
-        ArcaEmptyState(
-            title: L("회의를 녹음하면 할 일이 여기에 모여요", "Record a meeting and your to-dos show up here"))
+    #if DEBUG && targetEnvironment(simulator)
+    private func debugDeleteSheetTaskIfRequested(_ id: UUID) async {
+        guard UserDefaults.standard.string(forKey: "arcaActionsSheetPreview")?.hasSuffix("-gone") == true else { return }
+        await Task.yield()
+        let query = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.uid == id })
+        if let task = try? context.fetch(query).first {
+            context.delete(task)
+            try? context.save()
+        }
+    }
+    #endif
+
+    // MARK: Events
+
+    private func handle(_ event: ActionsEvent) {
+        switch event {
+        case .reviewProposal(let p): path.append(.reviewProposal(p.uid))
+        case .reviewTask(let t): path.append(.reviewTask(t.uid))
+        case .receipt(let p): path.append(.receiptProposal(p.uid))
+        case .receiptTask(let t):
+            if path.last == .receiptTask(t.uid) { resultSheet = TaskReference(id: t.uid) }
+            else { path.append(.receiptTask(t.uid)) }
+        case .openTask(let t): taskSheet = TaskReference(id: t.uid)
+        case .result(let t): resultSheet = TaskReference(id: t.uid)
+        case .addTask: showAdd = true
+        case .completedHistory: path.append(.completedHistory)
+        case .recording(let directory): path.append(.recording(directory))
+        }
     }
 
-    private func addTask() {
-        let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let task = TodoTask(title: title)
-        context.insert(task)
-        try? context.save()
-        draftTitle = ""
-        IntentTagger.tag(title, surface: "todo")
-        Analytics.content("todo_added", ["title": title])
-        Task { await TaskEngine.shared.classify(task) }
+    private func sent(_ subject: ActionsReviewScreen.Subject) {
+        switch subject {
+        case .proposal(let p): path = [.receiptProposal(p.uid)]
+        case .task(let t): path = [.receiptTask(t.uid)]
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ route: ActionsRoute) -> some View {
+        switch route {
+        case .reviewProposal(let id):
+            ActionsProposalResolver(id: id) { ActionsReviewScreen(subject: .proposal($0), onSent: sent,
+                onOpenRecording: { handle(.recording($0)) }) }
+        case .reviewTask(let id):
+            ActionsTaskResolver(id: id) { ActionsReviewScreen(subject: .task($0), onSent: sent,
+                onOpenRecording: { handle(.recording($0)) }) }
+        case .receiptProposal(let id):
+            ActionsProposalResolver(id: id) { ActionsReceiptScreen(subject: .proposal($0), onEvent: handle) }
+        case .receiptTask(let id):
+            ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0), onEvent: handle) }
+        case .recording(let directory):
+            RecordingDestination(directory: directory) { ActionsGoneView() }
+        case .completedHistory:
+            ActionsCompletedList(tasks: completedTasks,
+                                 proposals: allProposals.filter { $0.stateRaw == "sent" }, onEvent: handle)
+        }
     }
 }
 
-private struct QuestRow: View {
-    let task: TodoTask
-    let level: AutonomyLevel
-    @Environment(\.modelContext) private var planContext
-    @State private var showingResult = false
+/// Resolves a pushed route's model from the store; the card may have been
+/// deleted on another device while the screen was open.
+private struct ActionsProposalResolver<Content: View>: View {
+    let id: UUID
+    @ViewBuilder var content: (ReplyProposal) -> Content
+    @Query private var found: [ReplyProposal]
 
-    /// ARCA judged it can do this itself and the user hasn't answered yet.
-    private var isAsking: Bool { task.state == .open && !task.actionKind.isManual }
-
-    /// One plain line on what "네" will do — not the classifier's reasoning,
-    /// which read like an internal log ("…즉시 처리 필요").
-    private var planLine: String? {
-        guard task.state == .open else { return nil }
-        switch task.actionKind {
-        case .research: return L("찾아보고 출처와 함께 정리할게요.", "I'll look it up and summarize it with sources.")
-        case .draft, .send: return L("바로 보낼 수 있게 초안을 써둘게요.", "I'll write a draft you can send as is.")
-        case .broad: return L("할 수 있는 만큼 준비해둘게요.", "I'll get it as far as I can.")
-        case .manual:
-            return task.autonomyRationale.isEmpty || task.autonomyRationale.hasPrefix(L("직접", "You"))
-                ? nil : L("직접 해야 하는 일이에요.", "This one needs you.")
-        }
+    init(id: UUID, @ViewBuilder content: @escaping (ReplyProposal) -> Content) {
+        self.id = id
+        _found = Query(filter: #Predicate<ReplyProposal> { $0.uid == id })
+        self.content = content
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Button(action: complete) {
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.arcaPress)
-            .padding(.top, 2)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(task.urgency.label)
-                        .font(.system(size: 12, weight: .heavy))
-                        .tracking(0.8)
-                        .foregroundStyle(task.urgency == .someday ? AnyShapeStyle(.secondary) : AnyShapeStyle(urgencyColor))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(urgencyColor.opacity(0.16), in: Capsule())
-                    Text(task.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                }
-                if let plan = planLine {
-                    Text(plan)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                statusLine
-                if task.planJSON != nil {
-                    PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
-                        await ActionPlanRunner.run(task, context: planContext)
-                    }
-                    .padding(.top, 2)
-                }
-                if isAsking { askRow }
-            }
-
-            Spacer(minLength: 8)
-
-            trailing
+        if let proposal = found.first {
+            content(proposal)
+        } else {
+            ActionsGoneView()
         }
-        .padding(14)
-        .analyticsPrivate()
-        .contentShape(Rectangle())
-        .onTapGesture { if task.resultMarkdown?.isEmpty == false { showingResult = true } }
-        .sheet(isPresented: $showingResult) { TaskResultSheet(task: task) }
-        .onAppear { if isAsking { Self.markAsked(task) } }
-        .onChange(of: isAsking) { _, asking in if asking { Self.markAsked(task) } }
-        .glassEffect(.regular.tint(urgencyTint), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(alignment: .leading) {
-            UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18)
-                .fill(urgencyColor.opacity(task.state == .open ? 0.85 : 0.3))
-                .frame(width: 3)
-        }
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive, action: delete) {
-                Label(L("삭제", "Delete"), systemImage: "trash")
-            }
-            Button(action: complete) {
-                Label(L("완료", "Complete"), systemImage: "checkmark")
-            }
-            .tint(.green)
-        }
-    }
-
-    @ViewBuilder private var statusLine: some View {
-        switch task.state {
-        case .running:
-            HStack(spacing: 6) {
-                    DotLoader(size: 14)
-                    Text(L("ARCA가 처리하는 중이에요", "ARCA is working on it"))
-                        .font(.caption)
-                        .foregroundStyle(ArcaSkins.current.hi)
-                }
-        case .failed:
-            if let result = task.resultMarkdown {
-                Text(result)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .lineLimit(3)
-            }
-        case .done:
-            if let result = task.resultMarkdown {
-                Text(result.plainPreview)
-                    .font(.caption)
-                    .foregroundStyle(.secondary.opacity(0.7))
-                    .lineLimit(3)
-            }
-        case .needsUser:
-            if let result = task.resultMarkdown, !result.isEmpty {
-                Text(L("초안을 써뒀어요. 눌러서 확인하세요.", "Your draft is ready. Tap to review."))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ArcaFace.ember)
-            }
-        case .open, .tossed, .trashed:
-            EmptyView()
-        }
-    }
-
-    /// "대신 처리할까요?" — the user's yes is the permission to act.
-    private var askRow: some View {
-        HStack(spacing: 8) {
-            Text(L("대신 처리할까요?", "Want me to handle it?"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-            Spacer(minLength: 4)
-            Button {
-                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                BrainClient.track("proposal_rejected")
-                Self.report("rejected", task)
-                task.actionKind = .manual
-                task.autonomyRationale = L("직접 하기로 했어요.", "You're handling this one.")
-                task.touch()
-                try? task.modelContext?.save()
-                RelaySync.shared.scheduleSync()
-            } label: {
-                Text(L("직접 할게요", "I'll do it"))
-                    .font(.caption.weight(.bold))
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Color.white.opacity(0.12), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                BrainClient.track("proposal_approved")
-                Self.report("approved", task)
-                TaskEngine.shared.toss(task, approved: true)
-            } label: {
-                Text(L("맡길게요", "Go ahead"))
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(ArcaFace.ember, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.top, 4)
-    }
-
-    /// Counts each question once for the funnel, however often the row redraws.
-    private static func markAsked(_ task: TodoTask) {
-        let key = "askedTaskUIDs"
-        var asked = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-        guard asked.insert(task.uid.uuidString).inserted else { return }
-        UserDefaults.standard.set(Array(asked.suffix(500)), forKey: key)
-        BrainClient.track("proposal_shown")
-        report("shown", task)
-    }
-
-    private static func report(_ phase: String, _ task: TodoTask) {
-        Analytics.proposal(phase, id: task.uid, kind: task.actionKindRaw, title: task.title,
-                           source: task.sourceRaw, since: task.createdAt)
-    }
-
-    @ViewBuilder private var trailing: some View {
-        if task.actionKind == .manual && task.state == .open {
-            Image(systemName: "person.fill")
-                .foregroundStyle(.secondary)
-                .help(L("직접 해야 하는 일이에요", "This one needs you"))
-        }
-    }
-
-    private var urgencyColor: Color {
-        switch task.urgency {
-        case .now: return Color(red: 1.0, green: 0.27, blue: 0.23)
-        case .today: return Color(red: 1.0, green: 0.58, blue: 0.1)
-        case .soon: return Color(red: 1.0, green: 0.84, blue: 0.31)
-        case .someday: return Color.white.opacity(0.4)
-        }
-    }
-
-    /// Glass tint: urgent quests glow warm, calm ones stay neutral-dark.
-    private var urgencyTint: Color {
-        switch task.urgency {
-        case .now: return Color(red: 0.5, green: 0.08, blue: 0.04).opacity(0.35)
-        case .today: return Color(red: 0.45, green: 0.22, blue: 0.02).opacity(0.3)
-        case .soon, .someday: return .black.opacity(0.25)
-        }
-    }
-
-    private func complete() {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        task.state = .done
-        task.touch()
-        try? task.modelContext?.save()
-        RelaySync.shared.scheduleSync()
-    }
-
-    /// Tombstone, not a hard delete — a hard delete resurrects on the next
-    /// relay pull because the other side still has the task.
-    private func delete() {
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        task.state = .trashed
-        task.touch()
-        try? task.modelContext?.save()
-        RelaySync.shared.scheduleSync()
     }
 }
 
-/// The full result of something ARCA did — read it, copy it, send it on.
-private struct TaskResultSheet: View {
-    let task: TodoTask
+private struct ActionsTaskResolver<Content: View>: View {
+    let id: UUID
+    let inSheet: Bool
+    @ViewBuilder var content: (TodoTask) -> Content
+    @Query private var found: [TodoTask]
+
+    init(id: UUID, inSheet: Bool = false, @ViewBuilder content: @escaping (TodoTask) -> Content) {
+        self.id = id
+        self.inSheet = inSheet
+        _found = Query(filter: #Predicate<TodoTask> { $0.uid == id })
+        self.content = content
+    }
+
+    var body: some View {
+        if let task = found.first {
+            content(task)
+        } else if inSheet {
+            ChatUnavailableView()
+        } else {
+            ActionsGoneView()
+        }
+    }
+}
+
+/// The honest answer when the thing behind a pushed screen is gone.
+struct ActionsGoneView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var copied = false
-
-    private var result: String { task.resultMarkdown ?? "" }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                MarkdownText(result)
-                    .analyticsPrivate()
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
-            }
-            .navigationTitle(task.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("닫기", "Close")) { dismiss() }
+        Text(L("사라진 항목이에요.", "This one is gone."))
+            .arcaTypography(size: 15, lineHeight: 20)
+            .foregroundStyle(ArcaTheme.mute)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ArcaBackground())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ArcaFloatingHeader {
+                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                } center: {
+                    ArcaHeaderTitlePill(title: L("액션", "Actions"))
+                } trailing: {
+                    EmptyView()
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button {
-                        UIPasteboard.general.string = result
-                        copied = true
-                    } label: {
-                        Label(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy"),
-                              systemImage: copied ? "checkmark" : "doc.on.doc")
-                    }
-                    Spacer()
-                    ShareLink(item: result) {
-                        Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
-                    }
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6).padding(.bottom, 10)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
             }
-        }
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
+            .toolbar(.hidden, for: .navigationBar)
     }
-}
-
-private extension String {
-    /// Result text for a two-line preview: markdown marks and links stripped.
-    var plainPreview: String {
-        var out = replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
-        out = out.replacingOccurrences(of: #"(\*\*|__|`|^#+\s*)"#, with: "", options: [.regularExpression])
-        out = out.replacingOccurrences(of: #"(?m)^#+\s*"#, with: "", options: .regularExpression)
-        return out.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
-    }
-}
-
-private extension TodoTask {
-    /// Where a to-do came from, in words a tester knows.
-    var sourceLabel: String {
-        if sourceRaw.hasPrefix("meeting:") { return L("회의에서 · ", "From a meeting · ") }
-        if sourceRaw == "user" { return "" }
-        return ""
-    }
-}
-
-#Preview {
-    TaskListView()
-        .modelContainer(for: TodoTask.self, inMemory: true)
 }
 #endif

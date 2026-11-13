@@ -15,6 +15,27 @@ final class RecordingCoordinator {
     }
 
     private(set) var phase: Phase = .idle
+
+    #if DEBUG
+    private(set) var isInertPreview = false
+
+    /// Screenshot-only state: no capture engine, audio session, persistence or network.
+    func prepareInertRecordingPreview() {
+        guard phase == .idle, !isStarting else { return }
+        isInertPreview = true
+        startedAt = .now.addingTimeInterval(-1_122)
+        micLevel = 0.35
+        finalizedSegments = [
+            LiveSegment(channel: .microphone,
+                        text: L("통화 후 회의 요약과 수정한 자료를 보낼게요.", "I'll send the recap and revised deck after the call."),
+                        start: 872, end: 878, isVolatile: false),
+            LiveSegment(channel: .systemAudio,
+                        text: L("계약서 초안은 금요일까지 검토할게요.", "I'll review the contract draft by Friday."),
+                        start: 884, end: 890, isVolatile: false)
+        ]
+        phase = .recording
+    }
+    #endif
     /// True while `start()` awaits the microphone. `phase` is still `.idle`
     /// then, so without this every tap in that window opened its own capture
     /// — and only the last one could ever be stopped (11-05: two captures
@@ -131,6 +152,9 @@ final class RecordingCoordinator {
 
     func start(modelContext: ModelContext, locale: Locale,
                languageHints: [String] = [], meetingApp: String? = nil) async {
+        #if DEBUG
+        guard !isInertPreview else { return }
+        #endif
         guard phase == .idle, !isStarting else { return }
         isStarting = true
         stopRequestedWhileStarting = false
@@ -492,6 +516,15 @@ final class RecordingCoordinator {
     /// (notch timer, island) running forever. Every await is bounded.
     @discardableResult
     func stop(modelContext: ModelContext, ownerName: String) async -> RecordingSession? {
+        #if DEBUG
+        if isInertPreview {
+            phase = .idle
+            startedAt = nil
+            micLevel = 0
+            finalizedSegments = []
+            return nil
+        }
+        #endif
         guard phase != .stopping else { return nil }
         if isStarting {
             // The mic is still opening; `start()` closes it the moment it does.
