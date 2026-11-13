@@ -50,7 +50,9 @@ struct CompanionTodoRail: View {
                     Text(L("확인이 필요해요", "Needs you"))
                         .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .font(ArcaFont.font(16, weight: .semibold))
+                .foregroundStyle(ArcaTheme.ink).tint(ArcaTheme.ink).fixedSize()
                 .help(L("할 일 추가 및 ARCA의 제안", "Add tasks and view ARCA suggestions"))
                 .accessibilityLabel(L("확인 패널 메뉴", "Needs you menu"))
                 .accessibilityValue(L("제안 \(suggestions.count)개", "\(suggestions.count) suggestions"))

@@ -121,6 +121,7 @@ struct CompanionHomeView: View {
                     .fill(railDocked ? Color.clear : MacShellMetrics.separator)
                     .frame(width: 1)
             }
+            .compositingGroup()
             .shadow(color: railDocked ? .clear : .black.opacity(0.5), radius: 18, x: -6)
             .transition(.move(edge: .trailing).combined(with: .opacity))
     }
