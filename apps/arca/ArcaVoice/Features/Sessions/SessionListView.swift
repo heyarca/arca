@@ -58,16 +58,14 @@ struct SessionListView: View {
     private var embeddedList: some View {
         let filteredSessions = filteredSessions
         return LazyVStack(alignment: .leading, spacing: 12) {
-            if !isSearching {
-                if !recoverable.isEmpty { recoveryBanner }
-                if !silent.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
-                              systemImage: "speaker.slash")
-                            .arcaText(.headline)
-                        Text(FinalPassRunner.silentRecordingMessage)
-                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
-                    }
+            if !recoverable.isEmpty { recoveryBanner }
+            if !silent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
+                          systemImage: "speaker.slash")
+                        .arcaText(.headline)
+                    Text(FinalPassRunner.silentRecordingMessage)
+                        .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 }
             }
             if sessions.isEmpty {
