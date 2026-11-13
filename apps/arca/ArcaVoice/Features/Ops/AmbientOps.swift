@@ -298,7 +298,7 @@ final class AmbientOps {
                     Task { await TaskEngine.shared.classify(task) }
                 } else if !madeProposal, !plan.isEmpty {
                     // No card to hang the plan on — ProposalEngine below
-                    // still offers the date from the bell.
+                    // still offers the date in Needs you.
                     plannedIndices.remove(index)
                 }
             }
