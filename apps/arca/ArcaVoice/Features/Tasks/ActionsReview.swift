@@ -664,7 +664,8 @@ private extension ActionsReviewBody {
         .background(ArcaTheme.bg)
         .focusable()
         .onKeyPress(.return, phases: .down) { press in
-            guard press.modifiers.contains(.command), canSend, !sending, !revising else { return .ignored }
+            guard press.modifiers == .command, !showLegacyControls,
+                  canSend, !sending, !revising else { return .ignored }
             send()
             return .handled
         }

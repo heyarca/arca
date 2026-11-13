@@ -57,10 +57,13 @@ struct MacActionsContent: View {
     private var pendingReplies: [ReplyProposal] { replies.filter { ["proposed", "failed"].contains($0.stateRaw) } }
     private var pendingProposals: [ActionProposal] { proposals.filter { ["proposed", "failed"].contains($0.stateRaw) } }
     private var needsTasks: [TodoTask] {
-        tasks.filter { $0.state == .needsUser || $0.state == .failed || ($0.state == .open && TodoTriage.needsHuman($0)) }
+        tasks.filter { $0.state == .needsUser || $0.state == .failed
+            || ($0.state == .open && (TodoTriage.needsHuman($0) || !$0.isTossable(at: level))) }
             .sorted(by: TodoTriage.humanOrder)
     }
-    private var suggestions: [TodoTask] { tasks.filter { $0.state == .open && !TodoTriage.needsHuman($0) } }
+    private var suggestions: [TodoTask] {
+        tasks.filter { $0.state == .open && !TodoTriage.needsHuman($0) && $0.isTossable(at: level) }
+    }
     private var runningTasks: [TodoTask] { tasks.filter { $0.state == .running || $0.state == .tossed } }
     private var visible: [Selection] {
         switch segment {
@@ -99,7 +102,7 @@ struct MacActionsContent: View {
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
         .onChange(of: visible.map(\.id), initial: true) {
-            if selection == nil { selection = visible.first }
+            selection = active
         }
         .sheet(item: $taskDetails) { task in
             ActionsTaskSheet(task: task) { selection = .task($0); taskDetails = nil }
@@ -195,10 +198,22 @@ struct MacActionsContent: View {
                 ArcaActionCard(caption: task.title, symbol: task.state == .done ? "checkmark.circle" : task.state == .needsUser ? "envelope" : "checklist",
                                captionNote: ActionsTaskInfo.urgencyAndDue(task),
                                captionNoteAccent: task.urgency == .now || task.urgency == .today) {
-                    selectButton(item, title: task.state == .needsUser ? ChatDraftLabels.status + " · " + ChatDraftLabels.review
-                        : task.state == .running || task.state == .tossed ? L("진행 상황", "View progress")
-                        : task.state == .done ? L("결과 보기", "View result")
-                        : L("할 일 확인", "Review task"))
+                    if suggestions.contains(where: { $0.uid == task.uid }) {
+                        Button {
+                            guard task.isTossable(at: level), task.state == .open else { return }
+                            TaskEngine.shared.toss(task)
+                            segment = .running
+                            selection = .task(task)
+                        } label: {
+                            Text(L("맡기기", "Let ARCA do it"))
+                                .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
+                        }.buttonStyle(.plain)
+                    } else {
+                        selectButton(item, title: task.state == .needsUser ? ChatDraftLabels.status + " · " + ChatDraftLabels.review
+                            : task.state == .running || task.state == .tossed ? L("진행 상황", "View progress")
+                            : task.state == .done ? L("결과 보기", "View result")
+                            : L("할 일 확인", "Review task"))
+                    }
                 }
                 .contextMenu {
                     ActionsTaskMenu(task: task, onEvent: handle)
@@ -242,9 +257,23 @@ struct MacActionsContent: View {
                     VStack(spacing: 0) {
                         detailHeader(L("할 일", "Task"))
                         ScrollView {
-                            TodoTaskRow(task: task, level: level, adaptiveStyle: true)
-                                .padding(20).frame(maxWidth: 434)
-                                .frame(maxWidth: .infinity)
+                            Group {
+                                if suggestions.contains(where: { $0.uid == task.uid }) {
+                                    ArcaInfoCard {
+                                        Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                                        Text(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
+                                            .foregroundStyle(ArcaTheme.dim)
+                                        if let plan = ActionsTaskInfo.planLine(task) {
+                                            Text(plan).arcaTypography(size: 13, lineHeight: 18)
+                                                .foregroundStyle(ArcaTheme.mute)
+                                        }
+                                    }
+                                } else {
+                                    TodoTaskRow(task: task, level: level, adaptiveStyle: true)
+                                }
+                            }
+                            .padding(20).frame(maxWidth: 434)
+                            .frame(maxWidth: .infinity)
                         }
                     }
                     .contextMenu { ActionsTaskMenu(task: task, onEvent: handle) }

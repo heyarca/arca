@@ -10,6 +10,9 @@ enum MacActionsPreviews {
     static func render(to dir: URL) {
         let (container, seeds) = ActionsCraftPreviews.seeded(sent: false)
         containers.append(container)
+        let previousAutonomy = UserDefaults.standard.object(forKey: "autonomyLevel")
+        UserDefaults.standard.set(AutonomyLevel.fullDelegate.rawValue, forKey: "autonomyLevel")
+        defer { UserDefaults.standard.set(previousAutonomy, forKey: "autonomyLevel") }
         let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", threadTs: "fixture-only",
                                   author: "Rowan", original: "Please share the notes from our fictional planning call.",
                                   draft: "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.\nPlease share your feedback by Friday.\n\nBest,\nAvery")
