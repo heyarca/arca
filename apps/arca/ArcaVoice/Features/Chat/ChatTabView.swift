@@ -10,6 +10,7 @@ import ArcaVoiceKit
 /// question, and three starter prompts.
 struct ChatTabView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
@@ -29,7 +30,7 @@ struct ChatTabView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                messages.frame(maxWidth: 440)
+                messages
                 if !chat.messages.isEmpty {
                     VStack(spacing: 0) {
                         ChatHeaderFade().frame(height: 176)
@@ -182,7 +183,9 @@ struct ChatTabView: View {
                     .accessibilitySortPriority(row.sortPriority)
                 }
             }
+            .frame(maxWidth: horizontalSizeClass == .regular ? 408 : .infinity, alignment: .leading)
             .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
             .padding(.bottom, headerClearance)
         }
         // Offset zero is the latest turn, even before older rows are measured.
@@ -197,7 +200,11 @@ struct ChatTabView: View {
         }
         .scaleEffect(x: 1, y: -1)
         .overlay {
-            if chat.messages.isEmpty { emptyState.padding(.top, headerClearance) }
+            if chat.messages.isEmpty {
+                emptyState
+                    .frame(maxWidth: horizontalSizeClass == .regular ? 440 : .infinity)
+                    .padding(.top, headerClearance)
+            }
         }
         .overlay(alignment: .bottom) {
             if !isAtLatest && !chat.messages.isEmpty {
@@ -224,6 +231,8 @@ struct ChatTabView: View {
                 .accessibilityLabel(L("최근 메시지로 이동", "Scroll to latest message"))
                 .padding(.trailing, 13)
                 .padding(.bottom, 1)
+                .frame(maxWidth: horizontalSizeClass == .regular ? 440 : .infinity, alignment: .trailing)
+                .frame(maxWidth: .infinity)
             }
         }
         .scrollDismissesKeyboard(.interactively)
