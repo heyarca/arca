@@ -614,7 +614,7 @@ private extension ActionsReviewBody {
                     Spacer(minLength: 0)
                     HStack {
                         Spacer(minLength: 0)
-                        Menu {
+                        ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                             if case .proposal = subject {
                                 Button(L("바꾸기", "Change")) { showDirection = true }
                                 Button(L("답장 컨트롤", "Reply controls")) { showLegacyControls = true }
@@ -628,13 +628,7 @@ private extension ActionsReviewBody {
                                 ActionsTaskMenu(task: task, onEvent: onEvent)
                                 Button(L("작업 컨트롤", "Task controls")) { showLegacyControls = true }
                             }
-                        } label: {
-                            Image(systemName: "ellipsis")
                         }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
-                        .accessibilityLabel(L("더 보기", "More"))
                     }.frame(width: geometry.size.width >= 700 ? 150 : 43)
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)

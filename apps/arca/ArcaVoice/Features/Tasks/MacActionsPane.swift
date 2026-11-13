@@ -300,7 +300,7 @@ struct MacActionsContent: View {
         }
         .overlay(alignment: .trailing) {
             if let active, showsMenu {
-                Menu {
+                ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                     switch active {
                     case .reply(let reply):
                         Button(L("답장 컨트롤", "Reply controls")) { replyControls = reply }
@@ -312,13 +312,7 @@ struct MacActionsContent: View {
                     case .proposal:
                         EmptyView()
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
-                .accessibilityLabel(L("더 보기", "More"))
             }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8).frame(height: 65)
