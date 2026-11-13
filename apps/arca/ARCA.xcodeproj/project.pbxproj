@@ -82,6 +82,7 @@
 		2D9A8B3174F06DC9B68D91FA /* StorageSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4641A269CC7CD4159C61976 /* StorageSettingsView.swift */; };
 		2EDB367F3BEA7B63C4885D07 /* Info-Beta.plist in Resources */ = {isa = PBXBuildFile; fileRef = 141CCF2F66F97F549D01285B /* Info-Beta.plist */; };
 		30118C57BC6AF36A3E1E1208 /* WatchLiveTalk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD2CAB5CC2603C71EBA8A0F /* WatchLiveTalk.swift */; };
+		3067A772CB30AFA09427DA6E /* MacGrowingTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D4ED8E3168AD45FD851E551 /* MacGrowingTextEditor.swift */; };
 		30DC4A93431EFB7D0473B1B1 /* TaskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56B192B6C772E42CB6713D0 /* TaskEngine.swift */; };
 		3183F8E4165DF3D2BDEB5797 /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C83D49E48C2C908912BF5 /* NotchView.swift */; };
 		31E2B8888A98B97DEEAC9B3A /* ScreenGrab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944F799FBFBD4F5DCE3019C7 /* ScreenGrab.swift */; };
@@ -409,6 +410,7 @@
 		BAA928B4E9EB996A639C9B57 /* DebugTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E20975BF767500024D5E80F /* DebugTrace.swift */; };
 		BAE1DB908073D6137F4B5A1A /* ActionsCompletedList.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB75816089E8BC9752ED4D6B /* ActionsCompletedList.swift */; };
 		BAF5FCB6B9F619BB54C57DCD /* SharedInboxProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE87B57917E47D51D3017668 /* SharedInboxProcessor.swift */; };
+		BB332F5045445C54BCFCC143 /* MacGrowingTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D4ED8E3168AD45FD851E551 /* MacGrowingTextEditor.swift */; };
 		BB5CA82891A149C3948D205E /* HotkeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69B74064D232506B6F096FF /* HotkeyMonitor.swift */; };
 		BBD0C138343110A0D1B9B693 /* NightlyDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5544B905C9F4B84834415444 /* NightlyDigest.swift */; };
 		BDAC7E79F997527C47E9E678 /* CodexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488E853E67519340E1F4AD47 /* CodexBridge.swift */; };
@@ -465,6 +467,7 @@
 		D87F4E6464CA99B367615412 /* LibraryTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBC40917FDD347DC1817C3A8 /* LibraryTabView.swift */; };
 		D96E26C4C34BD84085FF4959 /* FocusRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C0C6801229E35633259326 /* FocusRing.swift */; };
 		D9E9F969F6196BB8D0F1F738 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9908E22F15766999C2B7DD2B /* RecordingCoordinator.swift */; };
+		DA3DC34BF82C5B48EB1318C1 /* MacGrowingTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D4ED8E3168AD45FD851E551 /* MacGrowingTextEditor.swift */; };
 		DA5734FDF5B7528A059808A2 /* AIAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E841908447784DC1D91F05B1 /* AIAccountView.swift */; };
 		DAFBC0BF0466741E8DFF3FEC /* ArcaManual.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */; };
 		DBD984802091724B3C097A09 /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
@@ -711,6 +714,7 @@
 		9CD810BE1ED43842A522D9E0 /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
 		9CDB404CF31AD0D95B8F58E1 /* ActionsTaskSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionsTaskSheet.swift; sourceTree = "<group>"; };
 		9D13B0FAA4D23419C7243B64 /* ProfileTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileTabView.swift; sourceTree = "<group>"; };
+		9D4ED8E3168AD45FD851E551 /* MacGrowingTextEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGrowingTextEditor.swift; sourceTree = "<group>"; };
 		9DD164BB91D6FD54D99D543D /* WatchDeepMeasure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDeepMeasure.swift; sourceTree = "<group>"; };
 		A2F819D6795C53B655D03603 /* CallLabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallLabApp.swift; sourceTree = "<group>"; };
 		A56B192B6C772E42CB6713D0 /* TaskEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskEngine.swift; sourceTree = "<group>"; };
@@ -1173,6 +1177,7 @@
 		81537BFB387774DF27686CE0 /* Record */ = {
 			isa = PBXGroup;
 			children = (
+				9D4ED8E3168AD45FD851E551 /* MacGrowingTextEditor.swift */,
 				6E794754323965BE07174A0A /* MacRecordingComponents.swift */,
 				D0B667AC0EF70D851DF51AE6 /* MacRecordingLayoutPreviews.swift */,
 				80718C2481B20CF410C64A36 /* ParticipantPrep.swift */,
@@ -1731,6 +1736,7 @@
 				7BD8DE659AF6152FC713481B /* ImageDownscaler.swift in Sources */,
 				F4FD65445C7EE688A485781E /* IntentTagger.swift in Sources */,
 				DDF3733F3344AA1A379DC0E2 /* LibraryTabView.swift in Sources */,
+				3067A772CB30AFA09427DA6E /* MacGrowingTextEditor.swift in Sources */,
 				8DCE61F1C24938D771138679 /* MacLibraryPreviews.swift in Sources */,
 				2546F0C2BA65F2C1A5D534FA /* MacOnboardingGate.swift in Sources */,
 				83533E48AC7218E00331343A /* MacPermissionCoach.swift in Sources */,
@@ -1907,6 +1913,7 @@
 				5A3B52C0E69C23F0A08D5095 /* ImageDownscaler.swift in Sources */,
 				E11A400F82C0DDB084BFD6FC /* IntentTagger.swift in Sources */,
 				369539F55BCB2121A550B6FE /* LibraryTabView.swift in Sources */,
+				BB332F5045445C54BCFCC143 /* MacGrowingTextEditor.swift in Sources */,
 				DDD8E27F6E6DD17E1FCEFCB6 /* MacLibraryPreviews.swift in Sources */,
 				4B7502399FFA6BDC0326E4FD /* MacOnboardingGate.swift in Sources */,
 				ACC5533AC8013A7FAB2D6F6D /* MacPermissionCoach.swift in Sources */,
@@ -2070,6 +2077,7 @@
 				3A4166CF0B0BF34BED219BB2 /* ImageDownscaler.swift in Sources */,
 				F457979AD1DB2F9EC52DE621 /* IntentTagger.swift in Sources */,
 				D87F4E6464CA99B367615412 /* LibraryTabView.swift in Sources */,
+				DA3DC34BF82C5B48EB1318C1 /* MacGrowingTextEditor.swift in Sources */,
 				FB5D1C66C9DD95C967065C7A /* MacLibraryPreviews.swift in Sources */,
 				C7F8362013B099962AC5CCE0 /* MacOnboardingGate.swift in Sources */,
 				7F26B56122162B8D5376DB7F /* MacPermissionCoach.swift in Sources */,

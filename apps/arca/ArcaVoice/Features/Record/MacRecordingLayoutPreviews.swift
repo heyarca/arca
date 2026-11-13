@@ -16,13 +16,13 @@ enum MacRecordingLayoutPreviews {
         var measurements: [String: [String: [String: CGFloat]]] = [:]
         for scheme in [ColorScheme.light, .dark] {
             for (sizeName, size) in sizes {
-                for count in [2, 24] {
+                for count in [0, 2, 8, 24] {
                     let key = "mac-record-workspace-\(sizeName)-\(count)-\(scheme == .light ? "light" : "dark")"
                     let segments: [LiveSegment] = (0..<count).map { index -> LiveSegment in
                         let channel: CaptureChannel = index.isMultiple(of: 2) ? .microphone : .systemAudio
                         let text = index.isMultiple(of: 2)
-                            ? "I'll send the fictional project recap and revised deck after this call."
-                            : "I'll review the fictional contract draft by Friday."
+                            ? "I’ll send Kim the recap and the revised deck after this call."
+                            : "Great. I’ll review the contract draft by Friday."
                         let start = Double(872 + index * 12)
                         return LiveSegment(channel: channel, text: text, start: start,
                                            end: start + 6, isVolatile: false)
@@ -44,6 +44,17 @@ enum MacRecordingLayoutPreviews {
                             "width": hero.width, "height": 32]
                     }
                 }
+            }
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            for count in [0, 2, 8, 24] {
+                let text = (0..<count).map { "Fictional note \($0 + 1)" }.joined(separator: "\n")
+                MacWindowPreviews.capture(
+                    MacRecordingNotesCard(notes: .constant(text))
+                        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .background(ArcaTheme.bg),
+                    size: NSSize(width: 434, height: 340), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-record-notes-\(count)-\(scheme == .light ? "light" : "dark").png"))
             }
         }
         if let data = try? JSONEncoder().encode(measurements) {
@@ -68,7 +79,7 @@ private struct RecordingLayoutFixture: View {
     let segments: [LiveSegment]
     let startedAt: Date
     let observation: RecordingLayoutObservation
-    @State private var notes = "Ask about the timeline for the fictional project."
+    @State private var notes = "Ask about the timeline for the term sheet."
 
     var body: some View {
         MacRecordingColumns {
