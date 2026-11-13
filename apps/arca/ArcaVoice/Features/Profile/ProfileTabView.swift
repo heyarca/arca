@@ -7,6 +7,14 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
+private var profileDesktopGlass: Bool {
+    #if os(macOS)
+    true
+    #else
+    false
+    #endif
+}
+
 struct ProfileTabView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("ownerName") private var ownerName = ""
@@ -35,13 +43,13 @@ struct ProfileTabView: View {
         NavigationStack(path: $previewPath) {
             ProfilePage {
                 ArcaFloatingHeader {
-                    ArcaHeaderRoundButton(symbol: "gearshape", label: L("설정", "Settings")) { settings = true }
+                    ArcaHeaderRoundButton(symbol: "gearshape", label: L("설정", "Settings"), desktop: profileDesktopGlass) { settings = true }
                 } center: {
                     ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name) {
                         ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
                     }
                 } trailing: {
-                    ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
+                    ArcaHeaderCapsuleButton(title: L("편집", "Edit"), desktop: profileDesktopGlass) { editing = true }
                 }
             } content: {
                 if !profile.headline.isEmpty || !profile.company.isEmpty {
@@ -272,7 +280,7 @@ private struct ProfileBackHeader: View {
     var title: String
     var body: some View {
         ArcaFloatingHeader {
-            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
         } center: {
             ArcaHeaderTitlePill(title: title)
         } trailing: { EmptyView() }
@@ -389,11 +397,11 @@ struct ProfilePeopleView: View {
     var body: some View {
         ProfilePage {
             ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
             } center: {
                 ArcaHeaderTitlePill(title: L("사람들", "People"))
             } trailing: {
-                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("검색", "Search")) {
+                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("검색", "Search"), desktop: profileDesktopGlass) {
                     searching.toggle()
                     if !searching { query = "" }
                 }
@@ -637,32 +645,20 @@ struct ProfilePersonView: View {
     var body: some View {
         ProfilePage {
             ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) { dismiss() }
+                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: profileDesktopGlass) { dismiss() }
             } center: {
                 ArcaHeaderIdentity(name: firstName) {
                     ProfileIdentityAvatar(name: current.name, personID: current.id, size: 58)
                 }
             } trailing: {
-                Menu {
-                    ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
-                        Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
-                    }
-                    ForEach(current.emails, id: \.self) { email in
-                        Button {
-                            #if os(iOS)
-                            UIPasteboard.general.string = email
-                            #else
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(email, forType: .string)
-                            #endif
-                        } label: {
-                            Label(L("이메일 복사: \(email)", "Copy email: \(email)"), systemImage: "doc.on.doc")
-                        }
-                    }
-                } label: {
+                #if os(macOS)
+                ArcaHeaderRoundMenu(label: L("더 보기", "More")) { contactMenu }
+                #else
+                Menu { contactMenu } label: {
                     Image(systemName: "ellipsis").font(.system(size: 20, weight: .medium)).frame(width: 43, height: 43).arcaGlass(radius: 22)
                 }
                 .accessibilityLabel(L("더 보기", "More"))
+                #endif
             }
         } content: {
             if !current.subtitle.isEmpty {
@@ -751,6 +747,21 @@ struct ProfilePersonView: View {
         )) { Button(L("확인", "OK")) { contactExportError = nil } }
         message: { Text(contactExportError ?? "") }
         .analyticsPrivate()
+    }
+
+    @ViewBuilder private var contactMenu: some View {
+    ShareLink(item: ProfileContactCard(person: current), preview: SharePreview(current.name)) {
+        Label(L("연락처 공유", "Share contact"), systemImage: "square.and.arrow.up")
+    }
+    ForEach(current.emails, id: \.self) { email in
+        Button {
+            #if os(iOS)
+            UIPasteboard.general.string = email
+            #else
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(email, forType: .string)
+            #endif
+        
     }
 
     private func removeContactPreview() {

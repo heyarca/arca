@@ -43,7 +43,7 @@ struct MacProfileView: View {
                         ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
                     }
                     Spacer(minLength: 0)
-                    ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
+                    ArcaHeaderCapsuleButton(title: L("편집", "Edit"), desktop: true) { editing = true }
                         .frame(width: 150, height: 43, alignment: .trailing)
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
