@@ -347,10 +347,17 @@ struct ActionsReviewBody: View {
         if case .proposal(let p) = subject {
             let steps = ActionPlan.decode(p.planJSON)
             if !steps.isEmpty {
+                #if os(macOS)
+                PlanStepList(steps: steps, adaptiveStyle: true) {
+                    await ActionPlanRunner.run(p, context: context)
+                }
+                .padding(.horizontal, 8)
+                #else
                 PlanStepList(steps: steps) {
                     await ActionPlanRunner.run(p, context: context)
                 }
                 .padding(.horizontal, 8)
+                #endif
             }
         }
     }
@@ -633,9 +640,6 @@ private extension ActionsReviewBody {
                                 Button(L("답장 컨트롤", "Reply controls")) { showLegacyControls = true }
                                     .disabled(sending || revising || !canEdit)
                             }
-                            if originalText != nil {
-                                Button(L("받은 내용 보기", "Show original")) { showingOriginal.toggle() }
-                            }
                             Button(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy")) { copyDraft(); copied = true }
                                 .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             ShareLink(item: draftText) { Text(L("공유하기", "Share")) }
@@ -647,15 +651,15 @@ private extension ActionsReviewBody {
                             }
                         }
                         .popover(isPresented: $showLegacyControls) {
-            Group {
-                switch subject {
-                case .proposal(let proposal): ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
-                case .task(let task):
-                    TodoTaskRow(task: task, level: AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly, adaptiveStyle: true)
-                }
-            }
-            .padding(20).frame(width: 420).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
-        }
+                            Group {
+                                switch subject {
+                                case .proposal(let proposal): ReplyApprovalRow(proposal: proposal, adaptiveStyle: true)
+                                case .task(let task):
+                                    TodoTaskRow(task: task, level: AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly, adaptiveStyle: true)
+                                }
+                            }
+                            .padding(20).frame(width: 420).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+                        }
                     }.frame(width: geometry.size.width >= 700 ? 150 : 43)
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
@@ -703,10 +707,18 @@ private extension ActionsReviewBody {
     var desktopDraft: some View {
         VStack(spacing: 12) {
             ArcaInfoCard {
-                cardHeader
-                ArcaInfoFields {
-                    if let target = sendTarget { ArcaInfoField(label: targetLabel, value: target) }
-                    if let subjectLine { ArcaInfoField(label: L("제목", "Subject"), value: subjectLine) }
+                VStack(alignment: .leading, spacing: 4.67) {
+                    HStack(spacing: 8) {
+                        Image(systemName: headerSymbol).font(.system(size: 20, weight: .medium))
+                        Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                            .lineLimit(1).help(title)
+                    }.frame(height: 20)
+                    Text(draftStatus).arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.dim).frame(height: 16)
+                }
+                VStack(alignment: .leading, spacing: 8.67) {
+                    if let target = sendTarget { desktopField(label: targetLabel, value: target) }
+                    if let subjectLine { desktopField(label: L("제목", "Subject"), value: subjectLine) }
                 }
                 Rectangle().fill(ArcaTheme.line).frame(height: 1)
                 desktopBodyText
@@ -715,7 +727,7 @@ private extension ActionsReviewBody {
                     Button { editing.toggle() } label: {
                         Text(editing ? L("고치기 끝내기", "Done editing") : L("초안 고치기", "Edit draft"))
                             .underline().foregroundStyle(ArcaTheme.link)
-                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
                     }.buttonStyle(.plain)
                 }
             }
@@ -725,11 +737,6 @@ private extension ActionsReviewBody {
                         .textFieldStyle(.plain).arcaTypography(size: 15, lineHeight: 20).onSubmit(applyDirection)
                     Button(L("적용", "Apply"), action: applyDirection)
                         .disabled(revising || sending || direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            if showingOriginal, let originalText {
-                ArcaInfoCard {
-                    Text(originalText).arcaTypography(size: 15, lineHeight: 20).textSelection(.enabled)
                 }
             }
             if let message = failure ?? previousFailure {
@@ -758,22 +765,83 @@ private extension ActionsReviewBody {
         }
     }
 
+    private func desktopField(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1.33) {
+            Text(label).arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim).frame(height: 16)
+            Text(value).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 20, alignment: .leading)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var desktopContext: some View {
         VStack(spacing: 12) {
-            sourceLine
+            desktopSourceCard
             if let project { ActionsProjectCard(project: project, onEvent: onEvent) }
+            planSteps
+        }
+    }
+
+    @ViewBuilder var desktopSourceCard: some View {
+        switch subject {
+        case .proposal(let proposal):
+            if !proposal.original.isEmpty || !proposal.author.isEmpty || !proposal.channel.isEmpty {
+                ArcaInfoCard {
+                    let who = proposal.author.isEmpty ? proposal.channel : proposal.author
+                    let source = proposal.sourceRaw == "gmail" ? L("메일", "Email") : "Slack"
+                    desktopSourceHeader("\(source) · \(who) · \(replyAge(proposal.createdAt))")
+                    if !proposal.original.isEmpty {
+                        Text(proposal.original).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    if let url = ActionsLinks.gmailThread(proposal) {
+                        Button { openURL(url) } label: {
+                            Text(L("메일 보기", "View the email")).underline().foregroundStyle(ArcaTheme.link)
+                                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        case .task:
+            if let project {
+                ArcaInfoCard {
+                    let when = project.session.createdAt.formatted(.dateTime.month().day().hour().minute()
+                        .locale(Locale(identifier: ArcaLanguageResolver.isKorean ? "ko_KR" : "en_US")))
+                    desktopSourceHeader("\(project.session.title) · \(when)")
+                    if let onOpenRecording {
+                        Button { onOpenRecording(project.session.directoryName) } label: {
+                            Text(L("\(project.session.title)에서 나온 일", "From \(project.session.title)"))
+                                .underline().foregroundStyle(ArcaTheme.link)
+                                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func desktopSourceHeader(_ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4.67) {
+            HStack(spacing: 8) {
+                Image("MacActionsQuote").resizable().renderingMode(.template).frame(width: 20, height: 20)
+                Text(L("ARCA가 초안을 쓴 이유", "Why ARCA drafted this"))
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    .lineLimit(1)
+            }.frame(height: 20)
+            Text(subtitle).arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim).lineLimit(1).frame(height: 16)
         }
     }
 
     var desktopFooter: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
-                Text(sendCaption).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+                Text(sendCaption).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute).fixedSize(horizontal: true, vertical: false).frame(height: 16)
                 Spacer(minLength: 10)
                 desktopSendButtons
             }
             VStack(alignment: .trailing, spacing: 10) {
-                Text(sendCaption).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+                Text(sendCaption).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute).fixedSize(horizontal: true, vertical: false).frame(height: 16)
                 desktopSendButtons
             }
         }
@@ -810,6 +878,21 @@ private extension ActionsReviewBody {
                 }.buttonStyle(.plain).disabled(sending || revising || !canSend || showDirection)
             }
         }
+    }
+}
+#endif
+
+
+#if DEBUG && os(macOS)
+extension ActionsReviewBody {
+    static func preview(subject: ActionsReviewScreen.Subject, direction: String? = nil,
+                        editing: Bool = false, sending: Bool = false) -> ActionsReviewBody {
+        var view = ActionsReviewBody(subject: subject, onSent: { _ in }, desktop: true)
+        view._showDirection = State(initialValue: direction != nil)
+        view._direction = State(initialValue: direction ?? "")
+        view._editing = State(initialValue: editing)
+        view._sending = State(initialValue: sending)
+        return view
     }
 }
 #endif

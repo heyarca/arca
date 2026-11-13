@@ -25,10 +25,17 @@ struct ActionsTaskSheet: View {
             VStack(spacing: 12) {
                 infoCard
                 if task.planJSON != nil {
+                    #if os(macOS)
+                    PlanStepList(steps: ActionPlan.decode(task.planJSON), adaptiveStyle: true) {
+                        await ActionPlanRunner.run(task, context: context)
+                    }
+                    .padding(.horizontal, 8)
+                    #else
                     PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
                         await ActionPlanRunner.run(task, context: context)
                     }
                     .padding(.horizontal, 8)
+                    #endif
                 }
                 buttons
             }
@@ -245,11 +252,20 @@ struct TaskResultSheet: View {
 
     var body: some View {
         ScrollView {
+            #if os(macOS)
+            MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                .foregroundStyle(ArcaTheme.ink)
+                .analyticsPrivate()
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            #else
             MarkdownText(result)
                 .analyticsPrivate()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
+            #endif
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
@@ -335,12 +351,21 @@ struct ActionsQuickAddSheet: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
             ArcaComposerShell {
+                #if os(macOS)
+                TextField("", text: $draftTitle, prompt: Text(L("할 일 적기", "Add a to-do")).foregroundStyle(ArcaTheme.placeholder))
+                    .focused($focused)
+                    .textFieldStyle(.plain)
+                    .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .onSubmit(add)
+                #else
                 TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)
                     .focused($focused)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .foregroundStyle(ArcaTheme.ink)
                     .onSubmit(add)
+                #endif
                 ArcaPrimaryRoundButton(symbol: "plus", label: L("추가", "Add"), action: add)
                     .opacity(draftTitleIsEmpty ? 0.4 : 1)
                     .disabled(draftTitleIsEmpty)

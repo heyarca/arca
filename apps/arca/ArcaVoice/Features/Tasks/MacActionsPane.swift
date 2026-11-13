@@ -158,24 +158,33 @@ struct MacActionsContent: View {
             }
             .padding(4).arcaGlass(radius: 22, desktop: true)
             ScrollView {
-                LazyVStack(spacing: 12) {
+                let suggested = suggestions
+                let suggestedIDs = Set(suggested.map(\.uid))
+                let primaryItems = segment == .needsYou ? visible.filter { !suggestedIDs.contains($0.id) } : visible
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if visible.isEmpty {
                         Text(segment == .needsYou ? L("지금 확인할 일이 없어요", "Nothing needs you right now")
                              : segment == .running ? L("진행 중인 일이 없어요", "Nothing running") : L("완료한 일이 없어요", "No completed tasks yet"))
                             .arcaTypography(size: 15, lineHeight: 20)
                             .foregroundStyle(ArcaTheme.mute).padding(20)
                     }
-                    ForEach(visible, id: \.id) { item in
-                        if segment == .needsYou, item.id == suggestions.first?.uid {
-                            ActionsSectionHeader(title: L("ARCA의 제안", "ARCA suggestions"), count: suggestions.count)
-                                .padding(.top, 8)
+                    if !primaryItems.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(primaryItems, id: \.id) { card($0).frame(maxWidth: 342) }
                         }
-                        card(item)
                     }
-                }.padding(.horizontal, 4).padding(.vertical, 2)
+                    if segment == .needsYou, !suggested.isEmpty {
+                        ActionsSectionHeader(title: L("ARCA의 제안", "ARCA suggestions"), count: suggested.count)
+                            .frame(height: 16).padding(.top, 4)
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(suggested) { card(.task($0)).frame(maxWidth: 342) }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }.scrollIndicators(.hidden)
             HStack(spacing: 11) {
-                TextField(L("맡길 일을 적어주세요", "Hand something off"), text: $draft)
+                TextField("", text: $draft,
+                          prompt: Text(L("맡길 일을 적어주세요", "Hand something off")).foregroundStyle(ArcaTheme.placeholder))
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .onSubmit(add)
@@ -183,7 +192,8 @@ struct MacActionsContent: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.leading, 20).padding(.trailing, 7).frame(height: 52)
-            .arcaGlass(radius: 26, desktop: true).padding(.horizontal, 4)
+            .arcaGlass(radius: 26, floating: true, desktop: true)
+            .frame(maxWidth: 342).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 12)
     }
@@ -194,23 +204,26 @@ struct MacActionsContent: View {
             switch item {
             case .reply(let reply):
                 ArcaActionCard(caption: "\(reply.sourceRaw == "gmail" ? L("메일", "Email") : "Slack") · \(reply.author.isEmpty ? reply.channel : reply.author)",
-                               symbol: reply.stateRaw == "sent" ? "checkmark.circle" : "envelope",
-                               symbolAsset: reply.stateRaw == "sent" ? nil : "MacChatMail") {
-                    selectButton(item, title: reply.stateRaw == "sent" ? L("자세히 보기", "View details")
+                               symbol: reply.stateRaw == "failed" ? "exclamationmark.circle" : "envelope",
+                               symbolAsset: reply.stateRaw == "failed" ? "MacActionsAlert"
+                                : reply.stateRaw == "sent" ? "MacActionsDone"
+                                : reply.sourceRaw == "gmail" ? "MacChatMail" : "MacActionsMessage") {
+                    selectButton(item, muted: reply.stateRaw == "proposed" ? ChatDraftLabels.status + " · " : nil,
+                                 title: reply.stateRaw == "sent" ? L("자세히 보기", "View details")
                         : reply.stateRaw == "sending" ? L("보내는 중", "Sending")
-                        : ChatDraftLabels.status + " · " + (reply.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail : ChatDraftLabels.review))
+                        : reply.stateRaw == "failed" ? L("다시 보내기", "Send again")
+                        : reply.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail : ChatDraftLabels.review)
                 }
             case .proposal(let proposal):
                 ArcaActionCard(caption: proposal.summary.isEmpty ? proposal.subject : proposal.summary,
                                symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist",
-                               symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : nil) {
+                               symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : "MacActionsChecklist") {
                     selectButton(item, title: L("제안 확인", "Review action"))
                 }
             case .task(let task):
-                ArcaActionCard(caption: task.title, symbol: task.state == .done ? "checkmark.circle" : task.state == .needsUser ? "envelope" : "checklist",
-                               symbolAsset: task.state == .needsUser ? "MacChatMail" : nil,
-                               captionNote: ActionsTaskInfo.urgencyAndDue(task),
-                               captionNoteAccent: task.urgency == .now || task.urgency == .today) {
+                ArcaActionCard(caption: task.title, symbol: task.state == .failed ? "exclamationmark.circle" : "checklist",
+                               symbolAsset: task.state == .failed ? "MacActionsAlert" : task.state == .done ? "MacActionsDone"
+                                : task.state == .needsUser ? "MacChatMail" : "MacActionsChecklist") {
                     if suggestions.contains(where: { $0.uid == task.uid }) {
                         Button {
                             guard task.isTossable(at: level), task.state == .open else { return }
@@ -218,14 +231,18 @@ struct MacActionsContent: View {
                             segment = .running
                             selection = .task(task)
                         } label: {
-                            Text(L("맡기기", "Let ARCA do it"))
-                                .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
+                            pillText(muted: ActionsTaskInfo.urgencyAndDue(task) + " · ",
+                                     title: L("맡기기", "Let ARCA do it"))
                         }.buttonStyle(.plain)
                     } else {
-                        selectButton(item, title: task.state == .needsUser ? ChatDraftLabels.status + " · " + ChatDraftLabels.review
-                            : task.state == .running || task.state == .tossed ? L("진행 상황", "View progress")
-                            : task.state == .done ? L("결과 보기", "View result")
-                            : L("할 일 확인", "Review task"))
+                        selectButton(item,
+                                     muted: task.state == .done || task.state == .failed ? nil
+                                        : (task.state == .needsUser ? ChatDraftLabels.status + " · " : "")
+                                            + ActionsTaskInfo.urgencyAndDue(task) + " · ",
+                                     title: task.state == .needsUser ? ChatDraftLabels.review
+                                        : task.state == .failed ? L("다시 시도", "Try again")
+                                        : task.state == .running || task.state == .tossed ? L("진행 상황", "View progress")
+                                        : task.state == .done ? L("결과 보기", "View result") : L("할 일 확인", "Review task"))
                     }
                 }
                 .contextMenu {
@@ -234,6 +251,9 @@ struct MacActionsContent: View {
                 }
             }
         }
+        .lineLimit(1)
+        .contentShape(RoundedRectangle(cornerRadius: 26))
+        .onTapGesture { selection = item }
         .overlay {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(active?.id == item.id ? ArcaTheme.ink.opacity(0.85) : .clear, lineWidth: 1.5)
@@ -241,10 +261,16 @@ struct MacActionsContent: View {
         }
     }
 
-    private func selectButton(_ item: Selection, title: String) -> some View {
-        Button { selection = item } label: {
-            Text(title).frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
-        }.buttonStyle(.plain)
+    private func selectButton(_ item: Selection, muted: String? = nil, title: String) -> some View {
+        Button { selection = item } label: { pillText(muted: muted, title: title) }.buttonStyle(.plain)
+    }
+
+    private func pillText(muted: String?, title: String) -> some View {
+        HStack(spacing: 0) {
+            if let muted { Text(muted).foregroundStyle(ArcaTheme.mute).fontWeight(.regular) }
+            Text(title)
+        }
+        .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
     }
 
     @ViewBuilder private var detail: some View {
