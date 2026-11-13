@@ -58,6 +58,7 @@ struct ArcaVoiceApp: App {
         CrashDiagnosticsReporter.start()
         CaptureTrace.sink = { DebugTrace.log("capture: \($0)") }
         #if os(macOS)
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         // The ~/.arca staging file still wins on the Mac (rotate keys there).
         ArcaConfig.importVoiceKeysIntoKeychainIfNeeded()
         #endif

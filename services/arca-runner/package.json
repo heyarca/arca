@@ -1,0 +1,2 @@
+{ "name": "arca-runner", "private": true, "type": "module",
+  "scripts": { "test": "node --experimental-strip-types --test --test-force-exit test/*.test.ts", "start": "node --experimental-strip-types src/main.ts" } }

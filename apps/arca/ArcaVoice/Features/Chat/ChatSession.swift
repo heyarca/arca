@@ -9,7 +9,14 @@ import ArcaVoiceKit
 @Observable
 final class ChatSession {
     let conversationId: String
-    private(set) var messages: [ChatMessage] = []
+    private(set) var messages: [ChatMessage] = [] {
+        didSet {
+            for message in messages where messageDates[message.id] == nil {
+                messageDates[message.id] = Date()
+            }
+        }
+    }
+    private(set) var messageDates: [UUID: Date] = [:]
     /// Turns (and routing looks) in flight. Never gates sending — a new
     /// message is taken while earlier ones are still being answered.
     private var inFlight = 0
@@ -56,7 +63,9 @@ final class ChatSession {
     }
 
     func restore(from entries: [ChatLogEntry]) {
-        messages = entries.map { entry in
+        let ordered = entries.sorted { $0.createdAt < $1.createdAt }
+        messageDates = [:]
+        messages = ordered.map { entry in
             var parts: [ChatMessage.Part] = []
             if let data = entry.imageData {
                 parts.append(.image(data))
@@ -73,6 +82,7 @@ final class ChatSession {
                 parts: parts
             )
         }
+        messageDates = Dictionary(uniqueKeysWithValues: zip(messages, ordered).map { ($0.id, $1.createdAt) })
         draftText = ""
         inFlight = 0
         proposedBrowserTask = nil
@@ -80,6 +90,22 @@ final class ChatSession {
         memoriesExtracted = false
         hasNewTurns = false
     }
+
+    #if DEBUG
+    func appendPreviewUserMessage() {
+        messages.append(ChatMessage(role: .user, parts: [.text("Preview user turn sent from older messages.")]))
+    }
+
+    func appendPreviewMessage() {
+        messages.append(ChatMessage(role: .assistant, parts: [.text("New preview reply. No request was sent.")], isPending: true))
+    }
+
+    func expandPreviewMessage() {
+        guard let index = messages.indices.last, messages[index].isPending else { return }
+        messages[index].parts = [.text("New preview reply. No request was sent.\n\nThis reply grew after the first layout. The latest turn stays above the composer while older turns remain in chronological order.\n\nThe preview is complete.")]
+        messages[index].isPending = false
+    }
+    #endif
 
     /// Seeds the conversation with an image (a dragged or captured screenshot).
     func begin(withImage data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
@@ -90,6 +116,18 @@ final class ChatSession {
         messages.append(userMessage)
         hasNewTurns = true
         persist(role: "user", text: prompt ?? "Asked about this screen", imageData: data)
+        runTurn()
+    }
+
+    /// A picked photo carries only the user's own draft, or no text at all.
+    func send(image: Data) {
+        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftText = ""
+        var parts: [ChatMessage.Part] = [.image(image)]
+        if !text.isEmpty { parts.append(.text(text)) }
+        messages.append(ChatMessage(role: .user, parts: parts))
+        hasNewTurns = true
+        persist(role: "user", text: text, imageData: image)
         runTurn()
     }
 

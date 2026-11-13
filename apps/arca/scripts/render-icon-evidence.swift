@@ -7,11 +7,6 @@ struct IconEvidence: View {
     var tabs: some View {
         HStack(spacing: 30) {
             VStack {
-                Image(nsImage: asset("ArcaVoice/Assets.xcassets/TabHome.imageset/TabHome-3x.png"))
-                    .renderingMode(.original).resizable().scaledToFit().frame(width: 24, height: 24)
-                Text("Home").foregroundStyle(.orange)
-            }
-            VStack {
                 Image(nsImage: asset("ArcaVoice/Assets.xcassets/TabChat.imageset/TabChat.svg"))
                     .renderingMode(.template).resizable().scaledToFit().frame(width: 24, height: 24)
                 Text("Chat")
@@ -26,8 +21,6 @@ struct IconEvidence: View {
                 VStack(spacing: 14) {
                     Text("Before · source baseline 4ddd386").font(.caption.bold())
                     HStack(spacing: 30) {
-                        Image(nsImage: asset("ArcaVoice/Assets.xcassets/TabHome.imageset/TabHome.svg"))
-                            .renderingMode(.template).resizable().scaledToFit().foregroundStyle(.orange).frame(width:24,height:24)
                         Image(nsImage: asset("ArcaVoice/Assets.xcassets/TabChat.imageset/TabChat.svg"))
                             .renderingMode(.template).resizable().scaledToFit().frame(width:24,height:24)
                     }

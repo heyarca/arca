@@ -1,39 +1,36 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
-// ARCA design tokens — v5 taste (2026-10-23).
-//
-// One rule carries the whole look: the night (background) is warm black with a
-// burnt-orange glow and film grain; anything you READ sits on a solid surface
-// above the grain — a night card for lists, a paper sheet for documents
-// (wiki pages, meeting notes). Grain never touches text.
-//
-// Every name that existed before this file (ArcaTheme.recording/idle/pixel/
-// spiritNight/speakerColors, ArcaSpacing, ArcaRadius, ArcaPressStyle,
-// PixelEyes, PixelBlob) is kept, so existing call sites compile unchanged and
-// simply pick up the warmer values.
-//
-// UNBUILT: written on a machine without Xcode. Compile and look before shipping.
-
-// MARK: - Color
-
+// Adaptive colors for light and dark appearances.
 enum ArcaTheme {
-    // Night
-    static let bg        = Color(hex: 0x0B0706)
-    static let surface   = Color(hex: 0x16100D)
-    static let surface2  = Color(hex: 0x1F1713)
-    static let surface3  = Color(hex: 0x2C211B)
-    static let line      = Color(hex: 0xFFD6BE, opacity: 0.11)
-    static let line2     = Color(hex: 0xFFD6BE, opacity: 0.20)
-    static let ink       = Color(hex: 0xFFF6EF)
-    static let dim       = Color(hex: 0xD2C6BE)
-    static let mute      = Color(hex: 0xB8AAA0)   // ≥7:1 on surface
-    static let faint     = Color(hex: 0x908279)   // ≥4.5:1 on bg (was 3.6)
-
-    // Ember
-    static let o1        = Color(hex: 0xFF914E)   // eyebrows, small orange text
-    static let ember     = Color(hex: 0xFF7A2E)   // the one accent
-    static let emberDeep = Color(hex: 0xFF6000)   // glow core, button bottom
-    static let rec       = Color(hex: 0xFF4A1C)   // live recording only
+    static let bg = Color.adaptive(light: 0xFFFFFF, dark: 0x101113)
+    static let surface = Color.adaptive(light: 0xF1F2F5, dark: 0x25272D)
+    static let surface2 = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1D21)
+    static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
+    static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
+    static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
+    static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
+    static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
+    static let mute = Color.adaptive(light: 0x5F636C, dark: 0x8D8E92)
+    static let faint = Color.adaptive(light: 0x5F636C, dark: 0x9195A1)
+    static let link = Color.adaptive(light: 0x2A5FC4, dark: 0x82A8F8)
+    static let userBubble = Color(hex: 0xFDB487)
+    static let userInk = Color(hex: 0x101113)
+    static let control = Color.adaptive(light: 0xFFFFFF, dark: 0x131414)
+    static let tabBar = Color.adaptive(light: 0xFFFFFF, dark: 0x141415)
+    static let selectedTab = surface3
+    static let primaryButton = ink
+    static let primaryGlyph = bg
+    // The reference placeholder fails contrast; muted text remains readable.
+    static let placeholder = mute
+    static let o1 = Color.adaptive(light: 0xB8400C, dark: 0xFF914E)
+    static let ember = Color.adaptive(light: 0xE8590C, dark: 0xFF7A2E)
+    static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
+    static let rec = Color(hex: 0xFF4A1C)
 
     // Paper — the clean reading surface
     static let paper     = Color(hex: 0xFDFAF6)
@@ -45,12 +42,11 @@ enum ArcaTheme {
     static let pAccent   = Color(hex: 0xD9480F)   // darker ember: AA on paper
     static let pAccentBg = Color(hex: 0xFFE6D5)
 
-    // Kept names, warmer values.
     static let recording = rec
     static let idle = ember
     /// ARCA's face color on the pixel robot (SpiritFace). Unchanged — the face is its own thing.
     static let pixel = Color(red: 0.32, green: 0.91, blue: 0.90)
-    /// The backdrop every tab paints. Was a cold navy-black; now the v5 warm black.
+    /// Shared adaptive screen background.
     static let spiritNight = bg
 
     /// Speaker palette — tuned to sit on both night and paper.
@@ -61,6 +57,26 @@ enum ArcaTheme {
 }
 
 extension Color {
+    static func adaptive(light: UInt32, dark: UInt32, lightOpacity: Double = 1) -> Color {
+        #if os(iOS)
+        Color(uiColor: UIColor { traits in
+            let value = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: Double((value >> 16) & 255) / 255,
+                           green: Double((value >> 8) & 255) / 255,
+                           blue: Double(value & 255) / 255,
+                           alpha: traits.userInterfaceStyle == .dark ? 1 : lightOpacity)
+        })
+        #else
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: Double((value >> 16) & 255) / 255,
+                           green: Double((value >> 8) & 255) / 255,
+                           blue: Double(value & 255) / 255,
+                           alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : lightOpacity)
+        })
+        #endif
+    }
+
     init(hex: UInt32, opacity: Double = 1) {
         self.init(.sRGB,
                   red: Double((hex >> 16) & 0xFF) / 255,
@@ -68,6 +84,21 @@ extension Color {
                   blue: Double(hex & 0xFF) / 255,
                   opacity: opacity)
     }
+}
+
+// Compatibility tokens for mac-sync surfaces not redesigned in PR #13.
+enum ChatInk {
+    static let primary = ArcaTheme.ink
+    static let secondary = ArcaTheme.dim
+    static let tertiary = ArcaTheme.mute
+    static let muted = ArcaTheme.faint
+    static let accent = ArcaTheme.ember
+    static let onAccent = Color.white
+}
+
+enum ChatType {
+    static let body = ArcaFont.font(16)
+    static let small = ArcaFont.font(13)
 }
 
 // MARK: - Spacing / radius
@@ -82,22 +113,22 @@ enum ArcaSpacing {
     static let xxl: CGFloat = 24
     static let xxxl: CGFloat = 32
     /// Screen side margin.
-    static let gutter: CGFloat = 20
+    static let gutter: CGFloat = 16
 }
 
 /// sm = chips/fields, md = rows, lg = cards, xl = paper sheet top.
 enum ArcaRadius {
     static let sm: CGFloat = 10
     static let md: CGFloat = 14
-    static let lg: CGFloat = 20
-    static let xl: CGFloat = 28
+    static let lg: CGFloat = 26
+    static let xl: CGFloat = 30
+    static let bubble: CGFloat = 22
+    static let joined: CGFloat = 6
 }
 
 // MARK: - Type
 
-/// System font (SF Pro + Apple SD Gothic Neo for Hangul). Tight negative
-/// tracking is what makes it read like the deck; line spacing is what makes
-/// Korean breathe. Mockups use Pretendard, which is metrically close.
+/// Plus Jakarta Sans for Latin; Core Text supplies system Hangul fallback.
 enum ArcaType: CaseIterable {
     case display, title1, title2, headline, body, sub, caption, eyebrow, document
 
@@ -106,134 +137,53 @@ enum ArcaType: CaseIterable {
         case .display: 32
         case .title1: 26
         case .title2: 20
-        case .headline: 16
-        case .body: 15
-        case .sub: 14
-        case .caption, .eyebrow: 12.5
-        case .document: 15.5
+        case .headline, .body, .document: 16
+        case .sub: 15
+        case .caption, .eyebrow: 13
         }
     }
     var weight: Font.Weight {
         switch self {
         case .display, .title1, .title2: .bold
         case .headline, .eyebrow: .semibold
-        case .body, .sub, .caption, .document: .regular
+        default: .regular
         }
     }
-    /// Tracking in points (CSS em × size).
     var tracking: CGFloat {
         switch self {
-        case .display: -1.4
-        case .title1: -1.0
-        case .title2: -0.6
-        case .headline: -0.35
-        case .body, .document: -0.25
-        case .sub: -0.15
-        case .caption: 0
-        case .eyebrow: 0.75
+        case .title2: -size * 0.016
+        case .title1, .display: -size * 0.024
+        case .caption, .eyebrow: 0
+        default: -size * 0.01
         }
     }
-    var lineSpacing: CGFloat {
+    var lineHeight: CGFloat {
         switch self {
-        case .display, .title1, .caption, .eyebrow: 2
-        case .title2, .headline: 3
-        case .sub: 4
-        case .body: 6
-        case .document: 8
+        case .display: 40
+        case .title1: 32
+        case .title2: 26
+        case .headline, .body, .sub: 20
+        case .caption, .eyebrow: 16
+        case .document: 28
         }
     }
-    var font: Font { .system(size: size, weight: weight) }
+    var font: Font { ArcaFont.font(size, weight: weight) }
 }
 
 extension View {
     /// `.arcaText(.display)` — font, tracking and line spacing in one go.
     func arcaText(_ style: ArcaType) -> some View {
-        font(style.font).tracking(style.tracking).lineSpacing(style.lineSpacing)
+        arcaTypography(size: style.size, lineHeight: style.lineHeight,
+                       weight: style.weight, tracking: style.tracking)
     }
 }
 
-// MARK: - Background: glow + vignette + grain
+// MARK: - Background
 
-/// The night. Paint it once per screen behind everything:
-/// `.arcaBackground(glow: .init(x: 0.5, y: 0.3))`.
+/// Neutral adaptive screen background.
 struct ArcaBackground: View {
-    /// Where the ember sits (unit point of the screen).
-    var glow: UnitPoint = .init(x: 0.5, y: 0.3)
-    /// 0…1. Home/onboarding ~0.6–0.8, lists ~0.4, recording ~0.85.
-    var intensity: Double = 0.5
-    var grain: Double = 0.3
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-
     var body: some View {
-        // Alive but quiet: the ember drifts and the grain flows at 20 fps —
-        // slow enough that more frames would be invisible. Reduce Motion and
-        // a backgrounded app get the still version.
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion || scenePhase != .active)) { ctx in
-            layers(t: reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate)
-        }
-        .ignoresSafeArea()
-        // Paint inside the pane it backs. The glow is a RadialGradient scaled
-        // 1.6x horizontally; without this clip it bled over the neighbouring
-        // list column (the note pane is drawn after it, so it landed on top).
-        .clipped()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func layers(t: Double) -> some View {
-        GeometryReader { geo in
-            let r = max(geo.size.width, geo.size.height)
-            // Two slow Lissajous paths, periods ~40–70 s, a few % of the screen.
-            let c = UnitPoint(x: glow.x + 0.045 * sin(t / 9.1), y: glow.y + 0.03 * sin(t / 11.3 + 1))
-            let c2 = UnitPoint(x: glow.x - 0.18 + 0.08 * sin(t / 13.7 + 2), y: glow.y + 0.28 + 0.06 * cos(t / 10.9))
-            let swell = 1 + 0.06 * sin(t / 6.7)
-            ZStack {
-                ArcaTheme.bg
-                RadialGradient(colors: [ArcaTheme.emberDeep.opacity(intensity),
-                                        ArcaTheme.emberDeep.opacity(intensity * 0.25),
-                                        .clear],
-                               center: c, startRadius: 0, endRadius: r * 0.42 * swell)
-                    .scaleEffect(x: 1.6, y: 1, anchor: c)
-                // A second, dimmer blob wandering lower down.
-                RadialGradient(colors: [Color(hex: 0xC2410C).opacity(intensity * 0.35), .clear],
-                               center: c2, startRadius: 0, endRadius: r * 0.3)
-                RadialGradient(colors: [Color(hex: 0xFFAA6E).opacity(intensity * 0.55), .clear],
-                               center: c, startRadius: 0, endRadius: r * 0.16 * swell)
-                RadialGradient(colors: [.clear, .black.opacity(0.55)],
-                               center: .center, startRadius: r * 0.35, endRadius: r * 0.75)
-                GrainOverlay(opacity: grain, drift: t)
-            }
-        }
-    }
-}
-
-/// Film grain, tiled from the 512px "ArcaGrain" asset (the deck's grain.png).
-/// Only ever used inside `ArcaBackground` — never over a readable surface.
-/// `drift` (seconds) slides the tile diagonally, ~10 pt/s, wrapping every tile.
-struct GrainOverlay: View {
-    var opacity: Double = 0.3
-    var drift: Double = 0
-    var body: some View {
-        let tile: CGFloat = 512
-        let dx = CGFloat((drift * 9).truncatingRemainder(dividingBy: Double(tile)))
-        let dy = CGFloat((drift * 6).truncatingRemainder(dividingBy: Double(tile)))
-        GeometryReader { geo in
-            Image("ArcaGrain")
-                .resizable(resizingMode: .tile)
-                .frame(width: geo.size.width + tile, height: geo.size.height + tile)
-                .offset(x: -dx, y: -dy)
-        }
-        .clipped()
-        .opacity(opacity)
-        .allowsHitTesting(false)
-    }
-}
-
-extension View {
-    func arcaBackground(glow: UnitPoint = .init(x: 0.5, y: 0.3), intensity: Double = 0.5, grain: Double = 0.3) -> some View {
-        background { ArcaBackground(glow: glow, intensity: intensity, grain: grain) }
+        ArcaTheme.bg.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -322,7 +272,7 @@ struct ArcaChip: View {
     }
 }
 
-/// Two-segment switch on night (라이브러리: 회의록 | 위키).
+/// Glass segmented control, 408 × 44 at the reference width.
 struct ArcaSegmented<T: Hashable>: View {
     @Binding var selection: T
     let options: [(T, String)]
@@ -331,18 +281,16 @@ struct ArcaSegmented<T: Hashable>: View {
             ForEach(options.indices, id: \.self) { i in
                 let (value, title) = options[i]
                 Button { withAnimation(.easeOut(duration: 0.16)) { selection = value } } label: {
-                    Text(title)
-                        .font(.system(size: 14, weight: .semibold))
+                    Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         .foregroundStyle(selection == value ? ArcaTheme.ink : ArcaTheme.mute)
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .background(selection == value ? ArcaTheme.surface3 : .clear,
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .frame(maxWidth: .infinity).frame(height: 36)
+                        .contentShape(Capsule())
+                        .background(selection == value ? ArcaTheme.selectedTab : .clear, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .arcaCard(radius: 12)
+        .padding(4).frame(maxWidth: 408).frame(height: 44).arcaGlass(radius: 22)
     }
 }
 

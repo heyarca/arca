@@ -172,10 +172,7 @@ struct ConnectorsView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(ArcaTheme.bg.ignoresSafeArea())
-            // This screen is deliberately dark; without forcing the scheme the
-            // shared nav-bar chrome still follows system light mode, giving the
-            // washed-out light bar sitting on top of a black body.
-            .preferredColorScheme(.dark)
+            .arcaLegacyDark()
             #if os(macOS)
             // NavigationLink destinations don't inherit SettingsView's own
             // .frame — without this, the List reports no intrinsic size and

@@ -145,7 +145,7 @@ struct CompanionHomeView: View {
                 todoRail
             }
         }
-        .background(ArcaBackground(glow: .init(x: 0.6, y: 0.34), intensity: 0.55))
+        .background(ArcaBackground())
         .foregroundStyle(ArcaTheme.ink)
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.

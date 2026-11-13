@@ -24,34 +24,54 @@ struct PlanStepList: View {
             }
         }
         .sheet(isPresented: $showCalendarConnect, onDismiss: { retry() }) {
-            NavigationStack { CalendarConnectView() }
+            NavigationStack { CalendarConnectView() }.arcaLegacyDark()
         }
     }
 
     private func row(_ step: PlanStep) -> some View {
         let korean = ArcaLanguage.isKorean
-        return Button {
-            tap(step)
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                icon(step)
-                    .font(.caption)
-                    .frame(width: 14)
-                (Text(step.label(korean: korean))
-                    .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
-                 + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
-                    .foregroundStyle(ArcaSkins.current.mid)
-                    .fontWeight(.bold))
-                    .font(.caption)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
+        let canAct = isTappable(step) && !working
+        let label = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            icon(step)
+                .font(.caption)
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            #if os(macOS)
+            (Text(step.label(korean: korean))
+                .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
+             + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
+                .foregroundStyle(ArcaSkins.current.mid)
+                .fontWeight(.bold))
+                .font(.caption)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            #else
+            (Text(step.label(korean: korean))
+                .foregroundStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
+             + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
+                .foregroundStyle(ArcaTheme.o1)
+                .fontWeight(.bold))
+                .arcaTypography(size: 13, lineHeight: 16)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            #endif
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .disabled(!isTappable(step) || working)
-        .accessibilityLabel(step.label(korean: korean))
+        .contentShape(Rectangle())
+
+        return Group {
+            if canAct {
+                Button { tap(step) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(step.label(korean: korean))
+            } else {
+                label
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(step.label(korean: korean))
+                    .accessibilityAddTraits(.isStaticText)
+            }
+        }
+        .allowsHitTesting(canAct)
     }
 
     @ViewBuilder

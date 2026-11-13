@@ -4,9 +4,63 @@ import ArcaVoiceKit
 
 struct SessionListView: View {
     @Binding var selection: RecordingSession?
+    var embedded = false
+    var searchText = ""
+    var isSearching = false
+    #if os(iOS)
+    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
+    private var pendingTasks: [TodoTask]
+    #endif
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecordingSession.createdAt, order: .reverse)
     private var sessions: [RecordingSession]
+
+    private var filteredSessions: [RecordingSession] {
+        sessions.filter { Self.matches($0, query: searchText) }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    static func seedWarningsPreview(in context: ModelContext) {
+        do {
+            for silent in [false, true] {
+                let directoryName = silent ? "fixture-silent-warning" : "fixture-recovery-warning"
+                let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
+                if (try context.fetch(query)).isEmpty {
+                    let session = RecordingSession(
+                        title: silent ? "Fictional silent recording" : "Fictional recoverable recording",
+                        source: .voiceMemo, directoryName: directoryName)
+                    session.state = .ready
+                    try LibraryCraftPreviews.addAudio(to: session, deleted: false)
+                    if silent, let asset = session.audioAssets.first {
+                        let url = SessionPaths.resolve(relativePath: asset.relativePath)
+                        let bytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                        // Synthetic file metadata exercises the silence detector without capturing audio.
+                        session.duration = max(3, Double(bytes) * 8 / 4_000)
+                        asset.duration = session.duration
+                    }
+                    assert(silent ? FinalPassRunner.isDigitallySilent(session) : FinalPassRunner.hasRecoverableAudio(session))
+                    context.insert(session)
+                }
+            }
+            try context.save()
+        } catch {
+            print("Library warning fixture failed: \(error)")
+        }
+    }
+    #endif
+
+    static func matches(_ session: RecordingSession, query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty || SessionTitle.display(session.title, createdAt: session.createdAt).localizedStandardContains(query) {
+            return true
+        }
+        guard let summary = session.note?.summaryMarkdown else { return false }
+        let text = (try? AttributedString(markdown: summary,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            .map { String($0.characters) } ?? summary
+        return text.localizedStandardContains(query)
+    }
 
     /// Recordings whose transcript is missing while their audio is still here.
     /// Recomputed on each render off the query, so it clears itself as the
@@ -25,13 +79,78 @@ struct SessionListView: View {
     }
 
     var body: some View {
+        if embedded {
+            embeddedList
+        } else {
+            standardList
+        }
+    }
+
+    private var embeddedList: some View {
+        let filteredSessions = filteredSessions
+        return LazyVStack(alignment: .leading, spacing: 12) {
+            if !recoverable.isEmpty { recoveryBanner }
+            if !silent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
+                          systemImage: "speaker.slash")
+                        .arcaText(.headline)
+                    Text(FinalPassRunner.silentRecordingMessage)
+                        .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                }
+            }
+            if sessions.isEmpty {
+                ArcaInfoCard {
+                    Text(L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"))
+                        .arcaText(.body).foregroundStyle(ArcaTheme.dim)
+                    Button(L("녹음하기", "Record")) { AppServices.shared.startRecording() }
+                        .foregroundStyle(ArcaTheme.o1)
+                }
+            }
+            if !sessions.isEmpty && filteredSessions.isEmpty {
+                ArcaInfoCard {
+                    Text(L("검색 결과가 없어요", "No matching recordings"))
+                        .arcaText(.headline)
+                    Text(L("다른 제목이나 요약으로 검색해 주세요.", "Try another title or a word from the summary."))
+                        .arcaText(.body).foregroundStyle(ArcaTheme.mute)
+                }
+            }
+            ForEach(Self.days(filteredSessions), id: \.day) { group in
+                HStack {
+                    if Calendar.current.isDateInToday(group.day) {
+                        Text(L("오늘", "Today"))
+                    } else {
+                        Text(group.day, format: .dateTime.month().day().weekday(.wide))
+                    }
+                    Spacer()
+                    Text(L("\(group.items.count)개", "\(group.items.count)"))
+                }
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                .foregroundStyle(Calendar.current.isDateInToday(group.day) ? ArcaTheme.o1 : ArcaTheme.mute)
+                .padding(.horizontal, 8)
+                .accessibilityAddTraits(.isHeader)
+                ArcaListCard {
+                    ForEach(group.items) { session in
+                        Button { selection = session } label: {
+                            ArcaListRow(height: 58, showsSeparator: session.id != group.items.last?.id) {
+                                row(session).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var standardList: some View {
         List(selection: $selection) {
             if !recoverable.isEmpty {
                 recoveryBanner
             }
             if !silent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", "\(silent.count) recordings have no sound"),
+                    Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                           systemImage: "speaker.slash")
                         .font(.headline)
                     Text(FinalPassRunner.silentRecordingMessage)
@@ -98,6 +217,7 @@ struct SessionListView: View {
     }
 
     private func delete(_ session: RecordingSession) {
+        if selection?.persistentModelID == session.persistentModelID { selection = nil }
         try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
         modelContext.delete(session)
     }
@@ -111,15 +231,29 @@ struct SessionListView: View {
 
     private func row(_ session: RecordingSession) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(SessionTitle.display(session.title, createdAt: session.createdAt))
-                .arcaText(.headline)
-                .foregroundStyle(ArcaTheme.ink)
-                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(SessionTitle.display(session.title, createdAt: session.createdAt))
+                    .arcaText(.headline)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .lineLimit(1)
+                #if os(iOS)
+                if !LibraryPendingDrafts.tasks(for: session, from: pendingTasks).isEmpty {
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
+                        Circle().fill(ArcaTheme.ember).frame(width: 5, height: 5)
+                        Text(L("초안 준비됨", "Draft ready"))
+                            .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                    }
+                    .foregroundStyle(ArcaTheme.o1)
+                }
+                #endif
+            }
             if let excerpt = Self.excerpt(session) {
                 Text(excerpt)
-                    .font(.system(size: 13.5)).lineSpacing(3)
+                    .font(embedded ? ArcaFont.font(13) : .system(size: 13.5))
+                    .lineSpacing(embedded ? 2 : 3)
                     .foregroundStyle(ArcaTheme.dim)
-                    .lineLimit(2)
+                    .lineLimit(embedded ? 1 : 2)
             }
             HStack(spacing: 6) {
                 if session.source == .macMeeting {
@@ -141,16 +275,16 @@ struct SessionListView: View {
                 }
                 if session.state == .processing {
                     Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
-                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: .system(size: 12, weight: .medium),
+                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: ArcaFont.font(12, weight: .medium),
                                 base: ArcaTheme.o1, highlight: ArcaTheme.ink)
                 }
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(embedded ? ArcaFont.font(12, weight: .medium) : .system(size: 12, weight: .medium))
             .monospacedDigit()
             .foregroundStyle(ArcaTheme.mute)
-            .padding(.top, 5)
+            .padding(.top, embedded ? 3 : 5)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, embedded ? 13 : 6)
         // Copy without opening the record — the library is where you go
         // when you already know which note you want.
         .contextMenu {
@@ -165,6 +299,11 @@ struct SessionListView: View {
                 Label(L("받아쓰기 복사", "Copy transcript"), systemImage: "text.alignleft")
             }
             .disabled(session.segments.isEmpty)
+            if embedded {
+                Button(role: .destructive) { delete(session) } label: {
+                    Label(L("삭제", "Delete"), systemImage: "trash")
+                }
+            }
         }
     }
 
@@ -180,7 +319,7 @@ struct SessionListView: View {
         let engine = EngineFactory.transcriptionEngine
         return VStack(alignment: .leading, spacing: 8) {
             Label(L("받아쓰기가 빠진 녹음 \(records.count)개가 있어요. 오디오는 남아 있어요",
-                    "\(records.count) recordings have no transcript. The audio is still here"),
+                    records.count == 1 ? "1 recording has no transcript. The audio is still here" : "\(records.count) recordings have no transcript. The audio is still here"),
                   systemImage: "arrow.trianglehead.2.clockwise")
                 .font(.headline)
 
@@ -221,3 +360,22 @@ struct SessionListView: View {
         .selectionDisabled()
     }
 }
+
+#if os(iOS)
+@MainActor
+enum LibraryPendingDrafts {
+    static func tasks(for session: RecordingSession, from tasks: [TodoTask]) -> [TodoTask] {
+        guard !tasks.isEmpty else { return [] }
+        let items = session.note?.actionItemsJSON.flatMap {
+            try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: $0)
+        } ?? []
+        let linkedIDs = Set(items.compactMap(\.todoTaskUID))
+        return tasks.filter { task in
+            (task.sourceRaw == "meeting:\(session.directoryName)" || linkedIDs.contains(task.uid.uuidString))
+                && task.state == .needsUser
+                && [.draft, .send, .broad].contains(task.actionKind)
+                && !(task.resultMarkdown ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+}
+#endif

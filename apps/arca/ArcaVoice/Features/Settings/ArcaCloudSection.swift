@@ -36,7 +36,7 @@ struct ArcaCloudSection: View {
             if ArcaCloud.isFreeTier {
                 Label(L("무료 크레딧으로 쓰고 있어요 (THE ZONE 제공, Claude Sonnet)", "Using free credits (from THE ZONE, Claude Sonnet)"),
                       systemImage: "gift.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ArcaTheme.o1)
             }
             statusRow
 
@@ -80,7 +80,7 @@ struct ArcaCloudSection: View {
         } else if let status, status.linked {
             VStack(alignment: .leading, spacing: 4) {
                 Label("연결됨", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(SettingsStatusColor.success)
                 if let email = status.email {
                     Text(email)
                         .font(.caption)
