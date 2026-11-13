@@ -161,35 +161,62 @@ enum NotchCraftPreviews {
 
     private static func assertDashboardPresentationLifetime() {
         let agent = NotchAgent()
-        let first = UUID(), second = UUID()
+        let state = NotchPresentationProbeState()
+        agent.isPointerInDashboard = { state.pointerInside }
+        let panel = NSPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: 240, height: 80),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.level = .statusBar
+        panel.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: NotchPresentationProbe(state: state)
+            .environment(\.dashboardPresentation, agent.dashboardPresentationChanged))
+        panel.contentView = host
+        panel.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+
         agent.hoverOpen()
-        agent.dashboardPresentationChanged(id: first, presented: true)
-        agent.dashboardPresentationChanged(id: second, presented: true)
+        state.presented = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         agent.hoverClose()
         RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .dashboard, "Presented popovers must hold the dashboard")
-        agent.dashboardPresentationChanged(id: first, presented: false)
+        precondition(agent.mode == .dashboard, "The presented flag must hold the dashboard")
+        state.presented = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .dashboard, "The last popover owns the hold")
-        agent.dashboardPresentationChanged(id: second, presented: false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .idle, "Dismissal outside must resume the grace close")
+        precondition(agent.mode == .idle, "Flag dismissal outside must resume the grace close")
+
         agent.hoverOpen()
+        state.pointerInside = true
+        state.presented = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        agent.hoverClose()
+        state.presented = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .dashboard, "Dismissal must query the current inside pointer")
+        state.pointerInside = false
         agent.hoverClose()
         RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .idle, "No-popover hover behavior must remain unchanged")
+        precondition(agent.mode == .idle, "No-popup hover behavior must remain unchanged")
+
         agent.hoverOpen()
-        agent.dashboardPresentationChanged(id: first, presented: true)
+        state.presented = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         agent.hoverClose()
-        agent.dashboardSourceDisappeared()
+        state.anchorVisible = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-        precondition(agent.mode == .idle, "Source disappearance must release its popovers")
+        precondition(agent.mode == .idle, "Anchor disappearance must release its hold")
+
+        state.presented = false
+        state.anchorVisible = true
         agent.hoverOpen()
-        agent.dashboardPresentationChanged(id: first, presented: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        state.presented = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         agent.startBlankChat()
-        agent.dashboardPresentationChanged(id: first, presented: false)
-        precondition(agent.mode == .chat, "Late popover dismissal must not change another mode")
-        print("Notch dashboard presentation assertions passed")
+        state.presented = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(agent.mode == .chat, "Late flag dismissal must not change another mode")
+        panel.close()
+        print("Notch dashboard presentation-flag assertions passed")
     }
 
     static func desktop(_ scheme: ColorScheme) -> some View {
@@ -228,4 +255,28 @@ enum NotchCraftPreviews {
         window.close()
     }
 }
+@MainActor
+@Observable
+private final class NotchPresentationProbeState {
+    var presented = false
+    var anchorVisible = true
+    var pointerInside = false
+}
+
+private struct NotchPresentationProbe: View {
+    @Bindable var state: NotchPresentationProbeState
+
+    var body: some View {
+        VStack {
+            if state.anchorVisible {
+                Button("Fictional popup") { state.presented = true }
+                    .notchDashboardPresentation(isPresented: state.presented)
+                    .popover(isPresented: $state.presented) {
+                        Text("Fictional detail").padding(16)
+                    }
+            }
+        }.frame(width: 240, height: 80)
+    }
+}
+
 #endif

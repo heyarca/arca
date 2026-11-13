@@ -550,18 +550,21 @@ extension EnvironmentValues {
 }
 
 private struct NotchDashboardPresentation: ViewModifier {
+    let isPresented: Bool
     @Environment(\.dashboardPresentation) private var changed
     @State private var id = UUID()
 
     func body(content: Content) -> some View {
-        content.onAppear { changed(id, true) }
-            .onDisappear { changed(id, false) }
+        content.onChange(of: isPresented, initial: true) { _, presented in
+            changed(id, presented)
+        }
+        .onDisappear { changed(id, false) }
     }
 }
 
 extension View {
-    func notchDashboardPresentation() -> some View {
-        modifier(NotchDashboardPresentation())
+    func notchDashboardPresentation(isPresented: Bool) -> some View {
+        modifier(NotchDashboardPresentation(isPresented: isPresented))
     }
 }
 

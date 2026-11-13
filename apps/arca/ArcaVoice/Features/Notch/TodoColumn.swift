@@ -54,6 +54,7 @@ struct TodoColumn: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("할 일 추가, 제안, 완료 및 자율성 보기", "Add tasks, view suggestions, completed work and autonomy"))
+                .notchDashboardPresentation(isPresented: showMenu)
                 .popover(isPresented: $showMenu) {
                     VStack(alignment: .leading, spacing: 12) {
                         Button(L("할 일 추가하기", "Add a task")) { openManagement(.add) }
@@ -67,7 +68,6 @@ struct TodoColumn: View {
                     }
                     .buttonStyle(.plain).padding(16).frame(width: 280, alignment: .leading)
                     .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
-                    .notchDashboardPresentation()
                 }
                 Spacer()
                 Text("\(proposals.count + failedProposals.count + humanTasks.count)")
@@ -75,6 +75,7 @@ struct TodoColumn: View {
             .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
             .foregroundStyle(ArcaTheme.mute)
             .padding(.horizontal, 8).padding(.top, 4)
+            .notchDashboardPresentation(isPresented: management != nil)
             .popover(item: $management) { selection in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -102,8 +103,7 @@ struct TodoColumn: View {
                 }
                 .frame(width: 420, height: selection == .add || selection == .autonomy ? 150 : 360)
                 .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
-                .notchDashboardPresentation()
-            }
+                }
 
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -334,13 +334,13 @@ struct NotchActionDetailCard<Detail: View>: View {
         }
         .buttonStyle(.plain)
         .help(caption)
+        .notchDashboardPresentation(isPresented: showingDetail)
         .popover(isPresented: $showingDetail) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12, content: detail).padding(16)
             }
             .frame(width: 440, height: 400)
             .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
-            .notchDashboardPresentation()
         }
     }
 }

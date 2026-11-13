@@ -39,8 +39,7 @@ final class NotchAgent {
     @ObservationIgnored private var pendingPlanSession: RecordingSession?
     @ObservationIgnored private var autoDismissTask: Task<Void, Never>?
     @ObservationIgnored private var dashboardPresentations: Set<UUID> = []
-    @ObservationIgnored private var dashboardPointerInside = true
-    @ObservationIgnored var isPointerInDashboard: (() -> Bool)?
+    @ObservationIgnored var isPointerInDashboard: () -> Bool = { false }
 
     func dashboardPresentationChanged(id: UUID, presented: Bool) {
         guard mode == .dashboard else { return }
@@ -48,9 +47,9 @@ final class NotchAgent {
             dashboardPresentations.insert(id)
             autoDismissTask?.cancel()
         } else {
-            dashboardPresentations.remove(id)
-            guard dashboardPresentations.isEmpty else { return }
-            if isPointerInDashboard?() ?? dashboardPointerInside {
+            guard dashboardPresentations.remove(id) != nil,
+                  dashboardPresentations.isEmpty else { return }
+            if isPointerInDashboard() {
                 hoverStay()
             } else {
                 hoverClose()
@@ -61,7 +60,7 @@ final class NotchAgent {
     func dashboardSourceDisappeared() {
         dashboardPresentations.removeAll()
         guard mode == .dashboard else { return }
-        if isPointerInDashboard?() ?? dashboardPointerInside {
+        if isPointerInDashboard() {
             hoverStay()
         } else {
             hoverClose()
@@ -250,7 +249,6 @@ final class NotchAgent {
     func hoverOpen() {
         switch mode {
         case .idle, .menu:
-            dashboardPointerInside = true
             set(.dashboard)
         default: break
         }
@@ -260,7 +258,6 @@ final class NotchAgent {
     /// excursions (crossing the menu bar, overshooting an edge) don't slam it.
     func hoverClose() {
         guard mode == .dashboard else { return }
-        dashboardPointerInside = false
         guard dashboardPresentations.isEmpty else { return }
         autoDismissTask?.cancel()
         autoDismissTask = Task { @MainActor [weak self] in
@@ -274,7 +271,6 @@ final class NotchAgent {
     /// Pointer is roaming the open dashboard — cancel any pending close.
     func hoverStay() {
         guard mode == .dashboard else { return }
-        dashboardPointerInside = true
         autoDismissTask?.cancel()
     }
 

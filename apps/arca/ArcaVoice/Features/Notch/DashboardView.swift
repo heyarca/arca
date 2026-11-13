@@ -168,6 +168,7 @@ struct NotchBriefingCard: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("브리핑 생성 및 전체 보기", "Generate or read the full briefing"))
+                .notchDashboardPresentation(isPresented: showMenu)
                 .popover(isPresented: $showMenu) {
                     VStack(alignment: .leading, spacing: 12) {
                         Button(briefing == nil ? L("하루 정리하기", "Brief me") : L("다시 정리하기", "Refresh")) {
@@ -182,7 +183,6 @@ struct NotchBriefingCard: View {
                     }
                     .buttonStyle(.plain).padding(16)
                     .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
-                    .notchDashboardPresentation()
                 }
                 Spacer()
                 if let generated = briefing?.generatedAt {
@@ -191,6 +191,7 @@ struct NotchBriefingCard: View {
                         .foregroundStyle(ArcaTheme.mute)
                 }
             }
+            .notchDashboardPresentation(isPresented: showDetails)
             .popover(isPresented: $showDetails) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -204,7 +205,6 @@ struct NotchBriefingCard: View {
                         if let error { Text(error).foregroundStyle(ArcaTheme.o1) }
                     }.padding(18)
                 }.frame(width: 480, height: 340).environment(\.colorScheme, .dark)
-                    .notchDashboardPresentation()
             }
             if isBriefing {
                 Text(L("하루를 정리하는 중이에요", "Reading your day"))
@@ -263,6 +263,7 @@ struct AIUsageMeter: View {
                 .help("\(item.connectionLabel) · \(item.remainingLabel) · \(snapshot.updatedLabel)")
             }
         }
+        .notchDashboardPresentation(isPresented: showDetails)
         .popover(isPresented: $showDetails) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -280,7 +281,6 @@ struct AIUsageMeter: View {
             }
             .frame(width: 320, height: 360)
             .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
-            .notchDashboardPresentation()
         }
     }
 }
