@@ -543,9 +543,14 @@ struct CompanionHomeView: View {
                     mode = .library
                 }
             } label: {
-                ArcaPet(size: 176, mood: coordinator.phase == .idle ? .idle : .listening,
-                        level: coordinator.micLevel)
-                    .frame(width: 240, height: 196)
+                ZStack {
+                    Ellipse().fill(Color(hex: 0xFF8A3D).opacity(0.22))
+                        .frame(width: 180, height: 180).blur(radius: 44)
+                        .allowsHitTesting(false)
+                    ArcaPet(size: 176, mood: coordinator.phase == .idle ? .idle : .listening,
+                            level: coordinator.micLevel)
+                }
+                .frame(width: 240, height: 196)
             }
             .buttonStyle(.arcaPress)
             .help(L("ARCA를 누르면 바로 녹음해요", "Tap ARCA to start recording"))
@@ -596,7 +601,7 @@ struct CompanionHomeView: View {
                             newProjectName = ""
                             projectDialogConversationId = id
                         }, onDelete: deleteConversation)
-            Divider().overlay(ArcaTheme.line)
+            Rectangle().fill(ArcaTheme.line).frame(width: 1)
             MacChatDetail(chat: chat, hasSelection: activeConversationId != nil, compact: compactSidebar,
                           onShowInspector: showRightRail ? nil : { showRightRail = true },
                           onBack: endActiveConversation) {
