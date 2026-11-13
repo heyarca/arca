@@ -154,7 +154,7 @@ struct SessionDetailView: View {
                                 Text(displayTitle).arcaText(.title1)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled).accessibilityAddTraits(.isHeader)
-                                Text(macDateLine)
+                                Text(macDateLine(speakerNames: model.speakerNames))
                                     .arcaTypography(size: 13, lineHeight: 16)
                                     .foregroundStyle(ArcaTheme.mute)
                             }
@@ -199,10 +199,12 @@ struct SessionDetailView: View {
                             }
                             .analyticsPrivate()
                             macAdditionalNotes
-                            ArcaInfoCard(maxWidth: 800) {
-                                transcriptSection(model: model)
+                            if !model.segments.isEmpty || session.state == .ready {
+                                ArcaInfoCard(maxWidth: 800) {
+                                    transcriptSection(model: model)
+                                }
+                                .id("transcript").analyticsPrivate()
                             }
-                            .id("transcript").analyticsPrivate()
                         }
                         .frame(maxWidth: geometry.size.width >= 848 ? 800 : 394, alignment: .leading)
                         .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 16)
@@ -276,11 +278,8 @@ struct SessionDetailView: View {
                 Button {
                     resummarize()
                 } label: {
-                    if isResummarizing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
-                    }
+                    Label(isResummarizing ? L("다시 요약하는 중이에요", "Summarizing again") : L("다시 요약하기", "Summarize again"),
+                          systemImage: "arrow.clockwise.circle")
                 }
                 .disabled(isResummarizing || session.segments.isEmpty)
                 .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
@@ -331,7 +330,7 @@ struct SessionDetailView: View {
         HStack(alignment: .top, spacing: 0) {
             Color.clear.frame(width: 150, height: 43)
             Spacer(minLength: 0)
-            ArcaHeaderTitlePill(title: displayTitle)
+            ArcaHeaderTitlePill(title: displayTitle, desktop: true)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true) {
@@ -348,7 +347,7 @@ struct SessionDetailView: View {
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
     }
 
-    private var macDateLine: String {
+    private func macDateLine(speakerNames: [String]) -> String {
         let source = session.meetingApp ?? {
             switch session.source {
             case .voiceMemo: L("음성 메모", "Voice memo")
@@ -360,15 +359,22 @@ struct SessionDetailView: View {
             case .imported: L("가져옴", "Imported")
             }
         }()
-        let names = participants(names: makeTranscriptModel().speakerNames, emails: [:]).map(\.name).joined(separator: ", ")
+        let names = participants(names: speakerNames, emails: [:]).map(\.name).joined(separator: ", ")
         return [recordingDateLine, source, names].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func macCardHeading(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+                .frame(width: 20, height: 20)
+            Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+        }
     }
 
     @ViewBuilder private var macSummary: some View {
         if let summary = session.note?.summaryMarkdown, let lead = Self.splitLead(summary).lead, !lead.isEmpty {
             ArcaInfoCard {
-                Label(L("요약", "Summary"), systemImage: "doc.text")
-                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                macCardHeading(L("요약", "Summary"), symbol: "doc.text")
                 MarkdownText(lead, font: ArcaFont.font(15), tint: ArcaTheme.link)
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
             }
@@ -404,7 +410,9 @@ struct SessionDetailView: View {
     }
 
     @ViewBuilder private var macAdditionalNotes: some View {
-        if let note = session.note {
+        if let note = session.note,
+           !(note.summaryMarkdown.map { Self.splitLead($0).rest.isEmpty } ?? true)
+                || !(note.enhancedMarkdown?.isEmpty ?? true) || !note.roughMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 if let summary = note.summaryMarkdown, !Self.splitLead(summary).rest.isEmpty {
                     NoteCard(title: L("논의", "Discussion"), icon: "text.alignleft", markdown: Self.splitLead(summary).rest)
@@ -765,11 +773,20 @@ struct SessionDetailView: View {
                let decisions = try? JSONDecoder().decode([String].self, from: data),
                !decisions.isEmpty {
                 ArcaInfoCard {
+                    #if os(macOS)
+                    VStack(alignment: .leading, spacing: 4.67) {
+                        macCardHeading(L("결정", "What you agreed"), symbol: "checklist")
+                        Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
+                            .arcaTypography(size: 13, lineHeight: 16)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                    #else
                     Label(L("결정", "What you agreed"), systemImage: "checklist")
                         .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                     Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
                         .arcaTypography(size: 13, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.dim)
+                    #endif
                     ArcaInfoFields {
                         ForEach(Array(decisions.enumerated()), id: \.offset) { index, decision in
                             ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision)
@@ -862,10 +879,9 @@ struct SessionDetailView: View {
     private func transcriptRows(model: TranscriptModel) -> some View {
         #if os(macOS)
         HStack(spacing: 8) {
-            Label(L("원문 받아쓰기", "Transcript"), systemImage: "captions.bubble")
-                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+            macCardHeading(L("원문 받아쓰기", "Transcript"), symbol: "captions.bubble")
             Spacer()
-            Text(L("화자 \(model.speakerNames.count)명", "\(model.speakerNames.count) speakers"))
+            Text(L("화자 \(model.speakerNames.count)명", model.speakerNames.count == 1 ? "1 speaker" : "\(model.speakerNames.count) speakers"))
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.dim)
         }

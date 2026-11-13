@@ -73,8 +73,16 @@ struct SessionAudioBar: View {
         .onDisappear { playback.stop() }
     }
 
+    private var playerSpacing: CGFloat {
+        #if os(macOS)
+        14
+        #else
+        12
+        #endif
+    }
+
     private var playerRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: playerSpacing) {
             ArcaPrimaryRoundButton(
                 symbol: playback.isPlaying ? "pause.fill" : "play.fill",
                 label: playback.isPlaying ? L("일시 정지", "Pause") : L("재생", "Play")

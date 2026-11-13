@@ -25,7 +25,7 @@ struct SessionSpeakerAvatar: View {
             .foregroundStyle(.white)
             .frame(width: 22, height: 22)
             .background(SessionSpeakerStyle.color(for: name).gradient, in: Circle())
-            .overlay(Circle().strokeBorder(ArcaTheme.surface, lineWidth: 2))
+            .overlay(Circle().stroke(ArcaTheme.surface, lineWidth: 2).padding(-1))
     }
 }
 #endif
