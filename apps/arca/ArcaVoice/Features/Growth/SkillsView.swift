@@ -24,7 +24,7 @@ struct SkillsView: View {
     @State private var hub = ConnectorHub()
     var onTry: ((String) -> Void)? = nil
 
-    private var skills: [Skill] {
+    static var catalog: [Skill] {
         [
             Skill(id: "brain", name: L("브레인", "Brain"),
                   blurb: L("회의와 대화에서 알게 된 것을 하나로 이어요. 숨은 연결도 찾아요.", "Links what it learns from meetings and chats. Finds hidden connections too."),
@@ -71,8 +71,8 @@ struct SkillsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(skills) { skill in
-                        SkillCard(skill: skill, awake: isAwake(skill), uses: skill.event.map(progress.count) ?? 0) {
+                    ForEach(Self.catalog) { skill in
+                        SkillCard(skill: skill, awake: Self.isAwake(skill, accounts: hub.accounts), uses: skill.event.map(progress.count) ?? 0) {
                             if let prompt = skill.tryPrompt { onTry?(prompt) }
                         }
                     }
@@ -113,12 +113,12 @@ struct SkillsView: View {
         }
     }
 
-    private func isAwake(_ skill: Skill) -> Bool {
+    static func isAwake(_ skill: Skill, accounts: [String: String]) -> Bool {
         switch skill.requirement {
         case .none: return true
         case .anthropic: return ArcaCloud.anthropicKey != nil
         case .openAI: return KeychainStore.get(.openAI) != nil
-        case .connector(let slug): return hub.accounts[slug] != nil
+        case .connector(let slug): return accounts[slug] != nil
         case .screenRecording:
             #if os(macOS)
             return MacPermission.screenRecording.isGranted && (UserDefaults.standard.object(forKey: "dayTrackerEnabled") as? Bool ?? false)
