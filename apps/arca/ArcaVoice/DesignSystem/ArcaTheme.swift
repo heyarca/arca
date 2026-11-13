@@ -11,7 +11,11 @@ enum ArcaTheme {
     static let surface = Color.adaptive(light: 0xF1F2F5, dark: 0x25272D)
     static let surface2 = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1D21)
     static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
+    #if os(macOS)
+    static let line = Color.adaptive(light: 0x101113, dark: 0xF4F5F7).opacity(0.07)
+    #else
     static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
+    #endif
     static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
     static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
     static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
