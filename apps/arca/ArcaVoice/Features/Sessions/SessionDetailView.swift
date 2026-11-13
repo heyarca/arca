@@ -152,6 +152,7 @@ struct SessionDetailView: View {
                 // narrow or hidden had no name at all.
                 Text(displayTitle)
                     .arcaText(.title2)
+                    .padding(.trailing, MacShellMetrics.toolbarReservedWidth)
                     .foregroundStyle(ArcaTheme.pInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
