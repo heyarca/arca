@@ -212,7 +212,9 @@ struct MacActionsContent: View {
                                symbol: reply.stateRaw == "failed" ? "exclamationmark.circle" : "envelope",
                                symbolAsset: reply.stateRaw == "failed" ? "MacActionsAlert"
                                 : reply.stateRaw == "sent" ? "MacActionsDone"
-                                : reply.sourceRaw == "gmail" ? "MacChatMail" : "MacActionsMessage", captionLineLimit: 1) {
+                                : reply.sourceRaw == "gmail" ? "MacChatMail" : "MacActionsMessage", captionLineLimit: 1,
+                               captionInsets: EdgeInsets(top: 0, leading: 2.67, bottom: 0, trailing: 2),
+                               selected: active?.id == item.id) {
                     selectButton(item, muted: reply.stateRaw == "proposed" ? ChatDraftLabels.status + " · " : nil,
                                  title: reply.stateRaw == "sent" ? L("자세히 보기", "View details")
                         : reply.stateRaw == "sending" ? L("보내는 중", "Sending")
@@ -222,13 +224,17 @@ struct MacActionsContent: View {
             case .proposal(let proposal):
                 ArcaActionCard(caption: proposal.summary.isEmpty ? proposal.subject : proposal.summary,
                                symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist",
-                               symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : "MacActionsChecklist", captionLineLimit: 1) {
+                               symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : "MacActionsChecklist", captionLineLimit: 1,
+                               captionInsets: EdgeInsets(top: 0, leading: 2.67, bottom: 0, trailing: 2),
+                               selected: active?.id == item.id) {
                     selectButton(item, title: L("제안 확인", "Review action"))
                 }
             case .task(let task):
                 ArcaActionCard(caption: task.title, symbol: task.state == .failed ? "exclamationmark.circle" : "checklist",
                                symbolAsset: task.state == .failed ? "MacActionsAlert" : task.state == .done ? "MacActionsDone"
-                                : task.state == .needsUser ? "MacChatMail" : "MacActionsChecklist", captionLineLimit: 1) {
+                                : task.state == .needsUser ? "MacChatMail" : "MacActionsChecklist", captionLineLimit: 1,
+                               captionInsets: EdgeInsets(top: 0, leading: 2.67, bottom: 0, trailing: 2),
+                               selected: active?.id == item.id) {
                     if suggestions.contains(where: { $0.uid == task.uid }) {
                         Button {
                             guard task.isTossable(at: level), task.state == .open else { return }
@@ -259,11 +265,6 @@ struct MacActionsContent: View {
         .truncationMode(.tail)
         .contentShape(RoundedRectangle(cornerRadius: 26))
         .onTapGesture { selection = item }
-        .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(active?.id == item.id ? ArcaTheme.ink.opacity(0.85) : .clear, lineWidth: 1.5)
-                .allowsHitTesting(false)
-        }
     }
 
     private func selectButton(_ item: Selection, muted: String? = nil, title: String) -> some View {
