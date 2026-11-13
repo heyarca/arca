@@ -277,7 +277,23 @@ struct MacActionsContent: View {
 
     private func select(_ item: Selection) {
         selection = item
-        reviewFocusRequest = UUID()
+        let isReview: Bool
+        switch item {
+        case .reply(let reply): isReview = ["proposed", "failed", "sending"].contains(reply.stateRaw)
+        case .task(let task): isReview = shouldReview(task)
+        case .proposal: isReview = false
+        }
+        reviewFocusRequest = isReview ? UUID() : nil
+    }
+
+    private func focusRequest(for id: UUID) -> Binding<UUID?> {
+        Binding(get: { selection?.id == id ? reviewFocusRequest : nil },
+                set: { if selection?.id == id { reviewFocusRequest = $0 } })
+    }
+
+    private func shouldReview(_ task: TodoTask) -> Bool {
+        task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task))
+            || (segment == .needsYou && task.state == .running && ActionsTaskInfo.hasDraftInLatestRun(task))
     }
 
     private func pillText(muted: String?, title: String) -> some View {
@@ -297,16 +313,15 @@ struct MacActionsContent: View {
                 } else {
                     ActionsReviewBody(subject: .proposal(reply), onSent: sent, onClose: { selection = nil },
                                       onOpenRecording: onOpenRecording, desktop: true, onEvent: handle,
-                                      focusRequest: selection?.id == reply.uid ? reviewFocusRequest : nil)
+                                      focusRequest: focusRequest(for: reply.uid))
                         .id(reply.uid)
                 }
             case .task(let task):
-                if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task))
-                    || (segment == .needsYou && task.state == .running && ActionsTaskInfo.hasDraftInLatestRun(task)) {
+                if shouldReview(task) {
                     ActionsReviewBody(subject: .task(task), onSent: sent, onClose: { selection = nil },
                                       onOpenRecording: onOpenRecording, desktop: true, project: project(task),
                                       sourceSession: sourceSession(task), onEvent: handle,
-                                      focusRequest: selection?.id == task.uid ? reviewFocusRequest : nil)
+                                      focusRequest: focusRequest(for: task.uid))
                         .id(task.uid)
                 } else if task.state == .done {
                     receipt(.task(task), project: project(task))
@@ -447,6 +462,7 @@ struct MacActionsContent: View {
         context.insert(task)
         try? context.save()
         draft = ""
+        reviewFocusRequest = nil
         segment = .needsYou
         selection = .task(task)
         Task { await TaskEngine.shared.classify(task) }
