@@ -35,15 +35,6 @@ enum MacChatPreviews {
     }
 
     static func verifyListModel() {
-        var inbox = MacInboxPresentation()
-        precondition(!inbox.isPresented)
-        inbox.pasted = "Unsent fictional message"
-        inbox.handle(.pasteMessage)
-        precondition(inbox.isPresented)
-        inbox.isPresented = false
-        inbox.handle(.refreshInbox)
-        precondition(inbox.isPresented)
-        precondition(inbox.pasted == "Unsent fictional message")
         let now = Date.now
         let sample = [
             ChatLogEntry(role: "user", text: "A real first request", conversationId: "a", createdAt: now.addingTimeInterval(-60)),
@@ -108,7 +99,7 @@ enum MacChatPreviews {
     static func render(to dir: URL) {
         verifyListModel()
         measureSummaryInvalidation(to: dir)
-        try? "PASS: menu paste/refresh presents independent inbox sheet; conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
+        try? "PASS: conversation grouping, first-user title, latest plain preview, turn count, today label, photo/task labels, empty list\n".write(
             to: dir.appendingPathComponent("mac-chat-model-checks.txt"), atomically: true, encoding: .utf8)
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
                              SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,

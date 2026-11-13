@@ -72,7 +72,8 @@ struct CompanionHomeView: View {
     @State private var chat = ChatSession()
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
-    @State private var inboxPresentation = MacInboxPresentation()
+    @State private var showPasteMessage = false
+    @State private var pastedMessage = ""
     @State private var showRightRail = false
     @State private var memorySearch = ""
     @State private var remark = MemoryRemarkProvider()
@@ -259,8 +260,8 @@ struct CompanionHomeView: View {
         }
         .focusedSceneValue(\.macShellCommand, handle)
         .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
-        .sheet(isPresented: $inboxPresentation.isPresented) {
-            MacPasteMessageView(pasted: $inboxPresentation.pasted)
+        .sheet(isPresented: $showPasteMessage) {
+            MacPasteMessageView(pasted: $pastedMessage)
         }
         .alert(L("새 프로젝트", "New project"), isPresented: Binding(
             get: { projectDialogConversationId != nil },
@@ -314,7 +315,6 @@ struct CompanionHomeView: View {
     }
 
     private func handle(_ command: MacShellCommand) {
-        inboxPresentation.handle(command)
         switch command {
         case .record: startNewRecording()
         case .newChat:
@@ -325,9 +325,10 @@ struct CompanionHomeView: View {
         case .inspector:
             withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
         case .refreshInbox:
+            showPasteMessage = true
             Task { await AmbientOps.shared.harvest(context: modelContext, force: true) }
         case .pasteMessage:
-            break
+            showPasteMessage = true
         }
     }
 
