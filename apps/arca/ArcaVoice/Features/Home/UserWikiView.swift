@@ -132,19 +132,13 @@ struct UserWikiView: View {
                 Spacer(minLength: 8)
                 ArcaHeaderTitlePill(title: L("위키", "Wiki"))
                 Spacer(minLength: 8)
-                Menu {
+                ArcaHeaderRoundMenu(label: L("위키 메뉴", "Wiki options")) {
                     Button(action: generate) {
                         Label(markdown.isEmpty ? L("위키 만들기", "Create wiki") : L("다시 만들기", "Rebuild"),
                               systemImage: "sparkles")
                     }
                     .disabled(isGenerating)
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(ArcaTheme.ink).frame(width: 43, height: 43)
-                        .arcaGlass(radius: 21.5, desktop: true)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(L("위키 메뉴", "Wiki options"))
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
             ScrollView {
