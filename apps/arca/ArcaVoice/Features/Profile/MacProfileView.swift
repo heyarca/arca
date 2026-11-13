@@ -71,7 +71,7 @@ struct MacProfileView: View {
             }
             .background(ArcaTheme.bg).foregroundStyle(ArcaTheme.ink)
             .navigationDestination(isPresented: $editing) { ProfileView().macProfileDestination().onDisappear(perform: reload) }
-            .navigationDestination(isPresented: $settings) { SettingsView(embedded: true).macProfileDestination().onDisappear(perform: reload) }
+            .navigationDestination(isPresented: $settings) { SettingsView().macProfileDestination().onDisappear(perform: reload) }
             .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry).macProfileDestination() }
             .navigationDestination(isPresented: $shop) { ShopView().macProfileDestination() }
             .task(id: refreshGeneration) { await refresh() }

@@ -10,8 +10,6 @@ enum SettingsStatusColor {
 
 struct SettingsView: View {
     #if os(macOS)
-    var embedded = false
-    @Environment(\.dismiss) private var dismiss
     @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
     #endif
     @State private var language = ArcaLanguage.shared
@@ -81,13 +79,6 @@ struct SettingsView: View {
         #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
-        .toolbar {
-            if !embedded {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L("완료", "Done")) { dismiss() }
-                }
-            }
-        }
         #endif
         .onAppear {
             reloadAccounts()
