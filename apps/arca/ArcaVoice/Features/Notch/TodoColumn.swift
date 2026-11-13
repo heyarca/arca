@@ -387,7 +387,7 @@ struct TodoTaskRow: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(label.tint.opacity(0.18), in: Capsule())
-                                    .foregroundStyle(label.tint)
+                                    .foregroundStyle(adaptiveStyle ? ArcaTheme.ink : label.tint)
                             }
                         }
                         .padding(.top, 1)

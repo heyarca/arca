@@ -36,6 +36,7 @@ enum MacActionsPreviews {
                                   autonomyRationale: "I can look for a room, then ask before booking.", source: "preview")
         let running = TodoTask(title: "Prepare the planning recap", actionKind: .draft, source: "preview")
         running.state = .running
+        running.dueAt = Calendar.current.startOfDay(for: .now)
         var step = PlanStep(kind: .todo, title: "Read the planning notes")
         step.begin()
         running.planJSON = ActionPlan.encode([step])
