@@ -569,21 +569,21 @@ struct CompanionHomeView: View {
         case .chat:
             chatPane
         case .condition:
-            VitalsView().background(ArcaTheme.bg).arcaLegacyDark()
+            VitalsView().background(ArcaTheme.bg)
         case .tasks:
             CompanionTodoRail()
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 760)
                 .background(ArcaTheme.bg).arcaLegacyDark()
         case .memory:
-            memoryPane.background(ArcaTheme.bg).arcaLegacyDark()
+            memoryPane.background(ArcaTheme.bg)
         case .day:
             DayLogView { session in
                 selectedSession = session
                 showRecorder = false
                 mode = .library
             }
-            .background(ArcaTheme.bg).arcaLegacyDark()
+            .background(ArcaTheme.bg)
         case .wiki:
             UserWikiView(ownerName: ownerName, facts: facts, sessions: sessions)
         case .library:
