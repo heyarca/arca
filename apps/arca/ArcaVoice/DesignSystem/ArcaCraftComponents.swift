@@ -20,7 +20,7 @@ struct ArcaGlassStyle: ViewModifier {
                             : [Color(hex: 0x5E5E60), Color(hex: 0x656668)],
                         startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 .shadow(color: .black.opacity(desktop && scheme == .dark ? 0.20 : 0.05), radius: 2, y: 1)
-                .shadow(color: .black.opacity(desktop && scheme == .dark ? 0.24 : floating ? 0.08 : 0.06),
+                .shadow(color: .black.opacity(desktop && scheme == .dark ? (floating ? 0.32 : 0.24) : floating ? 0.08 : 0.06),
                         radius: floating ? 24 : 14, y: floating ? 8 : 4)
         }
     }
