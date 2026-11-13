@@ -75,7 +75,6 @@ struct ActionsReviewBody: View {
     @State private var direction = ""
     @State private var revising = false
     @State private var failure: String?
-    @State private var reviewedTaskDraft = false
     @State private var copied = false
 
     var body: some View {
@@ -90,14 +89,7 @@ struct ActionsReviewBody: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .onAppear {
-            if case .task(let task) = subject, task.state == .needsUser {
-                reviewedTaskDraft = true
-            }
-        }
-        .onChange(of: taskState) { _, state in
-            if state == .running, !sending { reviewedTaskDraft = false }
-        }
+
     }
 
     // MARK: Source line ("메일 · mira@example.com · 2시간 전")
@@ -240,7 +232,12 @@ struct ActionsReviewBody: View {
             ActionsDraftText(proposal: p, editing: editing)
                 .disabled(sending || !canEdit)
         case .task(let t):
-            if editing, hasTaskDraft {
+            if t.state == .failed, !hasTaskDraft {
+                Text(L("검토한 초안이 없어요. 뒤로 가서 작업을 다시 시도해 주세요.",
+                       "No reviewed draft is available. Go back and retry the task."))
+                    .arcaTypography(size: 15, lineHeight: 20)
+                    .foregroundStyle(ArcaTheme.mute)
+            } else if editing, hasTaskDraft {
                 TextField(L("초안", "Draft"), text: Binding(
                     get: { t.resultMarkdown ?? "" },
                     set: { text in
@@ -379,18 +376,14 @@ struct ActionsReviewBody: View {
     private var draftText: String {
         switch subject {
         case .proposal(let p): return p.draft
-        case .task(let t): return t.resultMarkdown ?? ""
+        case .task(let t):
+            return t.state == .failed && !hasTaskDraft ? "" : t.resultMarkdown ?? ""
         }
-    }
-
-    private var taskState: TaskState? {
-        if case .task(let task) = subject { return task.state }
-        return nil
     }
 
     private var hasTaskDraft: Bool {
         guard case .task(let t) = subject else { return false }
-        if t.state == .needsUser || reviewedTaskDraft { return true }
+        if t.state == .needsUser { return true }
         return ActionsTaskInfo.hasDraftInLatestRun(t)
     }
 
@@ -518,7 +511,7 @@ struct ActionsReviewBody: View {
     }
 
     private func taskFailure(_ task: TodoTask) -> String {
-        let error = ActionsTaskInfo.loggedSteps(task).last { $0.kind == .failed }?.text
+        let error = ActionsTaskInfo.failureReason(task)
         if let error, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return error }
         return hasTaskDraft
             ? L("보내지 못했어요. 초안을 복사해서 직접 보내 주세요.",
@@ -580,7 +573,6 @@ struct ActionsReviewBody: View {
                                 "Couldn't send. Copy the draft and send it yourself.")
                     return
                 }
-                reviewedTaskDraft = true
                 // Only an explicit Retry restores approval of the existing draft.
                 if t.state == .failed { t.state = .needsUser }
                 await desk.approve(t)

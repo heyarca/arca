@@ -71,7 +71,8 @@ struct ActionsTaskSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             statusLine
-            if let result = task.resultMarkdown, !result.isEmpty {
+            if let result = task.resultMarkdown, !result.isEmpty,
+               task.state != .failed || ActionsTaskInfo.hasDraftInLatestRun(task) {
                 resultBlock(result)
             }
             if isAsking { ActionsAskRow(task: task) }
@@ -143,7 +144,8 @@ struct ActionsTaskSheet: View {
 
     private var buttons: some View {
         VStack(spacing: 8) {
-            if task.resultMarkdown?.isEmpty == false {
+            if task.resultMarkdown?.isEmpty == false,
+               task.state != .failed || ActionsTaskInfo.hasDraftInLatestRun(task) {
                 capsule(L("결과 보기", "View result"), prominent: false) { resultSheet = true }
             }
             if task.state == .open && task.actionKind.isManual {

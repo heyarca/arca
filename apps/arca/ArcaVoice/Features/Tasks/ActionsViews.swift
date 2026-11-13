@@ -455,19 +455,28 @@ enum ActionsTaskInfo {
     }
 
     @MainActor
-    static func failureReason(_ task: TodoTask) -> String? {
+    private static func currentSteps(_ task: TodoTask) -> ArraySlice<TaskStep> {
         let steps = loggedSteps(task)
-        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
-        return steps[latestRun...].last {
-            $0.kind == .failed || $0.kind == .interrupted || $0.kind == .cancelled
-        }?.text ?? task.resultMarkdown
+        let boundary = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
+        return steps[boundary...]
+    }
+
+    @MainActor
+    static func failureReason(_ task: TodoTask) -> String? {
+        let steps = currentSteps(task)
+        guard let terminal = steps.last,
+              terminal.kind == .failed || terminal.kind == .interrupted || terminal.kind == .cancelled else {
+            return task.resultMarkdown
+        }
+        return terminal.text
     }
 
     @MainActor
     static func hasDraftInLatestRun(_ task: TodoTask) -> Bool {
-        let steps = loggedSteps(task)
-        let latestRun = steps.lastIndex { $0.kind == .plan } ?? steps.startIndex
-        return steps[latestRun...].contains { $0.kind == .draft }
+        guard task.resultMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return false }
+        let steps = currentSteps(task)
+        guard steps.contains(where: { $0.kind == .draft }) else { return false }
+        return task.state != .failed || steps.last?.kind == .failed
     }
 
     /// One plain line on what "네" will do — not the classifier's reasoning.

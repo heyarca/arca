@@ -115,6 +115,9 @@ final class TaskEngine {
     /// the permission, so the global autonomy level doesn't gate it.
     func toss(_ task: TodoTask, approved: Bool = false) {
         guard approved ? !task.actionKind.isManual : task.isTossable() else { return }
+        #if os(iOS)
+        task.modelContext?.insert(TaskStep(taskUID: task.uid, text: L("맡긴 작업 시작", "Delegated work started"), kind: .plan))
+        #endif
         task.state = .running
         task.resultMarkdown = L("▸ 시작했어요", "▸ Started")
         task.touch()
