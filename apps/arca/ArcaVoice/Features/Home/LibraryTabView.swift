@@ -101,7 +101,7 @@ struct LibraryTabView: View {
                 showRecorder = true
             }
         }
-        .onChange(of: services.sessionToOpen) { _, session in
+        .onChange(of: services.sessionToOpen, initial: true) { _, session in
             // Ambient surfaces (notch/island) ask us to show a session.
             if let session {
                 showRecorder = false

@@ -701,7 +701,10 @@ struct ProfilePersonView: View {
         }
         #endif
         .navigationDestination(isPresented: $showRecorder) {
-            RecordView(onSaved: { _ in showRecorder = false })
+            RecordView(onSaved: { saved in
+                showRecorder = false
+                services.sessionToOpen = saved
+            })
                 .environment(AppServices.shared.coordinator)
         }
         .quickLookPreview($contactPreviewURL)
