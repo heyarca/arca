@@ -277,6 +277,9 @@ struct ActionsProjectTaskRow: View {
         #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
+        #if os(iOS)
+        ActionsTaskInfo.cancelLocalWork(task)
+        #endif
         task.state = .done
         task.touch()
         try? task.modelContext?.save()

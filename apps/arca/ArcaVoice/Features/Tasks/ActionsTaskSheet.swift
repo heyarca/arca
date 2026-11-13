@@ -194,6 +194,9 @@ struct ActionsTaskSheet: View {
         #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
+        #if os(iOS)
+        ActionsTaskInfo.cancelLocalWork(task)
+        #endif
         task.state = .done
         task.touch()
         try? context.save()
@@ -206,6 +209,9 @@ struct ActionsTaskSheet: View {
     private func delete() {
         #if os(iOS)
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        #endif
+        #if os(iOS)
+        ActionsTaskInfo.cancelLocalWork(task)
         #endif
         task.state = .trashed
         task.touch()

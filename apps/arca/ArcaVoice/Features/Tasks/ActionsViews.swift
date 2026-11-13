@@ -162,6 +162,9 @@ struct ActionsNeedsYouCard: View {
         #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
+        #if os(iOS)
+        ActionsTaskInfo.cancelLocalWork(task)
+        #endif
         task.state = .done
         task.touch()
         try? task.modelContext?.save()
@@ -171,6 +174,9 @@ struct ActionsNeedsYouCard: View {
     /// Tombstone, not a hard delete — a hard delete resurrects on the next
     /// relay pull because the other side still has the task.
     private func delete(_ task: TodoTask) {
+        #if os(iOS)
+        ActionsTaskInfo.cancelLocalWork(task)
+        #endif
         task.state = .trashed
         task.touch()
         try? task.modelContext?.save()
@@ -344,6 +350,9 @@ struct ActionsWorkingRow: View {
         #if os(iOS)
         arcaImpact(.rigid)
         #endif
+        #if os(iOS)
+        ActionsTaskInfo.cancelLocalWork(task)
+        #endif
         task.state = .trashed
         task.touch()
         try? task.modelContext?.save()
@@ -418,6 +427,16 @@ struct ActionsAskRow: View {
 // MARK: - Task facts shared by the sheet and rows
 
 enum ActionsTaskInfo {
+    #if os(iOS)
+    @MainActor
+    static func cancelLocalWork(_ task: TodoTask) {
+        if let desk = TaskEngine.shared.desk,
+           desk.runningIDs.contains(task.uid) || desk.waiting.contains(task.uid) {
+            TaskEngine.shared.cancel(task)
+        }
+    }
+    #endif
+
     @MainActor
     static func loggedSteps(_ task: TodoTask) -> [TaskStep] {
         let uid = task.uid
