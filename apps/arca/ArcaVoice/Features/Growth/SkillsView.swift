@@ -80,7 +80,12 @@ struct SkillsView: View {
             }
             .padding(24)
         }
+        #if os(macOS)
+        .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg.ignoresSafeArea())
+        #else
+        .background(ArcaTheme.bg.ignoresSafeArea())
+        #endif
         .task { await hub.refresh() }
     }
 
@@ -89,10 +94,19 @@ struct SkillsView: View {
             ArcaAvatarView(size: 56)
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("스킬", "Skills"))
+                    #if os(macOS)
+                    .font(ArcaFont.font(22, weight: .semibold))
+                    .tracking(-0.352)
+                    #else
                     .font(.system(.title2, design: .rounded, weight: .bold))
+                    #endif
                 Text(L("Lv.\(progress.level) · 쓸수록 자라요. 잠긴 스킬은 키를 넣거나 앱을 연결하면 열려요.",
                        "Lv.\(progress.level) · Grows as you use it. Add a key or connect an app to unlock skills."))
+                    #if os(macOS)
+                    .font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
+                    #else
                     .font(.callout).foregroundStyle(.white.opacity(0.6))
+                    #endif
                 LevelStrip(progress: progress)
             }
             Spacer()
@@ -130,45 +144,83 @@ private struct SkillCard: View {
                     Circle().fill(skill.tint.opacity(awake ? 0.25 : 0.08)).frame(width: 40, height: 40)
                     Image(systemName: awake ? skill.symbol : "lock.fill")
                         .font(.system(size: 16, weight: .bold))
+                        #if os(macOS)
+                        .foregroundStyle(awake ? ArcaTheme.ink : ArcaTheme.mute)
+                        #else
                         .foregroundStyle(awake ? skill.tint : .white.opacity(0.4))
+                        #endif
                 }
                 VStack(alignment: .leading, spacing: 2) {
+                    #if os(macOS)
+                    Text(skill.name).font(ArcaFont.font(15, weight: .semibold))
+                    #else
                     Text(skill.name).font(.system(.headline, design: .rounded))
+                    #endif
                     HStack(spacing: 3) {
                         ForEach(0..<5, id: \.self) { i in
                             Image(systemName: i < skillLevel ? "star.fill" : "star")
                                 .font(.system(size: 9))
+                                #if os(macOS)
+                                .foregroundStyle(i < skillLevel ? ArcaTheme.o1 : ArcaTheme.mute.opacity(0.4))
+                                #else
                                 .foregroundStyle(i < skillLevel ? skill.tint : .white.opacity(0.2))
+                                #endif
                         }
                         if uses > 0 {
+                            #if os(macOS)
+                            Text(L("\(uses)회", "\(uses)×")).font(ArcaFont.font(12)).foregroundStyle(ArcaTheme.mute)
+                            #else
                             Text(L("\(uses)회", "\(uses)×")).font(.caption).foregroundStyle(.white.opacity(0.4))
+                            #endif
                         }
                     }
                 }
                 Spacer()
             }
+            #if os(macOS)
+            Text(skill.blurb).font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
+            #else
             Text(skill.blurb).font(.callout).foregroundStyle(.white.opacity(0.65))
+            #endif
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(statusText)
+                    #if os(macOS)
+                    .font(ArcaFont.font(12, weight: .medium))
+                    .foregroundStyle(awake ? ArcaTheme.dim : ArcaTheme.o1)
+                    #else
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(awake ? .green : .orange)
+                    #endif
                 Spacer()
                 if awake, skill.tryPrompt != nil {
                     Button(action: onTry) {
                         Label(L("써보기", "Try it"), systemImage: "play.fill")
+                            #if os(macOS)
+                            .font(ArcaFont.font(12, weight: .semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(ArcaTheme.surface2, in: Capsule())
+                            .foregroundStyle(ArcaTheme.ink)
+                            #else
                             .font(.caption.weight(.bold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(skill.tint.opacity(0.22), in: Capsule())
                             .foregroundStyle(skill.tint)
+                            #endif
                     }
                     .buttonStyle(.arcaPress)
                 }
             }
         }
+        #if os(macOS)
+        .padding(18)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        #else
         .padding(14)
         .background(.white.opacity(awake ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(awake ? skill.tint.opacity(0.3) : .white.opacity(0.06)))
+        #endif
     }
 
     private var statusText: String {
@@ -209,19 +261,33 @@ struct LevelStrip: View {
 
     private var level: some View {
         Text("Lv.\(progress.level)")
+            #if os(macOS)
+            .font(ArcaFont.font(12, weight: .semibold))
+            .foregroundStyle(ArcaTheme.o1)
+            #else
             .font(.system(.caption, design: .rounded, weight: .heavy))
             .foregroundStyle(ArcaFace.ember)
+            #endif
     }
 
     private var xp: some View {
         Text("\(progress.xpIntoLevel)/\(progress.xpPerLevel) XP")
+            #if os(macOS)
+            .font(ArcaFont.font(12).monospacedDigit()).foregroundStyle(ArcaTheme.mute)
+            #else
             .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+            #endif
     }
 
     private var coins: some View {
         Label("\(progress.coins)", systemImage: "circle.hexagongrid.circle.fill")
+            #if os(macOS)
+            .font(ArcaFont.font(12, weight: .semibold))
+            .foregroundStyle(ArcaTheme.o1)
+            #else
             .font(.system(.caption, design: .rounded, weight: .bold))
             .foregroundStyle(Color(hex: 0xFFC531))
+            #endif
     }
 
     /// Greedy capsule: fills whatever width is offered (capped at 160pt on the
@@ -230,8 +296,13 @@ struct LevelStrip: View {
     private var xpBar: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
+                #if os(macOS)
+                Capsule().fill(ArcaTheme.surface3)
+                Capsule().fill(ArcaTheme.ember)
+                #else
                 Capsule().fill(.white.opacity(0.10))
                 Capsule().fill(ArcaFace.ember)
+                #endif
                     .frame(width: geo.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
             }
         }
