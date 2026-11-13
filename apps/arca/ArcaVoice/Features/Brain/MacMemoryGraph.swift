@@ -53,8 +53,26 @@ struct MacMemoryGraph: View {
         }
     }
 
-    private func radius(for node: BrainEngine.Node) -> CGFloat {
-        12 + 18 * CGFloat(node.degree)
+    private func radius(for node: BrainEngine.Node, size: CGSize) -> CGFloat {
+        let containmentRadius = min(size.width, size.height) * 0.42
+        let spacing = sqrt(.pi * containmentRadius * containmentRadius / CGFloat(max(engine.nodes.count, 1)))
+        return (12 + 18 * CGFloat(node.degree)) * min(1, spacing / 60)
+    }
+
+    private func labeledNodeIDs(_ nodes: [BrainEngine.Node], hasSearch: Bool) -> Set<String> {
+        guard nodes.count > 20 else { return Set(nodes.map(\.id)) }
+        let ranked = nodes.sorted { lhs, rhs in
+            lhs.degree == rhs.degree ? lhs.id < rhs.id : lhs.degree > rhs.degree
+        }
+        var ids = Set(ranked.prefix(4).map(\.id))
+        if let selected = engine.selectedNode {
+            ids.insert(selected)
+            for edge in engine.edgesTouching(selected) { ids.insert(edge.a); ids.insert(edge.b) }
+        }
+        if hasSearch {
+            for node in nodes where engine.nodeMatches(node.id, query: search) { ids.insert(node.id) }
+        }
+        return ids
     }
 
     private func screenPoint(_ point: CGPoint, size: CGSize) -> CGPoint {
@@ -69,7 +87,7 @@ struct MacMemoryGraph: View {
         for node in engine.nodes where !engine.hiddenKinds.contains(node.kind) {
             let center = screenPoint(node.position, size: size)
             let distance = hypot(center.x - point.x, center.y - point.y)
-            if distance <= radius(for: node) * zoom * pinchDelta + 14,
+            if distance <= radius(for: node, size: size) * zoom * pinchDelta + 14,
                closest == nil || distance < closest!.distance {
                 closest = (node.id, distance)
             }
@@ -90,22 +108,22 @@ struct MacMemoryGraph: View {
         let positions = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, screenPoint($0.position, size: size)) })
         let selected = engine.selectedNode
         let hasSearch = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let neighbors = Set(selected.map { engine.edgesTouching($0).flatMap { [$0.a, $0.b] } } ?? [])
+        let labeled = labeledNodeIDs(nodes, hasSearch: hasSearch)
         for edge in engine.edges {
             guard let a = positions[edge.a], let b = positions[edge.b] else { continue }
             let dimmed = hasSearch
-                ? !(engine.nodeMatches(edge.a, query: search) || engine.nodeMatches(edge.b, query: search))
-                : selected != nil && edge.a != selected && edge.b != selected
+                && !(engine.nodeMatches(edge.a, query: search) || engine.nodeMatches(edge.b, query: search))
             var path = Path()
             path.move(to: a)
             path.addLine(to: b)
-            context.stroke(path, with: .color(ArcaTheme.ink.opacity(dimmed ? 0.05 : 0.16)), lineWidth: 1.5)
+            let color = edge.isInsight ? ArcaTheme.o1 : ArcaTheme.ink.opacity(0.16)
+            context.stroke(path, with: .color(color.opacity(dimmed ? 0.28 : 1)), lineWidth: 1.5)
         }
         for node in nodes {
             guard let center = positions[node.id] else { continue }
             let matches = !hasSearch || engine.nodeMatches(node.id, query: search)
-            let dimmed = hasSearch ? !matches : selected != nil && node.id != selected && !neighbors.contains(node.id)
-            let r = radius(for: node) * zoom * pinchDelta
+            let dimmed = hasSearch && !matches
+            let r = radius(for: node, size: size) * zoom * pinchDelta
             context.drawLayer { layer in
                 layer.opacity = dimmed ? 0.28 : 1
                 let circle = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
@@ -115,12 +133,14 @@ struct MacMemoryGraph: View {
                 let outline = Path(ellipseIn: CGRect(x: center.x - r - strokeWidth / 2,
                     y: center.y - r - strokeWidth / 2, width: r * 2 + strokeWidth, height: r * 2 + strokeWidth))
                 layer.stroke(outline, with: .color(isSelected ? ArcaTheme.ink.opacity(0.9) : ArcaTheme.bg), lineWidth: strokeWidth)
-                let large = node.degree >= 1.0 / 3.0 || isSelected
-                let label = node.label.count > 28 ? String(node.label.prefix(28)) + "…" : node.label
-                layer.draw(Text(label)
-                    .font(ArcaFont.font(large ? 13 : 12, weight: large ? .semibold : .medium))
-                    .foregroundStyle(node.degree > 0 || isSelected ? ArcaTheme.ink : ArcaTheme.dim),
-                    at: CGPoint(x: center.x + r + 7, y: center.y), anchor: .leading)
+                if labeled.contains(node.id) {
+                    let large = node.degree >= 1.0 / 3.0 || isSelected
+                    let label = node.label.count > 28 ? String(node.label.prefix(28)) + "…" : node.label
+                    layer.draw(Text(label)
+                        .font(ArcaFont.font(large ? 13 : 12, weight: large ? .semibold : .medium))
+                        .foregroundStyle(node.degree > 0 || isSelected ? ArcaTheme.ink : ArcaTheme.dim),
+                        at: CGPoint(x: center.x + r + 7, y: center.y), anchor: .leading)
+                }
             }
         }
     }

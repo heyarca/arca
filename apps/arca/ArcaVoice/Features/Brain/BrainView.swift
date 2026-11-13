@@ -5,13 +5,10 @@ import ArcaVoiceKit
 
 #if os(macOS)
 struct BrainView: View {
-    var searchQuery: String = ""
     @State private var search = ""
 
     var body: some View {
         MacMemoryPane(search: $search)
-            .onAppear { search = searchQuery }
-            .onChange(of: searchQuery) { _, query in search = query }
     }
 }
 #else

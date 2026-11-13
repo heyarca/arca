@@ -3,16 +3,17 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-extension MacMemoryPane {
-    init(search: Binding<String>, previewEngine: BrainEngine) {
-        self.init(search: search, engine: previewEngine)
-    }
-}
-
 @MainActor
 enum MacMemoryFixtures {
-    /// Every capture gets a separate store, including the empty state.
+    private static let scenes: [String: (container: ModelContainer, engine: BrainEngine)] =
+        Dictionary(uniqueKeysWithValues: ["", "-empty", "-error", "-long-ko", "-many"].map { ($0, makeScene(state: $0)) })
+
     static func make(state: String = "") -> (container: ModelContainer, engine: BrainEngine) {
+        scenes[state]!
+    }
+
+    /// Retain each isolated in-memory store for the entire render process.
+    private static func makeScene(state: String) -> (container: ModelContainer, engine: BrainEngine) {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
                              SpeakerRecord.self, SessionNote.self, MemoryFact.self, TodoTask.self,
                              TaskStep.self, ChatLogEntry.self, ReplyProposal.self, ActionProposal.self])
@@ -20,7 +21,7 @@ enum MacMemoryFixtures {
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         container.mainContext.autosaveEnabled = false
         let engine = state == "-empty" ? BrainEngine() : selected(context: container.mainContext,
-            longText: state == "-long-ko", extraCount: state == "-many" ? 60 : 0)
+            longText: state == "-long-ko", extraCount: state == "-many" ? 138 : 0)
         if state == "-error" { engine.lastError = "Fictional error: connecting memories failed." }
         return (container, engine)
     }
@@ -28,7 +29,7 @@ enum MacMemoryFixtures {
     /// Seed only an isolated, in-memory render context. Persistent IDs survive the pane's load task.
     static func selected(context: ModelContext, longText: Bool = false, extraCount: Int = 0) -> BrainEngine {
         let engine = BrainEngine()
-        let remembered = Date(timeIntervalSince1970: 1_794_528_240)
+        let remembered = Calendar.current.startOfDay(for: .now).addingTimeInterval(12 * 3600)
         let selectedText = longText
             ? "가상의 아주 긴 회의 기억: 다음 분기 고객 인터뷰 결과와 제품 요구 사항을 금요일까지 검토하기로 했어요. 미나는 초안에 고객의 실제 요청과 구현 범위, 확인이 필요한 항목을 각각 정리하고 다음 회의에서 팀과 함께 검토할 예정이에요."
             : "Mina reviews the draft by Friday"
@@ -71,7 +72,6 @@ enum MacMemoryFixtures {
             let fact = MemoryFact(text: "Fictional workshop memory \(index)", kind: "fact", source: "manual",
                 createdAt: remembered.addingTimeInterval(-Double(index + samples.count)))
             context.insert(fact)
-            positionedFacts.append((fact, CGPoint(x: 40 + (index % 10) * 100, y: 60 + (index / 10) * 80)))
         }
         try! context.save()
         engine.load(context: context)
@@ -79,10 +79,12 @@ enum MacMemoryFixtures {
             positionedFacts.map { ("fact-\(String(describing: $0.0.persistentModelID))", $0.1) }
             + positionedSessions.map { ("session-\(String(describing: $0.0.persistentModelID))", $0.1) })
         for _ in 0..<320 { engine.tick(size: CGSize(width: 1160, height: 640)) }
-        for index in engine.nodes.indices {
-            if let position = positions[engine.nodes[index].id] { engine.nodes[index].position = position }
-            engine.nodes[index].velocity = .zero
-            engine.nodes[index].seeded = true
+        if extraCount == 0 {
+            for index in engine.nodes.indices {
+                if let position = positions[engine.nodes[index].id] { engine.nodes[index].position = position }
+                engine.nodes[index].velocity = .zero
+                engine.nodes[index].seeded = true
+            }
         }
         if let selectedFact { engine.selectedNode = "fact-\(String(describing: selectedFact.persistentModelID))" }
         return engine

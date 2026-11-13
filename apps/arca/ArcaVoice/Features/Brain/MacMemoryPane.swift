@@ -7,11 +7,17 @@ struct MacMemoryPane: View {
     @Binding var search: String
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var scheme
-    @State var engine = BrainEngine()
+    @State private var engine: BrainEngine
     @State private var searchExpanded = false
     @FocusState private var searchFocused: Bool
     @State private var pulseOn = false
     @State private var memoryToForget: String?
+
+    init(search: Binding<String>, engine: BrainEngine = BrainEngine()) {
+        _search = search
+        _engine = State(initialValue: engine)
+        _searchExpanded = State(initialValue: !search.wrappedValue.isEmpty)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,7 +31,7 @@ struct MacMemoryPane: View {
                         .background(ArcaTheme.surface, in: Capsule())
                         .frame(maxWidth: 394)
                         .focused($searchFocused)
-                        .onExitCommand { searchExpanded = false }
+                        .onExitCommand { closeSearch() }
                 }
                 ViewThatFits(in: .horizontal) {
                     filters
@@ -64,6 +70,10 @@ struct MacMemoryPane: View {
             }
         }
         .task { engine.load(context: context) }
+        .onAppear { if !search.isEmpty { searchExpanded = true } }
+        .onChange(of: search) { _, query in
+            if !query.isEmpty { searchExpanded = true }
+        }
         .onChange(of: engine.isWeaving) { _, weaving in
             if weaving {
                 withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulseOn = true }
@@ -89,23 +99,18 @@ struct MacMemoryPane: View {
 
     private var header: some View {
         ZStack {
-            Text(L("기억", "Memory"))
-                .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
-                .padding(.horizontal, 16).frame(height: 42)
-                .arcaGlass(radius: 21, desktop: true)
+            ArcaHeaderTitlePill(title: L("기억", "Memory"), desktop: true)
                 .contextMenu { graphMenu }
             HStack(spacing: 8) {
                 Spacer()
-                Button {
-                    searchExpanded.toggle()
-                    searchFocused = searchExpanded
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 20, weight: .medium))
-                        .frame(width: 43, height: 43)
-                        .arcaGlass(radius: 21.5, desktop: true)
+                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("기억 검색", "Search memories"), desktop: true) {
+                    if searchExpanded {
+                        closeSearch()
+                    } else {
+                        searchExpanded = true
+                        searchFocused = true
+                    }
                 }
-                .accessibilityLabel(L("기억 검색", "Search memories"))
                 .help(L("기억 검색", "Search memories"))
                 Button {
                     Task { await engine.weaveInsights(context: context) }
@@ -197,7 +202,6 @@ struct MacMemoryPane: View {
                 }
             }
         }
-        .onExitCommand { engine.selectedNode = nil }
     }
 
     private func memoryFields(_ node: BrainEngine.Node, text: String,
@@ -212,7 +216,7 @@ struct MacMemoryPane: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
-                Text(L("기억한 날짜: ", "Remembered ") + node.createdAt.formatted(date: .abbreviated, time: .shortened))
+                Text(rememberedLabel(node.createdAt))
                     .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
             }
             ArcaInfoFields {
@@ -221,13 +225,49 @@ struct MacMemoryPane: View {
                     ArcaInfoField(label: L("출처", "From"), value: sourceLabel(node.source))
                 }
                 if !linkedNodes.isEmpty {
-                    ArcaInfoField(label: L("연결된 생각", "Linked to"), value: linkedNodes.map(\.label).joined(separator: ", "))
+                    linkedMemories(linkedNodes)
                 }
                 if !insightLines.isEmpty {
                     ArcaInfoField(label: L("이어진 인사이트", "Linked insights"), value: insightLines.joined(separator: "\n"))
                 }
             }
         }
+    }
+
+    private func closeSearch() {
+        search = ""
+        searchExpanded = false
+        searchFocused = false
+    }
+
+    private func rememberedLabel(_ date: Date) -> String {
+        if Calendar.current.isDateInToday(date) { return L("오늘 기억했어요", "Remembered today") }
+        if Calendar.current.isDateInYesterday(date) { return L("어제 기억했어요", "Remembered yesterday") }
+        return L("기억한 날짜: ", "Remembered ") + date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func linkedMemories(_ nodes: [BrainEngine.Node]) -> some View {
+        var names = AttributedString()
+        for (index, node) in nodes.enumerated() {
+            if index > 0 { names += AttributedString(", ") }
+            var name = AttributedString(node.label)
+            name.link = URL(string: "arca-memory://linked/\(index)")
+            names += name
+        }
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(L("연결된 생각", "Linked to"))
+                .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+            Text(names)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .tint(ArcaTheme.link)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard url.scheme == "arca-memory", url.host == "linked",
+                          let index = Int(url.lastPathComponent), nodes.indices.contains(index) else { return .discarded }
+                    engine.selectedNode = nodes[index].id
+                    return .handled
+                })
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func sourceLabel(_ source: String) -> String {
