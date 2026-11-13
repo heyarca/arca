@@ -407,18 +407,10 @@ struct RecordView: View {
             .arcaGlass(radius: 21, desktop: true)
             HStack {
                 Spacer()
-                Menu {
+                ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                     Button(L("녹음 끝내기", "Stop and save"), action: stopRecording)
                         .disabled(coordinator.phase == .stopping)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 20, weight: .medium))
-                        .frame(width: 43, height: 43)
-                        .arcaGlass(radius: 21.5, desktop: true)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel(L("더 보기", "More"))
             }
         }
         .frame(height: 43)
@@ -464,10 +456,10 @@ struct RecordView: View {
                 Text(L("메모", "Rough notes"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
             }
-            TextField(L("메모를 입력하세요", "Write a note"), text: $coordinator.roughNotes, axis: .vertical)
-                .textFieldStyle(.plain)
+            TextEditor(text: $coordinator.roughNotes)
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                .lineLimit(1...12)
+                .scrollContentBackground(.hidden)
+                .frame(height: 80)
                 .accessibilityLabel(L("메모", "Rough notes"))
             Text(L("이야기하며 메모하세요. 녹음을 멈추면 ARCA가 정리해요.",
                    "Type while you talk. ARCA cleans this up after you stop."))
