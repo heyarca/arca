@@ -271,7 +271,11 @@ struct SettingsView: View {
             }
 
             NavigationLink {
+                #if os(macOS)
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                #else
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                #endif
             } label: {
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
@@ -439,8 +443,8 @@ struct SettingsView: View {
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.
     @ViewBuilder private var fullSections: some View {
             accountSection
-
             #if os(macOS)
+
             Section(L("외관", "Appearance")) {
                 Picker(L("외관", "Appearance"), selection: $appearance) {
                     ForEach(MacAppearance.allCases) { choice in
@@ -453,22 +457,36 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
+                    #if os(macOS)
+                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                    #else
                     ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #endif
                 } label: {
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
                 }
                 NavigationLink {
+                    #if os(macOS)
+                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                    #else
                     SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #endif
                 } label: {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
                 NavigationLink {
                     BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #if os(macOS)
+                    .macProfileDestination(placement: .insertedHeader)
+                    #endif
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
                 NavigationLink {
                     StorageSettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
                 }
@@ -510,6 +528,9 @@ struct SettingsView: View {
             Section(L("내 정보", "My Info")) {
                 NavigationLink {
                     ProfileView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
                 }

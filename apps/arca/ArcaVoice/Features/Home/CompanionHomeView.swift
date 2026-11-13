@@ -514,20 +514,13 @@ struct CompanionHomeView: View {
             .background(ArcaTheme.bg)
         case .wiki, .library:
             CompanionLibraryView(selectedSession: $selectedSession, showRecorder: $showRecorder, mode: $mode)
-        case .skills:
-            SkillsView { prompt in
+        case .profile, .settings, .skills, .shop:
+            MacProfileView(onNavigate: { mode = $0 }, onTry: { prompt in
                 // "Try it" drops the sample request into a fresh chat and sends it.
                 startEmptyChat()
                 chat.draftText = prompt
                 chat.send()
-            }
-            .background(ArcaTheme.bg).arcaLegacyDark()
-        case .shop:
-            ShopView().background(ArcaTheme.bg).arcaLegacyDark()
-        case .profile:
-            ProfileTabView()
-        case .settings:
-            NavigationStack { SettingsView(embedded: true) }
+            }, destination: mode)
         }
     }
 

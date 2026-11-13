@@ -325,6 +325,7 @@ enum ChatTaskPreviews {
         ArcaCraftPreviews.render(to: dir)
         LibraryCraftPreviews.renderAll(into: dir)
         ProfileCraftPreviews.renderAll(into: dir)
+        MacProfilePreviews.render(to: dir)
         ActionsCraftPreviews.renderAll(into: dir)
         MacRegressionPreviews.render(to: dir)
         MacChatPreviews.render(to: dir)

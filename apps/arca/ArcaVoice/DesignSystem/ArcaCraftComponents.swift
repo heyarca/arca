@@ -114,6 +114,7 @@ struct ArcaHeaderCapsuleButton: View {
 
 struct ArcaHeaderIdentity<Avatar: View>: View {
     var name: String
+    var desktop: Bool = false
     @ViewBuilder var avatar: () -> Avatar
 
     var body: some View {
@@ -121,7 +122,7 @@ struct ArcaHeaderIdentity<Avatar: View>: View {
             avatar().frame(width: 58, height: 58).zIndex(1)
             Text(name).arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
                 .lineLimit(1).minimumScaleFactor(0.7)
-                .frame(width: 66, height: 33).arcaGlass(radius: 16.5)
+                .frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: desktop)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
     }
@@ -154,10 +155,11 @@ struct ArcaTextBubble<Content: View>: View {
 
 struct ArcaInfoCard<Content: View>: View {
     var maxWidth: CGFloat = 394
+    var bottomPadding: CGFloat = 18
     @ViewBuilder var content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12, content: content)
-            .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 18)
+            .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, bottomPadding)
             .frame(maxWidth: maxWidth, alignment: .leading)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .foregroundStyle(ArcaTheme.ink)

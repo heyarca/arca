@@ -36,11 +36,18 @@ struct SkinsView: View {
                     Label(rolling ? L("굴리는 중", "Rolling")
                                   : L("주사위 굴리기", "Roll the dice"),
                           systemImage: "dice.fill")
+                        #if os(macOS)
+                        .font(ArcaFont.font(14, weight: .semibold))
+                        .padding(.horizontal, 22).padding(.vertical, 10)
+                        .background(ArcaTheme.primaryButton, in: Capsule())
+                        .foregroundStyle(ArcaTheme.primaryGlyph)
+                        #else
                         .font(.headline)
                         .padding(.horizontal, 22).padding(.vertical, 10)
                         .background(ArcaSkins.current.mid, in: Capsule())
                         .foregroundStyle(.white)
                         .shadow(color: ArcaSkins.current.mid.opacity(0.5), radius: 8)
+                        #endif
                 }
                 .buttonStyle(.arcaPress)
                 // No .disabled(rolling) — tapping again mid-roll cancels and
@@ -56,14 +63,21 @@ struct SkinsView: View {
                                 wearing = skin.id
                             }
                         }
+                        #if !os(macOS)
                         .opacity(CompanionProgress.shared.owns(skinId: skin.id) ? 1 : 0.45)
+                        #endif
                     }
                 }
                 .padding(.horizontal, 16)
             }
             .padding(.vertical, 18)
         }
+        #if os(macOS)
+        .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg.ignoresSafeArea())
+        #else
+        .background(ArcaTheme.bg.ignoresSafeArea())
+        #endif
         .navigationTitle(L("스킨", "Skins"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -103,22 +117,51 @@ private struct SkinCard: View {
                 ArcaFace(mood: isWorn ? .happy : .idle, size: 76, halo: false,
                          skinOverride: skin)
                     .frame(height: 84)
+                    #if os(macOS)
+                    .opacity(CompanionProgress.shared.owns(skinId: skin.id) ? 1 : 0.45)
+                    #endif
                 Text(skin.name)
+                    #if os(macOS)
+                    .font(ArcaFont.font(14, weight: .semibold))
+                    .foregroundStyle(ArcaTheme.ink)
+                    #else
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
+                    #endif
                 Text(skin.flavor)
+                    #if os(macOS)
+                    .font(ArcaFont.font(12))
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.5))
+                    #endif
                     .lineLimit(1)
                 Text(isWorn ? L("쓰는 중", "Wearing") : L("쓰기", "Wear"))
+                    #if os(macOS)
+                    .font(ArcaFont.font(12, weight: .semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(isWorn ? ArcaTheme.primaryButton : ArcaTheme.surface2, in: Capsule())
+                    .foregroundStyle(isWorn ? ArcaTheme.primaryGlyph : ArcaTheme.ink)
+                    #else
                     .font(.caption.weight(.heavy))
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(isWorn ? AnyShapeStyle(skin.mid) : AnyShapeStyle(.white.opacity(0.1)),
                                 in: Capsule())
                     .foregroundStyle(.white)
+                    #endif
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
+            #if os(macOS)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay {
+                if isWorn {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(ArcaTheme.ink.opacity(0.25))
+                }
+            }
+            #else
             .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18))
             .overlay {
                 if isWorn {
@@ -127,6 +170,7 @@ private struct SkinCard: View {
                         .shadow(color: skin.mid.opacity(0.6), radius: 6)
                 }
             }
+            #endif
         }
         .buttonStyle(.arcaPress)
     }
