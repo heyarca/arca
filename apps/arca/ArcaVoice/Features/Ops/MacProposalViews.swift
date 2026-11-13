@@ -93,7 +93,7 @@ struct ProposalCard: View {
 
             if proposal.planJSON != nil {
                 // Already done (or failed, with a retry) — no question to ask.
-                PlanStepList(steps: ActionPlan.decode(proposal.planJSON)) {
+                PlanStepList(steps: ActionPlan.decode(proposal.planJSON), adaptiveStyle: true) {
                     await ProposalEngine.shared.accept(proposal, context: context)
                 }
             } else {
