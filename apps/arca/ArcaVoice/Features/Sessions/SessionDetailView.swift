@@ -17,7 +17,10 @@ struct SessionDetailView: View {
     #if os(iOS)
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
-    @State private var draftToReview: TodoTask?
+    private struct DraftReference: Identifiable {
+        let id: UUID
+    }
+    @State private var draftToReview: DraftReference?
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewDraftPresented = false
     #endif
@@ -467,8 +470,8 @@ struct SessionDetailView: View {
             .background(ArcaTheme.bg)
         }
         .navigationTitle(displayTitle)
-        .sheet(item: $draftToReview) { task in
-            ActionsReviewScreen(subject: .task(task)) { _ in draftToReview = nil }
+        .sheet(item: $draftToReview) { reference in
+            SessionDraftReview(taskID: reference.id) { draftToReview = nil }
         }
         #if DEBUG && targetEnvironment(simulator)
         .task(id: pendingTasks.map(\.uid)) {
@@ -476,7 +479,7 @@ struct SessionDetailView: View {
                   !previewDraftPresented,
                   let task = LibraryPendingDrafts.tasks(for: session, from: pendingTasks).first else { return }
             previewDraftPresented = true
-            draftToReview = task
+            draftToReview = DraftReference(id: task.uid)
         }
         #endif
         .sheet(isPresented: $showingMeetingChat) {
@@ -739,7 +742,7 @@ struct SessionDetailView: View {
                     }
                 }
                 ArcaActionCard(caption: task.title, symbol: "doc.text") {
-                    Button { draftToReview = task } label: {
+                    Button { draftToReview = DraftReference(id: task.uid) } label: {
                         (Text(L("초안 · ", "Draft · ")).foregroundStyle(ArcaTheme.mute)
                             + Text(L("검토하기", "Review")).fontWeight(.medium))
                             .frame(maxWidth: .infinity, minHeight: 50)
@@ -1585,6 +1588,39 @@ enum MacRegressionPreviews {
             try? representation.representation(using: .png, properties: [:])?
                 .write(to: directory.appendingPathComponent("\(name).png"))
         }
+    }
+}
+#endif
+
+#if os(iOS)
+private struct SessionDraftReview: View {
+    @Query private var tasks: [TodoTask]
+    let onSent: () -> Void
+    #if DEBUG && targetEnvironment(simulator)
+    @Environment(\.modelContext) private var context
+    #endif
+
+    init(taskID: UUID, onSent: @escaping () -> Void) {
+        _tasks = Query(filter: #Predicate<TodoTask> { $0.uid == taskID })
+        self.onSent = onSent
+    }
+
+    var body: some View {
+        Group {
+            if let task = tasks.first {
+                ActionsReviewScreen(subject: .task(task)) { _ in onSent() }
+            } else {
+                ChatUnavailableView()
+            }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-arcaLibraryDeleteDraft"), let task = tasks.first {
+                context.delete(task)
+                try? context.save()
+            }
+        }
+        #endif
     }
 }
 #endif
