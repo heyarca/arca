@@ -42,17 +42,12 @@ struct CompanionTodoRail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Menu {
+                ArcaTitleMenu(title: L("확인이 필요해요", "Needs you"), size: 16, lineHeight: 20,
+                              weight: .semibold, tracking: -0.16) {
                     Button(L("할 일 추가", "Add task")) { showQuickAdd = true }
                     Button(L("ARCA의 제안 \(suggestions.count)개", "\(suggestions.count) ARCA suggestions")) { showSuggestions = true }
                     Toggle(L("대신 처리한 일 보기", "Show handled tasks"), isOn: $showProcessed)
-                } label: {
-                    Text(L("확인이 필요해요", "Needs you"))
-                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .font(ArcaFont.font(16, weight: .semibold))
-                .foregroundStyle(ArcaTheme.ink).tint(ArcaTheme.ink).fixedSize()
                 .help(L("할 일 추가 및 ARCA의 제안", "Add tasks and view ARCA suggestions"))
                 .accessibilityLabel(L("확인 패널 메뉴", "Needs you menu"))
                 .accessibilityValue(L("제안 \(suggestions.count)개", "\(suggestions.count) suggestions"))
