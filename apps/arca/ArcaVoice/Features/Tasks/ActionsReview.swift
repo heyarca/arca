@@ -91,6 +91,7 @@ struct ActionsReviewBody: View {
     var desktop = false
     var project: ActionsBoard.Project? = nil
     var onEvent: (ActionsEvent) -> Void = { _ in }
+    var focusRequest: UUID? = nil
     @State private var showLegacyControls = false
     @FocusState private var reviewFocused: Bool
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
@@ -688,7 +689,10 @@ private extension ActionsReviewBody {
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
         .focusable().focused($reviewFocused).focusEffectDisabled()
-        .onAppear { reviewFocused = true }
+        .onAppear { if focusRequest != nil { reviewFocused = true } }
+        .onChange(of: focusRequest) { _, request in
+            if request != nil { reviewFocused = true }
+        }
         .onKeyPress(.return, phases: .down) { press in
             guard press.modifiers == .command, !showLegacyControls else { return .ignored }
             if showDirection {
@@ -887,7 +891,7 @@ private extension ActionsReviewBody {
 extension ActionsReviewBody {
     static func preview(subject: ActionsReviewScreen.Subject, direction: String? = nil,
                         editing: Bool = false, sending: Bool = false) -> ActionsReviewBody {
-        var view = ActionsReviewBody(subject: subject, onSent: { _ in }, desktop: true)
+        var view = ActionsReviewBody(subject: subject, onSent: { _ in }, desktop: true, focusRequest: UUID())
         view._showDirection = State(initialValue: direction != nil)
         view._direction = State(initialValue: direction ?? "")
         view._editing = State(initialValue: editing)

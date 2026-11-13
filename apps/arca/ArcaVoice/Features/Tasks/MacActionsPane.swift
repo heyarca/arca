@@ -46,6 +46,7 @@ struct MacActionsContent: View {
     let onOpenRecording: (String) -> Void
     @State private var segment: Segment = .needsYou
     @State private var selection: Selection?
+    @State private var reviewFocusRequest: UUID?
     @State private var draft = ""
     @State private var showQuickAdd = false
     @State private var taskDetails: TodoTask?
@@ -113,7 +114,9 @@ struct MacActionsContent: View {
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
         .onChange(of: visible.map(\.id), initial: true) {
-            selection = active
+            let next = active
+            if selection?.id != next?.id { reviewFocusRequest = nil }
+            selection = next
         }
         .onChange(of: selectedReplyState) { _, state in
             if state == "sent", case .reply(let reply)? = selection { sent(.proposal(reply)) }
@@ -123,6 +126,7 @@ struct MacActionsContent: View {
             if old == TaskState.running.rawValue {
                 sent(.task(task))
             } else {
+                reviewFocusRequest = nil
                 selection = visible.first
             }
         }
@@ -130,7 +134,7 @@ struct MacActionsContent: View {
             ActionsQuickAddSheet().frame(width: 460, height: 300)
         }
         .sheet(item: $taskDetails) { task in
-            ActionsTaskSheet(task: task) { selection = .task($0); taskDetails = nil }
+            ActionsTaskSheet(task: task) { select(.task($0)); taskDetails = nil }
                 .frame(width: 460, height: 640)
         }
         .sheet(item: $result) { TaskResultSheet(task: $0).frame(width: 540, height: 640) }
@@ -150,7 +154,7 @@ struct MacActionsContent: View {
             .padding(.leading, 8).frame(height: 44)
             HStack(spacing: 0) {
                 ForEach(Segment.allCases, id: \.self) { item in
-                    Button { segment = item; selection = nil } label: {
+                    Button { segment = item; reviewFocusRequest = nil; selection = nil } label: {
                         Text(item.label)
                             .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                             .foregroundStyle(segment == item ? ArcaTheme.ink : ArcaTheme.mute)
@@ -264,11 +268,16 @@ struct MacActionsContent: View {
         }
         .truncationMode(.tail)
         .contentShape(RoundedRectangle(cornerRadius: 26))
-        .onTapGesture { selection = item }
+        .onTapGesture { select(item) }
     }
 
     private func selectButton(_ item: Selection, muted: String? = nil, title: String) -> some View {
-        Button { selection = item } label: { pillText(muted: muted, title: title) }.buttonStyle(.plain)
+        Button { select(item) } label: { pillText(muted: muted, title: title) }.buttonStyle(.plain)
+    }
+
+    private func select(_ item: Selection) {
+        selection = item
+        reviewFocusRequest = UUID()
     }
 
     private func pillText(muted: String?, title: String) -> some View {
@@ -287,14 +296,16 @@ struct MacActionsContent: View {
                     receipt(.proposal(reply))
                 } else {
                     ActionsReviewBody(subject: .proposal(reply), onSent: sent, onClose: { selection = nil },
-                                      onOpenRecording: onOpenRecording, desktop: true, onEvent: handle)
+                                      onOpenRecording: onOpenRecording, desktop: true, onEvent: handle,
+                                      focusRequest: selection?.id == reply.uid ? reviewFocusRequest : nil)
                         .id(reply.uid)
                 }
             case .task(let task):
                 if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task))
                     || (segment == .needsYou && task.state == .running && ActionsTaskInfo.hasDraftInLatestRun(task)) {
                     ActionsReviewBody(subject: .task(task), onSent: sent, onClose: { selection = nil },
-                                      onOpenRecording: onOpenRecording, desktop: true, project: project(task), onEvent: handle)
+                                      onOpenRecording: onOpenRecording, desktop: true, project: project(task), onEvent: handle,
+                                      focusRequest: selection?.id == task.uid ? reviewFocusRequest : nil)
                         .id(task.uid)
                 } else if task.state == .done {
                     receipt(.task(task), project: project(task))
@@ -395,6 +406,7 @@ struct MacActionsContent: View {
         case .task(let task): id = task.uid
         }
         guard selection?.id == id, segment != .done else { return }
+        reviewFocusRequest = nil
         segment = .done
         switch subject {
         case .proposal(let p): selection = .reply(p)
@@ -404,8 +416,8 @@ struct MacActionsContent: View {
 
     private func handle(_ event: ActionsEvent) {
         switch event {
-        case .reviewProposal(let p): segment = .needsYou; selection = .reply(p)
-        case .reviewTask(let t): segment = .needsYou; selection = .task(t)
+        case .reviewProposal(let p): segment = .needsYou; select(.reply(p))
+        case .reviewTask(let t): segment = .needsYou; select(.task(t))
         case .receipt(let p): segment = .done; selection = .reply(p)
         case .receiptTask(let t): segment = .done; selection = .task(t)
         case .openTask(let t): taskDetails = t
