@@ -10,6 +10,9 @@ import UIKit
 /// opens the one-screen 캘린더 연결 and re-runs when it closes.
 struct PlanStepList: View {
     let steps: [PlanStep]
+    #if os(macOS)
+    var adaptiveStyle = false
+    #endif
     /// Runs the plan again (idempotent: done steps are skipped).
     let rerun: () async -> Void
 
@@ -38,9 +41,11 @@ struct PlanStepList: View {
                 .accessibilityHidden(true)
             #if os(macOS)
             (Text(step.label(korean: korean))
-                .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
+                .foregroundStyle(adaptiveStyle
+                    ? AnyShapeStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
+                    : step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
              + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
-                .foregroundStyle(ArcaSkins.current.mid)
+                .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
                 .fontWeight(.bold))
                 .font(.caption)
                 .multilineTextAlignment(.leading)
