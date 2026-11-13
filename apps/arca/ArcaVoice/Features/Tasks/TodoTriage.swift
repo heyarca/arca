@@ -76,7 +76,6 @@ enum TodoTriage {
             + tasks.map(NeedsYouItem.task)
     }
     #endif
-
     // MARK: - Sweep
 
     /// How long an untouched AI suggestion stays before it's auto-retired.
