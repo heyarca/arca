@@ -294,6 +294,7 @@ struct ArcaPetFrame: View {
     /// 0…1 live mic level — listening rings swell with it.
     var level: Double = 0
     var showsShadow = true
+    var ornamentInk: Color? = nil
 
     var body: some View {
         let s = size
@@ -481,7 +482,7 @@ struct ArcaPetFrame: View {
                 let b = max(0, sin((t * 4 - Double(i) * 0.7)))
                 Circle()
                     #if os(iOS)
-                    .fill(ArcaTheme.ink.opacity(0.55 + b * 0.45))
+                    .fill((ornamentInk ?? ArcaTheme.ink).opacity(0.55 + b * 0.45))
                     #else
                     .fill(.white.opacity(0.55 + b * 0.45))
                     #endif
@@ -512,7 +513,7 @@ struct ArcaPetFrame: View {
                 Text("z")
                     .font(.system(size: s * (0.07 + p * 0.06), weight: .heavy, design: .rounded))
                     #if os(iOS)
-                    .foregroundStyle(ArcaTheme.ink.opacity(sin(p * .pi) * 0.8))
+                    .foregroundStyle((ornamentInk ?? ArcaTheme.ink).opacity(sin(p * .pi) * 0.8))
                     #else
                     .foregroundStyle(.white.opacity(sin(p * .pi) * 0.8))
                     #endif
@@ -776,7 +777,8 @@ struct ArcaPetAvatar: View {
     var pose = PetPose()
 
     var body: some View {
-        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false)
+        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false,
+                     ornamentInk: Color(hex: 0x101113))
             .offset(y: size * 0.03)
             .frame(width: size, height: size)
             .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),
