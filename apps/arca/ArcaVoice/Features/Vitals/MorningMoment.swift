@@ -281,7 +281,7 @@ struct RecoveredTimeCard: View {
                 #endif
         }
         #if os(macOS)
-        .foregroundStyle(up ? ArcaTheme.link : ArcaTheme.o1)
+        .foregroundStyle(ArcaTheme.ink)
         #else
         .foregroundStyle(up ? ArcaTheme.pixel : .orange)
         #endif
