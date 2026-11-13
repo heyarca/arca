@@ -56,9 +56,9 @@ struct ActionsBoard {
             let meetingTasks = tasksBySource[source] ?? []
             guard !meetingTasks.isEmpty else { continue }
             let primary = meetingTasks.first { $0.state == .needsUser && !$0.actionKind.isManual }
-                ?? meetingTasks.first { [.draft, .send, .broad].contains($0.actionKind) && $0.state == .done }
                 ?? meetingTasks.first { [.draft, .send, .broad].contains($0.actionKind)
                     && [.open, .running, .tossed, .failed].contains($0.state) }
+                ?? meetingTasks.first { [.draft, .send, .broad].contains($0.actionKind) && $0.state == .done }
             let items = (try? session.note?.actionItemsJSON.flatMap {
                 try JSONDecoder().decode([MeetingNotes.ActionItem].self, from: $0)
             }) ?? []
