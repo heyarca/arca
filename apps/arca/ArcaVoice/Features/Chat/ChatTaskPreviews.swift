@@ -321,6 +321,7 @@ enum ChatTaskPreviews {
 
     /// Writes one PNG per scene into `dir`.
     static func render(to dir: URL) {
+        NotchCraftPreviews.assertDashboardPresentationLifetime()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         ArcaCraftPreviews.render(to: dir)
         LibraryCraftPreviews.renderAll(into: dir)

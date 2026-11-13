@@ -15,7 +15,6 @@ enum NotchCraftPreviews {
         configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
 
     static func render(to directory: URL) {
-        assertDashboardPresentationLifetime()
         let entries = [
             ChatLogEntry(role: "user", text: "Send Rowan the recap and the deck from today’s call."),
             ChatLogEntry(role: "assistant", text: "I drafted it from what you promised at 14:32.")
@@ -189,7 +188,7 @@ enum NotchCraftPreviews {
         }
     }
 
-    private static func assertDashboardPresentationLifetime() {
+    static func assertDashboardPresentationLifetime() {
         let agent = NotchAgent()
         let state = NotchPresentationProbeState()
         let startedAt = ProcessInfo.processInfo.systemUptime
