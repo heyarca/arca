@@ -77,6 +77,14 @@ final class DayLogEngine {
         }
     }
 
+    nonisolated static func contents(for date: Date) -> (summaries: [DayLogAppSummary], snapshots: [URL]) {
+        let directory = dayDirectory(for: date)
+        let entries = readTimelineEntries(from: directory.appendingPathComponent("timeline.jsonl"))
+        let endOfDay = Calendar.current.date(byAdding: .day, value: 1,
+            to: Calendar.current.startOfDay(for: date)) ?? date
+        return (DayLogTimeline.summaries(from: entries, until: min(.now, endOfDay)), snapshotFiles(in: directory))
+    }
+
     func generateTodayDigest(context: ModelContext) async -> RecordingSession? {
         guard !isGenerating else { return nil }
         isGenerating = true
