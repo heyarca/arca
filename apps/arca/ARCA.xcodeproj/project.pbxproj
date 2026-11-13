@@ -92,6 +92,7 @@
 		3432E7B800C09699696544DC /* BrainEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A2E73A6DB6F112E58F3F5A /* BrainEntry.swift */; };
 		3453CE7D27DC507331B5C18F /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4FB406C7CD214415138E30 /* BackgroundRefresh.swift */; };
 		346B549160697131A79F3236 /* NightlyDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5544B905C9F4B84834415444 /* NightlyDigest.swift */; };
+		35289FFFDE5647AE39BF4ABA /* CompanionLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */; };
 		35D7CAEF66CBDFDA74642857 /* AmbientOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6374B4731CD9794ADC3D1902 /* AmbientOps.swift */; };
 		35EC6F3ACDDB4563A573E73E /* NotchWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 081ACFF31D1E38D75F7443B5 /* NotchWindowController.swift */; };
 		35F1C50886FD9C50CA31CB72 /* ArcaVoiceWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 17F1D3B8553B70334F545836 /* ArcaVoiceWatch.app */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -216,6 +217,7 @@
 		6BA1412068FDE502176EB498 /* ActionsReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A073BCDDFEAA218C83A3F5 /* ActionsReview.swift */; };
 		6BA5C40615E34C8B4F6ECB99 /* AppServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82731CD2C6E93B4C80F2272C /* AppServices.swift */; };
 		6D0E5077534F548D1431B794 /* ChatWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ECA8BE946E00F193BAC998B /* ChatWindowView.swift */; };
+		6D249AD79B5155805D6DA957 /* CompanionLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */; };
 		6D25F5D537ED818295A779A6 /* TranscriptionPrefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EC4336384285DD9ED9D8280 /* TranscriptionPrefs.swift */; };
 		6F2B4BC3B8C9AE06BD479EDF /* CodexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488E853E67519340E1F4AD47 /* CodexBridge.swift */; };
 		6F5C3824266A4A13181C143C /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2108C8890C2111D74F4D45 /* RootView.swift */; };
@@ -472,6 +474,7 @@
 		E19C450617B87E3941822AA2 /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C83D49E48C2C908912BF5 /* NotchView.swift */; };
 		E1A087B9944780C11FB0D391 /* ActionsReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADEED071EA76B501A60D9EE0 /* ActionsReceipt.swift */; };
 		E1F046C638824AC6BA10690D /* DevicePresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EBEE9A689B49D10CF39B8AC /* DevicePresence.swift */; };
+		E2EEB19D11A6FD32BAB98B63 /* CompanionLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */; };
 		E4F94193460A48D6F66E8B29 /* ZoneEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376E7AEBEFE4B145D56F821E /* ZoneEngine.swift */; };
 		E56E2E3D4DD0B05D4DC13BCC /* ActionsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1AF19ACE52CD4929E95BA9 /* ActionsViews.swift */; };
 		E65CBD8069B1DFA138966A91 /* ActionsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA03DB64599DDEAB7A7FBF61 /* ActionsPage.swift */; };
@@ -728,6 +731,7 @@
 		CC41D9BAE9AD1D416FBB0C8E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CCD2CAB5CC2603C71EBA8A0F /* WatchLiveTalk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLiveTalk.swift; sourceTree = "<group>"; };
 		CD2C83E58AEB77B8852236DB /* WatchLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLocalization.swift; sourceTree = "<group>"; };
+		CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionLibraryView.swift; sourceTree = "<group>"; };
 		D1E297C0A34F32907C8096A8 /* EngineFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineFactory.swift; sourceTree = "<group>"; };
 		D22851F7BFFF353A5775CEA3 /* ContextEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextEngine.swift; sourceTree = "<group>"; };
 		D298B08E99B3C3E752482E39 /* SessionAudioBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAudioBar.swift; sourceTree = "<group>"; };
@@ -1052,6 +1056,7 @@
 			children = (
 				E9761DED7F3249BF6EBC3063 /* ActionItemsCard.swift */,
 				9017F59421D2C0F63F092C3D /* AudioRelay.swift */,
+				CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */,
 				F842220B887A99DAB0CC81B2 /* MeetingChatSheet.swift */,
 				A76AC60358CDDC9221D71D72 /* ParticipantsCard.swift */,
 				7833128CAA4897EB4BC55CB9 /* RecordingDestination.swift */,
@@ -1677,6 +1682,7 @@
 				6F2B4BC3B8C9AE06BD479EDF /* CodexBridge.swift in Sources */,
 				619AEF1295DEC7DE4574355C /* CompanionGenesis.swift in Sources */,
 				BFECBFA76B57455401B0C50C /* CompanionHomeView.swift in Sources */,
+				E2EEB19D11A6FD32BAB98B63 /* CompanionLibraryView.swift in Sources */,
 				45BE7B009A03D2F1C25F3F13 /* CompanionProgress.swift in Sources */,
 				C04F5A834923E8FC2A9F3FF0 /* CompanionTodoRail.swift in Sources */,
 				95E6808CF7292237E8DE9427 /* CompanionTour.swift in Sources */,
@@ -1848,6 +1854,7 @@
 				F02C529E261CC98DF1C8B78C /* CodexBridge.swift in Sources */,
 				EA53283BE0501CB2B4952970 /* CompanionGenesis.swift in Sources */,
 				51F5ABDDD0D37B9EAD7474E6 /* CompanionHomeView.swift in Sources */,
+				35289FFFDE5647AE39BF4ABA /* CompanionLibraryView.swift in Sources */,
 				7D0054A8227A9A4818BDF47E /* CompanionProgress.swift in Sources */,
 				AA1C226D82EC62F2EFA4C898 /* CompanionTodoRail.swift in Sources */,
 				3EFBBDCFF0DBE94ED319FEBF /* CompanionTour.swift in Sources */,
@@ -2006,6 +2013,7 @@
 				BDAC7E79F997527C47E9E678 /* CodexBridge.swift in Sources */,
 				8E9E40BE070352D33A860653 /* CompanionGenesis.swift in Sources */,
 				9E9782675FB02D679D22FF39 /* CompanionHomeView.swift in Sources */,
+				6D249AD79B5155805D6DA957 /* CompanionLibraryView.swift in Sources */,
 				5F7E2C66944BC9F57DAAB615 /* CompanionProgress.swift in Sources */,
 				3909C5ECED3BC4C3AD04F21D /* CompanionTodoRail.swift in Sources */,
 				EAA84E44F0EE06E51C6805D8 /* CompanionTour.swift in Sources */,
