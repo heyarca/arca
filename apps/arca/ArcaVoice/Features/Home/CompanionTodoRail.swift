@@ -4,6 +4,7 @@ import SwiftData
 import ArcaVoiceKit
 
 struct CompanionTodoRail: View {
+    var onHide: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != "done" && $0.stateRaw != "failed" && $0.stateRaw != "trashed" },
            sort: \TodoTask.createdAt, order: .reverse) private var openTasks: [TodoTask]
@@ -59,10 +60,17 @@ struct CompanionTodoRail: View {
                 .accessibilityLabel(L("확인 패널 메뉴", "Needs you menu"))
                 .accessibilityValue(L("제안 \(suggestions.count)개", "\(suggestions.count) suggestions"))
                 Spacer()
-
+                if let onHide {
+                    Button(action: onHide) {
+                        Image("MacInspector").renderingMode(.template).resizable()
+                            .frame(width: 18, height: 18)
+                            .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("확인 패널 숨기기", "Hide inspector"))
+                }
             }
             .padding(.leading, 4)
-            .padding(.trailing, MacShellMetrics.toolbarReservedWidth)
             .frame(height: 43)
 
             ScrollView {

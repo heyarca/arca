@@ -13,8 +13,6 @@ enum MacShellMetrics {
     static let inspectorWidth: CGFloat = 374
     static let separator = ArcaTheme.ink.opacity(0.07)
     static let toolbarButtonSize: CGFloat = 36
-    /// Bell + 8-point gap + inspector toggle + trailing inset. Bell is temporary.
-    static let toolbarReservedWidth: CGFloat = 96
 }
 
 enum CompanionHomeViewModel {
@@ -75,7 +73,6 @@ struct CompanionHomeView: View {
     @State private var chat = ChatSession()
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
-    @State private var pasteMessageRequest = 0
     @State private var showPasteMessage = false
     @State private var showRightRail = false
     @State private var memorySearch = ""
@@ -111,7 +108,9 @@ struct CompanionHomeView: View {
     /// A single overlay instance keeps the in-progress draft when the inspector
     /// changes between a reserved docked column and a narrow-window drawer.
     private var todoRail: some View {
-        CompanionTodoRail()
+        CompanionTodoRail(onHide: {
+            withAnimation(.spring(duration: 0.25)) { showRightRail = false }
+        })
             .frame(width: MacShellMetrics.inspectorWidth)
             .frame(maxHeight: .infinity)
             .background(ArcaTheme.bg.ignoresSafeArea())
@@ -163,11 +162,6 @@ struct CompanionHomeView: View {
             .strokeBorder(ArcaTheme.ink.opacity(colorScheme == .light ? 0.10 : 0.14)))
         .background(MacWindowChrome())
         .foregroundStyle(ArcaTheme.ink)
-        .overlay(alignment: .topTrailing) {
-            if !compactSidebar || showRightRail {
-                shellToolbar.padding(.top, 16).padding(.trailing, 16)
-            }
-        }
         // Recording failures were invisible on the Mac — same silent-death
         // class the iPhone home had. Now they land as a dismissible banner.
         .overlay(alignment: .top) {
@@ -314,24 +308,6 @@ struct CompanionHomeView: View {
         }
         .environment(coordinator)
         .onDisappear { chat.endConversation() }
-    }
-
-    private var shellToolbar: some View {
-        HStack(spacing: 8) {
-            NotificationBell(pasteMessageRequest: pasteMessageRequest)
-                .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
-            Button {
-                withAnimation(.spring(duration: 0.25)) { showRightRail.toggle() }
-            } label: {
-                Image("MacInspector").renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: 20, height: 20)
-                    .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
-            }
-            .buttonStyle(.plain)
-            .help(L("확인할 일 보기", "Toggle Needs you"))
-            .accessibilityLabel(L("확인할 일 보기", "Toggle Needs you"))
-        }
-        .foregroundStyle(ArcaTheme.ink)
     }
 
     private func handle(_ command: MacShellCommand) {
@@ -618,12 +594,13 @@ struct CompanionHomeView: View {
                         }, onDelete: deleteConversation)
             Divider().overlay(ArcaTheme.line)
             if activeConversationId != nil && !chat.messages.isEmpty {
-                CompanionChatThread(chat: chat, compact: compactSidebar, trailingReservedWidth: showRightRail || compactSidebar ? 0 : MacShellMetrics.toolbarReservedWidth,
+                CompanionChatThread(chat: chat, compact: compactSidebar,
+                                    onShowInspector: showRightRail ? nil : { showRightRail = true },
                                     onBack: endActiveConversation)
             } else {
                 VStack(spacing: 0) {
                     MacChatHeader(thinking: false, showsIdentity: false, compact: compactSidebar,
-                                  trailingReservedWidth: showRightRail || compactSidebar ? 0 : MacShellMetrics.toolbarReservedWidth,
+                                  onShowInspector: showRightRail ? nil : { showRightRail = true },
                                   onNew: startEmptyChat)
                     newChatGreeting
                     CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in

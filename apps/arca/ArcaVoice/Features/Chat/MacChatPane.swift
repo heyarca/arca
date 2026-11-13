@@ -8,22 +8,22 @@ struct MacChatHeader: View {
     var thinking: Bool
     var showsIdentity = true
     var compact = false
-    var trailingReservedWidth: CGFloat = 0
+    var onShowInspector: (() -> Void)? = nil
     let onNew: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 0) {
-                Color.clear.frame(width: (compact ? 90 : 125) + trailingReservedWidth, height: 43)
+                Color.clear.frame(width: wingWidth, height: 43)
                 Spacer(minLength: 0)
                 if showsIdentity { identity }
                 Spacer(minLength: 0)
-                controls.padding(.trailing, trailingReservedWidth)
+                controls
             }
             HStack(alignment: .top, spacing: 8) {
                 if showsIdentity { identity }
                 Spacer(minLength: 0)
-                controls.padding(.trailing, trailingReservedWidth)
+                controls
             }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
@@ -39,6 +39,10 @@ struct MacChatHeader: View {
                 .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: true)
         }
         .allowsHitTesting(false)
+    }
+
+    private var wingWidth: CGFloat {
+        compact ? 90 : (showsIdentity && onShowInspector != nil ? 176 : 150)
     }
 
     private var controls: some View {
@@ -57,7 +61,16 @@ struct MacChatHeader: View {
                         Button(L("브라우저", "Browser")) { BrowserAgentWindow.present() }
                     }
             }
-        }.frame(width: compact ? 90 : 125, alignment: .trailing)
+            if !compact, let onShowInspector {
+                Button(action: onShowInspector) {
+                    Image("MacInspector").renderingMode(.template).resizable()
+                        .frame(width: 20, height: 20)
+                        .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("확인할 일 보기", "Show Needs you"))
+            }
+        }.frame(width: wingWidth, alignment: .trailing)
     }
 }
 
@@ -109,12 +122,12 @@ struct MacChatMessages: View {
 struct CompanionChatThread: View {
     @Bindable var chat: ChatSession
     var compact = false
-    var trailingReservedWidth: CGFloat = 0
+    var onShowInspector: (() -> Void)? = nil
     let onBack: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            MacChatHeader(thinking: chat.isThinking, compact: compact, trailingReservedWidth: trailingReservedWidth, onNew: onBack)
+            MacChatHeader(thinking: chat.isThinking, compact: compact, onShowInspector: onShowInspector, onNew: onBack)
             MacChatMessages(messages: chat.messages, dates: chat.messageDates, compact: compact, onSaveNote: saveAsNote)
             CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
                 .id(chat.conversationId)
