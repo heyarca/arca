@@ -101,6 +101,7 @@ struct ArcaVoiceApp: App {
                 .id(language.generation)
         }
         .modelContainer(container)
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 520, height: 680)
         .keyboardShortcut("j", modifiers: [.command, .shift])
         #endif
