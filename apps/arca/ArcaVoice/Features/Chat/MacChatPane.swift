@@ -1,0 +1,291 @@
+#if os(macOS)
+import SwiftUI
+import SwiftData
+import ArcaVoiceKit
+import UniformTypeIdentifiers
+
+struct MacChatHeader: View {
+    var thinking: Bool
+    var showsIdentity = true
+    let onNew: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Color.clear.frame(width: 125, height: 43)
+            Spacer(minLength: 0)
+            if showsIdentity {
+                VStack(spacing: -6) {
+                    ChatHeaderPetAvatar(thinking: thinking, listening: false)
+                        .frame(width: 58, height: 58).zIndex(1)
+                    Text(HatchedCompanion.load()?.name ?? "ARCA")
+                        .arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
+                        .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5)
+                }
+                .allowsHitTesting(false)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser")) {
+                    BrowserAgentWindow.present()
+                }
+                .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
+                if showsIdentity {
+                    ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: onNew)
+                        .accessibilityLabel(L("새 채팅", "New chat"))
+                }
+            }.frame(width: 125)
+        }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+        .foregroundStyle(ArcaTheme.ink)
+    }
+}
+
+struct MacChatMessages: View {
+    let messages: [ChatMessage]
+    let dates: [UUID: Date]
+    let onSaveNote: (String) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                        if let date = dates[message.id], startsSection(index, date: date) {
+                            Text(ChatTimestamp.label(date))
+                                .arcaTypography(size: 12, lineHeight: 18)
+                                .foregroundStyle(ArcaTheme.mute).frame(maxWidth: .infinity)
+                        }
+                        ChatBubbleView(message: message, compact: true, showFace: false, onSaveNote: onSaveNote)
+                            .id(message.id)
+                    }
+                }
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 16)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onChange(of: messages.last?.id) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
+            }
+            .onChange(of: messages.last?.parts.count) { _, _ in scrollToLatest(proxy) }
+            .onChange(of: messages.last?.displayText) { _, _ in scrollToLatest(proxy) }
+        }
+    }
+
+    private func startsSection(_ index: Int, date: Date) -> Bool {
+        guard index > 0, let previous = dates[messages[index - 1].id] else { return true }
+        return !Calendar.current.isDate(date, inSameDayAs: previous) || date.timeIntervalSince(previous) >= 30 * 60
+    }
+
+    private func scrollToLatest(_ proxy: ScrollViewProxy) {
+        guard let id = messages.last?.id else { return }
+        proxy.scrollTo(id, anchor: .bottom)
+    }
+}
+
+struct CompanionChatThread: View {
+    @Bindable var chat: ChatSession
+    let onBack: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            MacChatHeader(thinking: chat.isThinking, onNew: onBack)
+            MacChatMessages(messages: chat.messages, dates: chat.messageDates, onSaveNote: saveAsNote)
+            CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
+                .id(chat.conversationId)
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ArcaTheme.bg)
+    }
+
+    private func saveAsNote(_ text: String) {
+        let title = text.split(separator: "\n").first.map { String($0.trimmingCharacters(in: CharacterSet(charactersIn: "# *"))).prefix(60) } ?? "ARCA note"
+        if let url = try? ChatToolbox.saveNote(title: String(title), markdown: text) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+}
+
+struct CompanionChatInput: View {
+    @Binding var text: String
+    var placeholder = L("ARCA에게 말 걸기", "Talk to ARCA")
+    let onSend: () -> Void
+    var onSendImage: ((Data) -> Void)? = nil
+    @State private var attachment: Data?
+    @State private var choosingImage = false
+    @State private var attachmentError: String?
+
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            if onSendImage != nil {
+                Button { choosingImage = true } label: {
+                    Image(systemName: "plus").font(.system(size: 20))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain).accessibilityLabel(L("사진 첨부", "Attach photo"))
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if let attachment, let image = NSImage(data: attachment) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(nsImage: image).resizable().scaledToFill()
+                            .frame(width: 64, height: 64).clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        Button { self.attachment = nil } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(L("첨부한 사진 삭제", "Remove attached photo"))
+                    }
+                }
+                TextField(placeholder, text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                .lineLimit(1...4)
+                .onSubmit(send)
+                .onKeyPress(keys: [.return], phases: .down) { key in
+                    if key.modifiers.contains(.shift) { return .ignored }
+                    send()
+                    return .handled
+                }
+            }
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(ArcaTheme.primaryGlyph)
+                    .frame(width: 36, height: 36)
+                    .background(ArcaTheme.primaryButton.opacity(isEmpty && attachment == nil ? 0.35 : 1), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("보내기", "Send"))
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(isEmpty && attachment == nil)
+        }
+        .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .arcaGlass(radius: 26)
+        .foregroundStyle(ArcaTheme.ink)
+        .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.image]) { result in
+            do {
+                loadAttachment(try result.get())
+            } catch {
+                attachmentError = error.localizedDescription
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard onSendImage != nil, let url = urls.first else { return false }
+            loadAttachment(url)
+            return attachment != nil
+        }
+        .alert(L("사진을 첨부할 수 없어요", "Could not attach photo"), isPresented: Binding(
+            get: { attachmentError != nil }, set: { if !$0 { attachmentError = nil } }
+        )) {
+            Button(L("닫기", "Close"), role: .cancel) { attachmentError = nil }
+        } message: { Text(attachmentError ?? "") }
+    }
+
+    private func loadAttachment(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let (jpeg, _) = ImageDownscaler.jpeg(from: url, maxDimension: 1600) else {
+            attachmentError = L("사진을 열 수 없어요.", "Could not open this image.")
+            return
+        }
+        attachment = jpeg
+    }
+
+    private func send() {
+        if let attachment, let onSendImage {
+            onSendImage(attachment)
+            self.attachment = nil
+        } else if !isEmpty {
+            onSend()
+        }
+    }
+}
+
+struct CompanionDraftComposer: View {
+    let placeholder: String
+    let onSend: (String) -> Void
+    let onSendImage: (String, Data) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        CompanionChatInput(text: $draft, placeholder: placeholder, onSend: {
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            draft = ""
+            onSend(text)
+        }, onSendImage: { image in
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            onSendImage(text, image)
+        })
+    }
+}
+#endif
+
+#if os(macOS)
+struct MacChatPlanCard: View {
+    let task: TodoTask
+    let steps: [PlanStep]
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    ArcaPetAvatar(size: 22)
+                    Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(L("진행 중", "Running")).arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                        .foregroundStyle(ArcaTheme.dim)
+                }
+                HStack(spacing: 4) {
+                    ForEach(steps) { step in
+                        Capsule().fill(step.status == .done ? ArcaTheme.ink : step.status == .running ? ArcaTheme.ember : ArcaTheme.line)
+                            .frame(height: 5)
+                    }
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(spacing: 3) {
+                                ZStack {
+                                    Circle().strokeBorder(step.status == .done ? ArcaTheme.ink : ArcaTheme.line, lineWidth: 1.5)
+                                    if step.status == .done {
+                                        Circle().fill(ArcaTheme.ink)
+                                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(ArcaTheme.bg)
+                                    } else if step.status == .running {
+                                        Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
+                                    }
+                                }.frame(width: 18, height: 18)
+                                if index < steps.count - 1 {
+                                    Rectangle().fill(ArcaTheme.line).frame(width: 1.5).frame(minHeight: 14)
+                                }
+                            }.frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(step.title).arcaTypography(size: 15, lineHeight: 20,
+                                    weight: step.status == .running ? .medium : .regular, tracking: -0.15)
+                                if let detail = step.error ?? step.skipReason ?? step.notes, !detail.isEmpty {
+                                    Text(detail).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                                }
+                            }.padding(.bottom, index < steps.count - 1 ? 12 : 0)
+                            Spacer(minLength: 0)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 18)
+            .frame(maxWidth: 394, alignment: .leading)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+        }
+        .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+        .accessibilityLabel(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)"))
+    }
+}
+#endif

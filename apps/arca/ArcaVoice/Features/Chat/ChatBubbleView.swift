@@ -314,7 +314,17 @@ private struct ChatLinkedCards: View {
                 }
                 #endif
                 ForEach(taskIDs.filter { id in tasks.contains { $0.uid == id } }, id: \.self) { id in
+                    #if os(macOS)
+                    if let task = tasks.first(where: { $0.uid == id }), task.state == .running,
+                       let json = task.planJSON, let data = json.data(using: .utf8),
+                       let plan = try? JSONDecoder().decode([PlanStep].self, from: data), !plan.isEmpty {
+                        MacChatPlanCard(task: task, steps: plan) { onOpen(.task(id, .detail)) }
+                    } else {
+                        ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                    }
+                    #else
                     ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                    #endif
                 }
             }
             .padding(.top, topPadding)

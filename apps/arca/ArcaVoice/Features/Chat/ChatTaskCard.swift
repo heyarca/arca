@@ -778,7 +778,7 @@ private struct ScrollIf<Content: View>: View {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 /// Owns task observation and animation so neither can invalidate the message list.
 struct ChatHeaderPetAvatar: View {
     var thinking: Bool

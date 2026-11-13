@@ -34,20 +34,57 @@ enum MacChatPreviews {
     }
 
     static func render(to dir: URL) {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+                             SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+                             ReplyProposal.self, ActionProposal.self])
+        let container = try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let draft = TodoTask(title: "Email to Kim", actionKind: .send, source: "chat:preview")
+        draft.state = .needsUser
+        draft.resultMarkdown = "Fictional draft. Nothing has been sent."
+        let booking = TodoTask(title: "Booking a room for Friday", actionKind: .broad, source: "chat:preview")
+        booking.state = .running
+        var check = PlanStep(kind: .calendar, title: "Checked Friday on your calendar", notes: "10:00–11:00 is free")
+        check.begin(); check.finish(ref: "fixture")
+        var room = PlanStep(kind: .todo, title: "Holding Room 4B", notes: "Waiting for the booking page")
+        room.begin()
+        booking.planJSON = String(data: try! JSONEncoder().encode([check, room, PlanStep(kind: .reply, title: "Invite Kim", notes: "After the room is confirmed")]), encoding: .utf8)
+        let done = TodoTask(title: "Saved the meeting recap", actionKind: .draft, source: "chat:preview")
+        done.state = .done
+        done.resultMarkdown = "Fictional recap saved."
+        [draft, booking, done].forEach { container.mainContext.insert($0) }
+        container.mainContext.insert(TaskStep(taskUID: booking.uid, text: "Checked Friday on your calendar", kind: .step))
+        container.mainContext.insert(TaskStep(taskUID: booking.uid, text: "Holding Room 4B", kind: .step))
+        let entries = entries()
+        entries.forEach { container.mainContext.insert($0) }
+        let threadEntries = [
+            ChatLogEntry(role: "user", text: "Send Kim the recap and the deck from today’s call.", conversationId: "chat-0"),
+            ChatLogEntry(role: "assistant", text: "I drafted it from what you promised at 14:32.", conversationId: "chat-0", taskUIDs: [draft.uid]),
+            ChatLogEntry(role: "user", text: "Also book a room for Friday’s follow-up.", conversationId: "chat-0"),
+            ChatLogEntry(role: "assistant", text: "On it. I’ll ask before I confirm.", conversationId: "chat-0", taskUIDs: [booking.uid])
+        ]
+        let chat = ChatSession(conversationId: "chat-0")
+        chat.restore(from: threadEntries)
+        let windowChat = ChatSession(conversationId: "window-preview")
+        windowChat.restore(from: Array(threadEntries.prefix(2)))
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            MacWindowPreviews.capture(HStack(spacing: 0) {
+                list("figma")
+                Rectangle().fill(ArcaTheme.line).frame(width: 1)
+                CompanionChatThread(chat: chat, onBack: {})
+                Rectangle().fill(ArcaTheme.line).frame(width: 1)
+                CompanionTodoRail().frame(width: 374)
+            }.modelContainer(container), size: NSSize(width: 1208, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-pane-\(suffix).png"))
+            MacWindowPreviews.capture(CompanionHomeView.chatPreview(chat, showsInspector: true).modelContainer(container),
+                size: NSSize(width: 1440, height: 900), scheme: scheme,
+                to: dir.appendingPathComponent("mac-chat-\(suffix).png"))
+
+        }
         for state in ["figma", "empty", "one", "long-ko", "many"] {
             for scheme in [ColorScheme.light, .dark] {
-                let view = NSHostingView(rootView: list(state).frame(width: 300, height: 900)
-                    .environment(\.colorScheme, scheme))
-                let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 300, height: 900),
-                                      styleMask: [.borderless], backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-                window.contentView = view
-                view.frame = NSRect(x: 0, y: 0, width: 300, height: 900)
-                view.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
-                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-                view.cacheDisplay(in: view.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("mac-chat-list-\(state)-\(scheme == .light ? "light" : "dark").png"))
+                MacWindowPreviews.capture(list(state), size: NSSize(width: 300, height: 900), scheme: scheme,
+                    to: dir.appendingPathComponent("mac-chat-list-\(state)-\(scheme == .light ? "light" : "dark").png"))
             }
         }
     }

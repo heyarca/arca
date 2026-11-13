@@ -520,9 +520,12 @@ struct CompanionHomeView: View {
                                    "Meetings, to-dos, how you're doing today. I answer from what ARCA remembers."))
                         .frame(maxHeight: 360)
                     Spacer()
-                    CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA")) { text in
+                    CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
                         startNewConversation(text: text)
-                    }
+                    }, onSendImage: { text, image in
+                        startNewConversation(text: text, image: image)
+                    })
+                    .id(chat.conversationId)
                     .padding(.horizontal, 34)
                     .padding(.bottom, 22)
                 }
@@ -645,14 +648,14 @@ struct CompanionHomeView: View {
         mode = .chat
     }
 
-    private func startNewConversation(text: String) {
+    private func startNewConversation(text: String, image: Data? = nil) {
         chat.endConversation()
         let next = ChatSession()
         chat = next
         activeConversationId = next.conversationId
         mode = .chat
         next.draftText = text
-        next.send()
+        if let image { next.send(image: image) } else { next.send() }
     }
 
     private func openConversation(_ id: String) {
@@ -705,128 +708,6 @@ extension CompanionHomeView {
         let x = contentOriginOnScreen.x + rect.minX
         let y = contentOriginOnScreen.y + (content.frame.height - rect.maxY)
         return CGRect(x: x, y: y, width: rect.width, height: rect.height)
-    }
-}
-
-private struct CompanionChatThread: View {
-    @Bindable var chat: ChatSession
-    let onBack: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button(action: onBack) {
-                    Label(L("홈으로", "Back home"), systemImage: "chevron.left")
-                        .font(.system(.callout, weight: .semibold))
-                }
-                .buttonStyle(.arcaPress)
-                Spacer()
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 14)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(chat.messages) { message in
-                            ChatBubbleView(message: message, onSaveNote: { text in saveAsNote(text) })
-                                .id(message.id)
-                        }
-                    }
-                    .padding(.vertical, 12)
-                }
-                .onChange(of: chat.messages.last?.id) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
-                }
-                // Keep the live turn in view as thoughts and text stream in.
-                .onChange(of: chat.messages.last?.parts.count) { _, _ in
-                    guard let id = chat.messages.last?.id else { return }
-                    proxy.scrollTo(id, anchor: .bottom)
-                }
-            }
-
-            CompanionChatInput(text: $chat.draftText) {
-                chat.send()
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
-        }
-    }
-
-    /// The artifact path: a long answer becomes a markdown note in the vault
-    /// (or ~/Documents/ARCA) and is revealed in Finder.
-    private func saveAsNote(_ text: String) {
-        let title = text.split(separator: "\n").first.map { String($0.trimmingCharacters(in: CharacterSet(charactersIn: "# *"))).prefix(60) } ?? "ARCA note"
-        if let url = try? ChatToolbox.saveNote(title: String(title), markdown: text) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-    }
-}
-
-private struct CompanionChatInput: View {
-    @Binding var text: String
-    let onSend: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            TextField(L("메시지를 입력하세요", "Type a message"), text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(.body))
-                .lineLimit(1...4)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                .onSubmit(send)
-            Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.25) : ArcaTheme.ember)
-            }
-            .buttonStyle(.arcaPress)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    private func send() {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        onSend()
-    }
-}
-
-private struct CompanionDraftComposer: View {
-    let placeholder: String
-    let onSend: (String) -> Void
-    @State private var draft = ""
-
-    var body: some View {
-        HStack(spacing: 10) {
-            TextField(placeholder, text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(.body))
-                .lineLimit(1...4)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-                .onSubmit(send)
-            Button(action: send) {
-                Label(L("보내기", "Send"), systemImage: "arrow.up.circle.fill")
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white.opacity(0.24) : ArcaTheme.ember)
-            }
-            .buttonStyle(.arcaPress)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        onSend(text)
     }
 }
 
@@ -1028,6 +909,17 @@ enum MacWindowPreviews {
             try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
         }
         window.close()
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+extension CompanionHomeView {
+    static func chatPreview(_ chat: ChatSession, showsInspector: Bool) -> CompanionHomeView {
+        var view = CompanionHomeView(initialSection: .chat, showingRightRail: showsInspector)
+        view._chat = State(initialValue: chat)
+        view._activeConversationId = State(initialValue: chat.conversationId)
+        return view
     }
 }
 #endif
