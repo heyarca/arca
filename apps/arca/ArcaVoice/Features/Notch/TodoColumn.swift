@@ -379,7 +379,7 @@ struct TodoTaskRow: View {
                                     .font(.system(size: 12, weight: .bold))
                                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                                     .background(ArcaTheme.ember.opacity(0.22), in: Capsule())
-                                    .foregroundStyle(ArcaTheme.ember)
+                                    .foregroundStyle(adaptiveStyle ? ArcaTheme.ink : ArcaTheme.ember)
                             }
                             if let due = task.dueAt {
                                 let label = TodoTriage.dueLabel(for: due)
