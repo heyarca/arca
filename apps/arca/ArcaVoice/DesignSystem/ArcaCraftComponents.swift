@@ -76,13 +76,20 @@ struct ArcaHeaderRoundButton: View {
     var symbol: String? = nil
     var label: String
     var desktop = false
+    #if os(macOS)
+    var desktopGlyphSize: CGFloat = 20
+    #endif
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Group {
                 if let symbol {
+                    #if os(macOS)
+                    Image(systemName: symbol).font(.system(size: desktop ? desktopGlyphSize : 20, weight: .medium))
+                    #else
                     Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+                    #endif
                 } else {
                     VStack(spacing: 4) {
                         Capsule().frame(width: 13, height: 2.1)
