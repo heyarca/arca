@@ -24,19 +24,6 @@ enum MacBrowserGeometry {
 @MainActor
 enum BrowserAgentWindow {
     private static var window: NSWindow?
-    private static let windowDelegate = WindowDelegate()
-
-    @MainActor
-    private final class WindowDelegate: NSObject, NSWindowDelegate {
-        func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-            let minimum = MacBrowserGeometry.windowSize
-            return NSSize(width: max(frameSize.width, minimum.width), height: max(frameSize.height, minimum.height))
-        }
-
-        func windowWillClose(_ notification: Notification) {
-            BrowserAgentWindow.window = nil
-        }
-    }
 
     static func present() {
         if window == nil {
@@ -48,19 +35,16 @@ enum BrowserAgentWindow {
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
-            let toolbar = NSToolbar(identifier: "arca-browser")
-            toolbar.displayMode = .iconOnly
-            w.toolbar = toolbar
-            w.toolbarStyle = .unified
-            w.titlebarSeparatorStyle = .none
-            w.layoutIfNeeded()
+            let titleBarHeight = w.frame.height - w.contentLayoutRect.height
             let hosting = NSHostingController(rootView: BrowserAgentView()
-                .frame(minWidth: size.width, minHeight: size.height)
+                .frame(minWidth: size.width, minHeight: size.height - titleBarHeight)
                 .ignoresSafeArea())
-            hosting.sizingOptions = []
-            w.delegate = windowDelegate
             w.contentViewController = hosting
-            w.setFrame(NSRect(origin: w.frame.origin, size: size), display: false)
+            w.setContentSize(size)
+            w.minSize = size
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                Task { @MainActor in window = nil }
+            }
             w.center()
             window = w
         }

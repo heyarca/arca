@@ -322,9 +322,6 @@ struct CompanionHomeView: View {
                         }
                         let points: [(String, NSPoint)]
                         if browserTitles.contains(window.title) {
-                            lines.append("browserFrameSize=\(window.frame.size)")
-                            let clamped = window.delegate?.windowWillResize?(window, to: NSSize(width: 900, height: 500))
-                            lines.append("browserDelegate900x500=\(clamped.map { String(describing: $0) } ?? "unimplemented")")
                             let border = MacBrowserGeometry.windowBorder
                             let leftEdge = border + MacBrowserGeometry.pageInset
                             let pageRight = width - border - MacBrowserGeometry.panelWidth - MacBrowserGeometry.dividerWidth
