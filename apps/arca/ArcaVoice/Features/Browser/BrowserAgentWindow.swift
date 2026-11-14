@@ -6,17 +6,18 @@ import ArcaVoiceKit
 
 @MainActor
 enum MacBrowserGeometry {
+    static let windowBorder: CGFloat = 1
     static let panelWidth: CGFloat = 374
     static let dividerWidth: CGFloat = 1
     static let pageInset: CGFloat = 16
     static let toolbarTop: CGFloat = 14
     static let toolbarRowHeight: CGFloat = 43
     static let toolbarBottom: CGFloat = 10
-    static let viewportBottomSpace: CGFloat = 13
+    static let viewportBottomSpace: CGFloat = 11
     static var windowSize: CGSize {
-        CGSize(width: BrowserAgent.viewport.width + pageInset + dividerWidth + panelWidth,
+        CGSize(width: BrowserAgent.viewport.width + pageInset + dividerWidth + panelWidth + 2 * windowBorder,
                height: BrowserAgent.viewport.height + toolbarTop + toolbarRowHeight
-                    + toolbarBottom + pageInset + viewportBottomSpace)
+                    + toolbarBottom + pageInset + viewportBottomSpace + 2 * windowBorder)
     }
 }
 
