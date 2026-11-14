@@ -80,8 +80,10 @@ enum NotchCraftPreviews {
                 } chat: {
                     VStack(spacing: 10) {
                         NotchBriefingCard(briefing: briefing, isBriefing: false, error: nil, generate: {})
-                        NotchLogRow(text: entries[0].text, isUser: true)
-                        NotchLogRow(text: entries[1].text, isUser: false)
+                        VStack(spacing: 8) {
+                            NotchLogRow(text: entries[0].text, isUser: true)
+                            NotchLogRow(text: entries[1].text, isUser: false)
+                        }
                         Spacer(minLength: 0)
                         NotchChatComposer(startChat: {}, startRecording: {})
                     }
