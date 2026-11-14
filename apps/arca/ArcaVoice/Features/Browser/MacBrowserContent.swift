@@ -64,9 +64,9 @@ struct MacBrowserContent<Page: View>: View {
     private var addressBar: some View {
         HStack(spacing: 8) {
             Color.clear.frame(width: 64, height: MacBrowserGeometry.toolbarRowHeight)
-            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: true, action: goBack)
+            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), desktop: true, desktopGlyphSize: 14, action: goBack)
                 .disabled(!canGoBack)
-            ArcaHeaderRoundButton(symbol: "chevron.right", label: L("앞으로", "Forward"), desktop: true, action: goForward)
+            ArcaHeaderRoundButton(symbol: "chevron.right", label: L("앞으로", "Forward"), desktop: true, desktopGlyphSize: 14, action: goForward)
                 .disabled(!canGoForward)
             HStack(spacing: 8) {
                 Image(systemName: URL(string: currentURL)?.scheme == "https" ? "lock" : "globe")

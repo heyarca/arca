@@ -111,8 +111,8 @@ struct MacDayContent: View {
                 ArcaHeaderTitlePill(title: date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()), desktop: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("이전 날", "Previous day"), desktop: true, action: previous)
-                    ArcaHeaderRoundButton(symbol: "chevron.right", label: L("다음 날", "Next day"), desktop: true, action: next)
+                    ArcaHeaderRoundButton(symbol: "chevron.left", label: L("이전 날", "Previous day"), desktop: true, desktopGlyphSize: 14, action: previous)
+                    ArcaHeaderRoundButton(symbol: "chevron.right", label: L("다음 날", "Next day"), desktop: true, desktopGlyphSize: 14, action: next)
                         .disabled(isToday)
                 }.frame(width: 150, alignment: .trailing)
             }

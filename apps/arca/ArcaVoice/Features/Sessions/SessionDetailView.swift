@@ -259,7 +259,7 @@ struct SessionDetailView: View {
     }
 
     private var macNoteMenu: some View {
-        ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions")) {
+        ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions"), desktopGlyphSize: 16) {
             Button(L("회의록 복사", "Copy notes")) {
                 ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
             }
@@ -333,12 +333,13 @@ struct SessionDetailView: View {
             ArcaHeaderTitlePill(title: displayTitle, desktop: true)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true) {
+                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true, desktopGlyphSize: 17.75) {
                     showingMeetingChat = true
                 }
                 ShareLink(item: SessionClipboardText.markdown(for: session)) {
                     Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 20, weight: .medium))
+                        .font(.system(size: 16.5, weight: .medium))
+                        .offset(y: -0.5)
                         .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
                 }.buttonStyle(.plain).help(L("공유하기", "Share"))
                 macNoteMenu

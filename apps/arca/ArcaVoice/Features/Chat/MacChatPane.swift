@@ -48,7 +48,7 @@ struct MacChatHeader: View {
     private var controls: some View {
         HStack(spacing: 8) {
             if !compact {
-                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser"), desktop: true) {
+                ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser"), desktop: true, desktopGlyphSize: 18.5) {
                     BrowserAgentWindow.present()
                 }
                 .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))

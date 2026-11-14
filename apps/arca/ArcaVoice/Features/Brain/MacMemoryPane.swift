@@ -110,7 +110,7 @@ struct MacMemoryPane: View {
                 .contextMenu { graphMenu }
             HStack(spacing: 8) {
                 Spacer()
-                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("기억 검색", "Search memories"), desktop: true) {
+                ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("기억 검색", "Search memories"), desktop: true, desktopGlyphSize: 17.5) {
                     if searchExpanded {
                         closeSearch()
                     } else {
