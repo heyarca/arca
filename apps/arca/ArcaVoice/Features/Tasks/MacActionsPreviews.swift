@@ -145,6 +145,62 @@ enum MacActionsPreviews {
                 .modelContainer(container).defaultAppStorage(defaults), size: NSSize(width: 1208, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-actions-long-korean-many-\(scheme == .light ? "light" : "dark").png"))
         }
+        renderAttentionCoverage(to: dir)
+    }
+
+    private static func renderAttentionCoverage(to dir: URL) {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self,
+                             SessionNote.self, TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self,
+                             ReplyProposal.self, ActionProposal.self])
+        guard let container = try? ModelContainer(for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)) else { return }
+        containers.append(container)
+        let context = container.mainContext
+        context.autosaveEnabled = false
+        let now = Date.now
+        let failedReply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+                                        original: "Please share the fictional recap.", draft: "Fictional recap draft.")
+        failedReply.stateRaw = "failed"
+        failedReply.createdAt = now.addingTimeInterval(-900)
+        let proposedReply = ReplyProposal(source: "gmail", channel: "casey@example.invalid", author: "Casey",
+                                          original: "Please confirm the fictional agenda.", draft: "Fictional agenda draft.")
+        proposedReply.createdAt = now.addingTimeInterval(-1800)
+        let failedTask = TodoTask(title: "Prepare the fictional outline", actionKind: .draft, source: "preview")
+        failedTask.state = .failed
+        failedTask.resultMarkdown = "Fictional failure. No outline was created."
+        let doneTask = TodoTask(title: "Saved the fictional recap", actionKind: .draft, source: "preview")
+        doneTask.state = .done
+        doneTask.updatedAt = now.addingTimeInterval(-3600)
+        doneTask.resultMarkdown = "Fictional completed recap."
+        context.insert(failedReply)
+        context.insert(proposedReply)
+        context.insert(failedTask)
+        context.insert(doneTask)
+        context.processPendingChanges()
+
+        let proposal = ActionProposal(kind: "calendar", source: "paste", sender: "Rowan",
+                                      subject: "Fictional planning reminder", summary: "Add a reminder for the planning call.",
+                                      question: "Add a fictional calendar reminder?", payloadJSON: "{}")
+        var calendar = PlanStep(kind: .calendar, title: "Fictional planning call")
+        calendar.status = .needsConnection
+        var todo = PlanStep(kind: .todo, title: "Saved the fictional agenda")
+        todo.status = .done
+        var reply = PlanStep(kind: .reply, title: "Confirm the fictional time")
+        reply.status = .planned
+        proposal.planJSON = ActionPlan.encode([calendar, todo, reply])
+        proposal.createdAt = now.addingTimeInterval(-7200)
+
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            MacWindowPreviews.capture(CompanionTodoRail(onHide: {}).modelContainer(container),
+                                     size: NSSize(width: 374, height: 900), scheme: scheme,
+                                     to: dir.appendingPathComponent("mac-inspector-failures-\(suffix).png"))
+            MacWindowPreviews.capture(ProposalCard(proposal: proposal).padding(16)
+                .frame(width: 420, height: 400, alignment: .topLeading)
+                .foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg).modelContainer(container),
+                                     size: NSSize(width: 420, height: 400), scheme: scheme,
+                                     to: dir.appendingPathComponent("mac-proposal-plan-\(suffix).png"))
+        }
     }
 
 }
