@@ -222,6 +222,7 @@ struct SessionListView: View {
                             }
                             .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                             .foregroundStyle(ArcaTheme.mute).padding(.horizontal, 8)
+                            .frame(height: 16)
                             .accessibilityAddTraits(.isHeader)
                             VStack(spacing: 2) {
                                 if hasLiveRecording && Calendar.current.isDateInToday(group.day) { macLiveRow }
@@ -229,7 +230,7 @@ struct SessionListView: View {
                                     macRow(session).id(session.persistentModelID)
                                 }
                             }
-                            .padding(6)
+                            .padding(.horizontal, 6).padding(.vertical, 7)
                             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                         }
                     }
@@ -279,6 +280,7 @@ struct SessionListView: View {
                     Circle().fill(ArcaTheme.ember).frame(width: 7, height: 7)
                     Text(L("녹음 중", "Recording now"))
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                        .lineLimit(1).frame(height: 20)
                 }
                 .foregroundStyle(ArcaTheme.ink)
                 Text(coordinator.phase == .stopping
@@ -287,6 +289,7 @@ struct SessionListView: View {
                         ? L("실시간으로 받아쓰고 있어요.", "Live transcript is running.")
                         : L("녹음이 일시 중지되었어요.", "Recording is paused."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                    .frame(height: 18)
                 HStack(spacing: 6) {
                     Image(systemName: "mic").font(.system(size: 13))
                     if coordinator.captureHealth != .capturing {
@@ -299,6 +302,7 @@ struct SessionListView: View {
                     Text(L("이 Mac", "This Mac"))
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .frame(height: 16)
                 .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
             }
             .modifier(MacLibraryRowSurface(selected: showRecorder || selection == nil))
@@ -315,16 +319,17 @@ struct SessionListView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(SessionTitle.display(session.title, createdAt: session.createdAt))
                     .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                    .foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                    .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20)
                 if let excerpt = Self.excerpt(session) {
                     Text(excerpt).arcaTypography(size: 13, lineHeight: 18)
-                        .foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                        .foregroundStyle(ArcaTheme.dim).lineLimit(1).frame(height: 18)
                 }
                 HStack(spacing: 6) {
                     Image(systemName: macSourceSymbol(session)).font(.system(size: 13))
                     Text(macMetadata(session)).lineLimit(1)
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                .frame(height: 16)
                 .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
                 if session.state == .processing {
                     HStack(spacing: 4) {
