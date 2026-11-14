@@ -43,9 +43,9 @@ enum CompanionHomeViewModel {
     static func fallbackRemark(dayCount: Int, memoryCount: Int) -> String {
         let variants = [
             L("함께한 지 D+\(dayCount)일이에요. 기억 \(memoryCount)개를 모았어요.",
-              "Day D+\(dayCount) together. I've saved \(memoryCount) memories."),
+              "Day \(dayCount) together. I've saved \(memoryCount) memories."),
             L("D+\(dayCount)일째, 기억 \(memoryCount)개를 간직하고 있어요.",
-              "Day D+\(dayCount). I'm keeping \(memoryCount) memories."),
+              "Day \(dayCount) together. I'm keeping \(memoryCount) memories."),
             L("처음 만난 날부터 기억이 \(memoryCount)개 쌓였어요.",
               "\(memoryCount) memories since the day we met."),
         ]
