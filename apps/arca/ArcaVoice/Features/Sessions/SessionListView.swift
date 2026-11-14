@@ -280,7 +280,7 @@ struct SessionListView: View {
                     Circle().fill(ArcaTheme.ember).frame(width: 7, height: 7)
                     Text(L("녹음 중", "Recording now"))
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                        .lineLimit(1).frame(height: 20)
+                        .lineLimit(1).frame(height: 20, alignment: .top)
                 }
                 .foregroundStyle(ArcaTheme.ink)
                 Text(coordinator.phase == .stopping
@@ -302,7 +302,7 @@ struct SessionListView: View {
                     Text(L("이 Mac", "This Mac"))
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
-                .frame(height: 16)
+                .frame(height: 16, alignment: .bottom)
                 .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
             }
             .modifier(MacLibraryRowSurface(selected: showRecorder || selection == nil))
@@ -319,7 +319,7 @@ struct SessionListView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(SessionTitle.display(session.title, createdAt: session.createdAt))
                     .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                    .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20)
+                    .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
                 if let excerpt = Self.excerpt(session) {
                     Text(excerpt).arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim).lineLimit(1).frame(height: 18)
@@ -329,7 +329,7 @@ struct SessionListView: View {
                     Text(macMetadata(session)).lineLimit(1)
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
-                .frame(height: 16)
+                .frame(height: 16, alignment: .bottom)
                 .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
                 if session.state == .processing {
                     HStack(spacing: 4) {
