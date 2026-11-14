@@ -100,8 +100,8 @@ struct ArcaHeaderRoundButton: View {
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
     }
-
     #if os(macOS)
+
     private static func desktopSize(for symbol: String) -> CGFloat {
         switch symbol {
         case "chevron.left", "chevron.right": 14
