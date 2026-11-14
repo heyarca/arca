@@ -299,6 +299,60 @@ struct CompanionHomeView: View {
                     try? rep.converting(to: .sRGB, renderingIntent: .default)?.representation(using: .png, properties: [:])?
                         .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(step.name)-w\(i).png"))
                 }
+                let hitTestTitles: Set<String>
+                switch step.action {
+                case .chatWindow: hitTestTitles = chatTitles
+                case .browserWindow: hitTestTitles = browserTitles
+                default: hitTestTitles = []
+                }
+                if !hitTestTitles.isEmpty {
+                    var lines: [String] = []
+                    for window in app.windows where window.isVisible && hitTestTitles.contains(window.title) {
+                        guard let frameView = window.contentView?.superview else { continue }
+                        let width = window.frame.width
+                        let height = window.frame.height
+                        lines.append("window=\(window.title) size=\(window.frame.size) titlebarHeight=\(height - window.contentLayoutRect.height)")
+                        for (name, kind) in [("close", NSWindow.ButtonType.closeButton),
+                                             ("minimize", .miniaturizeButton), ("zoom", .zoomButton)] {
+                            if let button = window.standardWindowButton(kind) {
+                                let rect = button.convert(button.bounds, to: nil)
+                                let topLeft = NSRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
+                                lines.append("control=\(name) topLeftFrame=\(topLeft)")
+                            }
+                        }
+                        let points: [(String, NSPoint)]
+                        if browserTitles.contains(window.title) {
+                            let border = MacBrowserGeometry.windowBorder
+                            let leftEdge = border + MacBrowserGeometry.pageInset
+                            let pageRight = width - border - MacBrowserGeometry.panelWidth - MacBrowserGeometry.dividerWidth
+                            let centerY = border + MacBrowserGeometry.toolbarTop + MacBrowserGeometry.toolbarRowHeight / 2
+                            let startFont = NSFont(name: "PlusJakartaSans-SemiBold", size: 13) ?? .systemFont(ofSize: 13, weight: .semibold)
+                            let startWidth = (L("시작하기", "Start") as NSString).size(withAttributes: [.font: startFont]).width + 28
+                            points = [
+                                ("Back", NSPoint(x: leftEdge + 64 + 8 + 21.5, y: centerY)),
+                                ("Forward", NSPoint(x: leftEdge + 64 + 8 + 43 + 8 + 21.5, y: centerY)),
+                                ("address", NSPoint(x: (leftEdge + 174 + pageRight) / 2, y: centerY)),
+                                ("reload", NSPoint(x: pageRight - 14 - 7.5, y: centerY)),
+                                ("Start", NSPoint(x: width - border - 16 - startWidth / 2, y: centerY)),
+                                ("emptyheader", NSPoint(x: leftEdge + 32, y: centerY))
+                            ]
+                        } else {
+                            // ChatWindowView padding1; MacChatHeader padding16/14, buttons74/43, gap8.
+                            points = [("New", NSPoint(x: width - 1 - 16 - 37, y: 1 + 14 + 21.5)),
+                                      ("globe", NSPoint(x: width - 1 - 16 - 74 - 8 - 21.5, y: 1 + 14 + 21.5)),
+                                      ("emptyheader", NSPoint(x: 130, y: 1 + 14 + 21.5))]
+                        }
+                        for (name, point) in points {
+                            let windowPoint = NSPoint(x: point.x, y: height - point.y)
+                            let hitPoint = frameView.superview?.convert(windowPoint, from: nil) ?? windowPoint
+                            let hit = frameView.hitTest(hitPoint)
+                            let hitClass = hit.map { NSStringFromClass(type(of: $0)) } ?? "nil"
+                            lines.append("point=\(name) topLeft=\(point) hit=\(hitClass) mouseDownCanMoveWindow=\(hit?.mouseDownCanMoveWindow.description ?? "nil")")
+                        }
+                    }
+                    try? lines.joined(separator: "\n").write(to: URL(fileURLWithPath: dir)
+                        .appendingPathComponent("mac-\(step.name)-hittest.txt"), atomically: true, encoding: .utf8)
+                }
                 switch step.action {
                 case .flippedPaste:
                     originalAppearance.apply()
