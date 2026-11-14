@@ -174,6 +174,7 @@ enum NotchCraftPreviews {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("First-run tour. The bubble is the assistant bubble on glass.")
                             .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                            .frame(height: 18)
                         HStack(alignment: .bottom, spacing: 10) {
                             ArcaPet(size: 68, mood: .excited, desktopCompanion: true)
                             FloatingTourBubble(step: step, stepCount: 7, index: 1, isLast: false,

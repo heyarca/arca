@@ -316,8 +316,10 @@ struct FloatingTourBubble: View {
                 .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 .foregroundStyle(ArcaTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 22, alignment: .bottom)
             Text(step.body)
-                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .font(ArcaFont.font(15)).tracking(-0.15)
+                .lineSpacing(1.5)
                 .foregroundStyle(ArcaTheme.dim)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
