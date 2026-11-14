@@ -76,9 +76,6 @@ struct ArcaHeaderRoundButton: View {
     var symbol: String? = nil
     var label: String
     var desktop = false
-    #if os(macOS)
-    var desktopGlyphSize: CGFloat? = nil
-    #endif
     var action: () -> Void
 
     var body: some View {
@@ -87,7 +84,7 @@ struct ArcaHeaderRoundButton: View {
                 if let symbol {
                     #if os(macOS)
                     Image(systemName: symbol).font(.system(
-                        size: desktop ? desktopGlyphSize ?? (["chevron.left", "chevron.right"].contains(symbol) ? 14 : 20) : 20,
+                        size: desktop ? Self.desktopSize(for: symbol) : 20,
                         weight: .medium))
                     #else
                     Image(systemName: symbol).font(.system(size: 20, weight: .medium))
@@ -103,6 +100,18 @@ struct ArcaHeaderRoundButton: View {
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
     }
+
+    #if os(macOS)
+    private static func desktopSize(for symbol: String) -> CGFloat {
+        switch symbol {
+        case "chevron.left", "chevron.right": 14
+        case "magnifyingglass": 17.5
+        case "globe": 18.5
+        case "bubble": 17.75
+        default: 20
+        }
+    }
+    #endif
 }
 
 struct ArcaHeaderCapsuleButton: View {

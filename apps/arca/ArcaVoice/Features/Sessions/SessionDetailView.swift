@@ -333,7 +333,7 @@ struct SessionDetailView: View {
             ArcaHeaderTitlePill(title: displayTitle, desktop: true)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true, desktopGlyphSize: 17.75) {
+                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true) {
                     showingMeetingChat = true
                 }
                 ShareLink(item: SessionClipboardText.markdown(for: session)) {
