@@ -56,6 +56,7 @@ struct MacBrowserContent<Page: View>: View {
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
             .strokeBorder(ArcaTheme.ink.opacity(scheme == .light ? 0.10 : 0.14),
                           lineWidth: MacBrowserGeometry.windowBorder))
+        .background(MacWindowChrome())
         .onChange(of: currentURL, initial: true) { _, url in
             if !addressFocused { addressText = url }
         }
