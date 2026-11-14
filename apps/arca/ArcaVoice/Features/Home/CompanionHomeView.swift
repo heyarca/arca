@@ -206,20 +206,32 @@ struct CompanionHomeView: View {
                 .padding(.trailing, 20)
         }
         #if DEBUG
-        // `-arcaSnapshotDir <dir>`: walk the main sections and write every
-        // window to PNG from inside the app — works with the screen locked,
-        // where `screencapture -l` can't read windows.
+        // `-arcaSnapshotDir <dir>`: walk every Mac place and capture its visible windows.
         .task {
             guard let dir = UserDefaults.standard.string(forKey: "arcaSnapshotDir") else { return }
-            for section in [ArcaSection.home, .chat, .tasks, .library, .memory] {
-                mode = section
+            let steps: [(name: String, section: ArcaSection, inspector: Bool)] = [
+                ("chat", .chat, false), ("actions", .tasks, false),
+                ("library", .library, false), ("wiki", .wiki, false),
+                ("day", .day, false), ("memory", .memory, false),
+                ("condition", .condition, false), ("profile", .profile, false),
+                ("settings", .settings, false), ("skills", .skills, false),
+                ("shop", .shop, false), ("chat-inspector", .chat, true)
+            ]
+            for step in steps {
+                if step.name == "chat" { endActiveConversation() }
+                if step.section == .library {
+                    selectedSession = nil
+                    showRecorder = false
+                }
+                showRightRail = step.inspector
+                navigate(to: step.section)
                 try? await Task.sleep(for: .seconds(3))
                 for (i, window) in NSApp.windows.enumerated() where window.isVisible {
                     guard let view = window.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                     view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?
-                        .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(section.rawValue)-w\(i).png"))
+                    try? rep.converting(to: .sRGB, renderingIntent: .default)?.representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(step.name)-w\(i).png"))
                 }
             }
         }
