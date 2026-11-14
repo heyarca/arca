@@ -292,14 +292,17 @@ struct SessionListView: View {
                     .frame(height: 18)
                 HStack(spacing: 6) {
                     Image(systemName: "mic").font(.system(size: 13))
-                    if coordinator.captureHealth != .capturing {
-                        Text(L("일시 중지", "Paused"))
-                        Text("·")
-                    } else if let startedAt = coordinator.startedAt {
-                        Text(startedAt, style: .timer).monospacedDigit().fixedSize()
-                        Text("·")
+                    HStack(spacing: 6) {
+                        if coordinator.captureHealth != .capturing {
+                            Text(L("일시 중지", "Paused"))
+                            Text("·")
+                        } else if let startedAt = coordinator.startedAt {
+                            Text(startedAt, style: .timer).monospacedDigit().fixedSize()
+                            Text("·")
+                        }
+                        Text(L("이 Mac", "This Mac"))
                     }
-                    Text(L("이 Mac", "This Mac"))
+                    .offset(y: 0.5)
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                 .frame(height: 16, alignment: .bottom)
@@ -326,7 +329,7 @@ struct SessionListView: View {
                 }
                 HStack(spacing: 6) {
                     Image(systemName: macSourceSymbol(session)).font(.system(size: 13))
-                    Text(macMetadata(session)).lineLimit(1)
+                    Text(macMetadata(session)).lineLimit(1).offset(y: 0.5)
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                 .frame(height: 16, alignment: .bottom)
