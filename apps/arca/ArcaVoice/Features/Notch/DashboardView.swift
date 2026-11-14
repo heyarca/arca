@@ -239,9 +239,11 @@ struct NotchBriefingCard: View {
     private func section(_ title: String, items: [String], tint: Color, full: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(tint)
+                .frame(height: full ? nil : 16, alignment: .leading)
             ForEach(Array((full ? items : Array(items.prefix(2))).enumerated()), id: \.offset) { _, item in
                 Text("•  \(item)").arcaTypography(size: 13, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.dim).lineLimit(full ? nil : 1).help(item)
+                    .foregroundStyle(ArcaTheme.dim).lineLimit(full ? nil : 1)
+                    .frame(height: full ? nil : 18, alignment: .leading).help(item)
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
     }
