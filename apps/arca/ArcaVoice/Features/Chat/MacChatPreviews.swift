@@ -3,6 +3,7 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 import Observation
+import CoreText
 
 @MainActor
 enum MacChatPreviews {
@@ -261,6 +262,59 @@ enum MacChatPreviews {
                     to: dir.appendingPathComponent("mac-chat-list-\(state)-\(scheme == .light ? "light" : "dark").png"))
             }
         }
+        renderSidebarRecordingStates(to: dir)
+    }
+
+    private static func renderSidebarRecordingStates(to directory: URL) {
+        let language = ArcaLanguage.shared
+        let previousLanguage = language.choice
+        defer { language.set(previousLanguage) }
+        var measurements: [String] = []
+        let availableWidth: CGFloat = 206 - 16 - 8 - 9 - 9 - 28 - 8
+        for choice in [ArcaLanguage.Choice.english, .korean] {
+            language.set(choice)
+            _ = ArcaFont.font(15, weight: .semibold)
+            let saving = L("마무리하는 중이에요", "Finishing up")
+            let font = CTFontCreateWithName("PlusJakartaSans-SemiBold" as CFString, 15, nil)
+            let attributes: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTKernAttributeName as String): -0.15
+            ]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: saving, attributes: attributes))
+            let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+            measurements.append("\(choice.rawValue): \(saving); CoreText width=\(String(format: "%.3f", width))pt; available=\(availableWidth)pt")
+            let states: [(String, Date?, Bool, Bool)] = [
+                ("recording", .now.addingTimeInterval(-1_122), true, false),
+                ("paused", .now.addingTimeInterval(-1_122), false, false),
+                ("stopping", nil, true, true)
+            ]
+            for scheme in [ColorScheme.light, .dark] {
+                let scene = VStack(alignment: .leading, spacing: 16) {
+                    Text("\(choice == .english ? "English" : "한국어") · full 206pt / rail 44pt")
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                        .frame(height: 20)
+                    ForEach(states.indices, id: \.self) { index in
+                        let state = states[index]
+                        HStack(spacing: 16) {
+                            Text(state.0).arcaTypography(size: 13, lineHeight: 18)
+                                .foregroundStyle(ArcaTheme.mute)
+                                .frame(width: 90, alignment: .leading)
+                            MacSidebarRecordingControl(startedAt: state.1, isCapturing: state.2,
+                                isStopping: state.3, compact: false, onOpen: {}, onStop: {})
+                                .frame(width: 206)
+                            MacSidebarRecordingControl(startedAt: state.1, isCapturing: state.2,
+                                isStopping: state.3, compact: true, onOpen: {}, onStop: {})
+                        }
+                    }
+                }
+                .padding(20).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg)
+                let variant = choice == .english ? "" : "-korean"
+                MacWindowPreviews.capture(scene, size: NSSize(width: 412, height: 240), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-record-sidebar-states\(variant)-\(scheme == .light ? "light" : "dark").png"))
+            }
+        }
+        try? measurements.joined(separator: "\n").write(
+            to: directory.appendingPathComponent("mac-record-sidebar-states-text-width.txt"), atomically: true, encoding: .utf8)
     }
 }
 #endif
