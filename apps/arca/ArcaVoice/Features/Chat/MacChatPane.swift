@@ -289,14 +289,14 @@ struct MacChatPlanCard: View {
 
     var body: some View {
         Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 11.67) {
                 HStack(spacing: 8) {
                     ArcaPetAvatar(size: 22)
                     Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                        .lineLimit(1)
+                        .lineLimit(1).frame(height: 20)
                     Spacer(minLength: 0)
                     Text(L("진행 중", "Running")).arcaTypography(size: 13, lineHeight: 16, weight: .medium)
-                        .foregroundStyle(ArcaTheme.dim)
+                        .foregroundStyle(ArcaTheme.dim).frame(height: 16)
                 }
                 HStack(spacing: 4) {
                     ForEach(steps) { step in
@@ -304,6 +304,7 @@ struct MacChatPlanCard: View {
                             .frame(height: 5)
                     }
                 }
+                .padding(.bottom, 3)
                 VStack(spacing: 0) {
                     ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                         HStack(alignment: .top, spacing: 12) {
@@ -328,14 +329,16 @@ struct MacChatPlanCard: View {
                                         .frame(width: 1.5).frame(maxHeight: .infinity)
                                 }
                             }.frame(width: 18)
-                            VStack(alignment: .leading, spacing: 1.5) {
+                            VStack(alignment: .leading, spacing: 1.33) {
                                 Text(step.title).arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.status == .running ? .medium : .regular, tracking: -0.15)
                                     .foregroundStyle(step.status == .planned ? ArcaTheme.dim : ArcaTheme.ink)
+                                    .frame(minHeight: 20)
                                 if let detail = step.error ?? step.skipReason ?? step.notes ?? (step.status == .running ? L("진행 중이에요", "In progress") : nil), !detail.isEmpty {
                                     Text(detail).arcaTypography(size: 13, lineHeight: 16,
                                         weight: step.status == .running ? .medium : .regular)
                                         .foregroundStyle(step.status == .running ? ArcaTheme.o1 : ArcaTheme.dim)
+                                        .frame(minHeight: 16)
                                 }
                             }.padding(.bottom, index < steps.count - 1 ? 12 : 0)
                             Spacer(minLength: 0)
@@ -344,7 +347,7 @@ struct MacChatPlanCard: View {
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 18)
+            .padding(.horizontal, 18).padding(.top, 20.67).padding(.bottom, 17.67)
             .frame(maxWidth: 394, alignment: .leading)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
         }
