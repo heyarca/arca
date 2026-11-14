@@ -206,32 +206,109 @@ struct CompanionHomeView: View {
                 .padding(.trailing, 20)
         }
         #if DEBUG
-        // `-arcaSnapshotDir <dir>`: walk every Mac place and capture its visible windows.
+        // `-arcaSnapshotDir <dir>`: walk Mac places, window sizes and presentations.
         .task {
             guard let dir = UserDefaults.standard.string(forKey: "arcaSnapshotDir") else { return }
-            let steps: [(name: String, section: ArcaSection, inspector: Bool)] = [
-                ("chat", .chat, false), ("actions", .tasks, false),
-                ("library", .library, false), ("wiki", .wiki, false),
-                ("day", .day, false), ("memory", .memory, false),
-                ("condition", .condition, false), ("profile", .profile, false),
-                ("settings", .settings, false), ("skills", .skills, false),
-                ("shop", .shop, false), ("chat-inspector", .chat, true)
+            let app = NSApplication.shared
+            let chatTitles: Set<String> = ["ARCA Chat", "ARCA 채팅"]
+            let browserTitles: Set<String> = ["ARCA Browser", "ARCA 브라우저"]
+            let auxiliaryTitles = chatTitles.union(browserTitles)
+            guard let mainWindow = app.windows.first(where: {
+                $0.isVisible && $0.styleMask.contains(.titled) && $0.sheetParent == nil
+                    && !auxiliaryTitles.contains($0.title)
+            }) else { return }
+            let originalAppearance = app.appearance.map {
+                $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? MacAppearance.dark : .light
+            } ?? .system
+            let oppositeAppearance: MacAppearance = mainWindow.effectiveAppearance
+                .bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .light : .dark
+            let defaultSize = NSSize(width: 1440, height: 900)
+            let narrowSize = NSSize(width: 900, height: 700)
+            let fullSidebarSize = NSSize(width: 1053, height: 800)
+            var openedTitles: Set<String> = []
+            @MainActor func resizeMain(to size: NSSize) {
+                var frame = mainWindow.frame
+                frame.size = size
+                mainWindow.setFrame(frame, display: true)
+            }
+            @MainActor func closeWindows(titled titles: Set<String>) {
+                for window in app.windows where window !== mainWindow && titles.contains(window.title) {
+                    window.performClose(nil)
+                }
+            }
+            defer {
+                originalAppearance.apply()
+                showPasteMessage = false
+                closeWindows(titled: openedTitles)
+                resizeMain(to: defaultSize)
+            }
+            enum SnapshotAction {
+                case place(ArcaSection, NSSize?, Bool)
+                case paste, flippedPaste, chatWindow, browserWindow
+            }
+            let steps: [(name: String, action: SnapshotAction)] = [
+                ("chat", .place(.chat, nil, false)), ("actions", .place(.tasks, nil, false)),
+                ("library", .place(.library, nil, false)), ("wiki", .place(.wiki, nil, false)),
+                ("day", .place(.day, nil, false)), ("memory", .place(.memory, nil, false)),
+                ("condition", .place(.condition, nil, false)), ("profile", .place(.profile, nil, false)),
+                ("settings", .place(.settings, nil, false)), ("skills", .place(.skills, nil, false)),
+                ("shop", .place(.shop, nil, false)), ("chat-inspector", .place(.chat, nil, true)),
+                ("narrow-chat", .place(.chat, narrowSize, false)),
+                ("narrow-day", .place(.day, narrowSize, false)),
+                ("narrow-memory", .place(.memory, narrowSize, false)),
+                ("narrow-condition", .place(.condition, narrowSize, false)),
+                ("narrow-profile", .place(.profile, narrowSize, false)),
+                ("w1053-day", .place(.day, fullSidebarSize, false)),
+                ("w1053-profile", .place(.profile, fullSidebarSize, false)),
+                ("w1428-chat-inspector", .place(.chat, NSSize(width: 1428, height: 900), true)),
+                ("w1427-chat-inspector", .place(.chat, NSSize(width: 1427, height: 900), true)),
+                ("paste-sheet", .paste), ("paste-sheet-flipped", .flippedPaste),
+                ("chat-window", .chatWindow), ("browser-window", .browserWindow)
             ]
             for step in steps {
-                if step.name == "chat" { endActiveConversation() }
-                if step.section == .library {
-                    selectedSession = nil
-                    showRecorder = false
+                switch step.action {
+                case .place(let section, let size, let inspector):
+                    if step.name == "chat" { endActiveConversation() }
+                    if let size { resizeMain(to: size) }
+                    if section == .library {
+                        selectedSession = nil
+                        showRecorder = false
+                    }
+                    showRightRail = inspector
+                    navigate(to: section)
+                case .paste:
+                    resizeMain(to: defaultSize)
+                    showRightRail = false
+                    navigate(to: .chat)
+                    handle(.pasteMessage)
+                case .flippedPaste:
+                    oppositeAppearance.apply()
+                case .chatWindow:
+                    openedTitles.formUnion(chatTitles)
+                    NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
+                case .browserWindow:
+                    openedTitles.formUnion(browserTitles)
+                    BrowserAgentWindow.present()
                 }
-                showRightRail = step.inspector
-                navigate(to: step.section)
-                try? await Task.sleep(for: .seconds(3))
-                for (i, window) in NSApp.windows.enumerated() where window.isVisible {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                for (i, window) in app.windows.enumerated() where window.isVisible {
                     guard let view = window.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                     view.cacheDisplay(in: view.bounds, to: rep)
                     try? rep.converting(to: .sRGB, renderingIntent: .default)?.representation(using: .png, properties: [:])?
                         .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(step.name)-w\(i).png"))
+                }
+                switch step.action {
+                case .flippedPaste:
+                    originalAppearance.apply()
+                    showPasteMessage = false
+                case .chatWindow:
+                    closeWindows(titled: chatTitles)
+                    openedTitles.subtract(chatTitles)
+                case .browserWindow:
+                    closeWindows(titled: browserTitles)
+                    openedTitles.subtract(browserTitles)
+                default: break
                 }
             }
         }
