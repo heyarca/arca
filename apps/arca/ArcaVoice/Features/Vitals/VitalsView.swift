@@ -852,22 +852,22 @@ struct VitalsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: relayed != nil ? "heart.text.square.fill" : "iphone.and.arrow.forward")
-                    .font(.title3)
+                    .arcaTypography(size: 15, lineHeight: 20)
                     .foregroundStyle(relayed != nil ? ArcaTheme.link : ArcaTheme.o1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(relayed != nil ? L("Apple 건강을 연결했어요", "Apple Health connected")
                                         : L("Apple 건강은 아이폰으로 연결해요", "Apple Health connects through your iPhone"))
-                        .font(ArcaFont.font(16, weight: .regular))
+                        .arcaTypography(size: 16, lineHeight: 20)
                     if let relayed {
                         Text(L("아이폰에서 \(relayed.formatted(.relative(presentation: .named))) 측정했어요",
                                "Last measured on iPhone \(relayed.formatted(.relative(presentation: .named)))"))
-                            .font(.caption).foregroundStyle(ArcaTheme.mute)
+                            .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
                     } else {
                         Text(phoneSeen ? L("아이폰 ARCA와 연결했어요. 건강 데이터는 아직 오지 않았어요.",
                                            "Your iPhone's ARCA is connected. No health data has come in yet.")
                                        : L("아이폰 ARCA에서 같은 계정으로 로그인해주세요.",
                                            "Sign in to ARCA on your iPhone with this account."))
-                            .font(.caption).foregroundStyle(ArcaTheme.mute)
+                            .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
                     }
                 }
                 Spacer()
@@ -881,7 +881,7 @@ struct VitalsView: View {
                 }
                 Text(L("허용하면 1분 안에 수면, 심박, HRV, 걸음, 운동 기록이 여기에 보여요.",
                        "Once allowed, sleep, heart rate, HRV, steps and workouts show up here within a minute."))
-                    .font(.caption).foregroundStyle(ArcaTheme.mute)
+                    .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
             }
         }
         .padding(ArcaSpacing.lg)
@@ -892,11 +892,12 @@ struct VitalsView: View {
     private func stepRow(_ n: Int, _ text: String, done: Bool, link: URL?) -> some View {
         HStack(spacing: 8) {
             Image(systemName: done ? "checkmark.circle.fill" : "\(n).circle")
+                .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(done ? ArcaTheme.link : ArcaTheme.dim)
-            Text(text).font(.callout)
+            Text(text).arcaTypography(size: 13, lineHeight: 16)
             if let link {
                 Link(L("열기", "Open"), destination: link)
-                    .font(.caption.weight(.semibold))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                     .foregroundStyle(ArcaTheme.link)
             }
             Spacer()
