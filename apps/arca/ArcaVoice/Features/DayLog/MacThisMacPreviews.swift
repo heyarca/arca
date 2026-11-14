@@ -83,6 +83,19 @@ enum MacThisMacPreviews {
                     }
                 MacWindowPreviews.capture(shell, size: NSSize(width: 1440, height: 900), scheme: scheme,
                     to: directory.appendingPathComponent("mac-day\(state)-\(scheme == .light ? "light" : "dark").png"))
+                if state.isEmpty {
+                    for (paneWidth, windowWidth) in [(831.0, 1440.0), (830.0, 1439.0)] {
+                        if paneWidth == 830 && scheme == .dark { continue }
+                        let docked = CompanionHomeView.preview(initialSection: .day, showingRightRail: true)
+                            .modelContainer(container)
+                            .overlay(alignment: .leading) {
+                                content.frame(width: paneWidth, height: 898).padding(.leading, 233)
+                            }
+                        MacWindowPreviews.capture(docked,
+                            size: NSSize(width: windowWidth, height: 900), scheme: scheme,
+                            to: directory.appendingPathComponent("mac-day-width-\(Int(paneWidth))-\(scheme == .light ? "light" : "dark").png"))
+                    }
+                }
             }
         }
     }
