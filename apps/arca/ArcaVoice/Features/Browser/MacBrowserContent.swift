@@ -150,10 +150,12 @@ struct MacBrowserContent<Page: View>: View {
         VStack(alignment: .leading, spacing: 1.33) {
             Text(L("작업", "Task"))
                 .arcaTypography(size: 13, lineHeight: 16)
+                .frame(height: 16)
                 .foregroundStyle(ArcaTheme.dim)
             if isRunning {
                 Text(currentTask)
-                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .font(ArcaFont.font(15)).tracking(-0.15)
+                    .lineSpacing(1).padding(.vertical, 0.5)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -174,6 +176,7 @@ struct MacBrowserContent<Page: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(1)
         .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
