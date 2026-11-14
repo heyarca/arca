@@ -77,7 +77,7 @@ struct ArcaHeaderRoundButton: View {
     var label: String
     var desktop = false
     #if os(macOS)
-    var desktopGlyphSize: CGFloat = 20
+    var desktopGlyphSize: CGFloat? = nil
     #endif
     var action: () -> Void
 
@@ -86,7 +86,9 @@ struct ArcaHeaderRoundButton: View {
             Group {
                 if let symbol {
                     #if os(macOS)
-                    Image(systemName: symbol).font(.system(size: desktop ? desktopGlyphSize : 20, weight: .medium))
+                    Image(systemName: symbol).font(.system(
+                        size: desktop ? desktopGlyphSize ?? (["chevron.left", "chevron.right"].contains(symbol) ? 14 : 20) : 20,
+                        weight: .medium))
                     #else
                     Image(systemName: symbol).font(.system(size: 20, weight: .medium))
                     #endif
