@@ -64,7 +64,11 @@ struct SkillsView: View {
         ]
     }
 
+    #if os(macOS)
+    private let columns = [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)]
+    #else
     private let columns = [GridItem(.adaptive(minimum: 260), spacing: 12)]
+    #endif
 
     var body: some View {
         ScrollView {
@@ -215,6 +219,7 @@ private struct SkillCard: View {
         }
         #if os(macOS)
         .padding(18)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         #else
