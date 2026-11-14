@@ -123,6 +123,7 @@ struct CompanionHomeView: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: compactSidebar ? 76 : MacShellMetrics.sidebarWidth)
+                .zIndex(colorScheme == .light ? 1 : 0)
             centerPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showRightRail && mode != .tasks && railDocked {
