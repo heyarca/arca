@@ -291,7 +291,7 @@ struct SessionListView: View {
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim).lineLimit(1)
                     .frame(height: 18)
                 HStack(spacing: 6) {
-                    Image(systemName: "mic").font(.system(size: 13))
+                    Image(systemName: "mic").font(.system(size: 13)).frame(height: 14)
                     HStack(spacing: 6) {
                         if coordinator.captureHealth != .capturing {
                             Text(L("일시 중지", "Paused"))
@@ -302,7 +302,6 @@ struct SessionListView: View {
                         }
                         Text(L("이 Mac", "This Mac"))
                     }
-                    .offset(y: 0.5)
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                 .frame(height: 16, alignment: .bottom)
@@ -328,8 +327,8 @@ struct SessionListView: View {
                         .foregroundStyle(ArcaTheme.dim).lineLimit(1).frame(height: 18)
                 }
                 HStack(spacing: 6) {
-                    Image(systemName: macSourceSymbol(session)).font(.system(size: 13))
-                    Text(macMetadata(session)).lineLimit(1).offset(y: 0.5)
+                    Image(systemName: macSourceSymbol(session)).font(.system(size: 13)).frame(height: 14)
+                    Text(macMetadata(session)).lineLimit(1)
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                 .frame(height: 16, alignment: .bottom)
