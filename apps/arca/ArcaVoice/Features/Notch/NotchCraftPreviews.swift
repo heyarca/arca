@@ -121,10 +121,11 @@ enum NotchCraftPreviews {
             ("reply", AnyView(ReplyApprovalRow(proposal: detailReply)))
         ]
         for (key, content) in detailScenes {
+            // The native multiline draft field clamps its height in a deferred layout.
             capture(ScrollView {
                 VStack(alignment: .leading, spacing: 12) { content }.padding(16)
             }.modelContainer(container).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
-                size: NSSize(width: 440, height: 400),
+                size: NSSize(width: 440, height: 400), settleNativeLayout: key == "reply",
                 to: directory.appendingPathComponent("mac-notch-popover-\(key)-dark.png"))
         }
         let step = TourDirector.Step(section: nil, title: "Tap me to start recording",
@@ -293,37 +294,9 @@ enum NotchCraftPreviews {
             : [Color(hex: 0x1B2030), Color(hex: 0x2A1E1A)], startPoint: .top, endPoint: .bottom)
     }
 
-    static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme = .dark, to url: URL) {
-        autoreleasepool {
-            let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.appearance = appearance
-            let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
-                .frame(width: size.width, height: size.height))
-            window.contentView = host
-            host.frame = NSRect(origin: .zero, size: size)
-            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-            window.orderBack(nil)
-            appearance.performAsCurrentDrawingAppearance {
-                host.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
-                RunLoop.main.run(mode: .default, before: Date())
-                host.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
-                CATransaction.flush()
-                guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-                    pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
-                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
-                bitmap.size = size
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
-            }
-            window.contentView = nil
-            window.close()
-        }
+    static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme = .dark,
+                                 settleNativeLayout: Bool = false, to url: URL) {
+        MacWindowPreviews.capture(view, size: size, scheme: scheme, settleNativeLayout: settleNativeLayout, to: url)
     }
 }
 @MainActor

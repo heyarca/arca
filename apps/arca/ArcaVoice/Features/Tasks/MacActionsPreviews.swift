@@ -87,8 +87,10 @@ enum MacActionsPreviews {
         sendingReply.stateRaw = "sending"
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
-            func capture(_ name: String, _ view: some View, size: NSSize = NSSize(width: 1208, height: 900)) {
+            func capture(_ name: String, _ view: some View, size: NSSize = NSSize(width: 1208, height: 900),
+                         settleNativeLayout: Bool = false) {
                 MacWindowPreviews.capture(view.modelContainer(container).defaultAppStorage(defaults), size: size, scheme: scheme,
+                                          settleNativeLayout: settleNativeLayout,
                                           to: dir.appendingPathComponent("mac-actions-\(name)-\(suffix).png"))
             }
             MacWindowPreviews.capture(CompanionHomeView.preview(initialSection: .tasks, showingRightRail: true)
@@ -106,9 +108,10 @@ enum MacActionsPreviews {
             capture("proposal", MacActionsContent.preview(tasks: [], replies: [], proposals: [proposal], sessions: []))
             capture("narrow", MacActionsContent.preview(tasks: tasks, replies: [reply], proposals: [], sessions: sessions),
                     size: NSSize(width: 822, height: 700))
+            // The native multiline draft field clamps its height in a deferred layout.
             capture("reply-edit", ReplyApprovalRow(proposal: reply, adaptiveStyle: true).padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
-                    size: NSSize(width: 460, height: 700))
+                    size: NSSize(width: 460, height: 700), settleNativeLayout: true)
             capture("sent-reply", MacActionsContent.preview(tasks: [], replies: [sentReply], proposals: [], sessions: [], segment: .done))
             capture("missing-attachment", MacActionsContent.preview(tasks: [], replies: [missingReply], proposals: [], sessions: []))
             capture("failed-task", MacActionsContent.preview(tasks: [failedTask], replies: [], proposals: [], sessions: []))

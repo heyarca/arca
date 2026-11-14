@@ -1073,8 +1073,34 @@ enum MacWindowPreviews {
         }
     }
 
+    /// Drain deferred native control updates before sampling the offscreen view.
+    private static func settleLayout(in window: NSWindow, host: NSView, scene: String) {
+        func geometry(of view: NSView) -> [CGRect] {
+            [view.frame, view.bounds] + view.subviews.flatMap { geometry(of: $0) }
+        }
+        let deadline = CACurrentMediaTime() + 0.25
+        var previous: [CGRect] = []
+        var stableTurns = 0
+        var turns = 0
+        repeat {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            let result = CFRunLoopRunInMode(.defaultMode, max(0, min(1.0 / 60, deadline - CACurrentMediaTime())), true)
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            let current = geometry(of: host)
+            stableTurns = result != .handledSource && current == previous ? stableTurns + 1 : 0
+            previous = current
+            turns += 1
+        } while stableTurns < 2 && CACurrentMediaTime() < deadline
+        print("[PreviewLayout] \(scene): turns=\(turns) settled=\(stableTurns == 2)")
+    }
+
     /// A never-visible AppKit host also draws TextField, ScrollView and split-view content.
-    static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme, to url: URL) {
+    static func capture<V: View>(_ view: V, size: NSSize, scheme: ColorScheme,
+                                 settleNativeLayout: Bool = false, to url: URL) {
         autoreleasepool {
             let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -1088,12 +1114,16 @@ enum MacWindowPreviews {
             window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
             window.orderBack(nil)
             appearance.performAsCurrentDrawingAppearance {
-                host.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
-                RunLoop.main.run(mode: .default, before: Date())
-                host.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
-                CATransaction.flush()
+                if settleNativeLayout {
+                    settleLayout(in: window, host: host, scene: url.lastPathComponent)
+                } else {
+                    host.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    RunLoop.main.run(mode: .default, before: Date())
+                    host.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    CATransaction.flush()
+                }
                 guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
                     pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
