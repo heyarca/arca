@@ -150,7 +150,7 @@ struct MacBrowserContent<Page: View>: View {
         VStack(alignment: .leading, spacing: 1.33) {
             Text(L("작업", "Task"))
                 .arcaTypography(size: 13, lineHeight: 16)
-                .frame(height: 16)
+                .frame(height: 16, alignment: .bottom)
                 .foregroundStyle(ArcaTheme.dim)
             if isRunning {
                 Text(currentTask)
