@@ -635,7 +635,7 @@ private extension ActionsReviewBody {
                     Spacer(minLength: 0)
                     HStack {
                         Spacer(minLength: 0)
-                        ArcaHeaderRoundMenu(label: L("더 보기", "More"), desktopGlyphSize: 16) {
+                        ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                             if case .proposal = subject {
                                 Button(L("바꾸기", "Change")) { showDirection.toggle() }
                                     .disabled(!canEdit)

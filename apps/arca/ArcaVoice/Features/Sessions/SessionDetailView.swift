@@ -259,7 +259,7 @@ struct SessionDetailView: View {
     }
 
     private var macNoteMenu: some View {
-        ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions"), desktopGlyphSize: 16) {
+        ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions")) {
             Button(L("회의록 복사", "Copy notes")) {
                 ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
             }

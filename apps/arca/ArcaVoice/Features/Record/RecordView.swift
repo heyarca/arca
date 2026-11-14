@@ -305,7 +305,7 @@ struct RecordView: View {
             .arcaGlass(radius: 21, desktop: true)
             HStack {
                 Spacer()
-                ArcaHeaderRoundMenu(label: L("더 보기", "More"), desktopGlyphSize: 16) {
+                ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                     Button(L("녹음 끝내기", "Stop and save"), action: stopRecording)
                         .disabled(coordinator.phase == .stopping)
                 }

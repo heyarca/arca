@@ -397,7 +397,7 @@ struct MacActionsContent: View {
         }
         .overlay(alignment: .trailing) {
             if let active, showsMenu {
-                ArcaHeaderRoundMenu(label: L("더 보기", "More"), desktopGlyphSize: 16) {
+                ArcaHeaderRoundMenu(label: L("더 보기", "More")) {
                     switch active {
                     case .reply(let reply):
                         Button(L("답장 컨트롤", "Reply controls")) { replyControls = reply }
