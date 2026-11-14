@@ -74,6 +74,7 @@ struct TodoColumn: View {
             }
             .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
             .foregroundStyle(ArcaTheme.mute)
+            .frame(height: 16)
             .padding(.horizontal, 8).padding(.top, 4)
             .notchDashboardPresentation(isPresented: management != nil)
             .popover(item: $management) { selection in
