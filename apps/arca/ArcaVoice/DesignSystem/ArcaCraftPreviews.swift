@@ -22,6 +22,47 @@ enum ArcaCraftPreviews {
                 try? representation.representation(using: .png, properties: [:])?
                     .write(to: directory.appendingPathComponent("foundation-markdown-adapters-\(scheme == .light ? "light" : "dark").png"))
             }
+
+            MacWindowPreviews.capture(MixedMarkdownSheet(), size: NSSize(width: 600, height: 900),
+                scheme: scheme, settleNativeLayout: true,
+                to: directory.appendingPathComponent("foundation-markdown-mixed-surfaces-\(scheme == .light ? "light" : "dark").png"))
+        }
+    }
+
+    private struct MixedMarkdownSheet: View {
+        private let source = """
+        > A fictional quoted note.
+
+        A **bold \\(a_b\\) span** and [formula $x$](https://example.test/math).
+
+        - First item
+        - **Second item**
+
+        [Source](https://example.test/notes)
+
+        ```swift
+        let label = "**literal.**은"
+        print(label)
+        ```
+        """
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Mixed surface Markdown").arcaTypography(size: 20, lineHeight: 26, weight: .semibold)
+                Text("Fixed peach user bubble").arcaTypography(size: 13, lineHeight: 18)
+                ArcaTextBubble(isUser: true) {
+                    MarkdownText(source, font: ArcaFont.font(15), tint: ArcaTheme.userInk,
+                                 secondaryColor: ArcaTheme.userInk)
+                }
+                Text("Adaptive assistant bubble").arcaTypography(size: 13, lineHeight: 18)
+                ArcaTextBubble {
+                    MarkdownText(source, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .foregroundStyle(ArcaTheme.ink)
+            .background(ArcaTheme.bg)
         }
     }
 
