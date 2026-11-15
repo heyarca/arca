@@ -19,6 +19,15 @@ struct ChatBubbleView: View {
     @State private var thoughtsExpanded = false
     @State private var cardDestination: ChatCardDestination?
 
+    #if DEBUG && os(macOS)
+    static func expandedThoughtPreview(_ text: String) -> ChatBubbleView {
+        var view = ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.thought(text)]),
+                                  compact: true, showFace: false)
+        view._thoughtsExpanded = State(initialValue: true)
+        return view
+    }
+    #endif
+
     private var isUser: Bool { message.role == .user }
     private var thoughts: [String] { message.parts.filter { $0.kind == .thought }.compactMap(\.text) }
     private var tools: [ChatMessage.Part] { message.parts.filter { $0.kind == .tool } }
@@ -155,7 +164,7 @@ struct ChatBubbleView: View {
 
 /// ARCA's thinking, drawn as a thought cloud. Streams while live, then folds
 /// into a one-line summary you can expand.
-struct ThoughtCloud: View {
+private struct ThoughtCloud: View {
     let text: String
     let live: Bool
     @Binding var expanded: Bool
