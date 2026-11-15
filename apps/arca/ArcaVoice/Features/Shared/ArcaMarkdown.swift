@@ -66,6 +66,8 @@ struct MarkdownText: View {
             .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
+        case .literal(let text):
+            Text(text)
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -80,17 +82,17 @@ struct MarkdownText: View {
                     }
                 }
             }
-        case .numbered(let items):
+        case .numbered(let start, let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Group {
                             if usesLegacyNoteStyle {
-                                Text("\(index + 1).")
+                                Text("\(start + index).")
                                     .font(.system(.callout, design: .rounded, weight: .semibold))
                                     .foregroundStyle(tint)
                             } else {
-                                Text("\(index + 1).")
+                                Text("\(start + index).")
                                     .font(font.weight(.semibold))
                                     .foregroundStyle(.secondary)
                             }
@@ -118,18 +120,33 @@ struct MarkdownText: View {
     }
 
     private func inline(_ text: String) -> Text {
-        if var attributed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        ) {
-            // Links use the caller's tint and stay underlined.
-            for run in attributed.runs where run.link != nil {
-                attributed[run.range].foregroundColor = tint
-                attributed[run.range].underlineStyle = .single
-            }
-            return Text(attributed)
+        Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: tint))
+    }
+}
+
+/// Inline-only Markdown for compact summaries. Block layout belongs to MarkdownText.
+struct MarkdownInlineText: View {
+    let markdown: String
+    var tint: Color
+
+    init(_ markdown: String, tint: Color = ArcaTheme.link) {
+        self.markdown = markdown
+        self.tint = tint
+    }
+
+    var body: some View { Text(Self.attributed(markdown, tint: tint)) }
+
+    static func attributed(_ markdown: String, tint: Color) -> AttributedString {
+        styled(MarkdownInlineParser.compact(markdown), tint: tint)
+    }
+
+    static func styled(_ value: AttributedString, tint: Color) -> AttributedString {
+        var attributed = value
+        for run in Array(attributed.runs) where run.link != nil {
+            attributed[run.range].foregroundColor = tint
+            attributed[run.range].underlineStyle = .single
         }
-        return Text(text)
+        return attributed
     }
 }
 
@@ -174,97 +191,5 @@ private struct CodeBlock: View {
         }
         .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ArcaTheme.line))
-    }
-}
-
-/// Line-oriented block parser. Deliberately small: the model's output is
-/// CommonMark-ish prose, not documentation with nested structures.
-enum MarkdownBlockParser {
-    enum Block: Equatable {
-        case heading(Int, String)
-        case paragraph(String)
-        case bullets([String])
-        case numbered([String])
-        case quote(String)
-        case code(language: String?, code: String)
-        case divider
-    }
-
-    static func parse(_ markdown: String) -> [Block] {
-        var blocks: [Block] = []
-        var paragraph: [String] = []
-        var bullets: [String] = []
-        var numbered: [String] = []
-        var quote: [String] = []
-        var codeLines: [String]?
-        var codeLanguage: String?
-
-        func flushParagraph() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))); paragraph = [] }
-        }
-        func flushLists() {
-            if !bullets.isEmpty { blocks.append(.bullets(bullets)); bullets = [] }
-            if !numbered.isEmpty { blocks.append(.numbered(numbered)); numbered = [] }
-            if !quote.isEmpty { blocks.append(.quote(quote.joined(separator: " "))); quote = [] }
-        }
-        func flushAll() { flushParagraph(); flushLists() }
-
-        for rawLine in markdown.components(separatedBy: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-
-            if var lines = codeLines {
-                if line.hasPrefix("```") {
-                    blocks.append(.code(language: codeLanguage, code: lines.joined(separator: "\n")))
-                    codeLines = nil; codeLanguage = nil
-                } else {
-                    lines.append(rawLine); codeLines = lines
-                }
-                continue
-            }
-            if line.hasPrefix("```") {
-                flushAll()
-                let lang = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                codeLanguage = lang.isEmpty ? nil : lang
-                codeLines = []
-                continue
-            }
-            if line.isEmpty { flushAll(); continue }
-            if line == "---" || line == "***" || line == "___" { flushAll(); blocks.append(.divider); continue }
-
-            if line.hasPrefix("#") {
-                let level = line.prefix { $0 == "#" }.count
-                let text = line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
-                if !text.isEmpty { flushAll(); blocks.append(.heading(min(level, 3), text)); continue }
-            }
-            // A line that is nothing but a bold span reads as a header.
-            if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4,
-               !line.dropFirst(2).dropLast(2).contains("**") {
-                flushAll(); blocks.append(.heading(3, String(line.dropFirst(2).dropLast(2)))); continue
-            }
-            if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
-                flushParagraph()
-                if !numbered.isEmpty { blocks.append(.numbered(numbered)); numbered = [] }
-                bullets.append(String(line.dropFirst(2)))
-                continue
-            }
-            if let dot = line.firstIndex(of: "."), line[line.startIndex..<dot].allSatisfy(\.isNumber),
-               !line[line.startIndex..<dot].isEmpty, line.index(after: dot) < line.endIndex,
-               line[line.index(after: dot)] == " " {
-                flushParagraph()
-                if !bullets.isEmpty { blocks.append(.bullets(bullets)); bullets = [] }
-                numbered.append(String(line[line.index(dot, offsetBy: 2)...]))
-                continue
-            }
-            if line.hasPrefix("> ") {
-                flushParagraph()
-                quote.append(String(line.dropFirst(2)))
-                continue
-            }
-            flushLists()
-            paragraph.append(line)
-        }
-        if let lines = codeLines { blocks.append(.code(language: codeLanguage, code: lines.joined(separator: "\n"))) }
-        flushAll()
-        return blocks
     }
 }
