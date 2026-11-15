@@ -144,6 +144,11 @@ struct ActionsProjectCard: View {
         .fixedSize(horizontal: false, vertical: true)
         let stateLabel = step.state == .done ? L("완료", "Done")
             : step.state == .now ? L("진행 중", "Current") : L("다음", "Next")
+        let spokenTitle = step.id == "feedback"
+            ? String(MarkdownInlineParser.compact(step.title).characters) : step.title
+        let spokenDetail = step.id == "decisions"
+            ? String(MarkdownInlineParser.compact(step.detail).characters) : step.detail
+        let spokenLabel = "\(stateLabel), \(spokenTitle), \(spokenDetail)"
         if let directory = step.recordingDirectory {
             Button {
                 onEvent(.recording(directory))
@@ -151,21 +156,21 @@ struct ActionsProjectCard: View {
                 row.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+            .accessibilityLabel(spokenLabel)
             .accessibilityHint(L("녹음을 열어요", "Opens the recording"))
         } else if let task = step.reviewTask {
             Button { onEvent(.reviewTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                .accessibilityLabel(spokenLabel)
                 .accessibilityHint(L("초안을 검토해요", "Opens the draft review"))
         } else if let task = step.receiptTask {
             Button { onEvent(.receiptTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                .accessibilityLabel(spokenLabel)
                 .accessibilityHint(L("결과를 확인해요", "Opens the result"))
         } else {
             row.accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                .accessibilityLabel(spokenLabel)
         }
     }
 
@@ -202,16 +207,18 @@ struct ActionsProjectCard: View {
     // MARK: "Next" one-liner (no step is in flight)
 
     private var nextRow: some View {
-        let text = timeline.nextStep.flatMap { step in
-            step.id == "draft" && !step.detail.isEmpty ? step.detail : nil
-        } ?? timeline.nextStep?.title
-        ?? project.openTasks.first?.title
-        ?? ""
+        let step = timeline.nextStep
+        let text = step.flatMap { $0.id == "draft" && !$0.detail.isEmpty ? $0.detail : nil }
+            ?? step?.title
+            ?? project.openTasks.first?.title
+            ?? ""
+        let generated = step?.id == "feedback"
         return HStack(spacing: 8) {
             Text(L("다음", "Next"))
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.dim)
-            Text(text)
+            (generated ? Text(MarkdownInlineText.attributed(text, tint: ArcaTheme.link, allowsLinks: false))
+                       : Text(text))
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.ink)
                 .lineLimit(1)

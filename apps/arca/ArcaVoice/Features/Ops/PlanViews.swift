@@ -81,11 +81,11 @@ struct PlanStepList: View {
             if canAct {
                 Button { tap(step) } label: { label }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(step.label(korean: korean))
+                    .accessibilityLabel(spokenLabel(step, korean: korean))
             } else {
                 label
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(step.label(korean: korean))
+                    .accessibilityLabel(spokenLabel(step, korean: korean))
                     .accessibilityAddTraits(.isStaticText)
             }
         }
@@ -99,6 +99,13 @@ struct PlanStepList: View {
             return Text(MarkdownInlineText.attributed(reason, tint: ArcaTheme.link, allowsLinks: false))
         }
         return Text(step.label(korean: korean))
+    }
+
+    private func spokenLabel(_ step: PlanStep, korean: Bool) -> String {
+        if step.status == .skipped, step.kind != .reply, let reason = step.skipReason {
+            return String(MarkdownInlineParser.compact(reason).characters)
+        }
+        return step.label(korean: korean)
     }
 
     @ViewBuilder
