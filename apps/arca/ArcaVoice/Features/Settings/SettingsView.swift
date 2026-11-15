@@ -214,6 +214,9 @@ struct SettingsView: View {
                     Text(engine.title).tag(engine)
                 }
             }
+            #if os(macOS)
+            .macSettingsPicker(L("받아쓰기 엔진", "Transcription engine"), value: transcriptionEngine.title)
+            #endif
             .pickerStyle(.inline)
             .labelsHidden()
             .onChange(of: transcriptionEngine) { _, engine in
@@ -361,9 +364,14 @@ struct SettingsView: View {
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                 #endif
             } label: {
+                #if os(macOS)
+                MacSettingsNavigationLabel(title: L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
+                    "See all connectors (import, Obsidian, membase)"), symbol: "app.connected.to.app.below.fill")
+                #else
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
                       systemImage: "app.connected.to.app.below.fill")
+                #endif
             }
         } header: {
             Text(L("커넥터", "Connectors"))
@@ -428,6 +436,9 @@ struct SettingsView: View {
                     Text(L("\(hour)시", "\(hour):00")).tag(hour)
                 }
             }
+            #if os(macOS)
+            .macSettingsPicker(L("정리 시각", "Digest time"), value: L("\(nightlyDigestHour)시", "\(nightlyDigestHour):00"))
+            #endif
             .disabled(!nightlyDigest)
             Button(L("지금 정리하기", "Run now")) {
                 guard let context = AppServices.shared.container?.mainContext else { return }
@@ -472,6 +483,9 @@ struct SettingsView: View {
                 Text(L("10분", "10 min")).tag(10)
                 Text(L("30분", "30 min")).tag(30)
             }
+            #if os(macOS)
+            .macSettingsPicker(L("측정 간격", "Reading interval"), value: L("\(vitalsPollMinutes)분", "\(vitalsPollMinutes) min"))
+            #endif
             .disabled(!vitalsEnabled)
             #if os(iOS)
             Toggle(L("말로 기록한 식사를 애플 건강에 쓰기", "Write meals I log by voice to Apple Health"),
@@ -491,6 +505,9 @@ struct SettingsView: View {
                     Text(L("\(hour)시", "\(hour):00")).tag(hour)
                 }
             }
+            #if os(macOS)
+            .macSettingsPicker(L("알림 시각", "Brief time"), value: L("\(morningBriefHour)시", "\(morningBriefHour):00"))
+            #endif
             .disabled(!morningBriefEnabled)
         } header: {
             Text(L("바이탈", "Vitals"))
@@ -543,6 +560,9 @@ struct SettingsView: View {
                         Text(choice.title).tag(choice)
                     }
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("외관", "Appearance"), value: appearance.title)
+                #endif
                 .onChange(of: appearance) { _, value in value.apply() }
             }
             #endif
@@ -555,7 +575,11 @@ struct SettingsView: View {
                     ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                     #endif
                 } label: {
+                    #if os(macOS)
+                    MacSettingsNavigationLabel(title: L("커넥터", "Connectors"), symbol: "app.connected.to.app.below.fill")
+                    #else
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
+                    #endif
                 }
                 NavigationLink {
                     #if os(macOS)
@@ -564,7 +588,11 @@ struct SettingsView: View {
                     SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
                     #endif
                 } label: {
+                    #if os(macOS)
+                    MacSettingsNavigationLabel(title: L("스킨", "Skins"), symbol: "paintpalette.fill")
+                    #else
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
+                    #endif
                 }
                 NavigationLink {
                     BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea())
@@ -575,7 +603,11 @@ struct SettingsView: View {
                     .macProfileDestination(placement: .leadingOverlay)
                     #endif
                 } label: {
+                    #if os(macOS)
+                    MacSettingsNavigationLabel(title: L("메모리 브레인", "Memory Brain"), symbol: "brain.head.profile")
+                    #else
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
+                    #endif
                 }
                 NavigationLink {
                     StorageSettingsView()
@@ -583,7 +615,11 @@ struct SettingsView: View {
                     .macProfileDestination()
                     #endif
                 } label: {
+                    #if os(macOS)
+                    MacSettingsNavigationLabel(title: L("저장 공간", "Storage"), symbol: "internaldrive")
+                    #else
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
+                    #endif
                 }
                 #if os(macOS)
                 Toggle(isOn: Binding(
@@ -613,6 +649,9 @@ struct SettingsView: View {
                         Text(choice.label).tag(choice)
                     }
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("언어", "Language"), value: language.choice.label)
+                #endif
             } header: {
                 Text(L("언어", "Language"))
             } footer: {
@@ -627,7 +666,11 @@ struct SettingsView: View {
                     .macProfileDestination()
                     #endif
                 } label: {
+                    #if os(macOS)
+                    MacSettingsNavigationLabel(title: L("프로필", "Profile"), symbol: "person.crop.circle")
+                    #else
                     Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
+                    #endif
                 }
                 TextField(L("이름 (받아쓰기에서 내 말에 붙어요)",
                             "Your name (shown on what you say in transcripts)"),
@@ -641,6 +684,9 @@ struct SettingsView: View {
                     Text(L("한국어", "Korean")).tag("ko-KR")
                     Text(L("영어", "English")).tag("en-US")
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("받아쓰기 언어", "Transcription language"), value: localeID == "ko-KR" ? L("한국어", "Korean") : localeID == "en-US" ? L("영어", "English") : L("자동 (말하는 언어를 알아봐요)", "Automatic (detects your language)"))
+                #endif
             }
 
             Section {
@@ -736,6 +782,9 @@ struct SettingsView: View {
                     Text(L("코지 (눈이 살짝 보여요)", "Cozy (eyes peek out)")).tag("cozy")
                     Text(L("클린 (노치만 보여요)", "Clean (just the notch)")).tag("clean")
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("노치 존재감", "Notch presence"), value: notchStyle == "clean" ? L("클린 (노치만 보여요)", "Clean (just the notch)") : L("코지 (눈이 살짝 보여요)", "Cozy (eyes peek out)"))
+                #endif
             } footer: {
                 Text(L("코지는 ARCA의 눈이 노치 아래에서 커서를 천천히 따라가요. 클린은 일이 생길 때만 ARCA가 나타나요. 어느 쪽이든 마우스를 올리면 대시보드가 열려요.",
                        "Cozy keeps ARCA's eyes under the notch, slowly following your cursor. Clean shows ARCA only when something happens. Either way, hover to open the dashboard."))
@@ -747,6 +796,9 @@ struct SettingsView: View {
                         Text(level.label).tag(level.rawValue)
                     }
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("자율성 단계", "Autonomy level"), value: (AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly).label)
+                #endif
                 Text((AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly).detail)
                     #if os(macOS)
                     .arcaTypography(size: 13, lineHeight: 18)
@@ -771,11 +823,17 @@ struct SettingsView: View {
                         Text(key.label).tag(key.rawValue)
                     }
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("화면 캡처 핫키", "Screen capture hotkey"), value: ChatHotkey(rawValue: chatHotkey)?.label ?? chatHotkey)
+                #endif
                 Picker(L("ARCA 채팅 모델", "ARCA chat model"), selection: $chatModel) {
                     Text("Claude Sonnet 5").tag("claude-sonnet-5")
                     Text("Claude Opus 4.8").tag("claude-opus-4-8")
                     Text("Claude Fable 5").tag("claude-fable-5")
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("ARCA 채팅 모델", "ARCA chat model"), value: ["claude-sonnet-5": "Claude Sonnet 5", "claude-opus-4-8": "Claude Opus 4.8", "claude-fable-5": "Claude Fable 5"][chatModel] ?? chatModel)
+                #endif
             } header: {
                 Text(L("ARCA 라이브 채팅", "ARCA live chat"))
             } footer: {
@@ -817,12 +875,18 @@ struct SettingsView: View {
                     Text(L("5분", "5 min")).tag(5)
                     Text(L("10분", "10 min")).tag(10)
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("간격", "Interval"), value: L("\(dayTrackerIntervalMin)분", "\(dayTrackerIntervalMin) min"))
+                #endif
                 .disabled(!dayTrackerEnabled || !dayTrackerSnapshots)
                 Picker(L("자동 정리 시각", "Digest time"), selection: $dayTrackerDigestHour) {
                     ForEach(18...23, id: \.self) { hour in
                         Text(L("\(hour)시", "\(hour):00")).tag(hour)
                     }
                 }
+                #if os(macOS)
+                .macSettingsPicker(L("자동 정리 시각", "Digest time"), value: L("\(dayTrackerDigestHour)시", "\(dayTrackerDigestHour):00"))
+                #endif
                 .disabled(!dayTrackerEnabled)
             } header: {
                 Text(L("데이 트래커", "Day tracker"))
@@ -974,7 +1038,16 @@ struct SettingsView: View {
                 }
                 #endif
             } label: {
+                #if os(macOS)
+                HStack(spacing: 8) {
+                    Label(L("계정 바꾸기", "Switch account"), systemImage: "person.crop.circle")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                #else
                 Label(L("계정 바꾸기", "Switch account"), systemImage: "person.crop.circle")
+                #endif
             }
             #if os(macOS)
             if accountNotice != nil {

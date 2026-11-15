@@ -20,6 +20,12 @@ struct MacSettingsPage<Content: View>: View {
         .background(ArcaTheme.bg)
         .foregroundStyle(ArcaTheme.ink)
         .tint(ArcaTheme.ember)
+        .font(ArcaFont.font(15))
+        .buttonStyle(MacSettingsButtonStyle())
+        .toggleStyle(.switch)
+        .pickerStyle(.menu)
+        .menuStyle(.button)
+        .controlSize(.regular)
     }
 }
 
@@ -65,11 +71,6 @@ struct MacSettingsRow<Content: View>: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.vertical, 4)
-            .buttonStyle(MacSettingsButtonStyle())
-            .toggleStyle(.switch)
-            .pickerStyle(.menu)
-            .menuStyle(.borderlessButton)
-            .controlSize(.regular)
     }
 }
 
@@ -89,6 +90,24 @@ struct MacSettingsButtonStyle: ButtonStyle {
 }
 
 extension View {
+    func macSettingsPicker(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+            Menu {
+                self.pickerStyle(.inline).labelsHidden()
+            } label: {
+                HStack(spacing: 8) {
+                    Text(value).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+            }
+            .menuStyle(.button).buttonStyle(MacSettingsButtonStyle()).menuIndicator(.hidden)
+            .accessibilityLabel(title)
+        }
+    }
+
     func macSettingsField(_ title: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
@@ -102,6 +121,25 @@ extension View {
                 .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ArcaTheme.line))
         }
+    }
+}
+
+struct MacSettingsNavigationLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label(title, systemImage: symbol)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ArcaTheme.dim)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

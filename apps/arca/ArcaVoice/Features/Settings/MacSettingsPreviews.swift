@@ -80,7 +80,7 @@ private struct MacSettingsPreviewScene: View {
                 Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) }
-                    }
+                    }.macSettingsPicker("Appearance", value: appearance)
                 }
                 Section {
                     ForEach(["Connectors", "Skins", "Memory Brain", "Storage"], id: \.self) { title in
@@ -102,7 +102,7 @@ private struct MacSettingsPreviewScene: View {
                     Picker("Language", selection: $appearance) {
                         Text("System").tag("System")
                         Text("English").tag("English")
-                    }
+                    }.macSettingsPicker("Language", value: appearance)
                 }
                 Section("My Info") {
                     TextField("Your name (shown on what you say in transcripts)", text: $name)
@@ -113,7 +113,7 @@ private struct MacSettingsPreviewScene: View {
                     Toggle("Vitals tracking (readiness, sleep, stress)", isOn: $enabled)
                     Picker("Reading interval", selection: $interval) {
                         ForEach([5, 10, 30], id: \.self) { Text("\($0) min").tag($0) }
-                    }.disabled(!enabled)
+                    }.macSettingsPicker("Reading interval", value: "\(interval) min").disabled(!enabled)
                     Toggle("Share across my devices", isOn: $enabled)
                     Toggle("Morning brief notification", isOn: $enabled)
                 } header: { Text("Vitals") } footer: {
@@ -182,7 +182,7 @@ private struct MacSettingsLifecycleProbe: View {
             Toggle("Probe toggle", isOn: $state.enabled)
             Picker("Probe picker", selection: $state.interval) {
                 ForEach([5, 10], id: \.self) { Text("\($0)").tag($0) }
-            }
+            }.macSettingsPicker("Probe picker", value: "\(state.interval)")
             if state.enabled { Text("Conditional row") }
         } header: { Text("Probe header") } footer: { Text("Probe footer") }
             .onAppear { state.record("sectionAppear") }
