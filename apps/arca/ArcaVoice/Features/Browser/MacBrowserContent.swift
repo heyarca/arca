@@ -193,7 +193,7 @@ struct MacBrowserContent<Page: View>: View {
 
     private func approvalCard(kind: BrowserAgent.Pending.Kind, text: String) -> some View {
         VStack(spacing: 0) {
-            ArcaActionCard(caption: text, captionIsMarkdown: true, symbol: kind == .approval ? "exclamationmark.circle" : "person") {
+            ArcaActionCard(caption: text, symbol: kind == .approval ? "exclamationmark.circle" : "person", captionIsMarkdown: true) {
                 Button { resolvePending(true) } label: {
                     (Text(kind == .approval ? L("확인이 필요해요 · ", "Needs your OK · ") : L("직접 해주세요 · ", "Your turn · "))
                         .foregroundStyle(ArcaTheme.mute)
