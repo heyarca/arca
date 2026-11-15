@@ -40,7 +40,10 @@ enum MacMarkdownTaskReaderPreviews {
         let streaming = TodoTask(title: "Partial result", actionKind: .research, source: "preview")
         streaming.state = .running
         streaming.resultMarkdown = "## Partial\nA **streaming\n```text\n**code stays literal**"
-        [result, plain, streaming].forEach { container.mainContext.insert($0) }
+        let diagnostic = TodoTask(title: "Failed task", actionKind: .draft, source: "preview")
+        diagnostic.state = .failed
+        diagnostic.resultMarkdown = "Couldn't finish this. config_file *missing* at /tmp/a_b_c"
+        [result, plain, streaming, diagnostic].forEach { container.mainContext.insert($0) }
         let proposal = ActionProposal(kind: "task", source: "paste", sender: "Avery_*",
             subject: "subject_file **literal**", summary: "Review **the outline** and `file_name`.",
             question: "### Suggested next steps\n- Read **the outline**\n- Check [source](https://example.invalid)", payloadJSON: "{}")
@@ -57,6 +60,8 @@ enum MacMarkdownTaskReaderPreviews {
         seeds.followUp.title = "task_file **literal title**"
         let project = ActionsBoard.Project(session: seeds.seedMeeting, primary: seeds.followUp,
             openTasks: [], others: [MeetingNotes.ActionItem(text: "Review **the action**", assigneeName: "Avery_*")])
+        let waiting = ActionsBoard.Project(session: seeds.betaMeeting, primary: nil, openTasks: [],
+            others: [MeetingNotes.ActionItem(text: "Send **the revised plan**", assigneeName: "Avery_*")])
         container.mainContext.processPendingChanges()
 
         for scheme in [ColorScheme.light, .dark] {
@@ -64,7 +69,7 @@ enum MacMarkdownTaskReaderPreviews {
             func capture<V: View>(_ name: String, _ view: V) {
                 MacWindowPreviews.capture(view.modelContainer(container)
                     .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(ArcaTheme.bg), size: NSSize(width: 1210, height: 1000), scheme: scheme,
+                    .background(ArcaTheme.bg).allowsHitTesting(false), size: NSSize(width: 1210, height: 1000), scheme: scheme,
                     settleNativeLayout: true,
                     to: directory.appendingPathComponent("md-task-readers-\(name)-\(suffix).png"))
             }
@@ -79,9 +84,10 @@ enum MacMarkdownTaskReaderPreviews {
             capture("results", HStack(alignment: .top, spacing: 16) {
                 column("Collapsed result") { ActionsTaskSheet.preview(task: result, expanded: false) }
                 column("Expanded result") { ActionsTaskSheet.preview(task: result, expanded: true) }
-                column("Plain and partial results") {
+                column("Plain, running and failed results") {
                     ActionsTaskSheet.preview(task: plain, expanded: true)
                     ActionsTaskSheet.preview(task: streaming, expanded: true)
+                    ActionsTaskSheet.preview(task: diagnostic, expanded: true)
                 }
             })
             capture("proposals", HStack(alignment: .top, spacing: 16) {
@@ -91,7 +97,10 @@ enum MacMarkdownTaskReaderPreviews {
                     ProposalCard(proposal: fallback, compact: true)
                     PlanStepList(steps: [literalStep, reason], adaptiveStyle: true, rerun: {})
                 }
-                column("Timeline source roles") { ActionsProjectCard(project: project, onEvent: { _ in }) }
+                column("Timeline source roles") {
+                    ActionsProjectCard(project: project, onEvent: { _ in })
+                    ActionsProjectCard(project: waiting, onEvent: { _ in })
+                }
             })
         }
     }
