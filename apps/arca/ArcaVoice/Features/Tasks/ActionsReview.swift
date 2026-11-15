@@ -188,7 +188,7 @@ struct ActionsReviewBody: View {
                 Image(systemName: headerSymbol)
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(ArcaTheme.ink)
-                Text(title)
+                headerTitle
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                     .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(2)
@@ -221,6 +221,14 @@ struct ActionsReviewBody: View {
         case .proposal(let p): return p.sourceRaw == "gmail" ? "envelope" : "bubble.left"
         case .task: return "envelope.open"
         }
+    }
+
+    private var headerTitle: Text {
+        if case .proposal(let proposal) = subject,
+           let question = proposal.question, !question.isEmpty {
+            return Text(MarkdownInlineText.attributed(question, tint: ArcaTheme.link))
+        }
+        return Text(title)
     }
 
     private var title: String {
@@ -283,12 +291,21 @@ struct ActionsReviewBody: View {
                 .lineLimit(4...14)
                 .disabled(sending || !canEdit)
             } else {
-                Text(t.resultMarkdown ?? "")
+                taskResultText(t)
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func taskResultText(_ task: TodoTask) -> some View {
+        if ActionsTaskInfo.resultIsMarkdown(task) {
+            MarkdownText(task.resultMarkdown ?? "", font: ArcaFont.font(15), tint: ArcaTheme.link)
+        } else {
+            Text(task.resultMarkdown ?? "")
         }
     }
 
@@ -721,7 +738,7 @@ private extension ActionsReviewBody {
                 VStack(alignment: .leading, spacing: 4.67) {
                     HStack(spacing: 8) {
                         Image(systemName: headerSymbol).font(.system(size: 20, weight: .medium))
-                        Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                        headerTitle.arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                             .lineLimit(1).help(title)
                     }.frame(height: 20)
                     Text(draftStatus).arcaTypography(size: 13, lineHeight: 16)
@@ -770,14 +787,18 @@ private extension ActionsReviewBody {
         if editing || (draftText.isEmpty && !hasTaskDraft) {
             bodyText
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(draftText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, paragraph in
-                    Text(paragraph.isEmpty ? " " : paragraph)
-                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-            }
+            draftReader
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var draftReader: some View {
+        if case .task(let task) = subject, !ActionsTaskInfo.resultIsMarkdown(task) {
+            Text(draftText)
+        } else {
+            MarkdownText(draftText, font: ArcaFont.font(15), tint: ArcaTheme.link)
         }
     }
 
@@ -912,6 +933,18 @@ extension ActionsReviewBody {
         view._sending = State(initialValue: sending)
         return view
     }
+
+    static func previewDraft(subject: ActionsReviewScreen.Subject, editing: Bool = false) -> some View {
+        preview(subject: subject, editing: editing).desktopDraft
+    }
+
+    static func previewSource(subject: ActionsReviewScreen.Subject) -> some View {
+        preview(subject: subject).desktopSourceCard
+    }
+
+    static func previewBody(subject: ActionsReviewScreen.Subject) -> some View {
+        preview(subject: subject).desktopBodyText
+    }
 }
 #endif
 
@@ -928,7 +961,7 @@ struct ActionsDraftText: View {
                 .foregroundStyle(ArcaTheme.ink)
                 .lineLimit(4...14)
         } else {
-            Text(proposal.draft)
+            MarkdownText(proposal.draft, font: ArcaFont.font(15), tint: ArcaTheme.link)
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
