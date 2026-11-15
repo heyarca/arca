@@ -76,6 +76,7 @@ enum MacProfilePreviews {
             }
         }
         MacSettingsPreviews.render(to: directory)
+        MacConnectorsSkinsPreviews.render(to: directory)
     }
 }
 

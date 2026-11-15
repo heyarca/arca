@@ -37,10 +37,7 @@ struct SkinsView: View {
                                   : L("주사위 굴리기", "Roll the dice"),
                           systemImage: "dice.fill")
                         #if os(macOS)
-                        .font(ArcaFont.font(14, weight: .semibold))
-                        .padding(.horizontal, 22).padding(.vertical, 10)
-                        .background(ArcaTheme.primaryButton, in: Capsule())
-                        .foregroundStyle(ArcaTheme.primaryGlyph)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         #else
                         .font(.headline)
                         .padding(.horizontal, 22).padding(.vertical, 10)
@@ -49,7 +46,11 @@ struct SkinsView: View {
                         .shadow(color: ArcaSkins.current.mid.opacity(0.5), radius: 8)
                         #endif
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
+                #endif
                 // No .disabled(rolling) — tapping again mid-roll cancels and
                 // restarts the reel instead of going dead until it settles.
 
@@ -68,6 +69,9 @@ struct SkinsView: View {
                         #endif
                     }
                 }
+                #if os(macOS)
+                .frame(maxWidth: 760)
+                #endif
                 .padding(.horizontal, 16)
             }
             .padding(.vertical, 18)
@@ -112,6 +116,10 @@ private struct SkinCard: View {
     let onWear: () -> Void
 
     var body: some View {
+        #if os(macOS)
+        MacSkinCard(skin: skin, name: skin.name, flavor: skin.flavor, isWorn: isWorn,
+                    isOwned: CompanionProgress.shared.owns(skinId: skin.id), onWear: onWear)
+        #else
         Button(action: onWear) {
             VStack(spacing: 8) {
                 ArcaFace(mood: isWorn ? .happy : .idle, size: 76, halo: false,
@@ -173,8 +181,50 @@ private struct SkinCard: View {
             #endif
         }
         .buttonStyle(.arcaPress)
+        #endif
     }
 }
+
+#if os(macOS)
+struct MacSkinCard: View {
+    let skin: ArcaSkin
+    let name: String
+    let flavor: String
+    let isWorn: Bool
+    let isOwned: Bool
+    let onWear: () -> Void
+
+    var body: some View {
+        Button(action: onWear) {
+            VStack(spacing: 8) {
+                ArcaFace(mood: isWorn ? .happy : .idle, size: 76, halo: false, skinOverride: skin)
+                    .frame(height: 84).opacity(isOwned ? 1 : 0.45)
+                Text(name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(flavor).arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(isWorn ? L("쓰는 중", "Wearing") : L("쓰기", "Wear"))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(isWorn ? ArcaTheme.primaryButton : ArcaTheme.surface2, in: Capsule())
+                    .foregroundStyle(isWorn ? ArcaTheme.primaryGlyph : ArcaTheme.ink)
+            }
+            .multilineTextAlignment(.center)
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay {
+                if isWorn {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(ArcaTheme.line2)
+                }
+            }
+        }
+        .buttonStyle(.arcaPress)
+    }
+}
+#endif
 
 #Preview {
     NavigationStack { SkinsView() }
