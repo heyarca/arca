@@ -223,14 +223,6 @@ struct VitalsView: View {
                     .foregroundStyle(.white.opacity(0.65))
                     #endif
 
-                #if os(macOS)
-                ArcaSegmented(selection: $measureSeconds, options: [
-                    (60, L("1분", "1 min")),
-                    (180, L("3분", "3 min")),
-                    (300, L("5분", "5 min"))
-                ])
-                .accessibilityLabel(L("측정 시간", "Measurement length"))
-                #else
                 Picker(L("측정 시간", "Measurement length"), selection: $measureSeconds) {
                     Text(L("1분", "1 min")).tag(60)
                     Text(L("3분", "3 min")).tag(180)
@@ -238,7 +230,6 @@ struct VitalsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                #endif
 
                 #if os(iOS)
                 Button {
