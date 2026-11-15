@@ -188,6 +188,8 @@ struct CompanionHomeView: View {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(ArcaTheme.dim)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.arcaPress)
                 }
@@ -903,6 +905,7 @@ private struct MacSidebarDevicePresence: View {
         .popover(isPresented: $showingDetails) {
             MacProfileDevicesCard(showsSyncDetails: true).padding(16).frame(width: 374)
                 .background(ArcaTheme.bg)
+                .onExitCommand { showingDetails = false }
         }
     }
 
