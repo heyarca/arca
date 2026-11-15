@@ -149,6 +149,7 @@ enum MacActionsPreviews {
                 to: dir.appendingPathComponent("mac-actions-long-korean-many-\(scheme == .light ? "light" : "dark").png"))
         }
         renderAttentionCoverage(to: dir)
+        MacActionDialogPreviews.render(to: dir)
     }
 
     private static func renderAttentionCoverage(to dir: URL) {
