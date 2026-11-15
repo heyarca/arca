@@ -155,7 +155,7 @@ struct ChatBubbleView: View {
 
 /// ARCA's thinking, drawn as a thought cloud. Streams while live, then folds
 /// into a one-line summary you can expand.
-private struct ThoughtCloud: View {
+struct ThoughtCloud: View {
     let text: String
     let live: Bool
     @Binding var expanded: Bool
