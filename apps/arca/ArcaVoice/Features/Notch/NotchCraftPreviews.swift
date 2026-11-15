@@ -272,6 +272,37 @@ enum NotchCraftPreviews {
             }.padding(16)
         }.modelContainer(container).background(ArcaTheme.bg), size: NSSize(width: 380, height: 720),
             to: directory.appendingPathComponent("mac-reply-task-notch-long-error-dark.png"))
+
+        let compactDone = TodoTask(title: "Literal **task name**", source: "preview")
+        compactDone.state = .done
+        compactDone.autonomyRationale = "**검토 요약**을 확인하고 [fictional notes](https://example.invalid/notes)를 참고하세요."
+        compactDone.resultMarkdown = "## Fictional result\n- [x] **검토 완료**\n- [ ] 다음 일정을 확인해 주세요\n\nKeep `literal_code` and **important details** in the compact summary."
+        let richReply = ReplyProposal(source: "gmail", channel: "literal**name**@example.invalid", author: "Literal **name**",
+            original: "Original **inbound syntax** stays literal.", draft: "Editable **draft syntax** stays raw.")
+        richReply.question = "**가상의 검토 결과**와 [delivery notes](https://example.invalid/notes)를 확인할까요?"
+        container.mainContext.insert(compactDone)
+        container.mainContext.insert(richReply)
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            capture(ScrollView {
+                VStack(spacing: 12) {
+                    TodoTaskRow(task: compactDone, level: .readOnly)
+                    TodoTaskRow(task: markdownFailure, level: .readOnly)
+                    NotchActionDetailCard(caption: richReply.question!, symbol: "envelope", status: "Draft",
+                        actionTitle: "Review reply", captionIsMarkdown: true) { Text("Fictional detail") }
+                }.padding(16)
+            }.modelContainer(container).background(ArcaTheme.bg).environment(\.colorScheme, .dark),
+                size: NSSize(width: 440, height: 900), scheme: scheme,
+                to: directory.appendingPathComponent("mac-reply-task-rich-fixed-dark-host-\(suffix).png"))
+            capture(VStack {
+                ReplyApprovalRow.preview(richReply, adaptiveStyle: true, showDraft: true)
+                TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
+                Spacer(minLength: 0)
+            }.padding(16).modelContainer(container).background(ArcaTheme.bg),
+                // The same multiline native draft field needs deferred layout before sampling.
+                size: NSSize(width: 420, height: 720), scheme: scheme, settleNativeLayout: true,
+                to: directory.appendingPathComponent("mac-reply-task-rich-compact-\(suffix).png"))
+        }
     }
 
     static func assertDashboardPresentationLifetime() {

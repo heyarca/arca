@@ -156,7 +156,7 @@ struct TodoColumn: View {
             caption: proposal.question ?? L("\(proposal.author)님에게 답장", "Reply to \(proposal.author)"),
             symbol: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left",
             status: proposal.stateRaw == "failed" ? L("보내지 못했어요", "Couldn't send") : L("초안", "Draft"),
-            actionTitle: L("답장 검토", "Review reply")) {
+            actionTitle: L("답장 검토", "Review reply"), captionIsMarkdown: proposal.question != nil) {
                 if proposal.stateRaw == "failed" {
                     failedRow(proposal)
                 } else {
@@ -178,8 +178,7 @@ struct TodoColumn: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.caption2)
                     .foregroundStyle(ArcaTheme.o1)
-                Text(proposal.question
-                     ?? L("Reply to \(proposal.author)", ko: "\(proposal.author)님에게 답장"))
+                proposalQuestion(proposal, fallback: L("Reply to \(proposal.author)", ko: "\(proposal.author)님에게 답장"))
                     .arcaTypography(size: 13, lineHeight: 18)
                    .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(2)
@@ -218,6 +217,14 @@ struct TodoColumn: View {
         }
     }
 
+    @ViewBuilder private func proposalQuestion(_ proposal: ReplyProposal, fallback: String) -> some View {
+        if let question = proposal.question {
+            MarkdownInlineText(question, tint: ArcaTheme.link)
+        } else {
+            Text(fallback)
+        }
+    }
+
     private var reportsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(L("Handled for you", ko: "처리했어요"), systemImage: "checkmark.seal.fill")
@@ -230,8 +237,7 @@ struct TodoColumn: View {
                        .foregroundStyle(ArcaTheme.live)
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(proposal.question
-                             ?? L("Replied to \(proposal.author)", ko: "\(proposal.author)님에게 답장했어요"))
+                        proposalQuestion(proposal, fallback: L("Replied to \(proposal.author)", ko: "\(proposal.author)님에게 답장했어요"))
                             .arcaTypography(size: 13, lineHeight: 18)
                            .foregroundStyle(ArcaTheme.ink)
                             .lineLimit(2)
@@ -305,7 +311,7 @@ struct TodoColumn: View {
                        .foregroundStyle(ArcaTheme.ink)
                         .lineLimit(1)
                     if let result = task.resultMarkdown, !result.isEmpty {
-                        Text(result)
+                        MarkdownInlineText(result, tint: ArcaTheme.link)
                             .arcaTypography(size: 13, lineHeight: 18)
                            .foregroundStyle(ArcaTheme.dim)
                             .lineLimit(2)
@@ -326,12 +332,13 @@ struct NotchActionDetailCard<Detail: View>: View {
     var symbolAsset: String? = nil
     var status: String?
     var actionTitle: String
+    var captionIsMarkdown = false
     @ViewBuilder var detail: () -> Detail
     @State private var showingDetail = false
 
     var body: some View {
         Button { showingDetail = true } label: {
-            ArcaActionCard(caption: caption, symbol: symbol, symbolAsset: symbolAsset, trailingLabel: "") {
+            ArcaActionCard(caption: caption, symbol: symbol, symbolAsset: symbolAsset, trailingLabel: "", captionIsMarkdown: captionIsMarkdown) {
                 HStack(spacing: 0) {
                     if let status { Text("\(status) · ").foregroundStyle(ArcaTheme.mute) }
                     Text(actionTitle)
@@ -339,7 +346,9 @@ struct NotchActionDetailCard<Detail: View>: View {
             }
         }
         .buttonStyle(.plain)
-        .help(caption)
+        .help(captionIsMarkdown
+              ? Text(MarkdownInlineText.attributed(caption, tint: ArcaTheme.link, allowsLinks: false))
+              : Text(caption))
         .notchDashboardPresentation(isPresented: showingDetail)
         .popover(isPresented: $showingDetail) {
             ScrollView {
@@ -407,7 +416,7 @@ struct TodoTaskRow: View {
                         .padding(.top, 1)
                     }
                     if !task.autonomyRationale.isEmpty {
-                        Text(task.autonomyRationale)
+                        MarkdownInlineText(task.autonomyRationale, tint: ArcaTheme.link)
                             .arcaTypography(size: 13, lineHeight: 18)
                            .foregroundStyle(ArcaTheme.dim)
                             .lineLimit(2)
@@ -456,15 +465,15 @@ struct TodoTaskRow: View {
                    .foregroundStyle(ArcaTheme.o1)
             }
         case .done where task.resultMarkdown != nil:
-            Text(task.resultMarkdown ?? "").arcaTypography(size: 13, lineHeight: 18)
+            MarkdownInlineText(task.resultMarkdown ?? "", tint: ArcaTheme.link).arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.dim).lineLimit(3)
         case .failed:
-            if adaptiveStyle, let result = task.resultMarkdown, !result.isEmpty {
+            if let result = task.resultMarkdown, !result.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("하지 못했어요", "Couldn't finish"))
                         .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.o1)
-                    MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                    MarkdownText(result, font: ArcaFont.font(adaptiveStyle ? 15 : 13), tint: ArcaTheme.link)
                         .foregroundStyle(ArcaTheme.ink)
                 }
             } else {
@@ -488,8 +497,9 @@ struct TodoTaskRow: View {
                    .foregroundStyle(ArcaTheme.primaryGlyph)
             }
             .buttonStyle(.arcaPress)
-            .help(L("ARCA가 대신 할 수 있어요: \(task.autonomyRationale)",
-                    "ARCA can run this: \(task.autonomyRationale)"))
+            .help(Text(MarkdownInlineText.attributed(
+                L("ARCA가 대신 할 수 있어요: \(task.autonomyRationale)",
+                  "ARCA can run this: \(task.autonomyRationale)"), tint: ArcaTheme.link, allowsLinks: false)))
         } else if task.actionKind == .manual && task.state == .open && !task.autonomyRationale.isEmpty {
             Image(systemName: "person.fill")
                 .font(.caption2)

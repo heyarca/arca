@@ -293,8 +293,8 @@ private struct CompanionInspectorTaskCard: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if isDraftReview, let draft = task.resultMarkdown {
                         ScrollView {
-                            Text(draft)
-                                .arcaTypography(size: 13, lineHeight: 18)
+                            MarkdownText(draft, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                                .foregroundStyle(ArcaTheme.ink)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -340,7 +340,7 @@ private struct CompanionInspectorTaskCard: View {
             }
 
             if let currentStep = steps.first(where: { $0.status == .running }) {
-                Text(currentStep.label(korean: ArcaLanguage.isKorean))
+                MarkdownInlineText(currentStep.label(korean: ArcaLanguage.isKorean), tint: ArcaTheme.link, allowsLinks: false)
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.dim)
                     .lineLimit(1)
@@ -410,7 +410,8 @@ private struct CompanionActionProposalCard: View {
 
     var body: some View {
         ArcaActionCard(caption: proposal.summary.isEmpty ? proposal.subject : proposal.summary,
-                       symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist") {
+                       symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist",
+                       captionIsMarkdown: !proposal.summary.isEmpty) {
             Button { reviewing = true } label: {
                 Text(proposal.stateRaw == "failed" ? L("실패한 작업 확인", "Review failed action") : L("제안 확인", "Review action"))
                     .frame(maxWidth: .infinity, minHeight: 50)
@@ -462,8 +463,14 @@ private struct CompanionHandledTaskRow: View {
                 Text(task.updatedAt, style: .relative)
                     .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 ScrollView {
-                    Text(task.resultMarkdown ?? L("결과가 비어 있어요.", "The result came back empty."))
-                        .arcaTypography(size: 13, lineHeight: 18)
+                    Group {
+                        if let result = task.resultMarkdown {
+                            MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                        } else {
+                            Text(L("결과가 비어 있어요.", "The result came back empty."))
+                                .arcaTypography(size: 15, lineHeight: 20)
+                        }
+                    }
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
