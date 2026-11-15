@@ -96,6 +96,7 @@ enum MacLibraryPreviews {
                 to: directory.appendingPathComponent("mac-record-\(scheme == .light ? "light" : "dark").png"))
             capture(session, container: container, key: "note-while-recording", scheme: scheme, directory: directory)
         }
+        MacParticipantsPreviews.render(to: directory)
     }
 
     private static func capture(_ session: RecordingSession, container: ModelContainer,

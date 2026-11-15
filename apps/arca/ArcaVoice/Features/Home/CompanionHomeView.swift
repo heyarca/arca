@@ -268,7 +268,9 @@ struct CompanionHomeView: View {
                 ("paste-sheet", .paste), ("paste-sheet-flipped", .flippedPaste),
                 ("chat-window", .chatWindow), ("browser-window", .browserWindow)
             ]
-            for step in steps {
+            let requestedSteps = UserDefaults.standard.string(forKey: "arcaSnapshotSteps")
+                .map { Set($0.split(separator: ",").map(String.init)) }
+            for step in steps where requestedSteps?.contains(step.name) ?? true {
                 switch step.action {
                 case .place(let section, let size, let inspector):
                     if step.name == "chat" { endActiveConversation() }
@@ -324,6 +326,13 @@ struct CompanionHomeView: View {
                         }
                         let points: [(String, NSPoint)]
                         if browserTitles.contains(window.title) {
+                            let page = BrowserAgent.shared.webView
+                            let rect = page.convert(page.bounds, to: nil)
+                            let pageRect = NSRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
+                            lines.append("browserFrameSize=\(window.frame.size) pageRect=\(pageRect)")
+                            lines.append("appActive=\(app.isActive) frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+                            let minimum = window.delegate?.windowWillResize?(window, to: NSSize(width: 900, height: 500))
+                            lines.append("delegate900x500=\(minimum.map { String(describing: $0) } ?? "unimplemented")")
                             let border = MacBrowserGeometry.windowBorder
                             let leftEdge = border + MacBrowserGeometry.pageInset
                             let pageRight = width - border - MacBrowserGeometry.panelWidth - MacBrowserGeometry.dividerWidth
