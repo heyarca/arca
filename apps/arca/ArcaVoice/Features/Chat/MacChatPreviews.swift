@@ -201,7 +201,7 @@ enum MacChatPreviews {
                 size: NSSize(width: 1440, height: 900), scheme: scheme,
                 to: dir.appendingPathComponent("mac-onboarding-gate-\(scheme == .light ? "light" : "dark").png"))
             MacWindowPreviews.capture(MacPasteMessageView(pasted: .constant("")).modelContainer(container),
-                size: NSSize(width: 460, height: 320), scheme: scheme,
+                size: NSSize(width: 460, height: 480), scheme: scheme,
                 to: dir.appendingPathComponent("mac-chat-paste-\(scheme == .light ? "light" : "dark").png"))
         }
         let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
@@ -264,6 +264,7 @@ enum MacChatPreviews {
         }
         renderSidebarRecordingStates(to: dir)
         renderRecordingErrorBanners(chat: chat, to: dir)
+        MacOnboardingCoachPreviews.render(to: dir)
     }
 
     private static func renderRecordingErrorBanners(chat: ChatSession, to directory: URL) {

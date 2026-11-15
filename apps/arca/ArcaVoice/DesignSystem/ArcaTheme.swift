@@ -223,6 +223,9 @@ struct ArcaPrimaryButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 
@@ -236,6 +239,9 @@ struct ArcaSecondaryButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous).strokeBorder(ArcaTheme.line2))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 
@@ -563,6 +569,9 @@ struct ArcaPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 

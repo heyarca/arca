@@ -75,6 +75,9 @@ enum MacProfilePreviews {
                     to: directory.appendingPathComponent("mac-profile-\(name)-\(suffix).png"))
             }
         }
+        MacSettingsPreviews.render(to: directory)
+        MacProfileEditorPreviews.render(to: directory)
+        MacStoragePreviews.render(to: directory)
     }
 }
 
