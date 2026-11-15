@@ -229,11 +229,11 @@ extension ShopView {
     static func cardsFixture() -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(L("코트", "Coats")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14)], spacing: 14) {
-                ShopSkinCard(skin: ArcaSkins.all[0], price: 0, owned: true, wearing: true, short: false, action: {})
-                ShopSkinCard(skin: ArcaSkins.all[1], price: 60, owned: true, wearing: false, short: false, action: {})
-                ShopSkinCard(skin: ArcaSkins.all[2], price: 60, owned: false, wearing: false, short: true, action: {})
-                ShopSkinCard(skin: ArcaSkins.all[3], price: 90, owned: false, wearing: false, short: false, action: {})
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14, alignment: .top)], spacing: 14) {
+                ForEach(Array(ArcaSkins.all.enumerated()), id: \.element.id) { index, skin in
+                    ShopSkinCard(skin: skin, price: SkinPricing.price(for: skin.id), owned: index < 2,
+                                 wearing: index == 0, short: index == 2, action: {})
+                }
             }
             Text(L("코인 버는 법", "How coins are earned")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
             MacShopEarnList(count: { _ in 128 })
