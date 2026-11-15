@@ -69,11 +69,11 @@ enum MacMarkdownTaskReaderPreviews {
                     to: directory.appendingPathComponent("md-task-readers-\(name)-\(suffix).png"))
             }
             capture("review", HStack(alignment: .top, spacing: 16) {
-                column("Read-only draft") { ActionsReviewBody.preview(subject: .proposal(reply)).desktopDraft }
-                column("Editable source") { ActionsReviewBody.preview(subject: .proposal(reply), editing: true).desktopDraft }
+                column("Read-only draft") { ActionsReviewBody.previewDraft(subject: .proposal(reply)) }
+                column("Editable source") { ActionsReviewBody.previewDraft(subject: .proposal(reply), editing: true) }
                 column("Original evidence and task draft") {
-                    ActionsReviewBody.preview(subject: .proposal(reply)).desktopSourceCard
-                    ActionsReviewBody.preview(subject: .task(result)).desktopBodyText
+                    ActionsReviewBody.previewSource(subject: .proposal(reply))
+                    ActionsReviewBody.previewBody(subject: .task(result))
                 }
             })
             capture("results", HStack(alignment: .top, spacing: 16) {

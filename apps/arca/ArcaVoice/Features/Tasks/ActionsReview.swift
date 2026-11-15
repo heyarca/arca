@@ -916,6 +916,18 @@ extension ActionsReviewBody {
         view._sending = State(initialValue: sending)
         return view
     }
+
+    static func previewDraft(subject: ActionsReviewScreen.Subject, editing: Bool = false) -> some View {
+        preview(subject: subject, editing: editing).desktopDraft
+    }
+
+    static func previewSource(subject: ActionsReviewScreen.Subject) -> some View {
+        preview(subject: subject).desktopSourceCard
+    }
+
+    static func previewBody(subject: ActionsReviewScreen.Subject) -> some View {
+        preview(subject: subject).desktopBodyText
+    }
 }
 #endif
 
