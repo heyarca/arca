@@ -219,12 +219,13 @@ struct MacProfileEditor: View {
                     .textContentType(.organizationName)
                     .padding(.vertical, 12)
                     .macSettingsField(L("회사", "Company"))
-                VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
                     Button(action: onSave) {
                         Text(L("저장", "Save"))
                             .opacity(saving ? 0 : 1)
                             .overlay { if saving { ProgressView().controlSize(.small) } }
                     }
+                    .fixedSize()
                     .disabled(saving || !loaded)
                     .pointerStyle(saving || !loaded ? nil : .link)
                     if let notice {
