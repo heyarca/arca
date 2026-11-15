@@ -1,4 +1,5 @@
 #if DEBUG && os(macOS)
+import AppKit
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
@@ -10,6 +11,20 @@ enum MacMemoryFixtures {
 
     static func make(state: String = "") -> (container: ModelContainer, engine: BrainEngine) {
         scenes[state]!
+    }
+
+    static func renderNarrow(to directory: URL) {
+        for scheme in [ColorScheme.light, .dark] {
+            let appearance = scheme == .light ? "light" : "dark"
+            for state in ["-empty", "-error", "-long-ko"] {
+                let memory = makeScene(state: state)
+                MacWindowPreviews.capture(
+                    MacMemoryPane.preview(search: .constant(""), engine: memory.engine)
+                        .modelContainer(memory.container),
+                    size: NSSize(width: 680, height: 680), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-memory\(state)-narrow-\(appearance).png"))
+            }
+        }
     }
 
     /// Retain each isolated in-memory store for the entire render process.

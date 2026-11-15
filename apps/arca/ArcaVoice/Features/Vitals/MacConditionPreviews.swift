@@ -40,22 +40,6 @@ enum MacConditionPreviews {
                     to: directory.appendingPathComponent("mac-condition-recovered-card-\(appearance).png"))
             }
 
-            for populated in [false, true] {
-                MacWindowPreviews.capture(
-                    VitalsView.previewControls(day: populated ? controlsDay : nil,
-                        message: populated ? "Fictional error: the latest health update could not be read. Try again after your iPhone reconnects." : nil),
-                    size: NSSize(width: 480, height: 800), scheme: scheme,
-                    to: directory.appendingPathComponent("mac-condition-controls-\(populated ? "long-error" : "empty")-narrow-\(appearance).png"))
-            }
-            for state in ["-empty", "-error", "-long-ko"] {
-                let memory = MacMemoryFixtures.make(state: state)
-                MacWindowPreviews.capture(
-                    MacMemoryPane.preview(search: .constant(""), engine: memory.engine)
-                        .modelContainer(memory.container),
-                    size: NSSize(width: 680, height: 680), scheme: scheme,
-                    to: directory.appendingPathComponent("mac-memory\(state)-narrow-\(appearance).png"))
-            }
-
             for state in ["empty", "populated", "long-ko"] {
                 MacWindowPreviews.capture(participants(state: state),
                     size: NSSize(width: 620, height: 420), scheme: scheme,
@@ -67,6 +51,17 @@ enum MacConditionPreviews {
                     to: directory.appendingPathComponent("mac-zone-\(populated ? "populated" : "empty")-\(appearance).png"))
             }
         }
+        for scheme in [ColorScheme.light, .dark] {
+            let appearance = scheme == .light ? "light" : "dark"
+            for populated in [false, true] {
+                MacWindowPreviews.capture(
+                    VitalsView.previewControls(day: populated ? controlsDay : nil,
+                        message: populated ? "Fictional error: the latest health update could not be read. Try again after your iPhone reconnects." : nil),
+                    size: NSSize(width: 480, height: 800), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-condition-controls-\(populated ? "long-error" : "empty")-narrow-\(appearance).png"))
+            }
+        }
+        MacMemoryFixtures.renderNarrow(to: directory)
     }
 
     private static var controlsDay: DailyVitals {
