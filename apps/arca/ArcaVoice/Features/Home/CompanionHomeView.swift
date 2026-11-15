@@ -188,6 +188,8 @@ struct CompanionHomeView: View {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(ArcaTheme.dim)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.arcaPress)
                 }

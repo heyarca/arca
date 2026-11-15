@@ -263,6 +263,22 @@ enum MacChatPreviews {
             }
         }
         renderSidebarRecordingStates(to: dir)
+        renderRecordingErrorBanners(chat: chat, to: dir)
+    }
+
+    private static func renderRecordingErrorBanners(chat: ChatSession, to directory: URL) {
+        let coordinator = AppServices.shared.coordinator
+        let previousError = coordinator.errorMessage
+        defer { coordinator.errorMessage = previousError }
+        coordinator.errorMessage = "Turn on ARCA in System Settings › Privacy & Security › Microphone to record."
+        for size in [NSSize(width: 1440, height: 900), NSSize(width: 900, height: 700)] {
+            for scheme in [ColorScheme.light, .dark] {
+                MacWindowPreviews.capture(
+                    CompanionHomeView.chatPreview(chat, showsInspector: false).modelContainer(container),
+                    size: size, scheme: scheme,
+                    to: directory.appendingPathComponent("mac-chat-recording-error-\(Int(size.width))-\(scheme == .light ? "light" : "dark").png"))
+            }
+        }
     }
 
     private static func renderSidebarRecordingStates(to directory: URL) {
