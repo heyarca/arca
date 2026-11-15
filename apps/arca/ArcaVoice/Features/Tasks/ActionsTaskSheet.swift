@@ -129,7 +129,7 @@ struct ActionsTaskSheet: View {
                 .foregroundStyle(ArcaTheme.o1)
         case .failed:
             if let failure = ActionsTaskInfo.failureReason(task) {
-                Text(ActionsTaskInfo.plainPreview(failure))
+                failureText(failure)
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.o1)
                     .lineLimit(3)
@@ -145,14 +145,28 @@ struct ActionsTaskSheet: View {
         }
     }
 
+    private func failureText(_ failure: String) -> Text {
+        if let terminal = ActionsTaskInfo.loggedSteps(task).last,
+           [.failed, .interrupted, .cancelled].contains(terminal.kind) {
+            return Text(failure)
+        }
+        return Text(MarkdownInlineText.attributed(failure))
+    }
+
     @ViewBuilder
     private func resultBlock(_ result: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(ActionsTaskInfo.plainPreview(result))
-                .arcaTypography(size: 13, lineHeight: 18)
-                .foregroundStyle(ArcaTheme.mute)
-                .lineLimit(showingResult ? nil : 4)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if showingResult {
+                    MarkdownText(result, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                } else {
+                    MarkdownInlineText(result)
+                        .lineLimit(4)
+                }
+            }
+            .arcaTypography(size: 13, lineHeight: 18)
+            .foregroundStyle(ArcaTheme.mute)
+            .fixedSize(horizontal: false, vertical: true)
             Button {
                 withAnimation(.spring(duration: 0.22)) { showingResult.toggle() }
             } label: {
@@ -247,6 +261,16 @@ struct ActionsTaskSheet: View {
         RelaySync.shared.scheduleSync()
     }
 }
+
+#if DEBUG && os(macOS)
+extension ActionsTaskSheet {
+    static func preview(task: TodoTask, expanded: Bool) -> some View {
+        var view = ActionsTaskSheet(task: task, onReview: { _ in })
+        view._showingResult = State(initialValue: expanded)
+        return view.infoCard
+    }
+}
+#endif
 
 /// The full result of something ARCA did — read it, copy it, send it on.
 struct TaskResultSheet: View {

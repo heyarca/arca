@@ -45,7 +45,7 @@ struct PlanStepList: View {
                 .accessibilityHidden(true)
             #if os(macOS)
             if adaptiveStyle {
-                (Text(step.label(korean: korean))
+                (stepText(step, korean: korean)
                     .foregroundStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
                  + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
                     .foregroundStyle(ArcaTheme.o1)
@@ -54,7 +54,7 @@ struct PlanStepList: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                (Text(step.label(korean: korean))
+                (stepText(step, korean: korean)
                     .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
                  + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
                     .foregroundStyle(ArcaSkins.current.mid)
@@ -64,7 +64,7 @@ struct PlanStepList: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             #else
-            (Text(step.label(korean: korean))
+            (stepText(step, korean: korean)
                 .foregroundStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
              + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
                 .foregroundStyle(ArcaTheme.o1)
@@ -90,6 +90,15 @@ struct PlanStepList: View {
             }
         }
         .allowsHitTesting(canAct)
+    }
+
+    private func stepText(_ step: PlanStep, korean: Bool) -> Text {
+        // Only skipped-step explanations can be generated prose. Other labels
+        // are app status sentences and may embed literal task titles or items.
+        if step.status == .skipped, step.kind != .reply, let reason = step.skipReason {
+            return Text(MarkdownInlineText.attributed(reason, allowsLinks: false))
+        }
+        return Text(step.label(korean: korean))
     }
 
     @ViewBuilder

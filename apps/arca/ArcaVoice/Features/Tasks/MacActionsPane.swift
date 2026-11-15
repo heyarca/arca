@@ -220,7 +220,7 @@ struct MacActionsContent: View {
                                symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist",
                                symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : "MacActionsChecklist", captionLineLimit: 1,
                                captionInsets: EdgeInsets(top: 0, leading: 2.67, bottom: 0, trailing: 2),
-                               selected: active?.id == item.id) {
+                               selected: active?.id == item.id, captionIsMarkdown: !proposal.summary.isEmpty) {
                     selectButton(item, title: L("제안 확인", "Review action"))
                 }
             case .task(let task):
@@ -252,7 +252,9 @@ struct MacActionsContent: View {
                 }
                 .contextMenu {
                     ActionsTaskMenu(task: task, onEvent: handle)
-                    if !task.autonomyRationale.isEmpty { Text(task.autonomyRationale) }
+                    if !task.autonomyRationale.isEmpty {
+                        Text(MarkdownInlineText.attributed(task.autonomyRationale, allowsLinks: false))
+                    }
                 }
             }
         }
@@ -351,7 +353,7 @@ struct MacActionsContent: View {
                                     ArcaInfoCard {
                                         Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                                         if !task.autonomyRationale.isEmpty {
-                                            Text(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
+                                            MarkdownInlineText(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
                                                 .foregroundStyle(ArcaTheme.dim)
                                         }
                                         if let plan = ActionsTaskInfo.planLine(task) {

@@ -123,12 +123,16 @@ struct ActionsProjectCard: View {
         let row = HStack(alignment: .top, spacing: 12) {
             rail(step, showsConnector: showsConnector)
             VStack(alignment: .leading, spacing: 1.5) {
-                Text(step.title)
+                (step.id == "feedback"
+                 ? Text(MarkdownInlineText.attributed(step.title, allowsLinks: false))
+                 : Text(step.title))
                     .arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.state == .now ? .medium : .regular, tracking: -0.15)
                     .foregroundStyle(step.state == .next ? ArcaTheme.dim : ArcaTheme.ink)
                     .lineLimit(1)
-                Text(step.detail)
+                (step.id == "decisions"
+                 ? Text(MarkdownInlineText.attributed(step.detail, allowsLinks: false))
+                 : Text(step.detail))
                     .arcaTypography(size: 13, lineHeight: 16,
                                     weight: step.accentDetail ? .medium : .regular)
                     .foregroundStyle(step.accentDetail ? ArcaTheme.o1 : ArcaTheme.dim)
