@@ -18,11 +18,15 @@ struct ProfileView: View {
     @State private var notice: String?
     @State private var pickedItem: PhotosPickerItem?
     @State private var localPhoto: Data? = ProfilePhotoStore.load()
+    #if os(macOS)
+    /// Avatar fallback only, read once per visit in `load()`; never written to a field or to defaults.
+    @State private var accountName = ""
+    #endif
 
     #if os(macOS)
     var body: some View {
         MacProfileEditor(profile: $profile, pickedItem: $pickedItem, localPhoto: localPhoto,
-                         fallbackNames: [AccountDefaults.string("cloudAccountName") ?? "", ownerName],
+                         fallbackNames: [accountName, ownerName],
                          loaded: loaded, saving: saving, notice: notice, onSave: save)
             .navigationTitle(L("프로필", "Profile"))
             .task { await load() }
@@ -140,6 +144,9 @@ struct ProfileView: View {
     // MARK: - Cloud
 
     private func load() async {
+        #if os(macOS)
+        accountName = AccountDefaults.string("cloudAccountName") ?? ""
+        #endif
         let remote = await ArcaProfileClient.fetch()
         if let remote { profile = remote }
         // Nothing on the server yet: start from what Google told the app at
