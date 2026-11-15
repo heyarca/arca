@@ -355,8 +355,7 @@ struct SpeakerAssignmentPopover: View {
                             .padding(.horizontal, 16).padding(.vertical, 10)
                         }
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(L("연결할 화자", "Link to speaker"))
                     .accessibilityValue(request.selectedSpeakerName ?? L("참가자로만 추가하기", "Add as participant only"))
