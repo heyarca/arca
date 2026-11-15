@@ -13,11 +13,14 @@ enum MacMemoryFixtures {
         scenes[state]!
     }
 
+    private static let narrowScenes: [String: (container: ModelContainer, engine: BrainEngine)] =
+        Dictionary(uniqueKeysWithValues: ["-empty", "-error", "-long-ko"].map { ($0, makeScene(state: $0)) })
+
     static func renderNarrow(to directory: URL) {
         for scheme in [ColorScheme.light, .dark] {
             let appearance = scheme == .light ? "light" : "dark"
             for state in ["-empty", "-error", "-long-ko"] {
-                let memory = makeScene(state: state)
+                let memory = narrowScenes[state]!
                 MacWindowPreviews.capture(
                     MacMemoryPane.preview(search: .constant(""), engine: memory.engine)
                         .modelContainer(memory.container),

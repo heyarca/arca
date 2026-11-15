@@ -56,10 +56,16 @@ enum MacConditionPreviews {
             for populated in [false, true] {
                 MacWindowPreviews.capture(
                     VitalsView.previewControls(day: populated ? controlsDay : nil,
-                        message: populated ? "Fictional error: the latest health update could not be read. Try again after your iPhone reconnects." : nil),
+                        message: populated ? "Fictional error: the latest health update could not be read. Try again after your iPhone reconnects." : nil)
+                        .environment(\.locale, Locale(identifier: "en_US")),
                     size: NSSize(width: 480, height: 800), scheme: scheme,
                     to: directory.appendingPathComponent("mac-condition-controls-\(populated ? "long-error" : "empty")-narrow-\(appearance).png"))
             }
+            MacWindowPreviews.capture(
+                VitalsView.previewControls(day: controlsDay, message: nil)
+                    .environment(\.locale, Locale(identifier: "ko_KR")),
+                size: NSSize(width: 480, height: 800), scheme: scheme,
+                to: directory.appendingPathComponent("mac-condition-controls-ko-time-narrow-\(appearance).png"))
         }
         MacMemoryFixtures.renderNarrow(to: directory)
     }

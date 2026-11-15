@@ -24,6 +24,7 @@ struct VitalsView: View {
             if let message { view.statusCard(message) }
         }
         .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
     }
@@ -594,7 +595,11 @@ struct VitalsView: View {
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.4))
                                 #endif
+                                #if os(macOS)
+                                .frame(width: 64, alignment: .leading)
+                                #else
                                 .frame(width: 44, alignment: .leading)
+                                #endif
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(meal.label)
                                     #if os(macOS)
