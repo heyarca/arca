@@ -287,12 +287,13 @@ enum MacChatPreviews {
             return false
         })
         let chapter = WikiChapter(number: 1, title: "**Research** [notes](https://example.invalid)", body: mixed)
+        precondition(WikiChapter(number: 2, title: "Sections", body: "### Third\n#### Fourth\n**Bold only**").sections == ["Third", "Bold only"])
         let task = TodoTask(title: "literal_task_*name*", source: "preview")
         task.state = .done
         container.mainContext.insert(task)
-        container.mainContext.insert(TaskStep(taskUID: task.uid, text: "Read **the evidence** and [source](https://example.invalid)", kind: .step))
+        container.mainContext.insert(TaskStep(taskUID: task.uid, text: "Reading the ask: Review_*draft*.md", kind: .step))
         container.mainContext.insert(TaskStep(taskUID: task.uid, text: "error_code_*literal*", kind: .failed))
-        let plan = [PlanStep(kind: .todo, title: "Read **the notes**", notes: "Keep [source](https://example.invalid) in context")]
+        let plan = [PlanStep(kind: .todo, title: "Meet *Design* about notes_v2_final.md", notes: "Keep [source](https://example.invalid) in context")]
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             MacWindowPreviews.capture(HStack(alignment: .top, spacing: 20) {
@@ -315,7 +316,7 @@ enum MacChatPreviews {
                         ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text(plain)]), compact: true, showFace: false)
                         ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text(streaming)], isPending: true), compact: true, showFace: false)
                         ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text("```swift\nlet marker = \"**raw**\"" )], isPending: true), compact: true, showFace: false)
-                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.tool("search_memory", summary: "Found **notes** with [source](https://example.invalid)", status: .done)]), compact: true, showFace: false)
+                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.tool("web_search", summary: "Searched query_*raw* for Review_*draft*.md", status: .done)]), compact: true, showFace: false)
                         ThoughtCloud(text: "Considering **the evidence**.\n\n> Keep [source](https://example.invalid).", live: false, expanded: .constant(true))
                         Spacer(minLength: 0)
                     }.frame(width: width)
