@@ -10,6 +10,9 @@ import UIKit
 /// opens the one-screen 캘린더 연결 and re-runs when it closes.
 struct PlanStepList: View {
     let steps: [PlanStep]
+    #if os(macOS)
+    var adaptiveStyle = false
+    #endif
     /// Runs the plan again (idempotent: done steps are skipped).
     let rerun: () async -> Void
 
@@ -24,7 +27,11 @@ struct PlanStepList: View {
             }
         }
         .sheet(isPresented: $showCalendarConnect, onDismiss: { retry() }) {
+            #if os(macOS)
+            NavigationStack { CalendarConnectView() }.background(ArcaTheme.bg)
+            #else
             NavigationStack { CalendarConnectView() }.arcaLegacyDark()
+            #endif
         }
     }
 
@@ -38,9 +45,11 @@ struct PlanStepList: View {
                 .accessibilityHidden(true)
             #if os(macOS)
             (Text(step.label(korean: korean))
-                .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
+                .foregroundStyle(adaptiveStyle
+                    ? AnyShapeStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
+                    : step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
              + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
-                .foregroundStyle(ArcaSkins.current.mid)
+                .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
                 .fontWeight(.bold))
                 .font(.caption)
                 .multilineTextAlignment(.leading)
@@ -174,8 +183,13 @@ struct CalendarConnectView: View {
             }
 
             if let note {
+                #if os(macOS)
+                Text(note).font(.caption).foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
+                #else
                 Text(note).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+                #endif
             }
             Spacer()
             Button(L("완료", "Done")) { dismiss() }
@@ -203,7 +217,11 @@ struct CalendarConnectView: View {
             if active {
                 Label(L("연결됨", "Connected"), systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.bold))
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.link)
+                    #else
                     .foregroundStyle(Color.green)
+                    #endif
             } else {
                 Button {
                     Task { await action() }
@@ -219,9 +237,15 @@ struct CalendarConnectView: View {
             }
         }
         .padding(14)
+        #if os(macOS)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .strokeBorder(active ? SettingsStatusColor.success.opacity(0.5) : ArcaTheme.line))
+        #else
         .background(.white.opacity(active ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14)
             .strokeBorder(active ? Color.green.opacity(0.5) : .white.opacity(0.08)))
+        #endif
     }
 
     private func connectGoogle() async {

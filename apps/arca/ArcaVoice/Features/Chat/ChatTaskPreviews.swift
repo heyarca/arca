@@ -289,7 +289,7 @@ enum ChatTaskPreviews {
 
     static var pets: some View {
         ZStack {
-            ArcaChatBackdrop()
+            ArcaBackground()
             VStack(spacing: 4) {
                 ForEach(Array(petStates.enumerated()), id: \.offset) { _, state in
                     HStack(spacing: 20) {
@@ -317,15 +317,24 @@ enum ChatTaskPreviews {
     ]
 
     #if os(macOS)
+    private static let renderFixture = seeded()
+
     /// Writes one PNG per scene into `dir`.
     static func render(to dir: URL) {
+        NotchCraftPreviews.assertDashboardPresentationLifetime()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         ArcaCraftPreviews.render(to: dir)
         LibraryCraftPreviews.renderAll(into: dir)
         ProfileCraftPreviews.renderAll(into: dir)
+        MacProfilePreviews.render(to: dir)
         ActionsCraftPreviews.renderAll(into: dir)
         MacRegressionPreviews.render(to: dir)
-        let (container, ids) = seeded()
+        MacChatPreviews.render(to: dir)
+        MacThisMacPreviews.render(to: dir)
+        MacLibraryPreviews.render(to: dir)
+        NotchCraftPreviews.render(to: dir)
+        MacActionsPreviews.render(to: dir)
+        let (container, ids) = renderFixture
         let chatScenes: [(String, AnyView)] = [
             ("craft-chat", AnyView(craftChat(ids))),
             ("craft-chat-empty", AnyView(craftChatEmpty)),

@@ -3,117 +3,57 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// Top-right bell: everything ARCA is waiting on you for. Proposals from
-/// inbound mail (a meeting to add, a deadline to track) stack here until
-/// answered; a fresh one also floats in as a toast for a few seconds. The
-/// reply drafts in the right rail are counted too, so the badge is the one
-/// number for "things that need a yes or no".
-struct NotificationBell: View {
+/// Shared message input for the macOS shell and quick actions.
+struct MacPasteMessageView: View {
     @Environment(\.modelContext) private var context
-    @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" || $0.stateRaw == "failed" },
-           sort: \ActionProposal.createdAt, order: .reverse) private var proposals: [ActionProposal]
-    @Query(filter: #Predicate<ReplyProposal> { $0.stateRaw == "proposed" }) private var replies: [ReplyProposal]
-    @State private var open = false
+    @Environment(\.dismiss) private var dismiss
     @State private var engine = ProposalEngine.shared
-    @State private var pasted = ""
-    @State private var showPaste = false
-
-    private var count: Int { proposals.count + replies.count }
+    @Binding var pasted: String
 
     var body: some View {
-        Button {
-            open.toggle()
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: count > 0 ? "bell.badge.fill" : "bell")
-                    .symbolRenderingMode(count > 0 ? .multicolor : .monochrome)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 12, weight: .heavy))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(ArcaFace.ember, in: Capsule())
-                        .offset(x: 8, y: -6)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(L("받은 메시지", "Inbox"), systemImage: "doc.on.clipboard")
+                    .font(.system(.headline, weight: .bold))
+                Spacer()
+                if engine.isWorking { ProgressView().controlSize(.small) }
             }
-        }
-        .help(L("확인할 일", "Waiting on you"))
-        .popover(isPresented: $open, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(L("확인할 일", "Waiting on you"))
-                        .font(.system(.headline, weight: .bold))
-                    Spacer()
-                    if engine.isWorking { ProgressView().controlSize(.small) }
-                    Button {
-                        Task { await AmbientOps.shared.harvest(context: context, force: true) }
-                    } label: {
-                        Label(L("메일 다시 읽기", "Re-read inbox"), systemImage: "arrow.clockwise")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                }
 
-                if proposals.isEmpty && replies.isEmpty {
-                    Text(L("메일이 오면 일정과 마감을 읽어서 여기서 물어볼게요.",
-                           "When mail arrives, I'll ask about dates and deadlines here."))
-                        .font(.callout).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                }
+            TextEditor(text: $pasted)
+                .font(.system(.callout))
+                .frame(height: 110)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 8))
 
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(proposals) { proposal in
-                            ProposalCard(proposal: proposal)
-                        }
-                        if !replies.isEmpty {
-                            HStack(spacing: 8) {
-                                Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(ArcaFace.ember)
-                                Text(L("보낼 답장이 \(replies.count)건 있어요. 오른쪽 할 일에서 확인하세요.", "\(replies.count) replies waiting. Approve them in the right rail."))
-                                    .font(.callout)
-                                Spacer()
-                            }
-                            .padding(12)
-                            .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
-                }
-                .frame(maxHeight: 420)
+            if let error = engine.lastError {
+                Text(error).font(.caption).foregroundStyle(ArcaTheme.o1).lineLimit(2)
+            }
 
-                DisclosureGroup(isExpanded: $showPaste) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextEditor(text: $pasted)
-                            .font(.system(.callout))
-                            .frame(height: 110)
-                            .scrollContentBackground(.hidden)
-                            .padding(6)
-                            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                        HStack {
-                            if let error = engine.lastError {
-                                Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
-                            }
-                            Spacer()
-                            Button(L("읽고 제안하기", "Read and propose")) {
-                                let text = pasted
-                                pasted = ""
-                                Task { await engine.proposeFromPastedText(text, context: context) }
-                            }
-                            .disabled(pasted.trimmingCharacters(in: .whitespaces).isEmpty || engine.isWorking)
-                        }
-                    }
-                    .padding(.top, 6)
+            HStack {
+                Button {
+                    Task { await AmbientOps.shared.harvest(context: context, force: true) }
                 } label: {
-                    Label(L("메일이나 메시지 붙여넣기", "Paste a mail or message"), systemImage: "doc.on.clipboard")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    Label(L("메일 다시 읽기", "Re-read inbox"), systemImage: "arrow.clockwise")
+                        .font(.caption)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button(L("닫기", "Close")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(L("읽고 제안하기", "Read and propose")) {
+                    let text = pasted
+                    pasted = ""
+                    Task { await engine.proposeFromPastedText(text, context: context) }
+                }
+                .disabled(pasted.trimmingCharacters(in: .whitespaces).isEmpty || engine.isWorking)
             }
-            .padding(16)
-            .frame(width: 420)
         }
+        .padding(16)
+        .frame(width: 420)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
     }
 }
 
@@ -142,7 +82,7 @@ struct ProposalCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(sourceLine)
                         .font(.system(.caption, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
                     Text(proposal.summary.isEmpty ? proposal.subject : proposal.summary)
                         .font(.system(.callout, weight: .semibold))
@@ -153,7 +93,7 @@ struct ProposalCard: View {
 
             if proposal.planJSON != nil {
                 // Already done (or failed, with a retry) — no question to ask.
-                PlanStepList(steps: ActionPlan.decode(proposal.planJSON)) {
+                PlanStepList(steps: ActionPlan.decode(proposal.planJSON), adaptiveStyle: true) {
                     await ProposalEngine.shared.accept(proposal, context: context)
                 }
             } else {
@@ -166,16 +106,20 @@ struct ProposalCard: View {
 
             if proposal.stateRaw == "failed", let note = proposal.note {
                 Label(note, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(ArcaTheme.o1)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if revising {
                 HStack(spacing: 8) {
-                    TextField(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"), text: $instruction)
+                    TextField(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"), text: $instruction,
+                              prompt: Text(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"))
+                                .foregroundStyle(ArcaTheme.placeholder))
                         .textFieldStyle(.roundedBorder)
+                        .foregroundStyle(ArcaTheme.ink)
                         .onSubmit(sendRevision)
                     Button(L("적용하기", "Apply"), action: sendRevision)
+                        .foregroundStyle(ArcaTheme.ink)
                         .disabled(instruction.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
             }
@@ -202,7 +146,7 @@ struct ProposalCard: View {
                     Text(L("아니요", "No"))
                         .font(.system(.callout, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(ArcaTheme.surface3, in: Capsule())
                 }
                 .buttonStyle(.arcaPress)
 
@@ -212,7 +156,7 @@ struct ProposalCard: View {
                     Text(L("바꾸기", "Change"))
                         .font(.system(.callout, weight: .semibold))
                         .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(.white.opacity(revising ? 0.14 : 0.08), in: Capsule())
+                        .background(revising ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
                 }
                 .buttonStyle(.arcaPress)
 
@@ -220,6 +164,7 @@ struct ProposalCard: View {
                 if busy || (engine.isWorking && revising) { ProgressView().controlSize(.small) }
             }
         }
+        .foregroundStyle(ArcaTheme.ink)
         .padding(14)
         .background(ArcaTheme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(tint.opacity(0.4)))
@@ -258,7 +203,7 @@ struct ProposalCard: View {
         Label(text, systemImage: symbol)
             .font(.system(.caption, weight: .medium))
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(.white.opacity(0.07), in: Capsule())
+            .background(ArcaTheme.surface3, in: Capsule())
             .lineLimit(1)
     }
 
@@ -274,7 +219,7 @@ struct ProposalCard: View {
 }
 
 /// The newest unanswered proposal floats in top-right for a while, then
-/// retreats into the bell. Answering it here is the same as in the bell.
+/// remains in Needs you. Answering it here is the same as in Needs you.
 struct ProposalToast: View {
     @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" },
            sort: \ActionProposal.createdAt, order: .reverse) private var proposals: [ActionProposal]
@@ -293,11 +238,11 @@ struct ProposalToast: View {
                     Button {
                         withAnimation { _ = dismissed.insert(proposal.uid) }
                     } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4))
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(ArcaTheme.mute)
                     }
                     .buttonStyle(.plain)
                     .padding(8)
-                    .help(L("벨에 남겨두기", "Keep in the bell"))
+                    .help(L("확인할 일에 남겨두기", "Keep in Needs you"))
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task(id: proposal.uid) {

@@ -9,6 +9,9 @@ import UIKit
 struct ArcaVoiceApp: App {
     let container: ModelContainer
     @State private var language = ArcaLanguage.shared
+    #if os(macOS)
+    @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
+    #endif
     #if os(iOS)
     @UIApplicationDelegateAdaptor(ArcaAppDelegate.self) private var appDelegate
     #endif
@@ -58,7 +61,7 @@ struct ArcaVoiceApp: App {
         CrashDiagnosticsReporter.start()
         CaptureTrace.sink = { DebugTrace.log("capture: \($0)") }
         #if os(macOS)
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        appearance.apply()
         // The ~/.arca staging file still wins on the Mac (rotate keys there).
         ArcaConfig.importVoiceKeysIntoKeychainIfNeeded()
         #endif
@@ -72,6 +75,9 @@ struct ArcaVoiceApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                #if os(macOS)
+                .onChange(of: appearance) { _, value in value.apply() }
+                #endif
                 // Copy is resolved at render time, so switching language has to
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.
@@ -82,6 +88,12 @@ struct ArcaVoiceApp: App {
                 .environment(\.locale, Locale(identifier: ArcaLanguage.isKorean ? "ko_KR" : "en_US"))
         }
         .modelContainer(container)
+        #if os(macOS)
+        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: 1440, height: 900)
+        .commands { MacShellCommands() }
+        #endif
 
         #if os(macOS)
         // The chat in its own window — opened from the floating ARCA.
@@ -90,6 +102,8 @@ struct ArcaVoiceApp: App {
                 .id(language.generation)
         }
         .modelContainer(container)
+        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 520, height: 680)
         .keyboardShortcut("j", modifiers: [.command, .shift])
         #endif
@@ -205,6 +219,83 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in
             AppServices.shared.recoverOrphanedRecordings()
             AppServices.shared.retryFailedFinalPasses()
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+enum MacAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let defaultsKey = "macAppearance"
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: L("시스템", "System")
+        case .light: L("라이트", "Light")
+        case .dark: L("다크", "Dark")
+        }
+    }
+
+    @MainActor
+    func apply() {
+        switch self {
+        case .system: NSApplication.shared.appearance = nil
+        case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+enum MacShellCommand { case record, newChat, settings, refreshInbox, pasteMessage, inspector }
+
+private struct MacShellCommandKey: FocusedValueKey {
+    typealias Value = (MacShellCommand) -> Void
+}
+
+private struct MacInspectorEnabledKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
+extension FocusedValues {
+    var macInspectorEnabled: Bool? {
+        get { self[MacInspectorEnabledKey.self] }
+        set { self[MacInspectorEnabledKey.self] = newValue }
+    }
+
+    var macShellCommand: ((MacShellCommand) -> Void)? {
+        get { self[MacShellCommandKey.self] }
+        set { self[MacShellCommandKey.self] = newValue }
+    }
+}
+
+struct MacShellCommands: Commands {
+    @FocusedValue(\.macShellCommand) private var perform
+    @FocusedValue(\.macInspectorEnabled) private var inspectorEnabled
+
+    var body: some Commands {
+        CommandGroup(before: .newItem) {
+            if let perform {
+                Button(L("새 녹음", "New recording")) { perform(.record) }
+                    .keyboardShortcut("n", modifiers: .command)
+            } else {
+                Button(L("새 녹음", "New recording")) {}.disabled(true)
+            }
+            Button(L("새 채팅", "New chat")) { perform?(.newChat) }.disabled(perform == nil)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button(L("설정…", "Settings…")) { perform?(.settings) }
+                .keyboardShortcut(",", modifiers: .command).disabled(perform == nil)
+        }
+        CommandMenu(L("액션", "Actions")) {
+            Button(L("메일 다시 읽기", "Re-read inbox")) { perform?(.refreshInbox) }.disabled(perform == nil)
+            Button(L("메일이나 메시지 붙여넣기…", "Paste a mail or message…")) { perform?(.pasteMessage) }.disabled(perform == nil)
+            Divider()
+            Button(L("확인할 일 보기", "Toggle Needs you")) { perform?(.inspector) }
+                .disabled(perform == nil || inspectorEnabled != true)
         }
     }
 }

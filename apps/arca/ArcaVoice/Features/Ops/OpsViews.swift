@@ -2,109 +2,11 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// The daily briefing: what to do, what to ask of people, what got done.
-struct BriefingCard: View {
-    @Environment(\.modelContext) private var context
-    @State private var ops = AmbientOps.shared
-    // Unused in the body; forces a re-render when the app language changes.
-    @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
-    var compact = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                ArcaPet(size: 26, mood: ops.isBriefing ? .thinking : .idle,
-                        animated: ops.isBriefing)
-                    .frame(width: 24, height: 24)
-                Text(L("오늘", "Today"))
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
-                Spacer()
-                if let generated = ops.briefing?.generatedAt {
-                    Text(generated, style: .time)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Button {
-                    Task { await ops.generateBriefing(context: context) }
-                } label: {
-                    Label(ops.briefing == nil ? L("하루 정리하기", "Brief me")
-                                             : L("다시 정리하기", "Refresh"),
-                          systemImage: "sparkles")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(ArcaSkins.current.mid.opacity(0.85), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.arcaPress)
-                .disabled(ops.isBriefing)
-            }
-
-            if ops.isBriefing {
-                HStack(spacing: 8) {
-                    ArcaPet(size: 22, mood: .working)
-                        .frame(width: 20, height: 20)
-                    Text(L("하루를 정리하는 중이에요", "Reading your day"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else if let briefing = ops.briefing {
-                briefingBody(briefing)
-            } else {
-                Text(L("누르면 캘린더, 남은 할 일, 오늘 녹음으로 하루를 정리해요.",
-                       "Tap to lay out your day from your calendar, open to-dos and today's recordings."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let error = ops.lastError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .lineLimit(2)
-            }
-        }
-        .padding(compact ? 10 : 14)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    @ViewBuilder
-    private func briefingBody(_ briefing: AmbientOps.Briefing) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            section(L("할 일", "Do"), items: briefing.today, symbol: "flag.fill",
-                    tint: ArcaSkins.current.mid)
-            if !briefing.asks.isEmpty {
-                section(L("부탁할 일", "Ask"), items: briefing.asks, symbol: "person.2.fill",
-                        tint: ArcaTheme.o1)
-            }
-            if !briefing.done.isEmpty {
-                section(L("끝난 일", "Done"), items: briefing.done, symbol: "checkmark.seal.fill",
-                        tint: .green)
-            }
-        }
-    }
-
-    private func section(_ title: String, items: [String], symbol: String,
-                         tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: symbol)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(tint)
-            ForEach(items.prefix(compact ? 4 : 6), id: \.self) { item in
-                HStack(alignment: .top, spacing: 6) {
-                    Text("•").foregroundStyle(tint.opacity(0.8))
-                    Text(item)
-                        .font(.caption)
-                        .foregroundStyle(.primary.opacity(0.9))
-                }
-            }
-        }
-    }
-}
-
 /// One inbound ask, distilled into a question the user answers with one tap:
 /// 네 (send it) / 아니요 (skip) / 기타 (type a direction, ARCA re-drafts).
 struct ReplyApprovalRow: View {
     @Bindable var proposal: ReplyProposal
+    var adaptiveStyle = false
     @Environment(\.modelContext) private var context
     // Unused in the body, but its presence re-renders the row when the user
     // switches the app language in Settings.
@@ -145,11 +47,15 @@ struct ReplyApprovalRow: View {
             if let sentAt = proposal.sentAt {
                 Text(sentAt, style: .relative)
                     .font(.caption)
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
             }
         }
         .padding(10)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var card: some View {
@@ -157,7 +63,11 @@ struct ReplyApprovalRow: View {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: proposal.sourceRaw == "gmail" ? "envelope.fill" : "bubble.left.fill")
                     .font(.caption)
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
+                    #else
                     .foregroundStyle(ArcaSkins.current.mid)
+                    #endif
                     .padding(.top, 1)
                 Text(questionText)
                     .font(.caption.weight(.bold))
@@ -165,37 +75,60 @@ struct ReplyApprovalRow: View {
                 Spacer()
                 Text(proposal.createdAt, style: .relative)
                     .font(.caption)
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
             }
             if proposal.stateRaw == "failed" {
                 Text(AmbientOps.shared.failureReasons[proposal.uid]
                      ?? L("Couldn't send. Tap Send to try again.", ko: "보내지 못했어요. '보내기'를 누르면 다시 보내요."))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : .orange)
             }
             if !plan.isEmpty {
+                #if os(macOS)
+                PlanStepList(steps: plan, adaptiveStyle: adaptiveStyle) {
+                    await ActionPlanRunner.run(proposal, context: context)
+                }
+                .padding(.vertical, 2)
+                #else
                 PlanStepList(steps: plan) {
                     await ActionPlanRunner.run(proposal, context: context)
                 }
                 .padding(.vertical, 2)
+                #endif
             }
             if proposal.sourceRaw == "gmail" {
                 // The literal send target — the question above is model text,
                 // this is what actually goes on the envelope.
                 Label(proposal.channel, systemImage: "arrow.turn.up.right")
                     .font(.caption.weight(.semibold))
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                     .lineLimit(1)
             }
             if let subject = proposal.subject, !subject.isEmpty {
                 Text(subject)
                     .font(.caption.weight(.semibold))
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                     .lineLimit(1)
             }
             Text(proposal.original)
                 .font(.caption)
+                #if os(macOS)
+                .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                #else
                 .foregroundStyle(.secondary)
+                #endif
                 .lineLimit(2)
 
             if let attachmentName = proposal.attachmentName {
@@ -203,7 +136,11 @@ struct ReplyApprovalRow: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(ArcaSkins.current.mid.opacity(0.16), in: Capsule())
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.dim : ArcaSkins.current.mid)
+                    #else
                     .foregroundStyle(ArcaSkins.current.mid)
+                    #endif
                     .lineLimit(1)
             }
 
@@ -216,7 +153,11 @@ struct ReplyApprovalRow: View {
                     Text(L("Draft", ko: "답장 초안"))
                         .font(.caption.weight(.semibold))
                 }
+                #if os(macOS)
+                .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                #else
                 .foregroundStyle(.secondary)
+                #endif
             }
             .buttonStyle(.arcaPress)
             .onAppear {
@@ -242,7 +183,7 @@ struct ReplyApprovalRow: View {
                         .font(.caption)
                         .lineLimit(1...3)
                         .padding(8)
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                         .onSubmit(applyDirection)
                     Button(action: applyDirection) {
                         if revising {
@@ -267,8 +208,12 @@ struct ReplyApprovalRow: View {
                     Text(L("Change", ko: "바꾸기"))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: Capsule())
+                        #if os(macOS)
+                        .foregroundStyle(adaptiveStyle ? (showDirection ? ArcaTheme.o1 : ArcaTheme.dim) : (showDirection ? ArcaSkins.current.mid : .secondary))
+                        #else
                         .foregroundStyle(showDirection ? ArcaSkins.current.mid : .secondary)
+                        #endif
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(sending)
@@ -279,8 +224,12 @@ struct ReplyApprovalRow: View {
                     Text(L("No", ko: "아니요"))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(adaptiveStyle ? ArcaTheme.surface3 : .white.opacity(0.08), in: Capsule())
+                        #if os(macOS)
+                        .foregroundStyle(adaptiveStyle ? AnyShapeStyle(ArcaTheme.dim) : AnyShapeStyle(.secondary))
+                        #else
                         .foregroundStyle(.secondary)
+                        #endif
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(sending)
@@ -303,8 +252,16 @@ struct ReplyApprovalRow: View {
                             .font(.caption.weight(.bold))
                     }
                     .padding(.horizontal, 12).padding(.vertical, 5)
+                    #if os(macOS)
+                    .background(adaptiveStyle ? ArcaTheme.primaryButton : ArcaSkins.current.mid, in: Capsule())
+                    #else
                     .background(ArcaSkins.current.mid, in: Capsule())
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(adaptiveStyle ? ArcaTheme.primaryGlyph : .white)
+                    #else
                     .foregroundStyle(.white)
+                    #endif
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(sending || revising || proposal.draft.isEmpty)

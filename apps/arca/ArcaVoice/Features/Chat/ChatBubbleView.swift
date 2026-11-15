@@ -7,12 +7,13 @@ import AppKit
 
 /// One message in any ARCA chat surface, drawn with the shared Crafted
 /// components: user and assistant text as 22 pt bubbles, assistant replies
-/// with markdown, and task cards as action cards. Works on both schemes —
-/// the Mac chat window resolves the same tokens dark.
+/// with markdown, and task cards as action cards. Supports light and dark
+/// appearance on iPhone and Mac.
 struct ChatBubbleView: View {
     let message: ChatMessage
     var compact = false
     var showFace = true
+    var showsMacPlan = false
     var onSaveNote: ((String) -> Void)? = nil
 
     @State private var thoughtsExpanded = false
@@ -54,7 +55,7 @@ struct ChatBubbleView: View {
                 if !isUser { Spacer(minLength: 6) }
             }
             if !taskIDs.isEmpty {
-                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4) {
+                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4, showsMacPlan: showsMacPlan) {
                     cardDestination = $0
                 }
             }
@@ -274,12 +275,14 @@ private struct ChatLinkedCards: View {
     let taskIDs: [UUID]
     let isUser: Bool
     let topPadding: CGFloat
+    let showsMacPlan: Bool
     let onOpen: (ChatCardDestination) -> Void
 
-    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, onOpen: @escaping (ChatCardDestination) -> Void) {
+    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, showsMacPlan: Bool = false, onOpen: @escaping (ChatCardDestination) -> Void) {
         self.taskIDs = taskIDs
         self.isUser = isUser
         self.topPadding = topPadding
+        self.showsMacPlan = showsMacPlan
         self.onOpen = onOpen
         _tasks = Query(filter: #Predicate<TodoTask> { taskIDs.contains($0.uid) })
     }
@@ -314,7 +317,16 @@ private struct ChatLinkedCards: View {
                 }
                 #endif
                 ForEach(taskIDs.filter { id in tasks.contains { $0.uid == id } }, id: \.self) { id in
+                    #if os(macOS)
+                    if showsMacPlan, let task = tasks.first(where: { $0.uid == id }), task.state == .running,
+                       !ActionPlan.decode(task.planJSON).isEmpty {
+                        MacChatPlanCard(task: task, steps: ActionPlan.ordered(ActionPlan.decode(task.planJSON))) { onOpen(.task(id, .detail)) }
+                    } else {
+                        ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                    }
+                    #else
                     ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                    #endif
                 }
             }
             .padding(.top, topPadding)

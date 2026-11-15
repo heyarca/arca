@@ -3,6 +3,15 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
+#if os(macOS)
+struct BrainView: View {
+    @State private var search = ""
+
+    var body: some View {
+        MacMemoryPane(search: $search)
+    }
+}
+#else
 /// The brain as a room full of thoughts: every memory is a small bright
 /// character — a colour and a silhouette per kind, two eyes and a mouth —
 /// clustered by what it is, linked by what it shares. The layout cools and
@@ -633,6 +642,8 @@ struct BrainView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+#endif
 
 /// The silhouettes. Each is a closed path around `center` fitting `radius`;
 /// `seed` wobbles the organic ones so no two blobs are identical.

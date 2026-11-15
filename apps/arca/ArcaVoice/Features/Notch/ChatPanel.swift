@@ -12,7 +12,7 @@ struct ChatPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(.white.opacity(0.1))
+            Divider().overlay(ArcaTheme.line2)
             messages
             if let task = chat.proposedBrowserTask, !chat.codexRunning {
                 browserOffer(task)
@@ -28,8 +28,8 @@ struct ChatPanel: View {
         HStack(spacing: 8) {
             miniFace
             Text("ARCA")
-                .font(.system(.subheadline, weight: .bold))
-                .foregroundStyle(.white)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.ink)
             if chat.isThinking {
                 ProgressView().controlSize(.mini).tint(.white)
             }
@@ -39,9 +39,9 @@ struct ChatPanel: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .frame(width: 24, height: 24)
-                    .background(.white.opacity(0.1), in: Circle())
+                    .foregroundStyle(ArcaTheme.dim)
+                    .frame(width: 30, height: 30)
+                    .background(ArcaTheme.surface, in: Circle())
             }
             .buttonStyle(.arcaPress)
         }
@@ -73,8 +73,8 @@ struct ChatPanel: View {
             Image(systemName: "globe")
                 .foregroundStyle(.green)
             Text(task)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.85))
+                .arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim)
                 .lineLimit(2)
             Spacer()
             Button(L("브라우저에서 하기", "Do it in browser")) { chat.runProposedBrowserTask() }
@@ -83,43 +83,42 @@ struct ChatPanel: View {
                 .controlSize(.small)
         }
         .padding(10)
-        .background(.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22))
         .padding(.bottom, 6)
     }
 
     private var inputBar: some View {
         HStack(spacing: 8) {
-            TextField(L("ARCA에게 물어보기", "Ask ARCA"), text: $chat.draftText, axis: .vertical)
+            TextField("", text: $chat.draftText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                .foregroundStyle(.white)
+                .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                .arcaPlaceholder(L("ARCA에게 물어보기", "Ask ARCA"), isEmpty: chat.draftText.isEmpty)
+                .foregroundStyle(ArcaTheme.ink)
                 .focused($inputFocused)
                 .onSubmit { chat.send() }
             Button {
                 chat.send()
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(chat.draftText.isEmpty ? .white.opacity(0.3) : ArcaFace.ember)
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ArcaTheme.primaryGlyph)
+                    .frame(width: 36, height: 36)
+                    .background(ArcaTheme.primaryButton.opacity(chat.draftText.isEmpty ? 0.35 : 1), in: Circle())
             }
             .buttonStyle(.arcaPress)
             .disabled(chat.draftText.isEmpty)
         }
+        .padding(.leading, 14)
+        .padding(.trailing, 7)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .arcaGlass(radius: 26, desktop: true)
         .onAppear { inputFocused = true }
     }
 
     private var miniFace: some View {
-        HStack(spacing: 5) {
-            ForEach(0..<2, id: \.self) { _ in
-                Capsule()
-                    .fill(.white)
-                    .frame(width: 8, height: 4)
-                    .rotationEffect(.degrees(0))
-            }
-        }
+        ArcaPetAvatar(size: 26)
     }
 }
 

@@ -23,6 +23,9 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
     case library
     case skills
     case shop
+    #if os(macOS)
+    case profile, settings
+    #endif
 
     var id: String { rawValue }
 
@@ -38,6 +41,10 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         case .library: return L("라이브러리", "Library")
         case .skills: return L("스킬", "Skills")
         case .shop: return L("상점", "Shop")
+        #if os(macOS)
+        case .profile: return L("프로필", "Profile")
+        case .settings: return L("설정", "Settings")
+        #endif
         }
     }
 
@@ -53,6 +60,10 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         case .library: return "waveform"
         case .skills: return "star.circle"
         case .shop: return "bag"
+        #if os(macOS)
+        case .profile: return "person.fill"
+        case .settings: return "gearshape"
+        #endif
         }
     }
 
@@ -69,6 +80,9 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         case .library: return L("녹음·받아쓰기·회의록", "Recordings · transcripts · notes")
         case .skills: return L("ARCA가 할 수 있는 것과 얼마나 자랐는지", "What ARCA can do, and how much it has grown")
         case .shop: return L("일하고 받은 코인으로 코트를 사요", "Buy coats with coins you earn")
+        #if os(macOS)
+        case .profile, .settings: return L("내 정보와 ARCA 설정", "Your profile and ARCA settings")
+        #endif
         }
     }
 
@@ -83,6 +97,9 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         case .day: return .macOnly
         case .condition: return .phoneOnly
         case .home, .chat, .tasks, .memory, .wiki, .library, .skills, .shop: return .everywhere
+        #if os(macOS)
+        case .profile, .settings: return .everywhere
+        #endif
         }
     }
 
@@ -113,12 +130,32 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    #if os(macOS)
+    static let macPrimary: [ArcaSection] = [.chat, .library, .tasks, .profile]
+    static var macLocal: [ArcaSection] {
+        ArcaEdition.isBeta ? [.day, .memory] : [.day, .memory, .condition]
+    }
+
+    var macPlace: ArcaSection {
+        switch self {
+        case .home: .chat
+        case .wiki: .library
+        case .skills, .shop, .settings: .profile
+        default: self
+        }
+    }
+
+    var macTitle: String {
+        self == .tasks ? L("액션", "Actions") : title
+    }
+    #else
     /// The Mac keeps its broader sidebar; iPhone navigation uses ArcaPhoneTab.
     static var macSidebar: [ArcaSection] {
         ArcaEdition.isBeta
             ? [.home, .chat, .tasks, .memory, .library, .day, .wiki]
             : [.home, .chat, .tasks, .memory, .library, .day, .wiki, .condition, .skills, .shop]
     }
+    #endif
 }
 
 /// The iPhone navigation bar. Desktop sections retain their existing destinations.

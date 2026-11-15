@@ -64,6 +64,9 @@ struct StorageSettingsView: View {
         #if os(iOS)
         .scrollContentBackground(.hidden)
         .background(ArcaTheme.bg)
+        #elseif os(macOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
         #endif
         .navigationTitle(L("저장 공간", "Storage"))
         #if os(iOS)

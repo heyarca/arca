@@ -11,7 +11,11 @@ enum ArcaTheme {
     static let surface = Color.adaptive(light: 0xF1F2F5, dark: 0x25272D)
     static let surface2 = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1D21)
     static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
+    #if os(macOS)
+    static let line = Color.adaptive(light: 0x101113, dark: 0xF4F5F7).opacity(0.07)
+    #else
     static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
+    #endif
     static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
     static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
     static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
@@ -31,6 +35,10 @@ enum ArcaTheme {
     static let ember = Color.adaptive(light: 0xE8590C, dark: 0xFF7A2E)
     static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
     static let rec = Color(hex: 0xFF4A1C)
+    static let live = Color.adaptive(light: 0x23A55A, dark: 0x4CD98A)
+    #if os(macOS)
+    static let progressTrack = Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45)
+    #endif
 
     // Paper — the clean reading surface
     static let paper     = Color(hex: 0xFDFAF6)
@@ -40,7 +48,6 @@ enum ArcaTheme {
     static let pLine     = Color(hex: 0xEBE4DD)
     static let pTint     = Color(hex: 0xF5EEE7)
     static let pAccent   = Color(hex: 0xD9480F)   // darker ember: AA on paper
-    static let pAccentBg = Color(hex: 0xFFE6D5)
 
     static let recording = rec
     static let idle = ember
@@ -314,21 +321,6 @@ struct SourceTag: View {
             .foregroundStyle(ArcaTheme.pMute)
             .padding(.horizontal, 7).padding(.vertical, 1)
             .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-}
-
-struct TLDRBlock: View {
-    let text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("TL;DR").font(.system(size: 12, weight: .heavy)).tracking(1.1).foregroundStyle(ArcaTheme.pAccent)
-            Text(LocalizedStringKey(text))
-                .font(.system(size: 15.5, weight: .medium)).tracking(-0.35).lineSpacing(6)
-                .foregroundStyle(ArcaTheme.pInk)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous))
     }
 }
 

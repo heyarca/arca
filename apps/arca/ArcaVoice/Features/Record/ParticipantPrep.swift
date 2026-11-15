@@ -183,16 +183,30 @@ struct ParticipantPrepView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(meetingLabel.map { L("\($0) 회의에 누가 있나요?", "Who's in this \($0) meeting?") }
                      ?? L("누가 있나요?", "Who's here?"))
+                    #if os(macOS)
+                    .font(ArcaFont.font(20, weight: .bold))
+                    #else
                     .font(.system(.title3, design: .rounded, weight: .bold))
+                    #endif
                 Text(L("이름을 넣으면 받아쓰기에 정확히 적혀요. 회의록에 참석자로 남고, 회의록도 바로 보낼 수 있어요.",
                        "Names you add are spelled right in the transcript. They show up as attendees, and you can send them the notes."))
+                    #if os(macOS)
+                    .font(ArcaFont.font(13))
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
                 if let title = prep.calendarEventTitle {
                     Label(title, systemImage: "calendar")
+                        #if os(macOS)
+                        .font(ArcaFont.font(13))
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        #endif
                 }
             }
 
@@ -226,8 +240,13 @@ struct ParticipantPrepView: View {
 
             if let status = prep.status {
                 Text(status)
+                    #if os(macOS)
+                    .font(ArcaFont.font(13))
+                    .foregroundStyle(ArcaTheme.o1)
+                    #else
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -249,9 +268,14 @@ struct ParticipantPrepView: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
         #if os(macOS)
-        .frame(minWidth: 420)
+        .padding(24)
+        .frame(minWidth: 560)
+        .foregroundStyle(ArcaTheme.ink)
+        .tint(ArcaTheme.o1)
+        .background(ArcaTheme.bg)
+        #else
+        .padding(20)
         #endif
     }
 }
@@ -266,22 +290,43 @@ private struct ParticipantChips: View {
             ForEach(participants) { participant in
                 HStack(spacing: 5) {
                     Image(systemName: icon(for: participant.origin))
+                        #if os(macOS)
+                        .font(ArcaFont.font(9, weight: .bold))
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.secondary)
+                        #endif
                     Text(participant.name)
+                        #if os(macOS)
+                        .font(ArcaFont.font(15, weight: .medium))
+                        #else
                         .font(.system(.callout, design: .rounded, weight: .medium))
+                        #endif
                     Button {
                         onRemove(participant.id)
                     } label: {
                         Image(systemName: "xmark")
+                            #if os(macOS)
+                            .font(ArcaFont.font(8, weight: .bold))
+                            #else
                             .font(.system(size: 8, weight: .bold))
+                            #endif
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
+                #if os(macOS)
+                .background(ArcaTheme.surface, in: Capsule())
+                #else
                 .background(.secondary.opacity(0.14), in: Capsule())
+                #endif
                 .help(participant.email ?? participant.name)
             }
         }

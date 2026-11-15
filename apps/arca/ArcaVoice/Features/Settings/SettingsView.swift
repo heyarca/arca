@@ -10,7 +10,7 @@ enum SettingsStatusColor {
 
 struct SettingsView: View {
     #if os(macOS)
-    @Environment(\.dismiss) private var dismiss
+    @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
     #endif
     @State private var language = ArcaLanguage.shared
     @AppStorage("ownerName") private var ownerName = "Me"
@@ -72,6 +72,9 @@ struct SettingsView: View {
         #if os(iOS)
         .scrollContentBackground(.hidden)
         .background(ArcaTheme.bg)
+        #elseif os(macOS)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
         #endif
         .navigationTitle(L("설정", "Settings"))
         #if os(iOS)
@@ -79,11 +82,6 @@ struct SettingsView: View {
         #endif
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 400)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L("완료", "Done")) { dismiss() }
-            }
-        }
         #endif
         .onAppear {
             reloadAccounts()
@@ -267,7 +265,11 @@ struct SettingsView: View {
             }
 
             NavigationLink {
+                #if os(macOS)
+                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                #else
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                #endif
             } label: {
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
@@ -435,25 +437,53 @@ struct SettingsView: View {
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.
     @ViewBuilder private var fullSections: some View {
             accountSection
+            #if os(macOS)
+
+            Section(L("외관", "Appearance")) {
+                Picker(L("외관", "Appearance"), selection: $appearance) {
+                    ForEach(MacAppearance.allCases) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                .onChange(of: appearance) { _, value in value.apply() }
+            }
+            #endif
 
             Section {
                 NavigationLink {
+                    #if os(macOS)
+                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                    #else
                     ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #endif
                 } label: {
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
                 }
                 NavigationLink {
+                    #if os(macOS)
+                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
+                    #else
                     SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    #endif
                 } label: {
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
                 }
                 NavigationLink {
-                    BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
+                    BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea())
+                        #if os(iOS)
+                        .arcaLegacyDark()
+                        #endif
+                    #if os(macOS)
+                    .macProfileDestination(placement: .leadingOverlay)
+                    #endif
                 } label: {
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
                 }
                 NavigationLink {
                     StorageSettingsView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
                 }
@@ -495,6 +525,9 @@ struct SettingsView: View {
             Section(L("내 정보", "My Info")) {
                 NavigationLink {
                     ProfileView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
                 } label: {
                     Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
                 }
