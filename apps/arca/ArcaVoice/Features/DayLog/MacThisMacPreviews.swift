@@ -53,7 +53,7 @@ enum MacThisMacPreviews {
             return url
         }
         for scheme in [ColorScheme.light, .dark] {
-            for state in ["", "-empty", "-error", "-long-ko", "-many"] {
+            for state in ["", "-empty", "-error", "-long-ko", "-many", "-markdown", "-plain", "-code"] {
                 let memory = MacMemoryFixtures.make(state: state)
                 let shell = CompanionHomeView.preview(initialSection: .memory).modelContainer(memory.container)
                     .overlay(alignment: .trailing) {

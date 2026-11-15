@@ -1,0 +1,364 @@
+import Foundation
+
+/// Foundation handles inline CommonMark. Keep repairs limited to the verified
+/// punctuation + Korean particle boundary, without touching code or TeX source.
+enum MarkdownInlineParser {
+    static func parse(_ source: String) -> AttributedString {
+        var result = AttributedString()
+        for segment in segments(source) {
+            if segment.literal {
+                result += AttributedString(segment.text)
+            } else {
+                let options = AttributedString.MarkdownParsingOptions(
+                    interpretedSyntax: .inlineOnlyPreservingWhitespace,
+                    failurePolicy: .returnPartiallyParsedIfPossible)
+                let native = (try? AttributedString(markdown: segment.text, options: options)) ?? AttributedString(segment.text)
+                // A Unicode whitespace boundary satisfies native delimiter rules.
+                // Use more boundary characters than the entire author input has,
+                // including decoded entities. Removing markup can join author
+                // whitespace runs, but still cannot create this sequence.
+                let authoredSpaces = source.filter { $0 == "\u{2009}" }.count
+                    + native.characters.filter { $0 == "\u{2009}" }.count
+                let boundary = String(repeating: "\u{2009}", count: authoredSpaces + 1)
+                let normalized = repairKoreanBold(segment.text, boundary: boundary)
+                var parsed = native
+                if normalized != segment.text {
+                    parsed = (try? AttributedString(markdown: normalized, options: options)) ?? native
+                    // Never let a repair become part of an actionable destination.
+                    if parsed.runs.contains(where: { $0.link?.absoluteString.removingPercentEncoding?.contains(boundary) == true }) {
+                        parsed = native
+                    } else {
+                        while let range = parsed.range(of: boundary) { parsed.removeSubrange(range) }
+                    }
+                }
+                for run in Array(parsed.runs) {
+                    if let link = run.link,
+                       !["https", "http", "mailto"].contains(link.scheme?.lowercased() ?? "") {
+                        parsed[run.range].link = nil
+                    }
+                    parsed[run.range].imageURL = nil
+                }
+                result += parsed
+            }
+        }
+        return result
+    }
+
+    /// Compact previews keep block content and list labels without raw Markdown
+    /// delimiters. Full documents retain their layout in MarkdownText.
+    static func compact(_ source: String, allowsLinks: Bool = true) -> AttributedString {
+        var result = AttributedString()
+        for block in MarkdownBlockParser.parse(source) {
+            if !result.characters.isEmpty { result += AttributedString(" ") }
+            switch block {
+            case .heading(_, let text), .paragraph(let text), .quote(let text):
+                result += parse(text)
+            case .bullets(let items):
+                for (index, item) in items.enumerated() {
+                    if let task = taskListItem(item) {
+                        result += AttributedString((index == 0 ? "" : " ") + (task.checked ? "☑ " : "☐ "))
+                        result += parse(task.text)
+                    } else {
+                        result += AttributedString(index == 0 ? "• " : " • ")
+                        result += parse(item)
+                    }
+                }
+            case .numbered(let start, let items):
+                for (index, item) in items.enumerated() {
+                    result += AttributedString("\(index == 0 ? "" : " ")\(start + index). ")
+                    result += parse(item)
+                }
+            case .code(_, let code):
+                var value = AttributedString(code)
+                value.inlinePresentationIntent = .code
+                result += value
+            case .literal(let text): result += AttributedString(text)
+            case .divider: result += AttributedString("—")
+            }
+        }
+        if !allowsLinks {
+            for run in Array(result.runs) where run.link != nil { result[run.range].link = nil }
+        }
+        return result
+    }
+
+    static func taskListItem(_ source: String) -> (checked: Bool, text: String)? {
+        guard source == "[ ]" || source == "[x]" || source == "[X]"
+                || source.hasPrefix("[ ] ") || source.hasPrefix("[x] ") || source.hasPrefix("[X] ") else { return nil }
+        return (source.dropFirst().first != " ", String(source.dropFirst(min(4, source.count))))
+    }
+
+    private struct Segment {
+        var text: String
+        var literal: Bool
+    }
+
+    /// Math is not typeset. Its source (including delimiters) remains selectable.
+    /// Code spans are handed intact to Foundation, not scanned for math or repair.
+    private static func segments(_ source: String) -> [Segment] {
+        let chars = Array(source)
+        var result: [Segment] = []
+        var buffer = ""
+        var i = 0
+        while i < chars.count {
+            if let end = markupEnd(chars, from: i) {
+                buffer += String(chars[i..<end]); i = end; continue
+            }
+            if chars[i] == "`" {
+                let end = codeEnd(chars, from: i)
+                buffer += String(chars[i..<end]); i = end
+                continue
+            }
+            var closing: [Character] = []
+            var openingLength = 0
+            if chars[i] == "\\", i + 1 < chars.count {
+                if chars[i + 1] == "(" || chars[i + 1] == "[" {
+                    closing = ["\\", chars[i + 1] == "(" ? ")" : "]"]
+                    openingLength = 2
+                } else {
+                    buffer += String(chars[i...i + 1]); i += 2; continue
+                }
+            } else if chars[i] == "$", i + 1 < chars.count, chars[i + 1] == "$" {
+                closing = ["$", "$"]; openingLength = 2
+            } else if chars[i] == "$", i + 1 < chars.count,
+                      !chars[i + 1].isWhitespace {
+                closing = ["$"]; openingLength = 1
+            }
+            if openingLength > 0 {
+                var end = i + openingLength
+                while end < chars.count {
+                    if closing.count == 1 && chars[end] == "\n" { break }
+                    if Array(chars[end..<min(chars.count, end + closing.count)]) == closing { break }
+                    if chars[end] == "\\" { end += 1 }
+                    end += 1
+                }
+                let found = end < chars.count && Array(chars[end..<min(chars.count, end + closing.count)]) == closing
+                    && (closing.count > 1 || (!chars[end - 1].isWhitespace
+                        && (end + 1 == chars.count || !chars[end + 1].isNumber)))
+                // An unclosed dollar may be ordinary prose; backslash and double-
+                // dollar delimiters remain literal while an answer is streaming.
+                if found || openingLength == 2 {
+                    if !buffer.isEmpty { result.append(Segment(text: buffer, literal: false)); buffer = "" }
+                    let limit = found ? end + closing.count : chars.count
+                    result.append(Segment(text: String(chars[i..<limit]), literal: true))
+                    i = limit; continue
+                }
+            }
+            buffer.append(chars[i]); i += 1
+        }
+        if !buffer.isEmpty { result.append(Segment(text: buffer, literal: false)) }
+        return result
+    }
+
+    /// Destinations/HTML are syntax, not prose. Never repair their bytes.
+    private static func markupEnd(_ chars: [Character], from start: Int) -> Int? {
+        if chars[start] == "<", let end = chars[(start + 1)...].firstIndex(of: ">") { return end + 1 }
+        if chars[start].isASCII && chars[start].isLetter {
+            var end = start
+            while end < chars.count && (chars[end].isASCII && chars[end].isLetter || chars[end].isNumber || "+.-".contains(chars[end])) { end += 1 }
+            if end < chars.count, chars[end] == ":",
+               (String(chars[start..<end]).lowercased() == "mailto" || String(chars[end..<min(chars.count, end + 3)]) == "://") {
+                while end < chars.count && !chars[end].isWhitespace { end += 1 }
+                return end
+            }
+        }
+        if chars[start] == "]", start + 1 < chars.count, chars[start + 1] == ":" {
+            return chars[(start + 2)...].firstIndex(of: "\n") ?? chars.count
+        }
+        guard chars[start] == "]", start + 1 < chars.count, chars[start + 1] == "(" else { return nil }
+        var depth = 1
+        var cursor = start + 2
+        while cursor < chars.count {
+            if chars[cursor] == "\\" { cursor += 2; continue }
+            if chars[cursor] == "(" { depth += 1 }
+            if chars[cursor] == ")" { depth -= 1; if depth == 0 { return cursor + 1 } }
+            cursor += 1
+        }
+        return chars.count
+    }
+
+    private static func codeEnd(_ chars: [Character], from start: Int) -> Int {
+        var length = 1
+        while start + length < chars.count && chars[start + length] == "`" { length += 1 }
+        var cursor = start + length
+        while cursor < chars.count {
+            if chars[cursor] != "`" { cursor += 1; continue }
+            var count = 1
+            while cursor + count < chars.count && chars[cursor + count] == "`" { count += 1 }
+            cursor += count
+            if count == length { return cursor }
+        }
+        return chars.count
+    }
+
+    private static func repairKoreanBold(_ source: String, boundary: String) -> String {
+        let chars = Array(source)
+        var output = ""
+        var open = false
+        var i = 0
+        while i < chars.count {
+            if let end = markupEnd(chars, from: i) {
+                output += String(chars[i..<end]); i = end; continue
+            }
+            if chars[i] == "\\", i + 1 < chars.count {
+                output += String(chars[i...i + 1]); i += 2; continue
+            }
+            if chars[i] == "`" {
+                let end = codeEnd(chars, from: i)
+                output += String(chars[i..<end]); i = end; continue
+            }
+            if chars[i] == "*" {
+                var count = 1
+                while i + count < chars.count && chars[i + count] == "*" { count += 1 }
+                if count == 2 {
+                    let before = i > 0 ? chars[i - 1] : nil
+                    let after = i + 2 < chars.count ? chars[i + 2] : nil
+                    output += "**"
+                    if open, let before, !before.isWhitespace {
+                        if let after, isHangul(after), before.unicodeScalars.allSatisfy({ CharacterSet.punctuationCharacters.contains($0) }) {
+                            output += boundary
+                        }
+                        open = false
+                    } else if let after, !after.isWhitespace {
+                        open = true
+                    }
+                } else { output += String(repeating: "*", count: count) }
+                i += count; continue
+            }
+            output.append(chars[i]); i += 1
+        }
+        return output
+    }
+
+    private static func isHangul(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { scalar in
+            (0xAC00...0xD7A3).contains(scalar.value) || (0x1100...0x11FF).contains(scalar.value)
+                || (0x3130...0x318F).contains(scalar.value)
+        }
+    }
+}
+
+/// A small block grammar for generated prose, not a full GFM document parser.
+enum MarkdownBlockParser {
+    enum Block: Equatable {
+        case heading(Int, String)
+        case paragraph(String)
+        case bullets([String])
+        case numbered(start: Int, items: [String])
+        case quote(String)
+        case code(language: String?, code: String)
+        case literal(String)
+        case divider
+    }
+
+    static func parse(_ markdown: String) -> [Block] {
+        let lines = markdown.components(separatedBy: "\n")
+        var blocks: [Block] = []
+        var index = 0
+        while index < lines.count {
+            let raw = lines[index]
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let fence = fence(raw) {
+                var code: [String] = []
+                index += 1
+                while index < lines.count {
+                    if let end = self.fence(lines[index]), end.marker == fence.marker,
+                       end.count >= fence.count, end.rest.isEmpty { break }
+                    code.append(lines[index]); index += 1
+                }
+                blocks.append(.code(language: fence.rest.isEmpty ? nil : fence.rest, code: code.joined(separator: "\n")))
+            } else if raw.hasPrefix("    ") || raw.hasPrefix("\t") {
+                var code = [raw]
+                while index + 1 < lines.count,
+                      lines[index + 1].hasPrefix("    ") || lines[index + 1].hasPrefix("\t") {
+                    index += 1; code.append(lines[index])
+                }
+                blocks.append(.code(language: nil, code: code.joined(separator: "\n")))
+            } else if line.hasPrefix("\\[") || line.hasPrefix("$$") {
+                let closing = line.hasPrefix("\\[") ? "\\]" : "$$"
+                var source = [raw]
+                if !line.dropFirst(2).contains(closing) {
+                    index += 1
+                    while index < lines.count {
+                        source.append(lines[index])
+                        if lines[index].contains(closing) { break }
+                        index += 1
+                    }
+                }
+                blocks.append(.literal(source.joined(separator: "\n")))
+            } else if line.isEmpty {
+                // Blank lines separate paragraphs even when both are plain text.
+                index += 1
+                continue
+            } else if ["---", "***", "___"].contains(line) {
+                blocks.append(.divider)
+            } else if let heading = heading(line) {
+                blocks.append(.heading(heading.level, heading.text))
+            } else if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4,
+                      !line.dropFirst(2).dropLast(2).contains("**") {
+                blocks.append(.heading(3, String(line.dropFirst(2).dropLast(2))))
+            } else if isBullet(line) {
+                var items = [String(line.dropFirst(2))]
+                while index + 1 < lines.count, isBullet(lines[index + 1].trimmingCharacters(in: .whitespaces)),
+                      !lines[index + 1].hasPrefix("    "), !lines[index + 1].hasPrefix("\t") {
+                    index += 1; items.append(String(lines[index].trimmingCharacters(in: .whitespaces).dropFirst(2)))
+                }
+                blocks.append(.bullets(items))
+            } else if let item = numbered(line) {
+                var items = [item.text]
+                while index + 1 < lines.count, let next = numbered(lines[index + 1].trimmingCharacters(in: .whitespaces)),
+                      !lines[index + 1].hasPrefix("    "), !lines[index + 1].hasPrefix("\t") {
+                    index += 1; items.append(next.text)
+                }
+                blocks.append(.numbered(start: item.start, items: items))
+            } else if line.hasPrefix("> ") || line == ">" {
+                var quote = [String(line.dropFirst(min(2, line.count)))]
+                while index + 1 < lines.count, lines[index + 1].hasPrefix(">") {
+                    let next = lines[index + 1]
+                    guard next == ">" || next.hasPrefix("> ") else { break }
+                    index += 1; quote.append(String(next.dropFirst(min(2, next.count))))
+                }
+                blocks.append(.quote(quote.joined(separator: "\n")))
+            } else {
+                if index > 0, !lines[index - 1].trimmingCharacters(in: .whitespaces).isEmpty,
+                   case .paragraph(let previous) = blocks.last {
+                    blocks[blocks.count - 1] = .paragraph(previous + " " + line)
+                } else { blocks.append(.paragraph(raw)) }
+            }
+            index += 1
+        }
+        return blocks
+    }
+
+    private static func fence(_ line: String) -> (marker: Character, count: Int, rest: String)? {
+        guard line.prefix(while: { $0 == " " }).count <= 3,
+              !line.hasPrefix("\t") else { return nil }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
+        let count = trimmed.prefix(while: { $0 == marker }).count
+        guard count >= 3 else { return nil }
+        let rest = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
+        guard marker != "`" || !rest.contains("`") else { return nil }
+        return (marker, count, rest)
+    }
+
+    private static func heading(_ line: String) -> (level: Int, text: String)? {
+        let level = line.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(level) else { return nil }
+        let rest = line.dropFirst(level)
+        guard rest.isEmpty || rest.first?.isWhitespace == true else { return nil }
+        return (level, String(rest).trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isBullet(_ line: String) -> Bool {
+        ["- ", "* ", "+ ", "• "].contains { line.hasPrefix($0) }
+    }
+
+    private static func numbered(_ line: String) -> (start: Int, text: String)? {
+        let digits = line.prefix(while: { $0.isASCII && $0.isNumber })
+        guard !digits.isEmpty, digits.count <= 9, let start = Int(digits) else { return nil }
+        let rest = line.dropFirst(digits.count)
+        guard rest.hasPrefix(". ") || rest.hasPrefix(") ") else { return nil }
+        return (start, String(rest.dropFirst(2)))
+    }
+}
