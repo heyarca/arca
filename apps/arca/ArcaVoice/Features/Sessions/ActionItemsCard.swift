@@ -122,7 +122,7 @@ struct ActionItemsCard: View {
             HStack(alignment: .top, spacing: 10) {
                 SessionSpeakerAvatar(name: normalized(item.assigneeName) == nil ? "?" : name)
                 VStack(alignment: .leading, spacing: 1.33) {
-                    Text(item.text)
+                    MarkdownInlineText(item.text)
                         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink)
                         .textSelection(.enabled)
@@ -229,7 +229,7 @@ struct ActionItemsCard: View {
                     .font(.caption)
                     .foregroundStyle(color(for: item.assigneeName ?? L("담당자 없음", "Unassigned")))
                     .frame(width: 14)
-                Text(item.text)
+                MarkdownInlineText(item.text)
                     .font(.body)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
