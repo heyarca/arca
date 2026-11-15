@@ -32,6 +32,7 @@ struct ArcaCloudSection: View {
     @State private var copied = false
 
     var body: some View {
+        Group {
         #if os(macOS)
         MacSettingsCloudSection(isFreeTier: ArcaCloud.isFreeTier, code: code,
             status: status, loading: loading, copied: copied,
@@ -69,6 +70,7 @@ struct ArcaCloudSection: View {
             Text(footer)
         }
         #endif
+        }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
             Task { await load() }

@@ -65,6 +65,7 @@ struct SettingsView: View {
     @State private var saved = false
 
     var body: some View {
+        Group {
         #if os(macOS)
         MacSettingsPage { fullSections }
         #else
@@ -84,6 +85,7 @@ struct SettingsView: View {
         .background(ArcaTheme.bg)
         #endif
         #endif
+        }
         .navigationTitle(L("설정", "Settings"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
