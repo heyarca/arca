@@ -11,7 +11,26 @@ struct VitalsView: View {
     @State private var vitals = VitalsEngine.shared
     @State private var measureSeconds = 180
 
+    #if DEBUG && os(macOS)
+    private var previewDay: DailyVitals?
+    private var today: DailyVitals? { previewDay ?? vitals.today }
+
+    static func previewControls(day: DailyVitals?, message: String?) -> some View {
+        var view = VitalsView()
+        view.previewDay = day
+        return VStack(alignment: .leading, spacing: ArcaSpacing.lg) {
+            view.measureCard
+            view.mealsCard
+            if let message { view.statusCard(message) }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+    }
+    #else
     private var today: DailyVitals? { vitals.today }
+    #endif
     private var scores: VitalsScores { today?.scores ?? VitalsScores() }
 
     var body: some View {
@@ -197,7 +216,7 @@ struct VitalsView: View {
                 Text(L("애플워치로 \(measureSeconds / 60)분 동안 심박을 재요. 지금 얼마나 몰입했는지 보여줘요. 평소엔 측정하지 않아서 배터리 걱정은 없어요.",
                        "Your Apple Watch reads your heart rate for \(measureSeconds / 60) \(measureSeconds == 60 ? "minute" : "minutes") to see how focused you are. It measures nothing otherwise, so your battery is safe."))
                     #if os(macOS)
-                    .font(ArcaFont.font(13, weight: .regular))
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.dim)
                     #else
                     .font(.system(.caption, design: .rounded))
@@ -232,7 +251,7 @@ struct VitalsView: View {
                 Text(L("애플워치의 ARCA에서 측정을 시작해요. 워치 화면을 아래로 넘기고 ‘몰입 측정’을 누르세요. 결과는 아이폰을 거쳐 여기에 보여요.",
                        "Start a measurement in ARCA on your Apple Watch. Swipe down and tap ‘Measure focus’. The result shows up here through your iPhone."))
                     #if os(macOS)
-                    .font(ArcaFont.font(13, weight: .regular))
+                    .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
                     #else
                     .font(.system(.caption, design: .rounded))
@@ -261,7 +280,7 @@ struct VitalsView: View {
                                 #endif
                             Text(VitalsScoring.focusDepthLabel(latest.focusDepth))
                                 #if os(macOS)
-                                .font(ArcaFont.font(12, weight: .semibold))
+                                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                                 .foregroundStyle(ArcaTheme.mute)
                                 #else
                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -273,7 +292,7 @@ struct VitalsView: View {
                                 ? Text("\(latest.startedAt, style: .time) · \(latest.seconds / 60)분 측정")
                                 : Text("\(latest.startedAt, style: .time) · \(latest.seconds / 60) min session"))
                                 #if os(macOS)
-                                .font(ArcaFont.font(13, weight: .semibold))
+                                .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                                 .foregroundStyle(ArcaTheme.dim)
                                 #else
                                 .font(.system(.caption, design: .rounded, weight: .semibold))
@@ -282,7 +301,7 @@ struct VitalsView: View {
                             Text(L("평균 \(Int(latest.meanHR))bpm (\(Int(latest.minHR))–\(Int(latest.maxHR)))",
                                    "Avg \(Int(latest.meanHR))bpm (\(Int(latest.minHR))–\(Int(latest.maxHR)))"))
                                 #if os(macOS)
-                                .font(ArcaFont.font(13, weight: .regular))
+                                .arcaTypography(size: 13, lineHeight: 18)
                                 .foregroundStyle(ArcaTheme.mute)
                                 #else
                                 .font(.system(.caption, design: .rounded))
@@ -291,7 +310,7 @@ struct VitalsView: View {
                             if let sdnn = latest.hrvSDNN {
                                 Text("HRV \(Int(sdnn))ms")
                                     #if os(macOS)
-                                    .font(ArcaFont.font(13, weight: .regular))
+                                    .arcaTypography(size: 13, lineHeight: 18)
                                     .foregroundStyle(ArcaTheme.mute)
                                     #else
                                     .font(.system(.caption, design: .rounded))
@@ -301,7 +320,7 @@ struct VitalsView: View {
                                 Text(L("워치가 이 구간 HRV를 기록하지 않아서 추정치를 썼어요",
                                        "Your watch didn’t record HRV here, so this uses an estimate"))
                                     #if os(macOS)
-                                    .font(ArcaFont.font(12, weight: .regular))
+                                    .arcaTypography(size: 13, lineHeight: 18)
                                     .foregroundStyle(ArcaTheme.mute)
                                     #else
                                     .font(.system(size: 12, design: .rounded))
@@ -559,13 +578,19 @@ struct VitalsView: View {
                     ForEach(meals) { meal in
                         HStack(alignment: .top, spacing: ArcaSpacing.sm) {
                             Text(meal.at, style: .time)
-                                .font(.system(.caption, design: .monospaced))
                                 #if os(macOS)
+                                .arcaTypography(size: 12, lineHeight: 16)
+                                .monospacedDigit()
                                 .foregroundStyle(ArcaTheme.mute)
                                 #else
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.4))
                                 #endif
+                                #if os(macOS)
+                                .frame(width: 64, alignment: .leading)
+                                #else
                                 .frame(width: 44, alignment: .leading)
+                                #endif
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(meal.label)
                                     #if os(macOS)
