@@ -17,7 +17,7 @@ struct ArcaHeaderRoundMenu<Content: View>: View {
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .fixedSize()
-        .arcaInteractiveCursor(shape: .circle)
+        .arcaInteractiveCursor()
         .accessibilityLabel(label)
         .help(label)
     }
