@@ -359,7 +359,7 @@ struct NotchView: View {
         case .planReady(let offer):
             promptRow(
                 icon: "sparkles", tint: .green,
-                title: offer,
+                title: offer, titleIsMarkdown: true,
                 subtitle: L("실행 계획을 저장했어요.", "Action plan saved."),
                 acceptTitle: L("열기", "Open"), onAccept: { agent.openPlan() },
                 onDismiss: { agent.dismissScreenshot() })
@@ -448,7 +448,7 @@ struct NotchView: View {
         ArcaPet(size: 30, mood: happy ? .done : .idle, desktopCompanion: true)
     }
 
-    private func promptRow(icon: String, tint: Color, title: String, subtitle: String,
+    private func promptRow(icon: String, tint: Color, title: String, titleIsMarkdown: Bool = false, subtitle: String,
                            acceptTitle: String, onAccept: @escaping () -> Void,
                            onDismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
@@ -457,7 +457,9 @@ struct NotchView: View {
                 .frame(width: 20, height: 20)
                 .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title)
+                (titleIsMarkdown
+                    ? Text(MarkdownInlineText.attributed(title, tint: ArcaTheme.link, allowsLinks: false))
+                    : Text(title))
                     .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink)
                     .lineLimit(1)

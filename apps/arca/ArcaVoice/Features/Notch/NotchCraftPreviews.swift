@@ -190,6 +190,43 @@ enum NotchCraftPreviews {
             }, size: NSSize(width: 640, height: 420), scheme: scheme,
                 to: directory.appendingPathComponent("mac-floating-\(suffix).png"))
         }
+        renderMarkdownReports(to: directory)
+    }
+
+    private static func renderMarkdownReports(to directory: URL) {
+        let message = "## **Review**\n[Source](https://example.invalid) and **“확인”**입니다.\n> A quoted decision.\n- [x] Checked\n```text\n**literal** $5\n```"
+        let briefing = [
+            "**Review** the [source](https://example.invalid).",
+            "- [x] Read the proposal\n- [ ] Ask for **approval**",
+            "7. Keep this number\n8. Keep the next number\n> Nothing was sent."
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            capture(ZStack {
+                desktop(scheme)
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        NotchLogRow(text: "Plain reply.", isUser: true)
+                        NotchLogRow(text: message, isUser: true)
+                        NotchLogRow(text: message, isUser: false)
+                        NotchLogRow(text: "Streaming **unfinished and `code", isUser: false)
+                        NotchLogRow(text: "📎 Shared text: **raw_evidence** from file_name_v2.md",
+                                    isUser: true, rendersMarkdown: false)
+                        NotchLogRow(text: "Couldn't read this. HTTP 500: **bad_request** [x](https://example.invalid)",
+                                    isUser: false, rendersMarkdown: false)
+                    }.frame(width: 342)
+                    VStack(alignment: .leading, spacing: 20) {
+                        NotchBriefingSection(title: "Compact briefing", items: briefing, tint: ArcaTheme.o1)
+                        NotchBriefingSection(title: "Full briefing", items: briefing, tint: ArcaTheme.o1, full: true)
+                        NotchBriefingSection(title: "Code and literal math", items: ["```text\n**literal** $5\n```\n\\(x + y\\)"],
+                                             tint: ArcaTheme.link, full: true)
+                    }.frame(width: 400)
+                }
+                .padding(24).foregroundStyle(ArcaTheme.ink)
+                .background(.black, in: RoundedRectangle(cornerRadius: 26))
+                .environment(\.colorScheme, .dark)
+            }, size: NSSize(width: 850, height: 900), scheme: scheme,
+                to: directory.appendingPathComponent("mac-notch-markdown-reports-\(scheme == .light ? "light" : "dark").png"))
+        }
     }
 
     static func assertDashboardPresentationLifetime() {
