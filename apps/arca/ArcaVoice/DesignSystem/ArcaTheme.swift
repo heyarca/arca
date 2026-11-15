@@ -1,4 +1,5 @@
 import SwiftUI
+import ArcaVoiceKit
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
