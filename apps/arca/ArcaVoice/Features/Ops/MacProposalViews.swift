@@ -215,12 +215,15 @@ struct ProposalCard: View {
 
     @ViewBuilder
     private var detailChips: some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             if proposal.kindRaw == "calendar" {
                 if let start = ProposalEngine.parseDate(payload["start"] as? String) {
-                    chip("calendar", start.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute()))
-                    let minutes = payload["durationMinutes"] as? Int ?? 60
-                    chip("clock", L("\(minutes)분", "\(minutes) min"))
+                    HStack(alignment: .top, spacing: 6) {
+                        chip("calendar", start.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute()))
+                        let minutes = payload["durationMinutes"] as? Int ?? 60
+                        chip("clock", L("\(minutes)분", "\(minutes) min"))
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
                 if let location = payload["location"] as? String, !location.isEmpty {
                     chip("mappin", location)
@@ -235,9 +238,10 @@ struct ProposalCard: View {
     private func chip(_ symbol: String, _ text: String) -> some View {
         Label(text, systemImage: symbol)
             .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(ArcaTheme.surface3, in: Capsule())
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ArcaTheme.surface3, in: RoundedRectangle(cornerRadius: 14))
     }
 
     #if DEBUG
