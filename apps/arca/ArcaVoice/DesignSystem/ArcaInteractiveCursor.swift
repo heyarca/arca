@@ -23,6 +23,8 @@ private struct ArcaInteractiveCursorModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             ArcaCursorRegion(enabled: isEnabled && enabled, shape: shape)
+                // ImageRenderer cannot draw AppKit views, including empty ones.
+                .opacity(0)
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
         }
