@@ -32,6 +32,12 @@ struct SessionListView: View {
     }
     #endif
 
+    #if DEBUG && os(macOS)
+    static func previewMarkdownRow(_ session: RecordingSession) -> some View {
+        SessionListView(selection: .constant(nil)).macRow(session)
+    }
+    #endif
+
     private var filteredSessions: [RecordingSession] {
         sessions.filter { Self.matches($0, query: searchText) }
     }

@@ -97,6 +97,7 @@ enum MacLibraryPreviews {
             capture(session, container: container, key: "note-while-recording", scheme: scheme, directory: directory)
         }
         MacParticipantsPreviews.render(to: directory)
+        MacMarkdownAdvicePreviews.render(to: directory, container: container)
     }
 
     private static func capture(_ session: RecordingSession, container: ModelContainer,

@@ -35,6 +35,27 @@ struct SessionDetailView: View {
     @State private var showingParticipants = false
     #endif
 
+    #if DEBUG && os(macOS)
+    static func previewMarkdown(session: RecordingSession) -> some View {
+        let view = SessionDetailView(session: session)
+        return VStack(alignment: .leading, spacing: 12) {
+            view.macSummary
+            view.decisionsCard(onReadTranscript: {})
+            if let note = session.note { ActionItemsCard(note: note, session: session) }
+            view.macAdditionalNotes
+            if let segment = session.segments.first {
+                TranscriptRow(segment: segment, color: ArcaTheme.link, email: nil,
+                              speakerNames: [segment.speakerKey ?? "Fictional speaker"],
+                              onSaveSpeaker: { _, _, _ in })
+            }
+        }
+    }
+
+    static func previewMarkdownNote(_ source: String) -> some View {
+        NoteCard(title: "Fictional streaming note", icon: "note.text", markdown: source)
+    }
+    #endif
+
     enum QuickSendState: Equatable { case idle, sending, sent, failed(String) }
 
     /// Everything the screen derives from the segment list, computed in ONE

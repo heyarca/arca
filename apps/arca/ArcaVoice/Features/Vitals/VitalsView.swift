@@ -12,6 +12,15 @@ struct VitalsView: View {
     @State private var measureSeconds = 180
 
     #if DEBUG && os(macOS)
+    private var previewCoach: VitalsCoachResult?
+    private var coach: VitalsCoachResult? { previewCoach ?? vitals.coach }
+
+    static func previewMarkdownCoach(_ coach: VitalsCoachResult) -> some View {
+        var view = VitalsView()
+        view.previewCoach = coach
+        return view.coachCard
+    }
+
     private var previewDay: DailyVitals?
     private var today: DailyVitals? { previewDay ?? vitals.today }
 
@@ -30,6 +39,7 @@ struct VitalsView: View {
     }
     #else
     private var today: DailyVitals? { vitals.today }
+    private var coach: VitalsCoachResult? { vitals.coach }
     #endif
     private var scores: VitalsScores { today?.scores ?? VitalsScores() }
 
@@ -663,7 +673,7 @@ struct VitalsView: View {
     private var coachCard: some View {
         card(L("ARCA의 조언", "ARCA’s advice"), systemImage: "sparkles") {
             VStack(alignment: .leading, spacing: ArcaSpacing.md) {
-                if let coach = vitals.coach {
+                if let coach {
                     MarkdownInlineText(coach.headline)
                         #if os(macOS)
                         .font(ArcaFont.font(15, weight: .bold))

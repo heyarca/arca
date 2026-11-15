@@ -723,13 +723,7 @@ struct CompanionHomeView: View {
                 Text(CompanionHomeViewModel.greeting(ownerName: services.ownerName))
                     .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                     .foregroundStyle(ArcaTheme.ink)
-                MarkdownInlineText(remark.text.isEmpty
-                     ? L("오늘 기억도 잘 간직하고 있어요.", "I'm keeping today's memories safe.")
-                     : remark.text)
-                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                    .foregroundStyle(ArcaTheme.mute)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                Self.generatedRemark(remark.text)
             }
             .multilineTextAlignment(.center).frame(maxWidth: 560)
             ViewThatFits(in: .horizontal) {
@@ -740,6 +734,22 @@ struct CompanionHomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 24)
     }
+
+    private static func generatedRemark(_ source: String) -> some View {
+        MarkdownInlineText(source.isEmpty
+             ? L("오늘 기억도 잘 간직하고 있어요.", "I'm keeping today's memories safe.")
+             : source)
+            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+            .foregroundStyle(ArcaTheme.mute)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    #if DEBUG
+    static func previewMarkdownRemark(_ source: String) -> some View {
+        generatedRemark(source)
+    }
+    #endif
 
     @ViewBuilder private var starterPrompts: some View {
         ForEach([L("내가 약속한 일은?", "What did I promise?"),
