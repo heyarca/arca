@@ -532,7 +532,8 @@ private struct ChatLogColumn: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(log.suffix(40)) { entry in
-                            NotchLogRow(text: entry.text, isUser: entry.roleRaw == "user")
+                            NotchLogRow(text: entry.text, isUser: entry.roleRaw == "user",
+                                        rendersMarkdown: entry.isSentChatTurn)
                                 .id(entry.persistentModelID)
                         }
                     }.frame(maxWidth: .infinity)
@@ -555,11 +556,24 @@ private struct ChatLogColumn: View {
     }
 }
 
+extension ChatLogEntry {
+    /// Share sheets log the shared evidence and analysis diagnostics, watch talk logs spoken
+    /// turns, and legacy rows have no known origin; those stay literal.
+    var isSentChatTurn: Bool {
+        !conversationId.hasPrefix("share-") && !conversationId.hasPrefix("watch-") && conversationId != "legacy"
+    }
+}
+
 struct NotchLogRow: View {
     let text: String
     let isUser: Bool
+    var rendersMarkdown = true
 
     @ViewBuilder private var messageBody: some View {
+        if rendersMarkdown { markdownBody } else { Text(text) }
+    }
+
+    @ViewBuilder private var markdownBody: some View {
         let blocks = MarkdownBlockParser.parse(text)
         let tint = isUser ? ArcaTheme.userInk : ArcaTheme.link
         if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
