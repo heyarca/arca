@@ -316,7 +316,7 @@ enum MacChatPreviews {
                         ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text(streaming)], isPending: true), compact: true, showFace: false)
                         ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text("```swift\nlet marker = \"**raw**\"" )], isPending: true), compact: true, showFace: false)
                         ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.tool("search_memory", summary: "Found **notes** with [source](https://example.invalid)", status: .done)]), compact: true, showFace: false)
-                        ChatBubbleView.expandedThoughtPreview("Considering **the evidence**.\n\n> Keep [source](https://example.invalid).")
+                        ThoughtCloud(text: "Considering **the evidence**.\n\n> Keep [source](https://example.invalid).", live: false, expanded: .constant(true))
                         Spacer(minLength: 0)
                     }.frame(width: width)
                 }
