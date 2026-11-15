@@ -13,6 +13,7 @@ struct RecordView: View {
     @AppStorage("transcribeLocale") private var transcriptionLocale = "auto"
     @AppStorage("detectedSpeechLocale") private var detectedSpeechLocale = ""
     @State private var recentLevels = Array(repeating: Double.zero, count: 40)
+    @FocusState private var notesFocused: Bool
     @Environment(\.dismiss) private var dismiss
     #endif
     @Environment(RecordingCoordinator.self) private var coordinator
@@ -226,6 +227,7 @@ struct RecordView: View {
             .frame(maxWidth: .infinity)
         }
         .onChange(of: coordinator.displaySegments.last?.text) {
+            guard !notesFocused else { return }
             if let id = coordinator.displaySegments.last?.id {
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
             }
@@ -369,6 +371,9 @@ struct RecordView: View {
                 .foregroundStyle(.secondary)
                 .padding([.top, .horizontal])
             TextEditor(text: $coordinator.roughNotes)
+                #if os(iOS)
+                .focused($notesFocused)
+                #endif
                 #if os(macOS)
                 .font(.body)
                 #else
