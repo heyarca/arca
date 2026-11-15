@@ -44,16 +44,25 @@ struct PlanStepList: View {
                 .frame(width: 14)
                 .accessibilityHidden(true)
             #if os(macOS)
-            (Text(step.label(korean: korean))
-                .foregroundStyle(adaptiveStyle
-                    ? AnyShapeStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
-                    : step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
-             + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
-                .foregroundStyle(adaptiveStyle ? ArcaTheme.o1 : ArcaSkins.current.mid)
-                .fontWeight(.bold))
-                .font(.caption)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+            if adaptiveStyle {
+                (Text(step.label(korean: korean))
+                    .foregroundStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
+                 + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
+                    .foregroundStyle(ArcaTheme.o1)
+                    .fontWeight(.bold))
+                    .arcaTypography(size: 13, lineHeight: 16)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                (Text(step.label(korean: korean))
+                    .foregroundStyle(step.status == .done ? AnyShapeStyle(.primary.opacity(0.9)) : AnyShapeStyle(.secondary))
+                 + Text(step.actionLabel(korean: korean).map { " · \($0)" } ?? "")
+                    .foregroundStyle(ArcaSkins.current.mid)
+                    .fontWeight(.bold))
+                    .font(.caption)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             #else
             (Text(step.label(korean: korean))
                 .foregroundStyle(step.status == .done ? ArcaTheme.ink : ArcaTheme.dim)
@@ -85,6 +94,43 @@ struct PlanStepList: View {
 
     @ViewBuilder
     private func icon(_ step: PlanStep) -> some View {
+        #if os(macOS)
+        if adaptiveStyle {
+            switch step.status {
+            case .done where step.kind == .followup:
+                Image(systemName: "clock").foregroundStyle(ArcaTheme.dim)
+            case .done:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(ArcaTheme.live)
+            case .running:
+                ProgressView().controlSize(.mini)
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(ArcaTheme.o1)
+            case .needsConnection:
+                Image(systemName: "link.circle").foregroundStyle(ArcaTheme.link)
+            case .skipped:
+                Image(systemName: "minus.circle").foregroundStyle(ArcaTheme.mute)
+            case .planned:
+                Image(systemName: "circle").foregroundStyle(ArcaTheme.mute)
+            }
+        } else {
+            switch step.status {
+            case .done where step.kind == .followup:
+                Image(systemName: "clock").foregroundStyle(.secondary)
+            case .done:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+            case .running:
+                ProgressView().controlSize(.mini)
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            case .needsConnection:
+                Image(systemName: "link.circle").foregroundStyle(ArcaSkins.current.mid)
+            case .skipped:
+                Image(systemName: "minus.circle").foregroundStyle(.secondary.opacity(0.6))
+            case .planned:
+                Image(systemName: "circle").foregroundStyle(.secondary)
+            }
+        }
+        #else
         switch step.status {
         case .done where step.kind == .followup:
             Image(systemName: "clock").foregroundStyle(.secondary)
@@ -101,6 +147,7 @@ struct PlanStepList: View {
         case .planned:
             Image(systemName: "circle").foregroundStyle(.secondary)
         }
+        #endif
     }
 
     private func isTappable(_ step: PlanStep) -> Bool {
@@ -151,6 +198,25 @@ struct CalendarConnectView: View {
     @State private var note: String?
 
     var body: some View {
+        #if os(macOS)
+        MacCalendarConnectContent(
+            appleActive: connection.provider == .apple && connection.appleConnected,
+            appleCanRead: connection.appleCanRead,
+            googleActive: connection.provider == .google && connection.googleConnected,
+            googleConnected: connection.googleConnected,
+            working: working, note: note,
+            connectApple: {
+                working = true
+                let granted = await connection.connectApple()
+                working = false
+                note = granted ? nil : L("설정 > ARCA > 캘린더에서 '전체 접근'을 켜주세요.",
+                                         "Turn on Full Access in Settings > ARCA > Calendars.")
+            }, connectGoogle: {
+                if connection.googleConnected { connection.useGoogle(); return }
+                await connectGoogle()
+            }, done: { dismiss() })
+            .task { await connection.refresh() }
+        #else
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("캘린더를 연결해주세요", "Connect your calendar"))
@@ -199,6 +265,7 @@ struct CalendarConnectView: View {
         .padding(20)
         .navigationTitle(L("캘린더", "Calendar"))
         .task { await connection.refresh() }
+        #endif
     }
 
     private func option(symbol: String, title: String, detail: String, active: Bool, cta: String,
@@ -266,3 +333,82 @@ struct CalendarConnectView: View {
         }
     }
 }
+
+#if os(macOS)
+struct MacCalendarConnectContent: View {
+    var appleActive: Bool
+    var appleCanRead: Bool
+    var googleActive: Bool
+    var googleConnected: Bool
+    var working: Bool
+    var note: String?
+    var connectApple: () async -> Void
+    var connectGoogle: () async -> Void
+    var done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(L("캘린더를 연결해주세요", "Connect your calendar"))
+                .arcaTypography(size: 22, lineHeight: 28, weight: .semibold, tracking: -0.22)
+            Text(L("메일에 온 일정은 묻지 않고 바로 넣어둘게요. 이미 있는 일정은 겹쳐 넣지 않아요.",
+                   "Dates from your mail go straight in, no questions. Events you already have are never added twice."))
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+
+            option(symbol: "calendar", title: L("아이폰 캘린더", "iPhone Calendar"),
+                   detail: L("이 기기의 캘린더에 넣고, 겹치는 일정이 있는지 읽어요.",
+                             "Adds to this device's calendar and checks it for overlaps."),
+                   active: appleActive,
+                   cta: appleCanRead ? L("이걸로 쓸게요", "Use this") : L("연결하기", "Connect"),
+                   action: connectApple)
+            option(symbol: "g.circle.fill", title: L("Google 캘린더", "Google Calendar"),
+                   detail: L("Google 계정의 기본 캘린더에 넣어요.", "Adds to your Google account's primary calendar."),
+                   active: googleActive,
+                   cta: googleConnected ? L("이걸로 쓸게요", "Use this") : L("Google 연결하기", "Connect Google"),
+                   action: connectGoogle)
+
+            if working { ProgressView().controlSize(.small) }
+            if let note {
+                Text(note)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: done) {
+                Text(L("완료", "Done")).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+        }
+        .padding(20)
+        .frame(minWidth: 380, idealWidth: 460, maxWidth: 520)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+    }
+
+    private func option(symbol: String, title: String, detail: String, active: Bool, cta: String,
+                        action: @escaping () async -> Void) -> some View {
+        ArcaInfoCard(maxWidth: .infinity) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(ArcaTheme.link)
+                Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            }
+            Text(detail)
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            if active {
+                Label(L("연결됨", "Connected"), systemImage: "checkmark.circle.fill")
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                    .foregroundStyle(SettingsStatusColor.success)
+            } else {
+                Button(cta) { Task { await action() } }
+                    .buttonStyle(MacActionDialogButtonStyle())
+                    .disabled(working)
+            }
+        }
+    }
+}
+#endif
