@@ -307,8 +307,15 @@ struct MacMemoryPane: View {
                 .arcaTypography(size: 20, lineHeight: 26, weight: .semibold)
             Text(L("녹음하거나 대화하면 여기에 기억이 생겨요.", "Record or chat, and your memories show up here."))
                 .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
-            Button(L("새로고침하기", "Refresh"), systemImage: "arrow.clockwise") {
+            Button {
                 engine.load(context: context)
+            } label: {
+                Label {
+                    Text(L("새로고침하기", "Refresh"))
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                } icon: {
+                    Image(systemName: "arrow.clockwise")
+                }
             }
             .buttonStyle(.plain).foregroundStyle(ArcaTheme.link)
         }
