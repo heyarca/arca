@@ -273,6 +273,23 @@ enum NotchCraftPreviews {
         }.modelContainer(container).background(ArcaTheme.bg), size: NSSize(width: 380, height: 720),
             to: directory.appendingPathComponent("mac-reply-task-notch-long-error-dark.png"))
 
+        let railSchema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+            SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self,
+            ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self])
+        let railContainer = try! ModelContainer(for: railSchema,
+            configurations: ModelConfiguration(schema: railSchema, isStoredInMemoryOnly: true))
+        let literalTask = TodoTask(title: "Literal step label", source: "preview")
+        literalTask.state = .running
+        var literalStep = PlanStep(kind: .todo, title: "**Q4** _v2_")
+        literalStep.status = .running
+        literalTask.planJSON = ActionPlan.encode([literalStep])
+        railContainer.mainContext.insert(literalTask)
+        for scheme in [ColorScheme.light, .dark] {
+            capture(CompanionTodoRail().modelContainer(railContainer),
+                size: NSSize(width: 420, height: 720), scheme: scheme,
+                to: directory.appendingPathComponent("mac-reply-task-rail-literal-step-\(scheme == .light ? "light" : "dark").png"))
+        }
+
         let compactDone = TodoTask(title: "Literal **task name**", source: "preview")
         compactDone.state = .done
         compactDone.autonomyRationale = "**검토 요약**을 확인하고 [fictional notes](https://example.invalid/notes)를 참고하세요."

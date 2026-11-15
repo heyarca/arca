@@ -340,7 +340,7 @@ private struct CompanionInspectorTaskCard: View {
             }
 
             if let currentStep = steps.first(where: { $0.status == .running }) {
-                MarkdownInlineText(currentStep.label(korean: ArcaLanguage.isKorean), tint: ArcaTheme.link, allowsLinks: false)
+                Text(currentStep.label(korean: ArcaLanguage.isKorean))
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.dim)
                     .lineLimit(1)
