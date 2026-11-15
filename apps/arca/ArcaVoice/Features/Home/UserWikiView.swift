@@ -34,7 +34,7 @@ struct UserWikiView: View {
                 emptyState
             } else {
                 ScrollView {
-                    Text(.init(markdown))
+                    MarkdownText(markdown, font: .system(.body, design: .rounded), tint: ArcaTheme.link)
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(ArcaTheme.ink)
                         .lineSpacing(5)
@@ -144,7 +144,13 @@ struct UserWikiView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(selectedChapter?.title ?? WikiTitle.display(ownerName))
+                        Group {
+                            if let selectedChapter {
+                                MarkdownInlineText(selectedChapter.title)
+                            } else {
+                                Text(WikiTitle.display(ownerName))
+                            }
+                        }
                             .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                         Text(L("ARCA가 기록한 내 이야기", "Your story, as ARCA recorded it"))
                             .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
@@ -179,7 +185,7 @@ struct UserWikiView: View {
                         .padding(24).frame(maxWidth: .infinity)
                         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
                     } else {
-                        Text(.init(selectedChapter?.body ?? markdown))
+                        MarkdownText(selectedChapter?.body ?? markdown, font: ArcaFont.font(15), tint: ArcaTheme.link)
                             .arcaTypography(size: 15, lineHeight: 22, tracking: -0.15)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
