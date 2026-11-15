@@ -723,7 +723,7 @@ struct CompanionHomeView: View {
                 Text(CompanionHomeViewModel.greeting(ownerName: services.ownerName))
                     .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                     .foregroundStyle(ArcaTheme.ink)
-                Text(remark.text.isEmpty
+                MarkdownInlineText(remark.text.isEmpty
                      ? L("오늘 기억도 잘 간직하고 있어요.", "I'm keeping today's memories safe.")
                      : remark.text)
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)

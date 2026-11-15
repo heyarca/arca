@@ -716,14 +716,11 @@ struct SessionDetailView: View {
         }
     }
 
-    /// TL;DR = the first paragraph, when it's a plain paragraph (not a section header).
+    /// Only a complete initial paragraph can move into the summary card.
     static func splitLead(_ markdown: String) -> (lead: String?, rest: String) {
-        guard let range = markdown.range(of: "\n\n") else {
-            return markdown.hasPrefix("**") ? (nil, markdown) : (markdown, "")
-        }
-        let first = String(markdown[..<range.lowerBound])
-        guard !first.hasPrefix("**"), !first.hasPrefix("#"), !first.hasPrefix("- ") else { return (nil, markdown) }
-        return (first, String(markdown[range.upperBound...]))
+        guard case .paragraph(let first) = MarkdownBlockParser.parse(markdown).first,
+              markdown.hasPrefix(first) else { return (nil, markdown) }
+        return (first, String(markdown.dropFirst(first.count).drop(while: { $0.isNewline })))
     }
 
     #if os(iOS)
@@ -790,7 +787,7 @@ struct SessionDetailView: View {
                     #endif
                     ArcaInfoFields {
                         ForEach(Array(decisions.enumerated()), id: \.offset) { index, decision in
-                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision)
+                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision, valueIsMarkdown: true)
                         }
                     }
                     Button(action: onReadTranscript) {

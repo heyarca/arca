@@ -664,7 +664,7 @@ struct VitalsView: View {
         card(L("ARCA의 조언", "ARCA’s advice"), systemImage: "sparkles") {
             VStack(alignment: .leading, spacing: ArcaSpacing.md) {
                 if let coach = vitals.coach {
-                    Text(coach.headline)
+                    MarkdownInlineText(coach.headline)
                         #if os(macOS)
                         .font(ArcaFont.font(15, weight: .bold))
                         #else
@@ -679,7 +679,7 @@ struct VitalsView: View {
                             #else
                             .font(.caption2).foregroundStyle(ArcaTheme.pixel)
                             #endif
-                        Text(coach.oneThing)
+                        MarkdownInlineText(coach.oneThing)
                             #if os(macOS)
                             .font(ArcaFont.font(13, weight: .semibold))
                             #else
@@ -764,7 +764,7 @@ struct VitalsView: View {
                         Circle().fill(.white.opacity(0.28))
                             .frame(width: 3, height: 3).padding(.top, 6)
                         #endif
-                        Text(item)
+                        MarkdownInlineText(item)
                             #if os(macOS)
                             .font(ArcaFont.font(13, weight: .regular))
                             .foregroundStyle(ArcaTheme.dim)

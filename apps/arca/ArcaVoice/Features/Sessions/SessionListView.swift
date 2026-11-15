@@ -73,9 +73,7 @@ struct SessionListView: View {
             return true
         }
         guard let summary = session.note?.summaryMarkdown else { return false }
-        let text = (try? AttributedString(markdown: summary,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            .map { String($0.characters) } ?? summary
+        let text = String(MarkdownInlineParser.compact(summary, allowsLinks: false).characters)
         return text.localizedStandardContains(query)
     }
 
@@ -323,7 +321,7 @@ struct SessionListView: View {
                     .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
                 if let excerpt = Self.excerpt(session) {
-                    Text(excerpt).arcaTypography(size: 13, lineHeight: 18)
+                    MarkdownInlineText(excerpt, allowsLinks: false).arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim).lineLimit(1).frame(height: 18)
                 }
                 HStack(spacing: 6) {
@@ -408,11 +406,10 @@ struct SessionListView: View {
         modelContext.delete(session)
     }
 
-    /// The note's TL;DR — its first paragraph — when it has one.
+    /// The compact renderer projects the whole summary before the row's line cap.
     private static func excerpt(_ session: RecordingSession) -> String? {
         guard let summary = session.note?.summaryMarkdown, !summary.isEmpty else { return nil }
-        let first = summary.components(separatedBy: "\n\n").first ?? summary
-        return first.hasPrefix("**") ? nil : first.replacingOccurrences(of: "**", with: "")
+        return summary
     }
 
     private func row(_ session: RecordingSession) -> some View {
@@ -435,7 +432,7 @@ struct SessionListView: View {
                 #endif
             }
             if let excerpt = Self.excerpt(session) {
-                Text(excerpt)
+                MarkdownInlineText(excerpt, allowsLinks: false)
                     .font(ArcaFont.font(13))
                     .lineSpacing(2)
                     .foregroundStyle(ArcaTheme.dim)

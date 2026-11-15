@@ -113,7 +113,7 @@ struct ZoneReportView: View {
                         Image(systemName: "checkmark").arcaText(.caption).foregroundStyle(ArcaTheme.link)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.summary).arcaText(.sub)
-                            Text(item.action).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
+                            MarkdownInlineText(item.action).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
                         }
                     }
                 }
@@ -151,7 +151,7 @@ struct ZoneReportView: View {
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text(choice.label).arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                                    MarkdownInlineText(choice.label, allowsLinks: false).arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
                                     if choice.isRecommended {
                                         Text(L("추천", "Recommended")).arcaTypography(size: 12, lineHeight: 16, weight: .bold)
                                             .padding(.horizontal, 6).padding(.vertical, 1)
@@ -159,7 +159,7 @@ struct ZoneReportView: View {
                                             .foregroundStyle(ArcaTheme.primaryGlyph)
                                     }
                                 }
-                                Text(choice.explanation).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
+                                MarkdownInlineText(choice.explanation, allowsLinks: false).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
                             }
                             Spacer(minLength: 0)
                         }
