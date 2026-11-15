@@ -191,6 +191,7 @@ enum NotchCraftPreviews {
                 to: directory.appendingPathComponent("mac-floating-\(suffix).png"))
         }
         renderMarkdownReports(to: directory)
+        renderReplyTaskDetails(to: directory)
     }
 
     private static func renderMarkdownReports(to directory: URL) {
@@ -226,6 +227,160 @@ enum NotchCraftPreviews {
                 .environment(\.colorScheme, .dark)
             }, size: NSSize(width: 850, height: 900), scheme: scheme,
                 to: directory.appendingPathComponent("mac-notch-markdown-reports-\(scheme == .light ? "light" : "dark").png"))
+        }
+    }
+
+    private static func renderReplyTaskDetails(to directory: URL) {
+        let now = Date(timeIntervalSince1970: 1_794_571_200)
+        let longTask = TodoTask(title: "Review the fictional Juniper contract and confirm the revised delivery milestones before the planning meeting", actionKind: .draft, source: "preview")
+        longTask.autonomyRationale = "The fictional draft is ready. Review the milestones and the proposed handoff before delegating."
+        longTask.urgency = .today
+        let failedTask = TodoTask(title: "Prepare a fictional follow-up", source: "preview")
+        failedTask.state = .failed
+        failedTask.resultMarkdown = "The fictional preparation could not finish. No message was sent and no account was accessed."
+        let markdownFailure = TodoTask(title: "Review the fictional Juniper delivery plan", actionKind: .research, source: "preview")
+        markdownFailure.state = .failed
+        markdownFailure.resultMarkdown = """
+        ## Review could not finish
+
+        The fictional plan is ready for another review. **Nothing was sent** and no account was accessed.
+
+        - [x] Read the fictional outline
+        - [ ] Confirm the delivery milestones
+        - [ ] Review the remaining assumptions
+
+        ### What needs your attention
+
+        **가상의 주니퍼 프로젝트에서 변경된 일정과 검토 기준을 다시 확인해 주세요.** 이번 검토는 완료되지 않았으며 실제 메시지나 계정에 영향을 주지 않았습니다.
+
+        Keep the original draft and the proposed milestones together so the next review can continue from the same context.
+        """
+        let doneTask = TodoTask(title: "Review the fictional recap", source: "preview")
+        doneTask.state = .done
+        doneTask.resultMarkdown = "The fictional recap is ready for a final review."
+        let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+            original: "Please review the fictional milestones and confirm whether the revised delivery dates work for the Juniper planning team.",
+            draft: "Here is the fictional recap for review. Nothing has been sent.")
+        reply.question = "Reply to Rowan about the revised Juniper milestones?"
+        reply.subject = "Fictional project recap and delivery milestones"
+        reply.createdAt = now
+        let sent = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+            original: "Fictional recap", draft: "Fictional reply")
+        sent.stateRaw = "sent"
+        sent.sentAt = now
+        [longTask, failedTask, markdownFailure, doneTask].forEach { container.mainContext.insert($0) }
+        container.mainContext.insert(reply)
+        container.mainContext.insert(sent)
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            func shot(_ name: String, _ content: some View, width: CGFloat = 380, height: CGFloat = 540) {
+                capture(content.modelContainer(container).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
+                    size: NSSize(width: width, height: height), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-reply-task-\(name)-\(suffix).png"))
+            }
+            shot("long-selected", VStack {
+                ReplyApprovalRow.preview(reply, adaptiveStyle: true, direction: "Keep the dates explicit")
+                Spacer(minLength: 0)
+            }.padding(16), height: 600)
+            shot("busy", VStack {
+                ReplyApprovalRow.preview(reply, adaptiveStyle: true, direction: "Keep it brief", revising: true)
+                Spacer(minLength: 0)
+            }.padding(16), height: 600)
+            shot("task-states", ScrollView {
+                VStack(spacing: 12) {
+                    TodoTaskRow(task: longTask, level: .draftComms, adaptiveStyle: true)
+                    TodoTaskRow(task: failedTask, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: doneTask, level: .readOnly, adaptiveStyle: true)
+                    ReplyApprovalRow(proposal: sent, adaptiveStyle: true)
+                }.padding(16)
+            }, height: 720)
+            shot("failed-markdown-detail", MacActionsContent.preview(tasks: [markdownFailure], replies: [], proposals: [], sessions: []), width: 1208, height: 900)
+            shot("failed-markdown-detail-narrow", MacActionsContent.preview(tasks: [markdownFailure], replies: [], proposals: [], sessions: []), width: 822, height: 900)
+            shot("quick-empty", CompanionTaskQuickAddSheet(draft: .constant(""), add: {}, close: {}), width: 420, height: 180)
+            shot("quick-long", CompanionTaskQuickAddSheet(draft: .constant("Review the fictional Juniper delivery milestones before the planning meeting"), add: {}, close: {}), width: 420, height: 180)
+            shot("suggestions-empty", CompanionTaskSuggestionsSheet(tasks: [], level: .readOnly, close: {}), width: 420, height: 480)
+            shot("suggestions-long", CompanionTaskSuggestionsSheet(tasks: [longTask, failedTask], level: .draftComms, close: {}), width: 420, height: 480)
+        }
+        capture(ScrollView {
+            VStack(spacing: 12) {
+                ReplyApprovalRow.preview(reply, adaptiveStyle: false, direction: "Keep it brief")
+                TodoTaskRow(task: failedTask, level: .readOnly)
+                TodoTaskRow(task: doneTask, level: .readOnly)
+            }.padding(16)
+        }.modelContainer(container).background(ArcaTheme.bg), size: NSSize(width: 380, height: 720),
+            to: directory.appendingPathComponent("mac-reply-task-notch-long-error-dark.png"))
+
+        let railSchema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+            SpeakerRecord.self, SessionNote.self, TodoTask.self, TaskStep.self,
+            ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self])
+        let railContainer = try! ModelContainer(for: railSchema,
+            configurations: ModelConfiguration(schema: railSchema, isStoredInMemoryOnly: true))
+        let literalTask = TodoTask(title: "Literal step label", source: "preview")
+        literalTask.state = .running
+        var literalStep = PlanStep(kind: .todo, title: "**Q4** _v2_")
+        literalStep.status = .running
+        literalTask.planJSON = ActionPlan.encode([literalStep])
+        railContainer.mainContext.insert(literalTask)
+        for scheme in [ColorScheme.light, .dark] {
+            capture(CompanionTodoRail().modelContainer(railContainer),
+                size: NSSize(width: 420, height: 720), scheme: scheme,
+                to: directory.appendingPathComponent("mac-reply-task-rail-literal-step-\(scheme == .light ? "light" : "dark").png"))
+        }
+
+        let compactDone = TodoTask(title: "Literal **task name**", source: "preview")
+        compactDone.state = .done
+        compactDone.autonomyRationale = "**검토 요약**을 확인하고 [fictional notes](https://example.invalid/notes)를 참고하세요."
+        compactDone.resultMarkdown = "## Fictional result\n- [x] **검토 완료**\n- [ ] 다음 일정을 확인해 주세요\n\nKeep `literal_code` and **important details** in the compact summary."
+        let diagnosticTask = TodoTask(title: "Literal classification diagnostic", actionKind: .draft,
+            autonomyRationale: "Couldn't classify: **raw_error** `_v2_`", source: "preview")
+        container.mainContext.insert(diagnosticTask)
+        let richReply = ReplyProposal(source: "gmail", channel: "literal**name**@example.invalid", author: "Literal **name**",
+            original: "Original **inbound syntax** stays literal.", draft: "Editable **draft syntax** stays raw.")
+        richReply.question = "**가상의 검토 결과**와 [delivery notes](https://example.invalid/notes)를 확인할까요?"
+        container.mainContext.insert(compactDone)
+        container.mainContext.insert(richReply)
+        let failedDraft = TodoTask(title: "Failed after a fictional draft", actionKind: .draft, source: "preview")
+        failedDraft.state = .failed
+        failedDraft.resultMarkdown = "## Fictional draft\nThe **draft** is ready, but sending did not finish."
+        let codexDone = TodoTask(title: "Fictional tool output", actionKind: .send, source: "preview")
+        codexDone.state = .done
+        codexDone.resultMarkdown = "stdout: **raw_log** `tool_v2` [not a link](https://example.invalid)"
+        [failedDraft, codexDone].forEach { container.mainContext.insert($0) }
+        container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: "Fictional draft", kind: .draft, at: now))
+        container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: "Fictional send failure", kind: .failed,
+                                              at: now.addingTimeInterval(1)))
+        try? container.mainContext.save()
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            capture(ScrollView {
+                VStack(spacing: 12) {
+                    TodoTaskRow(task: failedDraft, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: markdownFailure, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: codexDone, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
+                }.padding(16)
+            }.modelContainer(container).background(ArcaTheme.bg),
+                size: NSSize(width: 440, height: 900), scheme: scheme,
+                to: directory.appendingPathComponent("mac-reply-task-result-provenance-\(suffix).png"))
+            capture(ScrollView {
+                VStack(spacing: 12) {
+                    TodoTaskRow(task: compactDone, level: .readOnly)
+                    TodoTaskRow(task: markdownFailure, level: .readOnly)
+                    NotchActionDetailCard(caption: richReply.question!, symbol: "envelope", status: "Draft",
+                        actionTitle: "Review reply", captionIsMarkdown: true) { Text("Fictional detail") }
+                }.padding(16)
+            }.modelContainer(container).background(ArcaTheme.bg).environment(\.colorScheme, .dark),
+                size: NSSize(width: 440, height: 900), scheme: scheme,
+                to: directory.appendingPathComponent("mac-reply-task-rich-fixed-dark-host-\(suffix).png"))
+            capture(VStack {
+                ReplyApprovalRow.preview(richReply, adaptiveStyle: true, showDraft: true)
+                TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
+                TodoTaskRow(task: diagnosticTask, level: .draftComms, adaptiveStyle: true)
+                Spacer(minLength: 0)
+            }.padding(16).modelContainer(container).background(ArcaTheme.bg),
+                // The same multiline native draft field needs deferred layout before sampling.
+                size: NSSize(width: 420, height: 720), scheme: scheme, settleNativeLayout: true,
+                to: directory.appendingPathComponent("mac-reply-task-rich-compact-\(suffix).png"))
         }
     }
 
