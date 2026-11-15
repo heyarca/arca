@@ -45,6 +45,7 @@ enum MacConnectorsSkinsPreviews {
             }
             .padding(.vertical, 18)
         }
+        .frame(maxWidth: .infinity)
         .background(ArcaTheme.bg).foregroundStyle(ArcaTheme.ink)
     }
 }
