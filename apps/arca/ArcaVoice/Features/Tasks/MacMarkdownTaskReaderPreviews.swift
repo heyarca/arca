@@ -24,7 +24,7 @@ enum MacMarkdownTaskReaderPreviews {
         let value = "**literal**"
         // [link](javascript:example)
         ```
-        Math stays literal: $x_1 + y$.
+        Escaped \\*literal\\*; math stays literal: $x_1 + y$.
         """
         let reply = ReplyProposal(source: "gmail", channel: "draft_user@example.invalid",
             author: "Avery_*", original: "Original **markers** and draft_file stay literal.", draft: mixed)

@@ -498,11 +498,4 @@ enum ActionsTaskInfo {
         }
     }
 
-    /// Result text for a two-line preview: markdown marks and links stripped.
-    static func plainPreview(_ markdown: String) -> String {
-        var out = markdown.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
-        out = out.replacingOccurrences(of: #"(\*\*|__|`|^#+\s*)"#, with: "", options: [.regularExpression])
-        out = out.replacingOccurrences(of: #"(?m)^#+\s*"#, with: "", options: .regularExpression)
-        return out.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
-    }
 }
