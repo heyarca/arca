@@ -14,15 +14,22 @@ enum MarkdownInlineParser {
                     failurePolicy: .returnPartiallyParsedIfPossible)
                 let native = (try? AttributedString(markdown: segment.text, options: options)) ?? AttributedString(segment.text)
                 // A Unicode whitespace boundary satisfies native delimiter rules.
-                // Reserve a sequence absent from both source and decoded output,
-                // then remove it explicitly; authored whitespace stays untouched.
-                var boundary = "\u{2009}"
-                while source.contains(boundary) || String(native.characters).contains(boundary) { boundary += "\u{2009}" }
+                // Use more boundary characters than the entire author input has,
+                // including decoded entities. Removing markup can join author
+                // whitespace runs, but still cannot create this sequence.
+                let authoredSpaces = source.filter { $0 == "\u{2009}" }.count
+                    + native.characters.filter { $0 == "\u{2009}" }.count
+                let boundary = String(repeating: "\u{2009}", count: authoredSpaces + 1)
                 let normalized = repairKoreanBold(segment.text, boundary: boundary)
                 var parsed = native
                 if normalized != segment.text {
                     parsed = (try? AttributedString(markdown: normalized, options: options)) ?? native
-                    while let range = parsed.range(of: boundary) { parsed.removeSubrange(range) }
+                    // Never let a repair become part of an actionable destination.
+                    if parsed.runs.contains(where: { $0.link?.absoluteString.removingPercentEncoding?.contains(boundary) == true }) {
+                        parsed = native
+                    } else {
+                        while let range = parsed.range(of: boundary) { parsed.removeSubrange(range) }
+                    }
                 }
                 for run in Array(parsed.runs) {
                     if let link = run.link,
@@ -132,6 +139,18 @@ enum MarkdownInlineParser {
     /// Destinations/HTML are syntax, not prose. Never repair their bytes.
     private static func markupEnd(_ chars: [Character], from start: Int) -> Int? {
         if chars[start] == "<", let end = chars[(start + 1)...].firstIndex(of: ">") { return end + 1 }
+        if chars[start].isASCII && chars[start].isLetter {
+            var end = start
+            while end < chars.count && (chars[end].isASCII && chars[end].isLetter || chars[end].isNumber || "+.-".contains(chars[end])) { end += 1 }
+            if end < chars.count, chars[end] == ":",
+               (String(chars[start..<end]).lowercased() == "mailto" || String(chars[end..<min(chars.count, end + 3)]) == "://") {
+                while end < chars.count && !chars[end].isWhitespace { end += 1 }
+                return end
+            }
+        }
+        if chars[start] == "]", start + 1 < chars.count, chars[start + 1] == ":" {
+            return chars[(start + 2)...].firstIndex(of: "\n") ?? chars.count
+        }
         guard chars[start] == "]", start + 1 < chars.count, chars[start + 1] == "(" else { return nil }
         var depth = 1
         var cursor = start + 2

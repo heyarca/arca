@@ -32,6 +32,7 @@ final class MarkdownParsingTests: XCTestCase {
         let parsed = MarkdownInlineParser.parse("&#x2009; **예시.**은 \u{2009}")
         XCTAssertEqual(text(parsed), "\u{2009} 예시.은 \u{2009}")
         XCTAssertEqual(text(MarkdownInlineParser.parse("**예시.**은")), "예시.은")
+        XCTAssertEqual(text(MarkdownInlineParser.parse("&#x2009;**&#x2009;.**은")), "\u{2009}\u{2009}.은")
     }
 
     func testAuthorHTMLRemainsInertAndBoundaryNeverLeaks() {
@@ -54,6 +55,9 @@ final class MarkdownParsingTests: XCTestCase {
         let parsed = MarkdownInlineParser.parse(source)
         let native = try AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         XCTAssertEqual(parsed.runs.first!.link, native.runs.first!.link)
+        let reference = "[source][ref]\n\n[ref]: https://example.test/**예시.**은"
+        let nativeReference = try AttributedString(markdown: reference, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        XCTAssertEqual(MarkdownInlineParser.parse(reference).runs.compactMap(\.link), nativeReference.runs.compactMap(\.link))
         XCTAssertEqual(text(MarkdownInlineParser.parse(#"<span title="**예시.**은">literal</span>"#)), #"<span title="**예시.**은">literal</span>"#)
     }
 
