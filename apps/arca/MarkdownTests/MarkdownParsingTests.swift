@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import Darwin
 
 final class MarkdownParsingTests: XCTestCase {
     private func text(_ value: AttributedString) -> String { String(value.characters) }
@@ -139,6 +140,58 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(MarkdownInlineParser.compact("- [x] **done**\n- [ ] pending\n- ordinary")), "☑ done ☐ pending • ordinary")
         XCTAssertEqual(text(MarkdownInlineParser.compact("```\n- [x] code\n```")), "- [x] code")
         XCTAssertEqual(MarkdownBlockParser.parse("- [x] done\n- [ ] pending"), [.bullets(["[x] done", "[ ] pending"])])
+    }
+
+    func testMathPreservesSurroundingEmphasisAndLinkContext() {
+        for formula in ["$x$", #"\(a_b\)"#] {
+            let parsed = MarkdownInlineParser.parse("**before " + formula + " after**")
+            XCTAssertEqual(text(parsed), "before " + formula + " after")
+            XCTAssertTrue(parsed.runs.allSatisfy { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+            let source = "[formula " + formula + "](https://example.test)"
+            let linked = MarkdownInlineParser.parse(source)
+            XCTAssertEqual(text(linked), "formula " + formula)
+            XCTAssertTrue(linked.runs.allSatisfy { $0.link?.absoluteString == "https://example.test" })
+            let compact = MarkdownInlineParser.compact(source, allowsLinks: false)
+            XCTAssertEqual(text(compact), text(linked))
+            XCTAssertTrue(compact.runs.allSatisfy { $0.link == nil })
+        }
+    }
+
+    func testAdjacentMathCodeAndLiteralSourceRemainIntact() {
+        let formula = #"\(a_b * c &amp; [x] \text{y}\)"#
+        let source = "**before " + formula + " after**`**code.**은`$2*x*$"
+        let parsed = MarkdownInlineParser.parse(source)
+        XCTAssertEqual(text(parsed), "before " + formula + " after**code.**은$2*x*$")
+        XCTAssertTrue(parsed.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(parsed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        XCTAssertEqual(text(MarkdownInlineParser.parse(formula)), formula)
+        XCTAssertEqual(MarkdownBlockParser.parse("```tex\n" + source + "\n```"), [.code(language: "tex", code: source)])
+        XCTAssertEqual(text(MarkdownInlineParser.compact("- [formula $x$](https://example.test)", allowsLinks: false)), "• formula $x$")
+    }
+
+    func testLongOrdinaryTokensDoNotRescanEverySuffix() {
+        let routes: [(String) -> AttributedString] = [
+            { MarkdownInlineParser.parse($0) },
+            { MarkdownInlineParser.compact("**예시.**은 " + $0) }
+        ]
+        for (routeIndex, route) in routes.enumerated() {
+            _ = route("warmup")
+            var medians: [UInt64] = []
+            for count in [1000, 2000, 4000, 8000] {
+                let source = String(repeating: "a", count: count)
+                var samples: [UInt64] = []
+                for _ in 0..<3 {
+                    let start = clock()
+                    let parsed = route(source)
+                    samples.append(UInt64(clock() - start))
+                    XCTAssertEqual(text(parsed), (routeIndex == 0 ? "" : "예시.은 ") + source)
+                }
+                medians.append(samples.sorted()[1])
+            }
+            // CPU time excludes other build processes preempting this test.
+            // Eight times the input must not show the prior roughly 64x rescan cost.
+            XCTAssertLessThan(medians[3], medians[0] * 20)
+        }
     }
 
     func testStreamingPrefixesHaveNoInsertedTokens() {

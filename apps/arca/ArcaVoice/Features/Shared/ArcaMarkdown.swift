@@ -110,10 +110,13 @@ struct MarkdownText: View {
                 }
             }
         case .quote(let text):
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 2).fill(secondaryColor).frame(width: 3)
-                inline(text).foregroundStyle(secondaryColor)
-            }
+            inline(text)
+                .foregroundStyle(secondaryColor)
+                .padding(.leading, 13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(secondaryColor).frame(width: 3)
+                }
         case .code(let language, let code):
             CodeBlock(language: language, code: code)
         case .divider:
