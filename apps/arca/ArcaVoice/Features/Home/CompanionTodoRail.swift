@@ -95,37 +95,16 @@ struct CompanionTodoRail: View {
         .foregroundStyle(ArcaTheme.ink)
         .tint(ArcaTheme.ember)
         .background(ArcaTheme.bg)
-        .sheet(isPresented: $showQuickAdd) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(L("할 일 추가", "Add task")).arcaText(.headline)
-                quickAdd
-                Button(L("닫기", "Close")) { showQuickAdd = false }
-            }
-            .padding(24)
-            .frame(width: 420)
-            .foregroundStyle(ArcaTheme.ink)
-            .background(ArcaTheme.bg)
-        }
-        .sheet(isPresented: $showSuggestions) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(L("ARCA의 제안", "ARCA suggestions")).arcaText(.headline)
-                ScrollView {
-                    VStack(spacing: 12) {
-                        if suggestions.isEmpty {
-                            emptyLine(L("아직 제안이 없어요", "No suggestions yet"))
-                        }
-                        ForEach(suggestions) { task in
-                            TodoTaskRow(task: task, level: level, adaptiveStyle: true)
-                        }
-                    }
-                }
-                Button(L("닫기", "Close")) { showSuggestions = false }
-            }
-            .padding(24)
-            .frame(width: 420, height: 480)
-            .foregroundStyle(ArcaTheme.ink)
-            .background(ArcaTheme.bg)
-        }
+        .sheet(isPresented: $showQuickAdd) { quickAddSheet }
+        .sheet(isPresented: $showSuggestions) { suggestionsSheet }
+    }
+
+    private var quickAddSheet: some View {
+        CompanionTaskQuickAddSheet(draft: $draft, add: add) { showQuickAdd = false }
+    }
+
+    private var suggestionsSheet: some View {
+        CompanionTaskSuggestionsSheet(tasks: suggestions, level: level) { showSuggestions = false }
     }
 
     private func sectionLabel(_ title: String, count: Int) -> some View {
@@ -138,28 +117,6 @@ struct CompanionTodoRail: View {
         .foregroundStyle(ArcaTheme.mute)
         .padding(.horizontal, 8)
         .padding(.top, 4)
-    }
-
-    private var quickAdd: some View {
-        HStack(spacing: 8) {
-            TextField("", text: $draft)
-                .textFieldStyle(.plain)
-                .arcaTypography(size: 13, lineHeight: 16)
-                .arcaPlaceholder(L("맡길 일을 적어주세요", "Add something to hand off"),
-                                 isEmpty: draft.isEmpty, size: 13, lineHeight: 16, tracking: 0)
-                .onSubmit(add)
-            Button(action: add) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                     ? ArcaTheme.mute : ArcaTheme.ember)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("할 일 추가", "Add task"))
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(16)
-        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
     }
 
     private var processedSection: some View {
@@ -209,6 +166,80 @@ struct CompanionTodoRail: View {
         context.insert(task)
         try? context.save()
         Task { await TaskEngine.shared.classify(task) }
+    }
+}
+
+struct CompanionTaskQuickAddSheet: View {
+    @Binding var draft: String
+    var add: () -> Void
+    var close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            CompanionTaskHelperHeader(title: L("할 일 추가", "Add task"), close: close)
+            ArcaComposerShell(desktop: true) {
+                TextField("", text: $draft)
+                    .textFieldStyle(.plain)
+                    .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
+                    .arcaPlaceholder(L("맡길 일을 적어주세요", "Add something to hand off"),
+                                     isEmpty: draft.isEmpty, size: 16, lineHeight: 20, tracking: -0.16)
+                    .onSubmit(add)
+                ArcaPrimaryRoundButton(symbol: "plus", label: L("할 일 추가", "Add task"), action: add)
+                    .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+    }
+}
+
+struct CompanionTaskSuggestionsSheet: View {
+    var tasks: [TodoTask]
+    var level: AutonomyLevel
+    var close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            CompanionTaskHelperHeader(title: L("ARCA의 제안", "ARCA suggestions"), close: close)
+            ScrollView {
+                VStack(spacing: 12) {
+                    if tasks.isEmpty {
+                        Text(L("아직 제안이 없어요", "No suggestions yet"))
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.mute)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+                    }
+                    ForEach(tasks) { task in
+                        TodoTaskRow(task: task, level: level, adaptiveStyle: true)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 420, height: 480)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+    }
+}
+
+private struct CompanionTaskHelperHeader: View {
+    var title: String
+    var close: () -> Void
+
+    var body: some View {
+        ArcaFloatingHeader {
+            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true, action: close)
+                .keyboardShortcut(.cancelAction)
+        } center: {
+            ArcaHeaderTitlePill(title: title, desktop: true)
+        } trailing: {
+            EmptyView()
+        }
     }
 }
 

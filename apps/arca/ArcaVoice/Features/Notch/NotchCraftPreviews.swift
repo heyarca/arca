@@ -190,6 +190,69 @@ enum NotchCraftPreviews {
             }, size: NSSize(width: 640, height: 420), scheme: scheme,
                 to: directory.appendingPathComponent("mac-floating-\(suffix).png"))
         }
+        renderReplyTaskDetails(to: directory)
+    }
+
+    private static func renderReplyTaskDetails(to directory: URL) {
+        let now = Date(timeIntervalSince1970: 1_794_571_200)
+        let longTask = TodoTask(title: "Review the fictional Juniper contract and confirm the revised delivery milestones before the planning meeting", actionKind: .draft, source: "preview")
+        longTask.autonomyRationale = "The fictional draft is ready. Review the milestones and the proposed handoff before delegating."
+        longTask.urgency = .today
+        let failedTask = TodoTask(title: "Prepare a fictional follow-up", source: "preview")
+        failedTask.state = .failed
+        failedTask.resultMarkdown = "The fictional preparation could not finish. No message was sent and no account was accessed."
+        let doneTask = TodoTask(title: "Review the fictional recap", source: "preview")
+        doneTask.state = .done
+        doneTask.resultMarkdown = "The fictional recap is ready for a final review."
+        let reply = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+            original: "Please review the fictional milestones and confirm whether the revised delivery dates work for the Juniper planning team.",
+            draft: "Here is the fictional recap for review. Nothing has been sent.")
+        reply.question = "Reply to Rowan about the revised Juniper milestones?"
+        reply.subject = "Fictional project recap and delivery milestones"
+        reply.createdAt = now
+        let sent = ReplyProposal(source: "gmail", channel: "rowan@example.invalid", author: "Rowan",
+            original: "Fictional recap", draft: "Fictional reply")
+        sent.stateRaw = "sent"
+        sent.sentAt = now
+        [longTask, failedTask, doneTask].forEach { container.mainContext.insert($0) }
+        container.mainContext.insert(reply)
+        container.mainContext.insert(sent)
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            func shot(_ name: String, _ content: some View, width: CGFloat = 380, height: CGFloat = 540) {
+                capture(content.modelContainer(container).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg),
+                    size: NSSize(width: width, height: height), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-reply-task-\(name)-\(suffix).png"))
+            }
+            shot("long-selected", VStack {
+                ReplyApprovalRow.preview(reply, adaptiveStyle: true, direction: "Keep the dates explicit")
+                Spacer(minLength: 0)
+            }.padding(16), height: 600)
+            shot("busy", VStack {
+                ReplyApprovalRow.preview(reply, adaptiveStyle: true, direction: "Keep it brief", revising: true)
+                Spacer(minLength: 0)
+            }.padding(16), height: 600)
+            shot("task-states", ScrollView {
+                VStack(spacing: 12) {
+                    TodoTaskRow(task: longTask, level: .draftComms, adaptiveStyle: true)
+                    TodoTaskRow(task: failedTask, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: doneTask, level: .readOnly, adaptiveStyle: true)
+                    ReplyApprovalRow(proposal: sent, adaptiveStyle: true)
+                }.padding(16)
+            }, height: 720)
+            shot("quick-empty", CompanionTaskQuickAddSheet(draft: .constant(""), add: {}, close: {}), width: 420, height: 180)
+            shot("quick-long", CompanionTaskQuickAddSheet(draft: .constant("Review the fictional Juniper delivery milestones before the planning meeting"), add: {}, close: {}), width: 420, height: 180)
+            shot("suggestions-empty", CompanionTaskSuggestionsSheet(tasks: [], level: .readOnly, close: {}), width: 420, height: 480)
+            shot("suggestions-long", CompanionTaskSuggestionsSheet(tasks: [longTask, failedTask], level: .draftComms, close: {}), width: 420, height: 480)
+        }
+        capture(ScrollView {
+            VStack(spacing: 12) {
+                ReplyApprovalRow.preview(reply, adaptiveStyle: false, direction: "Keep it brief")
+                TodoTaskRow(task: failedTask, level: .readOnly)
+                TodoTaskRow(task: doneTask, level: .readOnly)
+            }.padding(16)
+        }.modelContainer(container).background(ArcaTheme.bg), size: NSSize(width: 380, height: 720),
+            to: directory.appendingPathComponent("mac-reply-task-notch-long-error-dark.png"))
     }
 
     static func assertDashboardPresentationLifetime() {
