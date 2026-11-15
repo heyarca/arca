@@ -6,6 +6,7 @@ import ArcaVoiceKit
 @MainActor
 enum MacSettingsPreviews {
     static func render(to directory: URL) {
+        verifySectionLifecycle(to: directory)
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             for width in [822, 440] {
@@ -17,6 +18,41 @@ enum MacSettingsPreviews {
             }
         }
     }
+    private static func verifySectionLifecycle(to directory: URL) {
+        var results: [String: [String: Int]] = [:]
+        for crafted in [false, true] {
+            let state = MacSettingsLifecycleState()
+            let size = NSSize(width: 760, height: 900)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: MacSettingsLifecycleProbe(state: state, crafted: crafted))
+            window.contentView = host
+            host.frame = NSRect(origin: .zero, size: size)
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.orderBack(nil)
+            func drain(until ready: () -> Bool) {
+                let deadline = Date().addingTimeInterval(1)
+                repeat {
+                    host.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                } while !ready() && Date() < deadline
+            }
+            drain { state.counts["sectionTask", default: 0] > 0 && state.counts["emitterTask", default: 0] > 0 }
+            state.enabled = true
+            state.interval = 10
+            drain { state.counts["toggleChange", default: 0] > 0 && state.counts["pickerChange", default: 0] > 0 }
+            NotificationCenter.default.post(name: MacSettingsLifecycleState.notification, object: nil)
+            drain { state.counts["notification", default: 0] > 0 }
+            results[crafted ? "crafted" : "form"] = state.counts
+            window.contentView = nil
+            window.close()
+        }
+        let data = try? JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
+        try? data?.write(to: directory.appendingPathComponent("mac-settings-lifecycle.json"))
+    }
+
 }
 
 /// Inert control bindings and synthetic identity: never constructs the live settings store.
@@ -123,4 +159,53 @@ private struct MacSettingsPreviewScene: View {
             onCopy: { _ in }, onOpen: { })
     }
 }
+@MainActor @Observable
+private final class MacSettingsLifecycleState {
+    var enabled = false
+    var interval = 5
+    @ObservationIgnored var counts: [String: Int] = [:]
+    static let notification = Notification.Name("arca.preview.settings-lifecycle")
+    func record(_ key: String) { counts[key, default: 0] += 1 }
+}
+
+private struct MacSettingsLifecycleProbe: View {
+    @Bindable var state: MacSettingsLifecycleState
+    let crafted: Bool
+
+    var body: some View {
+        if crafted { MacSettingsPage { sections } }
+        else { Form { sections }.formStyle(.grouped) }
+    }
+
+    @ViewBuilder private var sections: some View {
+        Section {
+            Toggle("Probe toggle", isOn: $state.enabled)
+            Picker("Probe picker", selection: $state.interval) {
+                ForEach([5, 10], id: \.self) { Text("\($0)").tag($0) }
+            }
+            if state.enabled { Text("Conditional row") }
+        } header: { Text("Probe header") } footer: { Text("Probe footer") }
+            .onAppear { state.record("sectionAppear") }
+            .onChange(of: state.enabled) { _, _ in state.record("toggleChange") }
+            .onChange(of: state.interval) { _, _ in state.record("pickerChange") }
+            .task { state.record("sectionTask") }
+        MacSettingsSectionEmitterProbe(state: state)
+            .onAppear { state.record("emitterAppear") }
+            .task { state.record("emitterTask") }
+            .onReceive(NotificationCenter.default.publisher(for: MacSettingsLifecycleState.notification)) { _ in
+                state.record("notification")
+            }
+    }
+}
+
+private struct MacSettingsSectionEmitterProbe: View {
+    let state: MacSettingsLifecycleState
+    var body: some View {
+        Section {
+            Text("Section emitted by a child view")
+            if state.enabled { Text("Conditional emitted row") }
+        } footer: { Text("Empty-header footer") }
+    }
+}
+
 #endif
