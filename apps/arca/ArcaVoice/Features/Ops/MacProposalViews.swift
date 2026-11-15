@@ -11,49 +11,85 @@ struct MacPasteMessageView: View {
     @Binding var pasted: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(L("받은 메시지", "Inbox"), systemImage: "doc.on.clipboard")
-                    .font(.system(.headline, weight: .bold))
-                Spacer()
-                if engine.isWorking { ProgressView().controlSize(.small) }
+        MacPasteMessageContent(pasted: $pasted, working: engine.isWorking, error: engine.lastError,
+                               refresh: { Task { await AmbientOps.shared.harvest(context: context, force: true) } },
+                               close: { dismiss() }, propose: {
+            let text = pasted
+            pasted = ""
+            Task { await engine.proposeFromPastedText(text, context: context) }
+        })
+    }
+}
+
+struct MacPasteMessageContent: View {
+    @Binding var pasted: String
+    var working: Bool
+    var error: String?
+    var refresh: () -> Void
+    var close: () -> Void
+    var propose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ArcaFloatingHeader {
+                if working { ProgressView().controlSize(.small).padding(12) }
+            } center: {
+                ArcaHeaderTitlePill(title: L("받은 메시지", "Inbox"), desktop: true)
+            } trailing: {
+                ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true, action: close)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .frame(maxWidth: .infinity)
+
+            ArcaInfoCard(maxWidth: .infinity) {
+                TextEditor(text: $pasted)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .frame(minHeight: 180, idealHeight: 240, maxHeight: 320)
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel(L("받은 메시지", "Inbox message"))
+
+                if let error {
+                    Text(error)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.o1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
-            TextEditor(text: $pasted)
-                .font(.system(.callout))
-                .frame(height: 110)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 8))
-
-            if let error = engine.lastError {
-                Text(error).font(.caption).foregroundStyle(ArcaTheme.o1).lineLimit(2)
-            }
-
             HStack {
-                Button {
-                    Task { await AmbientOps.shared.harvest(context: context, force: true) }
-                } label: {
+                Button(action: refresh) {
                     Label(L("메일 다시 읽기", "Re-read inbox"), systemImage: "arrow.clockwise")
-                        .font(.caption)
+                        .arcaTypography(size: 13, lineHeight: 18)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                Spacer()
-                Button(L("닫기", "Close")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(L("읽고 제안하기", "Read and propose")) {
-                    let text = pasted
-                    pasted = ""
-                    Task { await engine.proposeFromPastedText(text, context: context) }
-                }
-                .disabled(pasted.trimmingCharacters(in: .whitespaces).isEmpty || engine.isWorking)
+                .foregroundStyle(ArcaTheme.dim)
+                Spacer(minLength: 12)
+                Button(L("읽고 제안하기", "Read and propose"), action: propose)
+                    .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                    .disabled(pasted.trimmingCharacters(in: .whitespaces).isEmpty || working)
             }
         }
-        .padding(16)
-        .frame(width: 420)
+        .padding(20)
+        .frame(minWidth: 420, idealWidth: 460, maxWidth: 520)
         .foregroundStyle(ArcaTheme.ink)
         .background(ArcaTheme.bg)
+    }
+}
+
+struct MacActionDialogButtonStyle: ButtonStyle {
+    var prominent = false
+    var selected = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+            .foregroundStyle(isEnabled ? (prominent ? ArcaTheme.primaryGlyph : ArcaTheme.ink) : ArcaTheme.mute)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(prominent && isEnabled ? ArcaTheme.primaryButton
+                        : selected ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
+            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 
@@ -69,7 +105,7 @@ struct ProposalCard: View {
     @State private var busy = false
 
     private var payload: [String: Any] { proposal.payload }
-    private var tint: Color { proposal.kindRaw == "calendar" ? Color(hex: 0x4C8DFF) : Color(hex: 0xFFC531) }
+    private var tint: Color { proposal.kindRaw == "calendar" ? ArcaTheme.link : ArcaTheme.o1 }
     private var symbol: String { proposal.kindRaw == "calendar" ? "calendar.badge.plus" : "checklist" }
 
     var body: some View {
@@ -81,15 +117,16 @@ struct ProposalCard: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(sourceLine)
-                        .font(.system(.caption, weight: .semibold))
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
                     Text(proposal.summary.isEmpty ? proposal.subject : proposal.summary)
-                        .font(.system(.callout, weight: .semibold))
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.trailing, compact ? 36 : 0)
 
             if proposal.planJSON != nil {
                 // Already done (or failed, with a retry) — no question to ask.
@@ -98,7 +135,7 @@ struct ProposalCard: View {
                 }
             } else {
                 Text(proposal.question)
-                    .font(.system(compact ? .callout : .body))
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -106,20 +143,25 @@ struct ProposalCard: View {
 
             if proposal.stateRaw == "failed", let note = proposal.note {
                 Label(note, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(ArcaTheme.o1)
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if revising {
-                HStack(spacing: 8) {
-                    TextField(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"), text: $instruction,
-                              prompt: Text(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"))
-                                .foregroundStyle(ArcaTheme.placeholder))
-                        .textFieldStyle(.roundedBorder)
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("", text: $instruction)
+                        .textFieldStyle(.plain)
+                        .arcaPlaceholder(L("바꿀 내용을 적어주세요. 예: 30분 앞당기기", "What should change? e.g. 30 min earlier"),
+                                         isEmpty: instruction.isEmpty, size: 15, lineHeight: 20, tracking: -0.15)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .frame(minHeight: 40)
                         .foregroundStyle(ArcaTheme.ink)
+                        .padding(14)
+                        .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityLabel(L("바꿀 내용", "What should change?"))
                         .onSubmit(sendRevision)
                     Button(L("적용하기", "Apply"), action: sendRevision)
-                        .foregroundStyle(ArcaTheme.ink)
+                        .buttonStyle(MacActionDialogButtonStyle())
                         .disabled(instruction.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
             }
@@ -132,42 +174,33 @@ struct ProposalCard: View {
                     Label(proposal.planJSON != nil ? L("확인", "Got it")
                           : proposal.stateRaw == "failed" ? L("다시 시도하기", "Try again") : L("네", "Yes"),
                           systemImage: "checkmark")
-                        .font(.system(.callout, weight: .bold))
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(tint, in: Capsule())
-                        .foregroundStyle(.black)
                 }
-                .buttonStyle(.arcaPress)
+                .buttonStyle(MacActionDialogButtonStyle(prominent: true))
                 .disabled(busy)
 
                 Button {
                     engine.decline(proposal, context: context)
                 } label: {
                     Text(L("아니요", "No"))
-                        .font(.system(.callout, weight: .semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(ArcaTheme.surface3, in: Capsule())
                 }
-                .buttonStyle(.arcaPress)
+                .buttonStyle(MacActionDialogButtonStyle())
 
                 Button {
                     withAnimation(.spring(duration: 0.25)) { revising.toggle() }
                 } label: {
                     Text(L("바꾸기", "Change"))
-                        .font(.system(.callout, weight: .semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(revising ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
                 }
-                .buttonStyle(.arcaPress)
+                .buttonStyle(MacActionDialogButtonStyle(selected: revising))
+                .accessibilityAddTraits(revising ? .isSelected : [])
 
-                Spacer()
+                Spacer(minLength: 0)
                 if busy || (engine.isWorking && revising) { ProgressView().controlSize(.small) }
             }
         }
         .foregroundStyle(ArcaTheme.ink)
-        .padding(14)
-        .background(ArcaTheme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(tint.opacity(0.4)))
+        .padding(18)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(tint.opacity(0.4)))
     }
 
     private var sourceLine: String {
@@ -182,12 +215,15 @@ struct ProposalCard: View {
 
     @ViewBuilder
     private var detailChips: some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             if proposal.kindRaw == "calendar" {
                 if let start = ProposalEngine.parseDate(payload["start"] as? String) {
-                    chip("calendar", start.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute()))
-                    let minutes = payload["durationMinutes"] as? Int ?? 60
-                    chip("clock", L("\(minutes)분", "\(minutes) min"))
+                    HStack(alignment: .top, spacing: 6) {
+                        chip("calendar", start.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute()))
+                        let minutes = payload["durationMinutes"] as? Int ?? 60
+                        chip("clock", L("\(minutes)분", "\(minutes) min"))
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
                 if let location = payload["location"] as? String, !location.isEmpty {
                     chip("mappin", location)
@@ -201,11 +237,22 @@ struct ProposalCard: View {
 
     private func chip(_ symbol: String, _ text: String) -> some View {
         Label(text, systemImage: symbol)
-            .font(.system(.caption, weight: .medium))
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(ArcaTheme.surface3, in: Capsule())
-            .lineLimit(1)
+            .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ArcaTheme.surface3, in: RoundedRectangle(cornerRadius: 14))
     }
+
+    #if DEBUG
+    static func preview(proposal: ActionProposal, instruction: String = "", busy: Bool = false) -> Self {
+        var view = Self(proposal: proposal)
+        view._revising = State(initialValue: true)
+        view._instruction = State(initialValue: instruction)
+        view._busy = State(initialValue: busy)
+        return view
+    }
+    #endif
 
     private func sendRevision() {
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -233,14 +280,11 @@ struct ProposalToast: View {
         if let proposal = current {
             ProposalCard(proposal: proposal, compact: true)
                 .frame(width: 380)
-                .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+                .arcaGlass(radius: 26, floating: true, fill: ArcaTheme.surface, desktop: true)
                 .overlay(alignment: .topTrailing) {
-                    Button {
+                    ArcaHeaderRoundButton(symbol: "xmark", label: L("확인할 일에 남겨두기", "Keep in Needs you"), desktop: true) {
                         withAnimation { _ = dismissed.insert(proposal.uid) }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(ArcaTheme.mute)
                     }
-                    .buttonStyle(.plain)
                     .padding(8)
                     .help(L("확인할 일에 남겨두기", "Keep in Needs you"))
                 }
