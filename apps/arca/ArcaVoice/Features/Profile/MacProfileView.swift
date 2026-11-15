@@ -167,11 +167,14 @@ struct MacProfileView: View {
             } else {
                 ProfileConnectLink()
             }
-            if loading { ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link")) }
+            if loading {
+                ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link"))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            }
             if failed {
                 Text(L("새로 불러오지 못했어요. 다시 시도해주세요.", "Couldn't refresh your profile. Try again."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                Button(L("다시 시도", "Try again"), action: reload).buttonStyle(.plain)
+                Button(L("다시 시도", "Try again"), action: reload).buttonStyle(MacSettingsButtonStyle())
             }
         }
     }

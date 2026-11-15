@@ -449,6 +449,11 @@ struct ProfilePeopleView: View {
                 }
             }
         } content: {
+            #if os(macOS)
+            MacPeopleListContent(people: people, query: $query, searching: searching, loading: loading,
+                                 failed: failed, failedReset: failedReset, nextOffset: nextOffset,
+                                 caption: peopleCaption) { reset in Task { await load(reset: reset) } }
+            #else
             if searching {
                 TextField(L("이름, 회사, 이메일 검색", "Search name, company, email"), text: $query)
                     .textFieldStyle(.roundedBorder).submitLabel(.search)
@@ -479,6 +484,7 @@ struct ProfilePeopleView: View {
                     }.disabled(loading)
                 }
             }
+            #endif
         }
         .analyticsPrivate()
         .task(id: query) {
@@ -527,6 +533,62 @@ struct ProfilePeopleView: View {
         nextOffset = page.nextOffset.flatMap { $0 > offset ? $0 : nil }
     }
 }
+#if os(macOS)
+
+private struct MacPeopleListContent: View {
+    let people: [BrainPerson]
+    @Binding var query: String
+    let searching: Bool
+    let loading: Bool
+    let failed: Bool
+    let failedReset: Bool
+    let nextOffset: Int?
+    let caption: String
+    let onLoad: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if searching {
+                TextField(L("이름, 회사, 이메일 검색", "Search name, company, email"), text: $query)
+                    .macSettingsField(L("검색", "Search"))
+                    .foregroundStyle(ArcaTheme.ink)
+                    .submitLabel(.search)
+            }
+            Text(caption)
+                .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+                .frame(maxWidth: .infinity)
+            if people.isEmpty {
+                if loading { ProgressView().frame(maxWidth: .infinity).padding() }
+                else {
+                    ArcaInfoCard {
+                        ProfileCardTitle(title: failed ? L("불러오지 못했어요", "Couldn't load people") : L("아직 만난 사람이 없어요", "No people yet"), symbol: "person.2")
+                        Text(failed
+                             ? L("연결 상태와 ARCA 계정을 확인한 뒤 다시 시도해주세요.", "Check your connection and ARCA account, then try again.")
+                             : (query.isEmpty ? L("회의 참가자를 연결하거나 ARCA Connect에서 만난 사람이 여기에 보여요.", "People linked to meeting speakers or met in ARCA Connect appear here.") : L("검색 조건에 맞는 사람이 없어요.", "No people match your search.")))
+                            .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
+                        if failed {
+                            Button(L("다시 시도", "Try again")) { onLoad(true) }
+                            .buttonStyle(MacSettingsButtonStyle())
+                        }
+                    }
+                }
+            } else {
+                ProfilePeopleGroups(people: people)
+                if failed {
+                    Button(L("불러오지 못했어요. 다시 시도", "Couldn't load people. Try again")) { onLoad(failedReset) }
+                    .buttonStyle(MacSettingsButtonStyle())
+                } else if nextOffset != nil {
+                    Button { onLoad(false) } label: {
+                        Text(loading ? L("불러오는 중", "Loading") : L("더 보기", "Load more"))
+                    }
+                    .buttonStyle(MacSettingsButtonStyle())
+                    .disabled(loading)
+                }
+            }
+        }
+    }
+}
+#endif
 
 private struct ProfilePeopleGroups: View {
     var people: [BrainPerson]
@@ -914,6 +976,10 @@ struct ProfilePersonView: View {
                     }
                 }
             }
+            #if os(macOS)
+            MacPersonHistoryStatus(loading: loading, failed: failed, hasDetail: detail != nil,
+                                   onRetry: { Task { await load() } }) { summary }
+            #else
             if loading {
                 ProgressView(L("만남을 불러오는 중", "Loading history"))
             }
@@ -927,6 +993,7 @@ struct ProfilePersonView: View {
                     Text(L("다시 시도", "Try again")).foregroundStyle(ArcaTheme.link).frame(minHeight: 44)
                 }.buttonStyle(.plain)
             }
+            #endif
             if let detail {
                 if detail.encounters.isEmpty && detail.commitments.open.isEmpty {
                     Text(L("저장된 만남이 없어요.", "No encounters saved."))
@@ -1055,6 +1122,36 @@ struct ProfilePersonView: View {
         loading = false
     }
 }
+#if os(macOS)
+
+private struct MacPersonHistoryStatus<Summary: View>: View {
+    let loading: Bool
+    let failed: Bool
+    let hasDetail: Bool
+    let onRetry: () -> Void
+    @ViewBuilder var summary: () -> Summary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if loading {
+                ProgressView(L("만남을 불러오는 중", "Loading history"))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            }
+            if failed {
+                Text(!hasDetail
+                     ? L("자세한 만남을 불러오지 못했어요. 저장된 연락처는 볼 수 있어요.", "Couldn't load history. Your saved contact is still available.")
+                     : L("새로 불러오지 못했어요. 이전에 불러온 만남을 표시해요.", "Couldn't refresh history. Showing history loaded earlier."))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                if !hasDetail { summary() }
+                Button(action: onRetry) {
+                    Text(L("다시 시도", "Try again"))
+                }
+                .buttonStyle(MacSettingsButtonStyle())
+            }
+        }
+    }
+}
+#endif
 
 private struct ProfileRecordingDestination: View {
     let directory: String
@@ -1381,4 +1478,40 @@ enum ProfileCraftPreviews {
     }
 }
 #endif
+#endif
+#if DEBUG && os(macOS)
+
+extension ProfilePeopleView {
+    static func presentationFixture(_ state: String) -> some View {
+        let populated = ["search", "pagination", "page-error", "korean"].contains(state)
+        let people = state == "korean" ? [BrainPerson(
+            id: "fictional-korean", slug: "people/fictional-korean", name: "김서하 연구 협력 담당자",
+            company: "가상의 긴 이름을 가진 연구 협력 스튜디오", role: "프로덕트 디자이너", encounterCount: 1)] : ProfileCraftFixtures.people
+        return ProfilePage {
+            ArcaHeaderTitlePill(title: L("사람들", "People"), desktop: true)
+        } content: {
+            MacPeopleListContent(people: populated ? people : [], query: .constant(state == "search" ? "Alexandria Rowan Juniper" : ""),
+                                 searching: ["search", "empty", "korean"].contains(state), loading: ["busy", "pagination"].contains(state),
+                                 failed: ["error", "page-error"].contains(state), failedReset: state != "page-error",
+                                 nextOffset: state == "pagination" ? 3 : nil,
+                                 caption: L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account")) { _ in }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension ProfilePersonView {
+    static func historyFixture(_ state: String) -> some View {
+        ArcaInfoCard {
+            ProfileCardTitle(title: L("서하님과의 만남", "With Alexandria Rowan Juniper"), symbol: "clock")
+            MacPersonHistoryStatus(loading: state == "busy", failed: state != "busy", hasDetail: state == "refresh-error", onRetry: {}) {
+                ArcaInfoFields {
+                    ArcaInfoField(label: L("만난 횟수", "Times met"), value: "2")
+                    ArcaInfoField(label: L("최근 만남", "Last met"), value: L("가상의 연구 협력 회의", "Fictional research collaboration meeting"))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
 #endif
