@@ -23,14 +23,9 @@ enum ArcaCraftPreviews {
                     .write(to: directory.appendingPathComponent("foundation-markdown-adapters-\(scheme == .light ? "light" : "dark").png"))
             }
 
-            let mixedRenderer = ImageRenderer(content: MixedMarkdownSheet()
-                .environment(\.colorScheme, scheme).frame(width: 600, height: 900))
-            mixedRenderer.scale = 2
-            if let image = mixedRenderer.cgImage {
-                let representation = NSBitmapImageRep(cgImage: image)
-                try? representation.representation(using: .png, properties: [:])?
-                    .write(to: directory.appendingPathComponent("foundation-markdown-mixed-surfaces-\(scheme == .light ? "light" : "dark").png"))
-            }
+            MacWindowPreviews.capture(MixedMarkdownSheet(), size: NSSize(width: 600, height: 900),
+                scheme: scheme, settleNativeLayout: true,
+                to: directory.appendingPathComponent("foundation-markdown-mixed-surfaces-\(scheme == .light ? "light" : "dark").png"))
         }
     }
 
