@@ -416,7 +416,7 @@ struct TodoTaskRow: View {
                         .padding(.top, 1)
                     }
                     if !task.autonomyRationale.isEmpty {
-                        MarkdownInlineText(task.autonomyRationale, tint: ArcaTheme.link)
+                        Text(task.autonomyRationale)
                             .arcaTypography(size: 13, lineHeight: 18)
                            .foregroundStyle(ArcaTheme.dim)
                             .lineLimit(2)
@@ -497,9 +497,8 @@ struct TodoTaskRow: View {
                    .foregroundStyle(ArcaTheme.primaryGlyph)
             }
             .buttonStyle(.arcaPress)
-            .help(Text(MarkdownInlineText.attributed(
-                L("ARCA가 대신 할 수 있어요: \(task.autonomyRationale)",
-                  "ARCA can run this: \(task.autonomyRationale)"), tint: ArcaTheme.link, allowsLinks: false)))
+            .help(L("ARCA가 대신 할 수 있어요: \(task.autonomyRationale)",
+                    "ARCA can run this: \(task.autonomyRationale)"))
         } else if task.actionKind == .manual && task.state == .open && !task.autonomyRationale.isEmpty {
             Image(systemName: "person.fill")
                 .font(.caption2)

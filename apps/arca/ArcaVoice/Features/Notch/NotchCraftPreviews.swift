@@ -294,6 +294,9 @@ enum NotchCraftPreviews {
         compactDone.state = .done
         compactDone.autonomyRationale = "**검토 요약**을 확인하고 [fictional notes](https://example.invalid/notes)를 참고하세요."
         compactDone.resultMarkdown = "## Fictional result\n- [x] **검토 완료**\n- [ ] 다음 일정을 확인해 주세요\n\nKeep `literal_code` and **important details** in the compact summary."
+        let diagnosticTask = TodoTask(title: "Literal classification diagnostic", actionKind: .draft,
+            autonomyRationale: "Couldn't classify: **raw_error** `_v2_`", source: "preview")
+        container.mainContext.insert(diagnosticTask)
         let richReply = ReplyProposal(source: "gmail", channel: "literal**name**@example.invalid", author: "Literal **name**",
             original: "Original **inbound syntax** stays literal.", draft: "Editable **draft syntax** stays raw.")
         richReply.question = "**가상의 검토 결과**와 [delivery notes](https://example.invalid/notes)를 확인할까요?"
@@ -314,6 +317,7 @@ enum NotchCraftPreviews {
             capture(VStack {
                 ReplyApprovalRow.preview(richReply, adaptiveStyle: true, showDraft: true)
                 TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
+                TodoTaskRow(task: diagnosticTask, level: .draftComms, adaptiveStyle: true)
                 Spacer(minLength: 0)
             }.padding(16).modelContainer(container).background(ArcaTheme.bg),
                 // The same multiline native draft field needs deferred layout before sampling.
