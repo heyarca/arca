@@ -108,15 +108,13 @@ struct ReplyApprovalRow: View {
                         Text(questionText)
                     }
                 }
+                .arcaTypography(size: adaptiveStyle ? 16 : 13, lineHeight: adaptiveStyle ? 20 : 18, weight: .semibold)
+                .lineLimit(3)
                 #else
                 Text(questionText)
-                #endif
-                    #if os(macOS)
-                    .arcaTypography(size: adaptiveStyle ? 16 : 13, lineHeight: adaptiveStyle ? 20 : 18, weight: .semibold)
-                    #else
                     .font(.caption.weight(.bold))
-                    #endif
                     .lineLimit(3)
+                #endif
                 Spacer()
                 Text(proposal.createdAt, style: .relative)
                     #if os(macOS)
