@@ -82,6 +82,7 @@ enum MacMarkdownAdvicePreviews {
             MacWindowPreviews.capture(
                 VStack(alignment: .leading, spacing: 16) {
                     VitalsView.previewMarkdownCoach(coach)
+                        .allowsHitTesting(false)
                     ZoneReportView.previewMarkdown(handled: handled, attention: attention)
                 }
                 .padding(16).frame(width: 460, height: 1120, alignment: .topLeading)
