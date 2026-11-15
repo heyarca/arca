@@ -302,8 +302,29 @@ enum NotchCraftPreviews {
         richReply.question = "**가상의 검토 결과**와 [delivery notes](https://example.invalid/notes)를 확인할까요?"
         container.mainContext.insert(compactDone)
         container.mainContext.insert(richReply)
+        let failedDraft = TodoTask(title: "Failed after a fictional draft", actionKind: .draft, source: "preview")
+        failedDraft.state = .failed
+        failedDraft.resultMarkdown = "## Fictional draft\nThe **draft** is ready, but sending did not finish."
+        let codexDone = TodoTask(title: "Fictional tool output", actionKind: .send, source: "preview")
+        codexDone.state = .done
+        codexDone.resultMarkdown = "stdout: **raw_log** `tool_v2` [not a link](https://example.invalid)"
+        [failedDraft, codexDone].forEach { container.mainContext.insert($0) }
+        container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: "Fictional draft", kind: .draft, at: now))
+        container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: "Fictional send failure", kind: .failed,
+                                              at: now.addingTimeInterval(1)))
+        try? container.mainContext.save()
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
+            capture(ScrollView {
+                VStack(spacing: 12) {
+                    TodoTaskRow(task: failedDraft, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: markdownFailure, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: codexDone, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
+                }.padding(16)
+            }.modelContainer(container).background(ArcaTheme.bg),
+                size: NSSize(width: 440, height: 900), scheme: scheme,
+                to: directory.appendingPathComponent("mac-reply-task-result-provenance-\(suffix).png"))
             capture(ScrollView {
                 VStack(spacing: 12) {
                     TodoTaskRow(task: compactDone, level: .readOnly)

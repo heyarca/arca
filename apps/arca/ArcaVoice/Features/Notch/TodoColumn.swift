@@ -311,7 +311,13 @@ struct TodoColumn: View {
                        .foregroundStyle(ArcaTheme.ink)
                         .lineLimit(1)
                     if let result = task.resultMarkdown, !result.isEmpty {
-                        MarkdownInlineText(result, tint: ArcaTheme.link)
+                        Group {
+                            if ActionsTaskInfo.resultIsMarkdown(task) {
+                                MarkdownInlineText(result, tint: ArcaTheme.link)
+                            } else {
+                                Text(result)
+                            }
+                        }
                             .arcaTypography(size: 13, lineHeight: 18)
                            .foregroundStyle(ArcaTheme.dim)
                             .lineLimit(2)
@@ -465,16 +471,31 @@ struct TodoTaskRow: View {
                    .foregroundStyle(ArcaTheme.o1)
             }
         case .done where task.resultMarkdown != nil:
-            MarkdownInlineText(task.resultMarkdown ?? "", tint: ArcaTheme.link).arcaTypography(size: 13, lineHeight: 18)
-                .foregroundStyle(ArcaTheme.dim).lineLimit(3)
+            Group {
+                if ActionsTaskInfo.resultIsMarkdown(task) {
+                    MarkdownInlineText(task.resultMarkdown ?? "", tint: ArcaTheme.link)
+                } else {
+                    Text(task.resultMarkdown ?? "")
+                }
+            }
+            .arcaTypography(size: 13, lineHeight: 18)
+            .foregroundStyle(ArcaTheme.dim).lineLimit(3)
         case .failed:
             if let result = task.resultMarkdown, !result.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("하지 못했어요", "Couldn't finish"))
                         .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.o1)
-                    MarkdownText(result, font: ArcaFont.font(adaptiveStyle ? 15 : 13), tint: ArcaTheme.link)
-                        .foregroundStyle(ArcaTheme.ink)
+                    Group {
+                        if ActionsTaskInfo.resultIsMarkdown(task) {
+                            MarkdownText(result, font: ArcaFont.font(adaptiveStyle ? 15 : 13), tint: ArcaTheme.link)
+                        } else {
+                            Text(result)
+                                .arcaTypography(size: adaptiveStyle ? 15 : 13, lineHeight: adaptiveStyle ? 20 : 18)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .foregroundStyle(ArcaTheme.ink)
                 }
             } else {
                 Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).arcaTypography(size: 13, lineHeight: 18)

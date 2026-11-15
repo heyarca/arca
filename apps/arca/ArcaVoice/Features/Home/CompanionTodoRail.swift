@@ -293,7 +293,13 @@ private struct CompanionInspectorTaskCard: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if isDraftReview, let draft = task.resultMarkdown {
                         ScrollView {
-                            MarkdownText(draft, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                            Group {
+                                if ActionsTaskInfo.resultIsMarkdown(task) {
+                                    MarkdownText(draft, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                                } else {
+                                    Text(draft).arcaTypography(size: 15, lineHeight: 20)
+                                }
+                            }
                                 .foregroundStyle(ArcaTheme.ink)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -464,8 +470,10 @@ private struct CompanionHandledTaskRow: View {
                     .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 ScrollView {
                     Group {
-                        if let result = task.resultMarkdown {
+                        if let result = task.resultMarkdown, ActionsTaskInfo.resultIsMarkdown(task) {
                             MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                        } else if let result = task.resultMarkdown {
+                            Text(result).arcaTypography(size: 15, lineHeight: 20)
                         } else {
                             Text(L("결과가 비어 있어요.", "The result came back empty."))
                                 .arcaTypography(size: 15, lineHeight: 20)
