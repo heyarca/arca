@@ -119,6 +119,17 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(MarkdownInlineParser.compact("```\n  **raw.**은\n```")), "  **raw.**은")
     }
 
+    func testTaskListItemsAreReadOnlyPresentationData() {
+        XCTAssertEqual(MarkdownInlineParser.taskListItem("[x] **done**")?.checked, true)
+        XCTAssertEqual(MarkdownInlineParser.taskListItem("[ ] pending")?.checked, false)
+        XCTAssertEqual(MarkdownInlineParser.taskListItem("[X] done")?.text, "done")
+        XCTAssertNil(MarkdownInlineParser.taskListItem(#"\[x] literal"#))
+        XCTAssertNil(MarkdownInlineParser.taskListItem("`[x] code`"))
+        XCTAssertEqual(text(MarkdownInlineParser.compact("- [x] **done**\n- [ ] pending\n- ordinary")), "☑ done ☐ pending • ordinary")
+        XCTAssertEqual(text(MarkdownInlineParser.compact("```\n- [x] code\n```")), "- [x] code")
+        XCTAssertEqual(MarkdownBlockParser.parse("- [x] done\n- [ ] pending"), [.bullets(["[x] done", "[ ] pending"])])
+    }
+
     func testStreamingPrefixesHaveNoInsertedTokens() {
         let source = "**\"가상 기록\"**는 `**코드.**은`과 \\(a_b * c\\)를 담아요."
         for count in 0...source.count {

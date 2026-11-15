@@ -76,13 +76,19 @@ struct MarkdownText: View {
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    let task = MarkdownInlineParser.taskListItem(item)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        #if os(macOS)
-                        Circle().fill(ArcaTheme.dim).frame(width: 5, height: 5).offset(y: -2)
-                        #else
-                        Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
-                        #endif
-                        inline(item)
+                        if let task {
+                            Image(systemName: task.checked ? "checkmark.square" : "square")
+                                .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+                        } else {
+                            #if os(macOS)
+                            Circle().fill(ArcaTheme.dim).frame(width: 5, height: 5).offset(y: -2)
+                            #else
+                            Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
+                            #endif
+                        }
+                        inline(task?.text ?? item)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

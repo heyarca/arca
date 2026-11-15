@@ -55,8 +55,13 @@ enum MarkdownInlineParser {
                 result += parse(text)
             case .bullets(let items):
                 for (index, item) in items.enumerated() {
-                    result += AttributedString(index == 0 ? "• " : " • ")
-                    result += parse(item)
+                    if let task = taskListItem(item) {
+                        result += AttributedString((index == 0 ? "" : " ") + (task.checked ? "☑ " : "☐ "))
+                        result += parse(task.text)
+                    } else {
+                        result += AttributedString(index == 0 ? "• " : " • ")
+                        result += parse(item)
+                    }
                 }
             case .numbered(let start, let items):
                 for (index, item) in items.enumerated() {
@@ -72,6 +77,12 @@ enum MarkdownInlineParser {
             }
         }
         return result
+    }
+
+    static func taskListItem(_ source: String) -> (checked: Bool, text: String)? {
+        guard source == "[ ]" || source == "[x]" || source == "[X]"
+                || source.hasPrefix("[ ] ") || source.hasPrefix("[x] ") || source.hasPrefix("[X] ") else { return nil }
+        return (source.dropFirst().first != " ", String(source.dropFirst(min(4, source.count))))
     }
 
     private struct Segment {
