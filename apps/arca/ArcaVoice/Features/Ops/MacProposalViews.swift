@@ -120,7 +120,8 @@ struct ProposalCard: View {
                         .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
-                    Text(proposal.summary.isEmpty ? proposal.subject : proposal.summary)
+                    (proposal.summary.isEmpty ? Text(proposal.subject)
+                     : Text(MarkdownInlineText.attributed(proposal.summary, tint: ArcaTheme.link)))
                         .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -134,7 +135,13 @@ struct ProposalCard: View {
                     await ProposalEngine.shared.accept(proposal, context: context)
                 }
             } else {
-                Text(proposal.question)
+                Group {
+                    if compact {
+                        MarkdownInlineText(proposal.question)
+                    } else {
+                        MarkdownText(proposal.question, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                    }
+                }
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .fixedSize(horizontal: false, vertical: true)
             }
