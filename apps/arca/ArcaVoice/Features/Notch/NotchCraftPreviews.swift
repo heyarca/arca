@@ -201,6 +201,23 @@ enum NotchCraftPreviews {
         let failedTask = TodoTask(title: "Prepare a fictional follow-up", source: "preview")
         failedTask.state = .failed
         failedTask.resultMarkdown = "The fictional preparation could not finish. No message was sent and no account was accessed."
+        let markdownFailure = TodoTask(title: "Review the fictional Juniper delivery plan", actionKind: .research, source: "preview")
+        markdownFailure.state = .failed
+        markdownFailure.resultMarkdown = """
+        ## Review could not finish
+
+        The fictional plan is ready for another review. **Nothing was sent** and no account was accessed.
+
+        - [x] Read the fictional outline
+        - [ ] Confirm the delivery milestones
+        - [ ] Review the remaining assumptions
+
+        ### What needs your attention
+
+        **가상의 주니퍼 프로젝트에서 변경된 일정과 검토 기준을 다시 확인해 주세요.** 이번 검토는 완료되지 않았으며 실제 메시지나 계정에 영향을 주지 않았습니다.
+
+        Keep the original draft and the proposed milestones together so the next review can continue from the same context.
+        """
         let doneTask = TodoTask(title: "Review the fictional recap", source: "preview")
         doneTask.state = .done
         doneTask.resultMarkdown = "The fictional recap is ready for a final review."
@@ -214,7 +231,7 @@ enum NotchCraftPreviews {
             original: "Fictional recap", draft: "Fictional reply")
         sent.stateRaw = "sent"
         sent.sentAt = now
-        [longTask, failedTask, doneTask].forEach { container.mainContext.insert($0) }
+        [longTask, failedTask, markdownFailure, doneTask].forEach { container.mainContext.insert($0) }
         container.mainContext.insert(reply)
         container.mainContext.insert(sent)
         for scheme in [ColorScheme.light, .dark] {
@@ -240,6 +257,8 @@ enum NotchCraftPreviews {
                     ReplyApprovalRow(proposal: sent, adaptiveStyle: true)
                 }.padding(16)
             }, height: 720)
+            shot("failed-markdown-detail", MacActionsContent.preview(tasks: [markdownFailure], replies: [], proposals: [], sessions: []), width: 1208, height: 900)
+            shot("failed-markdown-detail-narrow", MacActionsContent.preview(tasks: [markdownFailure], replies: [], proposals: [], sessions: []), width: 822, height: 900)
             shot("quick-empty", CompanionTaskQuickAddSheet(draft: .constant(""), add: {}, close: {}), width: 420, height: 180)
             shot("quick-long", CompanionTaskQuickAddSheet(draft: .constant("Review the fictional Juniper delivery milestones before the planning meeting"), add: {}, close: {}), width: 420, height: 180)
             shot("suggestions-empty", CompanionTaskSuggestionsSheet(tasks: [], level: .readOnly, close: {}), width: 420, height: 480)

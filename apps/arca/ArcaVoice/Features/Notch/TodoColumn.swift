@@ -459,8 +459,18 @@ struct TodoTaskRow: View {
             Text(task.resultMarkdown ?? "").arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.dim).lineLimit(3)
         case .failed:
-            Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).arcaTypography(size: 13, lineHeight: 18)
-                .foregroundStyle(ArcaTheme.o1)
+            if adaptiveStyle, let result = task.resultMarkdown, !result.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("하지 못했어요", "Couldn't finish"))
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                        .foregroundStyle(ArcaTheme.o1)
+                    MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                        .foregroundStyle(ArcaTheme.ink)
+                }
+            } else {
+                Text(task.resultMarkdown ?? L("하지 못했어요", "Couldn't finish")).arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.o1)
+            }
         default:
             EmptyView()
         }
