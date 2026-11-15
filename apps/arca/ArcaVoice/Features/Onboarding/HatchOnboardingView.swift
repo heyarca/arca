@@ -172,6 +172,7 @@ struct HatchOnboardingView: View {
                 scene = .interview
             } label: {
                 Text(L("상자 열기", "Open the box"))
+                    .padding(.horizontal, 14)
             }
             .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .keyboardShortcut(.defaultAction)
@@ -340,6 +341,7 @@ struct HatchOnboardingView: View {
                     scene = .naming
                 } label: {
                     Text(L("이 아이로 할게요", "Pick this one"))
+                        .padding(.horizontal, 10)
                 }
                 .buttonStyle(MacActionDialogButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
@@ -401,6 +403,7 @@ struct HatchOnboardingView: View {
                 scene = .powers
             } label: {
                 Text(L("이름 정하기", "Save name"))
+                    .padding(.horizontal, 12)
             }
             .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .disabled(companionName.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -463,6 +466,7 @@ struct HatchOnboardingView: View {
 
             Button(action: onStart) {
                 Text(L("\(companionName)과 시작하기", "Start with \(companionName)"))
+                    .padding(.horizontal, 14)
             }
             .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .keyboardShortcut(.defaultAction)
@@ -567,6 +571,7 @@ struct OnboardingPowersStage<Cards: View>: View {
 
             Button(action: onNext) {
                 Text(xp >= 4 ? L("다음", "Next") : L("나머지는 나중에", "The rest later"))
+                    .padding(.horizontal, 12)
             }
             .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .keyboardShortcut(.defaultAction)
@@ -931,6 +936,7 @@ struct OnboardingConnectStage: View {
                         if isConnecting { ProgressView().controlSize(.small) } else { Image(systemName: "link.badge.plus") }
                         Text(L("\(toConnectCount)개 연결하기", "Connect \(toConnectCount)"))
                     }
+                    .padding(.horizontal, 8)
                 }
                 .buttonStyle(MacActionDialogButtonStyle(prominent: true))
                 .disabled(toConnectCount == 0 || isConnecting || !isConfigured)
