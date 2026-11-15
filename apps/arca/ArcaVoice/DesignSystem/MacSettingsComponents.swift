@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import ArcaVoiceKit
 
 /// Presents native Section content without replacing its controls or bindings.
 struct MacSettingsPage<Content: View>: View {
