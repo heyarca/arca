@@ -905,6 +905,7 @@ private struct MacSidebarDevicePresence: View {
         .popover(isPresented: $showingDetails) {
             MacProfileDevicesCard(showsSyncDetails: true).padding(16).frame(width: 374)
                 .background(ArcaTheme.bg)
+                .onExitCommand { showingDetails = false }
         }
     }
 
