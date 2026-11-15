@@ -174,9 +174,11 @@ final class MacPermissionCoach {
     private func presentPanel(for permission: MacPermission) {
         panel?.orderOut(nil)
 
-        let content = PermissionDragPanelView(permission: permission)
+        let content = PermissionDragPanelView(permission: permission).frame(width: 460)
         let hosting = NSHostingView(rootView: content)
-        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 190)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: 460, height: 250)
+        hosting.setFrameSize(NSSize(width: 460, height: hosting.fittingSize.height))
 
         // Non-activating: the user has to drag OUT of this panel and INTO the
         // System Settings window, so ARCA must never steal focus and push
@@ -212,11 +214,8 @@ final class MacPermissionCoach {
 /// The floating card: instruction, a draggable ARCA icon, and a way out.
 private struct PermissionDragPanelView: View {
     let permission: MacPermission
-
     @State private var coach = MacPermissionCoach.shared
-    @State private var isDragging = false
 
-    private var appIcon: NSImage { NSApp.applicationIconImage ?? NSImage() }
     private var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
@@ -224,22 +223,31 @@ private struct PermissionDragPanelView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                Button {
-                    coach.dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        PermissionCoachCard(permission: permission, appName: appName,
+                            appIcon: NSApp.applicationIconImage ?? NSImage(),
+                            bundleDirectory: Bundle.main.bundleURL.deletingLastPathComponent().path,
+                            onClose: { coach.dismiss() },
+                            onDrag: { NSItemProvider(object: Bundle.main.bundleURL as NSURL) })
+    }
+}
 
+/// Presentation only; the caller supplies the bundle drag and close actions.
+struct PermissionCoachCard: View {
+    let permission: MacPermission
+    let appName: String
+    let appIcon: NSImage
+    let bundleDirectory: String
+    let onClose: () -> Void
+    let onDrag: () -> NSItemProvider
+    @State private var isDragging = false
+
+    var body: some View {
+        ArcaInfoCard(maxWidth: .infinity) {
+            HStack(alignment: .top, spacing: 12) {
+                ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true, action: onClose)
                 Text(instruction)
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(.white)
+                    .arcaTypography(size: 17, lineHeight: 22, weight: .medium)
+                    .foregroundStyle(ArcaTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -249,49 +257,41 @@ private struct PermissionDragPanelView: View {
                     .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(appName)
-                        .font(.system(.title3, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.white)
-                    // The path matters: a Debug build dragged in from DerivedData
-                    // grants permission to *that* copy, not the one in
-                    // /Applications, which is exactly how a grant "stops working".
-                    Text(Bundle.main.bundleURL.deletingLastPathComponent().path)
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                        .foregroundStyle(ArcaTheme.ink)
+                    // Identifies the actual build receiving permission, including Debug copies.
+                    Text(bundleDirectory)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white.opacity(isDragging ? 0.2 : 0.45))
+                    .foregroundStyle(isDragging ? ArcaTheme.mute : ArcaTheme.dim)
                     .symbolEffect(.pulse, options: .repeating, isActive: !isDragging)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(.white.opacity(isDragging ? 0.04 : 0.10),
-                        in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(.white.opacity(0.16)))
+            .padding(.vertical, 12)
+            .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(ArcaTheme.line))
             .opacity(isDragging ? 0.5 : 1)
-            // Dragging the app bundle as a file URL is what the TCC list accepts —
-            // the same thing the `+` file picker would have handed it.
             .onDrag {
                 isDragging = true
-                return NSItemProvider(object: Bundle.main.bundleURL as NSURL)
+                return onDrag()
             }
             .help(L("이 아이콘을 위 목록으로 끌어다 놓아주세요",
                     "Drag this icon into the list above"))
 
             Text(L("끌어다 놓을 수 없다면 목록의 +를 누르고 위 경로에서 \(appName)을 골라주세요.",
                    "If dragging doesn't work, click + in the list and pick \(appName) from the path above."))
-                .font(.system(size: 12, design: .rounded))
-                .foregroundStyle(.white.opacity(0.4))
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .frame(width: 460, alignment: .leading)
-        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ArcaTheme.line))
+        .arcaLegacyDark()
     }
 
     private var instruction: String {

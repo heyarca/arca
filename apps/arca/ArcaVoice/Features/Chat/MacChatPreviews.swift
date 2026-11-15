@@ -264,6 +264,7 @@ enum MacChatPreviews {
         }
         renderSidebarRecordingStates(to: dir)
         renderRecordingErrorBanners(chat: chat, to: dir)
+        MacOnboardingCoachPreviews.render(to: dir)
     }
 
     private static func renderRecordingErrorBanners(chat: ChatSession, to directory: URL) {
