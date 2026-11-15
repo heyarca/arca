@@ -96,7 +96,7 @@ struct PlanStepList: View {
         // Only skipped-step explanations can be generated prose. Other labels
         // are app status sentences and may embed literal task titles or items.
         if step.status == .skipped, step.kind != .reply, let reason = step.skipReason {
-            return Text(MarkdownInlineText.attributed(reason, allowsLinks: false))
+            return Text(MarkdownInlineText.attributed(reason, tint: ArcaTheme.link, allowsLinks: false))
         }
         return Text(step.label(korean: korean))
     }

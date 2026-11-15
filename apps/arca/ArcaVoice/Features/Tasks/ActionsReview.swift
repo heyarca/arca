@@ -226,7 +226,7 @@ struct ActionsReviewBody: View {
     private var headerTitle: Text {
         if case .proposal(let proposal) = subject,
            let question = proposal.question, !question.isEmpty {
-            return Text(MarkdownInlineText.attributed(question))
+            return Text(MarkdownInlineText.attributed(question, tint: ArcaTheme.link))
         }
         return Text(title)
     }

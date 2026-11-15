@@ -185,7 +185,7 @@ struct ActionsSendingRow: View {
         HStack(alignment: .top, spacing: 8) {
             DotLoader(size: 14).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                (proposal.question.map { Text(MarkdownInlineText.attributed($0)) }
+                (proposal.question.map { Text(MarkdownInlineText.attributed($0, tint: ArcaTheme.link)) }
                  ?? Text(proposal.subject ?? proposal.original))
                     .lineLimit(1)
                     .foregroundStyle(ArcaTheme.ink)

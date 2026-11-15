@@ -150,7 +150,7 @@ struct ActionsTaskSheet: View {
            [.failed, .interrupted, .cancelled].contains(terminal.kind) {
             return Text(failure)
         }
-        return Text(MarkdownInlineText.attributed(failure))
+        return Text(MarkdownInlineText.attributed(failure, tint: ArcaTheme.link))
     }
 
     @ViewBuilder

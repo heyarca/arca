@@ -253,7 +253,7 @@ struct MacActionsContent: View {
                 .contextMenu {
                     ActionsTaskMenu(task: task, onEvent: handle)
                     if !task.autonomyRationale.isEmpty {
-                        Text(MarkdownInlineText.attributed(task.autonomyRationale, allowsLinks: false))
+                        Text(MarkdownInlineText.attributed(task.autonomyRationale, tint: ArcaTheme.link, allowsLinks: false))
                     }
                 }
             }

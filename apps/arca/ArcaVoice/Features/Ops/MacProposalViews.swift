@@ -121,7 +121,7 @@ struct ProposalCard: View {
                         .foregroundStyle(ArcaTheme.mute)
                         .lineLimit(1)
                     (proposal.summary.isEmpty ? Text(proposal.subject)
-                     : Text(MarkdownInlineText.attributed(proposal.summary)))
+                     : Text(MarkdownInlineText.attributed(proposal.summary, tint: ArcaTheme.link)))
                         .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                 }

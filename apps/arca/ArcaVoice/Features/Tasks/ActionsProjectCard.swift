@@ -124,14 +124,14 @@ struct ActionsProjectCard: View {
             rail(step, showsConnector: showsConnector)
             VStack(alignment: .leading, spacing: 1.5) {
                 (step.id == "feedback"
-                 ? Text(MarkdownInlineText.attributed(step.title, allowsLinks: false))
+                 ? Text(MarkdownInlineText.attributed(step.title, tint: ArcaTheme.link, allowsLinks: false))
                  : Text(step.title))
                     .arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.state == .now ? .medium : .regular, tracking: -0.15)
                     .foregroundStyle(step.state == .next ? ArcaTheme.dim : ArcaTheme.ink)
                     .lineLimit(1)
                 (step.id == "decisions"
-                 ? Text(MarkdownInlineText.attributed(step.detail, allowsLinks: false))
+                 ? Text(MarkdownInlineText.attributed(step.detail, tint: ArcaTheme.link, allowsLinks: false))
                  : Text(step.detail))
                     .arcaTypography(size: 13, lineHeight: 16,
                                     weight: step.accentDetail ? .medium : .regular)
