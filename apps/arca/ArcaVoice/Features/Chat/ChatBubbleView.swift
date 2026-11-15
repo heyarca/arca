@@ -6,8 +6,8 @@ import AppKit
 #endif
 
 /// One message in any ARCA chat surface, drawn with the shared Crafted
-/// components: user and assistant text as 22 pt bubbles, assistant replies
-/// with markdown, and task cards as action cards. Supports light and dark
+/// components: user and assistant Markdown text as 22 pt bubbles,
+/// and task cards as action cards. Supports light and dark
 /// appearance on iPhone and Mac.
 struct ChatBubbleView: View {
     let message: ChatMessage
@@ -105,11 +105,7 @@ struct ChatBubbleView: View {
     private func textBubble(_ text: String, joinsPrevious: Bool, joinsNext: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ArcaTextBubble(isUser: isUser, joinsPrevious: joinsPrevious, joinsNext: joinsNext) {
-                if isUser {
-                    Text(text).textSelection(.enabled)
-                } else {
-                    replyText(text)
-                }
+                replyText(text)
             }
             if !isUser, !message.isPending, let onSaveNote, text.count > 120 {
                 Button {
@@ -125,31 +121,18 @@ struct ChatBubbleView: View {
         }
     }
 
-    /// A plain reply is one natural-width Text with inline markdown; a
-    /// block-markdown reply (bullets, headings, code) goes through the full
-    /// block renderer inside the bubble.
+    /// Single paragraphs keep their authored newlines and natural bubble width.
     @ViewBuilder private func replyText(_ text: String) -> some View {
         let blocks = MarkdownBlockParser.parse(text)
-        if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
-            Text(ChatBubbleView.inlineMarkdown(paragraph))
+        let tint = isUser ? ArcaTheme.userInk : ArcaTheme.link
+        if blocks.count == 1, case .paragraph = blocks[0] {
+            Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: tint))
                 .textSelection(.enabled)
         } else {
-            MarkdownText(text, font: ArcaFont.font(16), tint: ArcaTheme.link)
+            MarkdownText(text, font: ArcaFont.font(16), tint: tint,
+                         secondaryColor: isUser ? ArcaTheme.userInk : nil)
                 .textSelection(.enabled)
         }
-    }
-
-    private static func inlineMarkdown(_ text: String) -> AttributedString {
-        var attributed = (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace,
-                           failurePolicy: .returnPartiallyParsedIfPossible)
-        )) ?? AttributedString(text)
-        for run in attributed.runs where run.link != nil {
-            attributed[run.range].foregroundColor = ArcaTheme.link
-            attributed[run.range].underlineStyle = .single
-        }
-        return attributed
     }
 
     @ViewBuilder
@@ -202,7 +185,7 @@ private struct ThoughtCloud: View {
             .buttonStyle(.plain)
 
             if expanded && !live {
-                Text(trimmed)
+                MarkdownText(trimmed, font: ArcaFont.font(13), tint: ArcaTheme.link, secondaryColor: ArcaTheme.mute)
                     .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
                     .textSelection(.enabled)
@@ -259,7 +242,13 @@ private struct ToolStepPill: View {
             }
             .frame(width: 14)
             Image(systemName: symbol).foregroundStyle(ArcaTheme.mute)
-            Text(part.text ?? part.toolName ?? "")
+            Group {
+                if let text = part.text {
+                    MarkdownInlineText(text)
+                } else {
+                    Text(part.toolName ?? "")
+                }
+            }
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.dim)
                 .lineLimit(1)
@@ -365,9 +354,9 @@ private struct ChatRecordingCard: View {
                             .foregroundStyle(ArcaTheme.dim)
                     }
                     ArcaInfoFields {
-                        ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision)
+                        ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision, valueIsMarkdown: true)
                         if let nextStep {
-                            ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
+                            ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep, valueIsMarkdown: true)
                         }
                     }
                     Button(action: onOpen) {

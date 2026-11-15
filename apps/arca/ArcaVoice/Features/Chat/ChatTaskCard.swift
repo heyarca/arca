@@ -444,7 +444,13 @@ private struct StepRow: View {
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(step.text)
+                Group {
+                    if step.kind == .step {
+                        MarkdownInlineText(step.text)
+                    } else {
+                        Text(step.text)
+                    }
+                }
                     .arcaTypography(size: 16, lineHeight: 20)
                     .foregroundStyle(isLast ? ArcaTheme.ink : ArcaTheme.dim)
                     .fixedSize(horizontal: false, vertical: true)
