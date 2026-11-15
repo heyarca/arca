@@ -256,6 +256,7 @@ struct NotchBriefingSection: View {
                     if needsBullet(item) { Text("•") }
                     if full {
                         MarkdownText(item, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         MarkdownInlineText(item).lineLimit(1)
                     }
