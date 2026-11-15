@@ -99,6 +99,9 @@ struct ArcaHeaderRoundButton: View {
             .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: desktop)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
     #if os(macOS)
 
@@ -127,6 +130,9 @@ struct ArcaHeaderCapsuleButton: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
 }
 
@@ -345,6 +351,9 @@ struct ArcaPrimaryRoundButton: View {
                 .frame(width: 36, height: 36).background(ArcaTheme.primaryButton, in: Circle())
         }
         .buttonStyle(.plain).accessibilityLabel(label)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
 }
 
