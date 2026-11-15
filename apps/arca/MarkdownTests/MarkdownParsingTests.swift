@@ -141,6 +141,33 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(MarkdownBlockParser.parse("- [x] done\n- [ ] pending"), [.bullets(["[x] done", "[ ] pending"])])
     }
 
+    func testMathPreservesSurroundingEmphasisAndLinkContext() {
+        for formula in ["$x$", #"\(a_b\)"#] {
+            let parsed = MarkdownInlineParser.parse("**before " + formula + " after**")
+            XCTAssertEqual(text(parsed), "before " + formula + " after")
+            XCTAssertTrue(parsed.runs.allSatisfy { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+            let source = "[formula " + formula + "](https://example.test)"
+            let linked = MarkdownInlineParser.parse(source)
+            XCTAssertEqual(text(linked), "formula " + formula)
+            XCTAssertTrue(linked.runs.allSatisfy { $0.link?.absoluteString == "https://example.test" })
+            let compact = MarkdownInlineParser.compact(source, allowsLinks: false)
+            XCTAssertEqual(text(compact), text(linked))
+            XCTAssertTrue(compact.runs.allSatisfy { $0.link == nil })
+        }
+    }
+
+    func testAdjacentMathCodeAndLiteralSourceRemainIntact() {
+        let formula = #"\(a_b * c &amp; [x] \text{y}\)"#
+        let source = "**before " + formula + " after**`**code.**은`$2*x*$"
+        let parsed = MarkdownInlineParser.parse(source)
+        XCTAssertEqual(text(parsed), "before " + formula + " after**code.**은$2*x*$")
+        XCTAssertTrue(parsed.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(parsed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        XCTAssertEqual(text(MarkdownInlineParser.parse(formula)), formula)
+        XCTAssertEqual(MarkdownBlockParser.parse("```tex\n" + source + "\n```"), [.code(language: "tex", code: source)])
+        XCTAssertEqual(text(MarkdownInlineParser.compact("- [formula $x$](https://example.test)", allowsLinks: false)), "• formula $x$")
+    }
+
     func testLongOrdinaryTokensDoNotRescanEverySuffix() {
         let routes: [(String) -> AttributedString] = [
             { MarkdownInlineParser.parse($0) },

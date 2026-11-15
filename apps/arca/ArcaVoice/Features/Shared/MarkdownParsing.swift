@@ -4,44 +4,53 @@ import Foundation
 /// punctuation + Korean particle boundary, without touching code or TeX source.
 enum MarkdownInlineParser {
     static func parse(_ source: String) -> AttributedString {
-        var result = AttributedString()
-        for segment in segments(source) {
-            if segment.literal {
-                result += AttributedString(segment.text)
+        let protected = segments(source).map { segment in
+            segment.literal ? escapeMarkdown(segment.text) : segment.text
+        }.joined()
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible)
+        let native = (try? AttributedString(markdown: protected, options: options)) ?? AttributedString(source)
+        // Use more boundary characters than the entire author input has,
+        // including decoded entities. Removing markup can join author
+        // whitespace runs, but still cannot create this sequence.
+        let authoredSpaces = source.filter { $0 == "\u{2009}" }.count
+            + native.characters.filter { $0 == "\u{2009}" }.count
+        let boundary = String(repeating: "\u{2009}", count: authoredSpaces + 1)
+        let normalized = repairKoreanBold(protected, boundary: boundary)
+        var parsed = native
+        if normalized != protected {
+            parsed = (try? AttributedString(markdown: normalized, options: options)) ?? native
+            // Never let a repair become part of an actionable destination.
+            if parsed.runs.contains(where: { $0.link?.absoluteString.removingPercentEncoding?.contains(boundary) == true }) {
+                parsed = native
             } else {
-                let options = AttributedString.MarkdownParsingOptions(
-                    interpretedSyntax: .inlineOnlyPreservingWhitespace,
-                    failurePolicy: .returnPartiallyParsedIfPossible)
-                let native = (try? AttributedString(markdown: segment.text, options: options)) ?? AttributedString(segment.text)
-                // A Unicode whitespace boundary satisfies native delimiter rules.
-                // Use more boundary characters than the entire author input has,
-                // including decoded entities. Removing markup can join author
-                // whitespace runs, but still cannot create this sequence.
-                let authoredSpaces = source.filter { $0 == "\u{2009}" }.count
-                    + native.characters.filter { $0 == "\u{2009}" }.count
-                let boundary = String(repeating: "\u{2009}", count: authoredSpaces + 1)
-                let normalized = repairKoreanBold(segment.text, boundary: boundary)
-                var parsed = native
-                if normalized != segment.text {
-                    parsed = (try? AttributedString(markdown: normalized, options: options)) ?? native
-                    // Never let a repair become part of an actionable destination.
-                    if parsed.runs.contains(where: { $0.link?.absoluteString.removingPercentEncoding?.contains(boundary) == true }) {
-                        parsed = native
-                    } else {
-                        while let range = parsed.range(of: boundary) { parsed.removeSubrange(range) }
-                    }
-                }
-                for run in Array(parsed.runs) {
-                    if let link = run.link,
-                       !["https", "http", "mailto"].contains(link.scheme?.lowercased() ?? "") {
-                        parsed[run.range].link = nil
-                    }
-                    parsed[run.range].imageURL = nil
-                }
-                result += parsed
+                while let range = parsed.range(of: boundary) { parsed.removeSubrange(range) }
             }
         }
-        return result
+        for run in Array(parsed.runs) {
+            if let link = run.link,
+               !["https", "http", "mailto"].contains(link.scheme?.lowercased() ?? "") {
+                parsed[run.range].link = nil
+            }
+            parsed[run.range].imageURL = nil
+        }
+        return parsed
+    }
+
+    /// CommonMark escapes keep math literal while surrounding emphasis and
+    /// link labels still participate in one native inline parse.
+    private static func escapeMarkdown(_ source: String) -> String {
+        var escaped = ""
+        for character in source {
+            if character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first,
+               (33...47).contains(scalar.value) || (58...64).contains(scalar.value)
+                || (91...96).contains(scalar.value) || (123...126).contains(scalar.value) {
+                escaped.append("\\")
+            }
+            escaped.append(character)
+        }
+        return escaped
     }
 
     /// Compact previews keep block content and list labels without raw Markdown
