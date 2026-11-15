@@ -76,6 +76,7 @@ enum MacProfilePreviews {
             }
         }
         MacSettingsPreviews.render(to: directory)
+        MacStoragePreviews.render(to: directory)
     }
 }
 
