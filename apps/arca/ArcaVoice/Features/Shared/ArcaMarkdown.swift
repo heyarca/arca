@@ -136,16 +136,18 @@ struct MarkdownText: View {
 struct MarkdownInlineText: View {
     let markdown: String
     var tint: Color
+    var allowsLinks: Bool
 
-    init(_ markdown: String, tint: Color = ArcaTheme.link) {
+    init(_ markdown: String, tint: Color = ArcaTheme.link, allowsLinks: Bool = true) {
         self.markdown = markdown
         self.tint = tint
+        self.allowsLinks = allowsLinks
     }
 
-    var body: some View { Text(Self.attributed(markdown, tint: tint)) }
+    var body: some View { Text(Self.attributed(markdown, tint: tint, allowsLinks: allowsLinks)) }
 
-    static func attributed(_ markdown: String, tint: Color) -> AttributedString {
-        styled(MarkdownInlineParser.compact(markdown), tint: tint)
+    static func attributed(_ markdown: String, tint: Color, allowsLinks: Bool = true) -> AttributedString {
+        styled(MarkdownInlineParser.compact(markdown, allowsLinks: allowsLinks), tint: tint)
     }
 
     static func styled(_ value: AttributedString, tint: Color) -> AttributedString {

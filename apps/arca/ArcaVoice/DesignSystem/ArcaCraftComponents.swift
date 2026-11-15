@@ -240,7 +240,7 @@ struct ArcaActionCard<Action: View>: View {
     @ViewBuilder var action: () -> Action
 
     private var captionText: Text {
-        if captionIsMarkdown { return Text(MarkdownInlineText.attributed(caption, tint: ArcaTheme.link)) }
+        if captionIsMarkdown { return Text(MarkdownInlineText.attributed(caption, tint: ArcaTheme.link, allowsLinks: false)) }
         return Text(caption)
     }
 

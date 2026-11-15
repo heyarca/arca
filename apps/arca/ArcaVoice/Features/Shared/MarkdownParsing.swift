@@ -46,7 +46,7 @@ enum MarkdownInlineParser {
 
     /// Compact previews keep block content and list labels without raw Markdown
     /// delimiters. Full documents retain their layout in MarkdownText.
-    static func compact(_ source: String) -> AttributedString {
+    static func compact(_ source: String, allowsLinks: Bool = true) -> AttributedString {
         var result = AttributedString()
         for block in MarkdownBlockParser.parse(source) {
             if !result.characters.isEmpty { result += AttributedString(" ") }
@@ -75,6 +75,9 @@ enum MarkdownInlineParser {
             case .literal(let text): result += AttributedString(text)
             case .divider: result += AttributedString("—")
             }
+        }
+        if !allowsLinks {
+            for run in Array(result.runs) where run.link != nil { result[run.range].link = nil }
         }
         return result
     }

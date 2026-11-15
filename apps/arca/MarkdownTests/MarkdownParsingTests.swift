@@ -119,6 +119,17 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(MarkdownInlineParser.compact("```\n  **raw.**은\n```")), "  **raw.**은")
     }
 
+    func testNoninteractiveInlineContentKeepsFormattingWithoutLinks() {
+        let source = "**Ready** [document](https://example.test/draft) and `draft_v2`"
+        let linked = MarkdownInlineParser.compact(source)
+        let noninteractive = MarkdownInlineParser.compact(source, allowsLinks: false)
+        XCTAssertEqual(text(noninteractive), text(linked))
+        XCTAssertTrue(linked.runs.contains { $0.link != nil })
+        XCTAssertTrue(noninteractive.runs.allSatisfy { $0.link == nil })
+        XCTAssertTrue(noninteractive.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(noninteractive.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+    }
+
     func testTaskListItemsAreReadOnlyPresentationData() {
         XCTAssertEqual(MarkdownInlineParser.taskListItem("[x] **done**")?.checked, true)
         XCTAssertEqual(MarkdownInlineParser.taskListItem("[ ] pending")?.checked, false)
