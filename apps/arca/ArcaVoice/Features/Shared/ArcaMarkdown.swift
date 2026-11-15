@@ -13,15 +13,15 @@ struct MarkdownText: View {
     let markdown: String
     var font: Font
     var tint: Color
-    private let usesLegacyNoteStyle: Bool
+    private let usesDefaultMacTypography: Bool
 
-    /// Unstyled Mac notes retain their original typography and ember accents.
+    /// Default body typography follows each platform's app hierarchy.
     init(_ markdown: String) {
         #if os(macOS)
         self.markdown = markdown
-        self.font = .system(.body, design: .rounded)
-        self.tint = ArcaFace.ember
-        self.usesLegacyNoteStyle = true
+        self.font = ArcaFont.font(15)
+        self.tint = ArcaTheme.link
+        self.usesDefaultMacTypography = true
         #else
         self.init(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
         #endif
@@ -31,10 +31,18 @@ struct MarkdownText: View {
         self.markdown = markdown
         self.font = font
         self.tint = tint
-        self.usesLegacyNoteStyle = false
+        self.usesDefaultMacTypography = false
     }
 
     var body: some View {
+        if usesDefaultMacTypography {
+            blocks.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+        } else {
+            blocks
+        }
+    }
+
+    @ViewBuilder private var blocks: some View {
         let blocks = MarkdownBlockParser.parse(markdown)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
@@ -50,20 +58,17 @@ struct MarkdownText: View {
     private func render(_ block: MarkdownBlockParser.Block, isFirst: Bool) -> some View {
         switch block {
         case .heading(let level, let text):
-            Group {
-                if usesLegacyNoteStyle {
-                    inline(text)
-                        .font(level <= 1 ? .system(.title3, design: .rounded, weight: .bold)
-                              : level == 2 ? .system(.headline, design: .rounded, weight: .bold)
-                              : .system(.subheadline, design: .rounded, weight: .semibold))
-                } else {
-                    inline(text)
-                        .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
-                                        lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
-                                        weight: level <= 1 ? .bold : .semibold)
-                }
-            }
-            .padding(.top, isFirst ? 0 : 6)
+            inline(text)
+                #if os(macOS)
+                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 17 : 16,
+                                lineHeight: level <= 1 ? 26 : level == 2 ? 22 : 20,
+                                weight: level <= 1 ? .bold : .semibold)
+                #else
+                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
+                                lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
+                                weight: level <= 1 ? .bold : .semibold)
+                #endif
+                .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
         case .literal(let text):
@@ -72,11 +77,11 @@ struct MarkdownText: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if usesLegacyNoteStyle {
-                            Circle().fill(tint.opacity(0.85)).frame(width: 5, height: 5).offset(y: -2)
-                        } else {
-                            Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
-                        }
+                        #if os(macOS)
+                        Circle().fill(ArcaTheme.dim).frame(width: 5, height: 5).offset(y: -2)
+                        #else
+                        Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
+                        #endif
                         inline(item)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -86,17 +91,13 @@ struct MarkdownText: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Group {
-                            if usesLegacyNoteStyle {
-                                Text("\(start + index).")
-                                    .font(.system(.callout, design: .rounded, weight: .semibold))
-                                    .foregroundStyle(tint)
-                            } else {
-                                Text("\(start + index).")
-                                    .font(font.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        Text("\(start + index).")
+                            .font(font.weight(.semibold))
+                            #if os(macOS)
+                            .foregroundStyle(ArcaTheme.dim)
+                            #else
+                            .foregroundStyle(.secondary)
+                            #endif
                         .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
                             .fixedSize(horizontal: false, vertical: true)
@@ -105,12 +106,13 @@ struct MarkdownText: View {
             }
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
-                if usesLegacyNoteStyle {
-                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.6)).frame(width: 3)
-                } else {
-                    RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
-                }
+                #if os(macOS)
+                RoundedRectangle(cornerRadius: 2).fill(ArcaTheme.dim).frame(width: 3)
+                inline(text).foregroundStyle(ArcaTheme.dim)
+                #else
+                RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
                 inline(text).foregroundStyle(.secondary)
+                #endif
             }
         case .code(let language, let code):
             CodeBlock(language: language, code: code)
@@ -161,7 +163,11 @@ private struct CodeBlock: View {
             HStack {
                 Text((language ?? "code").lowercased())
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                 Spacer()
                 Button {
                     if ArcaClipboard.copy(code) {
@@ -174,11 +180,19 @@ private struct CodeBlock: View {
                 } label: {
                     Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
+                        #if os(macOS)
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        #else
                         .font(.system(size: 12, weight: .semibold))
+                        #endif
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .foregroundStyle(copied ? ArcaTheme.live : ArcaTheme.dim)
+                #else
                 .foregroundStyle(copied ? .green : .secondary)
+                #endif
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(ArcaTheme.surface)
