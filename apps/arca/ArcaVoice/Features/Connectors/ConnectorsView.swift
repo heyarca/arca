@@ -259,6 +259,7 @@ struct ConnectorsView: View {
                                             ? L("Slack 대화 가져오기", "Import Slack threads")
                                             : L("가져오기", "Import"), systemImage: "arrow.down.circle")
                                 }
+                                .buttonStyle(.automatic)
                                 .tint(ConnectorStyle.accent)
                             }
                         }
