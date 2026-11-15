@@ -252,9 +252,7 @@ struct MacActionsContent: View {
                 }
                 .contextMenu {
                     ActionsTaskMenu(task: task, onEvent: handle)
-                    if !task.autonomyRationale.isEmpty {
-                        Text(MarkdownInlineText.attributed(task.autonomyRationale, tint: ArcaTheme.link, allowsLinks: false))
-                    }
+                    if !task.autonomyRationale.isEmpty { Text(task.autonomyRationale) }
                 }
             }
         }
@@ -353,7 +351,7 @@ struct MacActionsContent: View {
                                     ArcaInfoCard {
                                         Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                                         if !task.autonomyRationale.isEmpty {
-                                            MarkdownInlineText(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
+                                            Text(task.autonomyRationale).arcaTypography(size: 15, lineHeight: 20)
                                                 .foregroundStyle(ArcaTheme.dim)
                                         }
                                         if let plan = ActionsTaskInfo.planLine(task) {

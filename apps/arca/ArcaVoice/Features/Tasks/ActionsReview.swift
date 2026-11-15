@@ -291,12 +291,21 @@ struct ActionsReviewBody: View {
                 .lineLimit(4...14)
                 .disabled(sending || !canEdit)
             } else {
-                MarkdownText(t.resultMarkdown ?? "", font: ArcaFont.font(15), tint: ArcaTheme.link)
+                taskResultText(t)
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func taskResultText(_ task: TodoTask) -> some View {
+        if ActionsTaskInfo.resultIsMarkdown(task) {
+            MarkdownText(task.resultMarkdown ?? "", font: ArcaFont.font(15), tint: ArcaTheme.link)
+        } else {
+            Text(task.resultMarkdown ?? "")
         }
     }
 
@@ -778,10 +787,18 @@ private extension ActionsReviewBody {
         if editing || (draftText.isEmpty && !hasTaskDraft) {
             bodyText
         } else {
-            MarkdownText(draftText, font: ArcaFont.font(15), tint: ArcaTheme.link)
+            draftReader
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var draftReader: some View {
+        if case .task(let task) = subject, !ActionsTaskInfo.resultIsMarkdown(task) {
+            Text(draftText)
+        } else {
+            MarkdownText(draftText, font: ArcaFont.font(15), tint: ArcaTheme.link)
         }
     }
 

@@ -129,7 +129,7 @@ struct ActionsTaskSheet: View {
                 .foregroundStyle(ArcaTheme.o1)
         case .failed:
             if let failure = ActionsTaskInfo.failureReason(task) {
-                failureText(failure)
+                Text(failure)
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.o1)
                     .lineLimit(3)
@@ -145,19 +145,14 @@ struct ActionsTaskSheet: View {
         }
     }
 
-    private func failureText(_ failure: String) -> Text {
-        if let terminal = ActionsTaskInfo.loggedSteps(task).last,
-           [.failed, .interrupted, .cancelled].contains(terminal.kind) {
-            return Text(failure)
-        }
-        return Text(MarkdownInlineText.attributed(failure, tint: ArcaTheme.link))
-    }
-
     @ViewBuilder
     private func resultBlock(_ result: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
-                if showingResult {
+                if !ActionsTaskInfo.resultIsMarkdown(task) {
+                    Text(result)
+                        .lineLimit(showingResult ? nil : 4)
+                } else if showingResult {
                     MarkdownText(result, font: ArcaFont.font(13), tint: ArcaTheme.link)
                 } else {
                     MarkdownInlineText(result)
@@ -283,14 +278,26 @@ struct TaskResultSheet: View {
     var body: some View {
         ScrollView {
             #if os(macOS)
-            MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+            Group {
+                if ActionsTaskInfo.resultIsMarkdown(task) {
+                    MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                } else {
+                    Text(result).font(ArcaFont.font(15))
+                }
+            }
                 .foregroundStyle(ArcaTheme.ink)
                 .analyticsPrivate()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             #else
-            MarkdownText(result)
+            Group {
+                if ActionsTaskInfo.resultIsMarkdown(task) {
+                    MarkdownText(result)
+                } else {
+                    Text(result).font(ArcaFont.font(16))
+                }
+            }
                 .analyticsPrivate()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
