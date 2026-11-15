@@ -977,8 +977,10 @@ struct ProfilePersonView: View {
                 }
             }
             #if os(macOS)
-            MacPersonHistoryStatus(loading: loading, failed: failed, hasDetail: detail != nil,
-                                   onRetry: { Task { await load() } }) { summary }
+            if loading || failed {
+                MacPersonHistoryStatus(loading: loading, failed: failed, hasDetail: detail != nil,
+                                       onRetry: { Task { await load() } }) { summary }
+            }
             #else
             if loading {
                 ProgressView(L("만남을 불러오는 중", "Loading history"))
