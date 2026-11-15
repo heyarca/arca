@@ -172,7 +172,7 @@ struct ZoneReportView: View {
                 }
                 Button(L("나중에 볼게요", "Later")) { advance() }
                     .buttonStyle(.arcaPress)
-                    .arcaText(.caption)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.dim)
             }
         }
@@ -200,11 +200,20 @@ struct ZoneReportView: View {
         HStack {
             if !zone.attention.isEmpty && index < zone.attention.count {
                 Button(L("처리한 일 보기", "See handled items")) { index = zone.attention.count }
-                    .buttonStyle(.arcaPress).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
+                    .buttonStyle(.arcaPress)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.dim)
             }
             Spacer()
-            Button(L("닫기", "Close")) { zone.showReport = false; dismiss() }
-                .buttonStyle(.borderedProminent)
+            Button { zone.showReport = false; dismiss() } label: {
+                Text(L("닫기", "Close"))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.primaryGlyph)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 50)
+                    .background(ArcaTheme.primaryButton, in: Capsule())
+            }
+            .buttonStyle(.plain)
         }
     }
 
