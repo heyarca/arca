@@ -402,7 +402,7 @@ struct MacCalendarConnectContent: View {
             if active {
                 Label(L("연결됨", "Connected"), systemImage: "checkmark.circle.fill")
                     .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
-                    .foregroundStyle(ArcaTheme.live)
+                    .foregroundStyle(SettingsStatusColor.success)
             } else {
                 Button(cta) { Task { await action() } }
                     .buttonStyle(MacActionDialogButtonStyle())

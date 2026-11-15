@@ -249,7 +249,7 @@ struct MacSettingsCloudSection: View {
             }
         } else if let status, status.linked {
             VStack(alignment: .leading, spacing: 6) {
-                Label("연결됨", systemImage: "checkmark.seal.fill").foregroundStyle(ArcaTheme.live)
+                Label("연결됨", systemImage: "checkmark.seal.fill").foregroundStyle(SettingsStatusColor.success)
                 if let email = status.email {
                     Text(email).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
                 }
