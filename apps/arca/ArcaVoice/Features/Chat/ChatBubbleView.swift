@@ -242,13 +242,7 @@ private struct ToolStepPill: View {
             }
             .frame(width: 14)
             Image(systemName: symbol).foregroundStyle(ArcaTheme.mute)
-            Group {
-                if let text = part.text {
-                    MarkdownInlineText(text)
-                } else {
-                    Text(part.toolName ?? "")
-                }
-            }
+            Text(part.text ?? part.toolName ?? "")
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.dim)
                 .lineLimit(1)
@@ -356,7 +350,7 @@ private struct ChatRecordingCard: View {
                     ArcaInfoFields {
                         ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision, valueIsMarkdown: true)
                         if let nextStep {
-                            ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep, valueIsMarkdown: true)
+                            ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
                         }
                     }
                     Button(action: onOpen) {

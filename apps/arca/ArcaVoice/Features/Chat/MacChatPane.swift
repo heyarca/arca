@@ -330,7 +330,7 @@ struct MacChatPlanCard: View {
                                 }
                             }.frame(width: 18)
                             VStack(alignment: .leading, spacing: 1.33) {
-                                MarkdownInlineText(step.title, allowsLinks: false).arcaTypography(size: 15, lineHeight: 20,
+                                Text(step.title).arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.status == .running ? .medium : .regular, tracking: -0.15)
                                     .foregroundStyle(step.status == .planned ? ArcaTheme.dim : ArcaTheme.ink)
                                     .frame(minHeight: 20)

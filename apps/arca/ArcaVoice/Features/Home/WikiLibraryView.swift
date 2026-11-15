@@ -19,10 +19,10 @@ struct WikiChapter: Identifiable, Hashable {
     /// The row's compact renderer keeps block context and applies its line cap.
     var excerpt: String { body }
 
-    /// Section headings use the same block grammar as the chapter document.
+    /// Level-3 and bold-only headings from the chapter's block grammar.
     var sections: [String] {
         MarkdownBlockParser.parse(body).compactMap { block in
-            if case .heading(let level, let text) = block, level >= 3 { return text }
+            if case .heading(3, let text) = block { return text }
             return nil
         }
     }
