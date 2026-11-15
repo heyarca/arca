@@ -144,7 +144,7 @@ struct MacStorageSettingsContent: View {
                 if let trimmedNotice {
                     Text(trimmedNotice)
                         .arcaTypography(size: 13, lineHeight: 18)
-                        .foregroundStyle(ArcaTheme.live)
+                        .foregroundStyle(SettingsStatusColor.success)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
