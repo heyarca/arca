@@ -51,6 +51,34 @@ enum MacConditionPreviews {
                     to: directory.appendingPathComponent("mac-zone-\(populated ? "populated" : "empty")-\(appearance).png"))
             }
         }
+        for scheme in [ColorScheme.light, .dark] {
+            let appearance = scheme == .light ? "light" : "dark"
+            for populated in [false, true] {
+                MacWindowPreviews.capture(
+                    VitalsView.previewControls(day: populated ? controlsDay : nil,
+                        message: populated ? "Fictional error: the latest health update could not be read. Try again after your iPhone reconnects." : nil)
+                        .environment(\.locale, Locale(identifier: "en_US")),
+                    size: NSSize(width: 480, height: 800), scheme: scheme,
+                    to: directory.appendingPathComponent("mac-condition-controls-\(populated ? "long-error" : "empty")-narrow-\(appearance).png"))
+            }
+            MacWindowPreviews.capture(
+                VitalsView.previewControls(day: controlsDay, message: nil)
+                    .environment(\.locale, Locale(identifier: "ko_KR")),
+                size: NSSize(width: 480, height: 800), scheme: scheme,
+                to: directory.appendingPathComponent("mac-condition-controls-ko-time-narrow-\(appearance).png"))
+        }
+        MacMemoryFixtures.renderNarrow(to: directory)
+    }
+
+    private static var controlsDay: DailyVitals {
+        let calendar = Calendar(identifier: .gregorian)
+        let morning = calendar.date(from: DateComponents(year: 2026, month: 11, day: 14, hour: 11, minute: 59))!
+        return DailyVitals(day: "2026-11-14", updatedAt: morning, device: "mac", meals: [
+            MealEntry(at: morning, label: "Fictional lunch with a long meal description for a narrow card", calories: 540,
+                      proteinGrams: 24, carbsGrams: 60, fatGrams: 22, loggedBy: "mac"),
+            MealEntry(at: morning.addingTimeInterval(12 * 3600), label: "Fictional late snack", calories: 180,
+                      writtenToHealth: true, loggedBy: "iphone")
+        ])
     }
 
     static func participants(state: String) -> some View {
