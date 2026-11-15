@@ -592,8 +592,8 @@ private struct PowerCard: View {
 
     var body: some View {
         OnboardingPowerCard(power: power, tint: tint, status: status,
-                            needsAnthropicKey: ArcaCloud.anthropicKey == nil,
-                            needsOpenAIKey: KeychainStore.get(.openAI) == nil,
+                            needsAnthropicKey: power == .brain && status != .awake && ArcaCloud.anthropicKey == nil,
+                            needsOpenAIKey: power == .ears && KeychainStore.get(.openAI) == nil,
                             anthropicKey: $anthropicKey, openAIKey: $openAIKey,
                             onTap: tap, onSaveOpenAI: saveOpenAI)
         .onAppear(perform: autoWake)
