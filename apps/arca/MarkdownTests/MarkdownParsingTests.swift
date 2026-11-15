@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import Darwin
 
 final class MarkdownParsingTests: XCTestCase {
     private func text(_ value: AttributedString) -> String { String(value.characters) }
@@ -180,15 +181,15 @@ final class MarkdownParsingTests: XCTestCase {
                 let source = String(repeating: "a", count: count)
                 var samples: [UInt64] = []
                 for _ in 0..<3 {
-                    let start = DispatchTime.now().uptimeNanoseconds
+                    let start = clock()
                     let parsed = route(source)
-                    samples.append(DispatchTime.now().uptimeNanoseconds - start)
+                    samples.append(UInt64(clock() - start))
                     XCTAssertEqual(text(parsed), (routeIndex == 0 ? "" : "예시.은 ") + source)
                 }
                 medians.append(samples.sorted()[1])
             }
-            // Eight times the input may cost more than eight times on a shared
-            // runner, but must not show the prior roughly 64x suffix-rescan cost.
+            // CPU time excludes other build processes preempting this test.
+            // Eight times the input must not show the prior roughly 64x rescan cost.
             XCTAssertLessThan(medians[3], medians[0] * 20)
         }
     }
