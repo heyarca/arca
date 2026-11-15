@@ -29,6 +29,7 @@ struct ArcaTitleMenu<Content: View>: View {
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .fixedSize()
+        .arcaInteractiveCursor()
         .accessibilityLabel(title)
     }
 }
