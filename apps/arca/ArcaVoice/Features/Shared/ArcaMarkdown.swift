@@ -13,6 +13,7 @@ struct MarkdownText: View {
     let markdown: String
     var font: Font
     var tint: Color
+    private let secondaryColor: Color
     private let usesDefaultMacTypography: Bool
 
     /// Default body typography follows each platform's app hierarchy.
@@ -21,16 +22,22 @@ struct MarkdownText: View {
         self.markdown = markdown
         self.font = ArcaFont.font(15)
         self.tint = ArcaTheme.link
+        self.secondaryColor = ArcaTheme.dim
         self.usesDefaultMacTypography = true
         #else
         self.init(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
         #endif
     }
 
-    init(_ markdown: String, font: Font, tint: Color) {
+    init(_ markdown: String, font: Font, tint: Color, secondaryColor: Color? = nil) {
         self.markdown = markdown
         self.font = font
         self.tint = tint
+        #if os(macOS)
+        self.secondaryColor = secondaryColor ?? ArcaTheme.dim
+        #else
+        self.secondaryColor = secondaryColor ?? .secondary
+        #endif
         self.usesDefaultMacTypography = false
     }
 
@@ -82,11 +89,7 @@ struct MarkdownText: View {
                             Image(systemName: task.checked ? "checkmark.square" : "square")
                                 .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
                         } else {
-                            #if os(macOS)
-                            Circle().fill(ArcaTheme.dim).frame(width: 5, height: 5).offset(y: -2)
-                            #else
-                            Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
-                            #endif
+                            Circle().fill(secondaryColor).frame(width: 5, height: 5).offset(y: -2)
                         }
                         inline(task?.text ?? item)
                             .fixedSize(horizontal: false, vertical: true)
@@ -99,11 +102,7 @@ struct MarkdownText: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(start + index).")
                             .font(font.weight(.semibold))
-                            #if os(macOS)
-                            .foregroundStyle(ArcaTheme.dim)
-                            #else
-                            .foregroundStyle(.secondary)
-                            #endif
+                            .foregroundStyle(secondaryColor)
                         .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
                             .fixedSize(horizontal: false, vertical: true)
@@ -112,13 +111,8 @@ struct MarkdownText: View {
             }
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
-                #if os(macOS)
-                RoundedRectangle(cornerRadius: 2).fill(ArcaTheme.dim).frame(width: 3)
-                inline(text).foregroundStyle(ArcaTheme.dim)
-                #else
-                RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
-                inline(text).foregroundStyle(.secondary)
-                #endif
+                RoundedRectangle(cornerRadius: 2).fill(secondaryColor).frame(width: 3)
+                inline(text).foregroundStyle(secondaryColor)
             }
         case .code(let language, let code):
             CodeBlock(language: language, code: code)
@@ -171,11 +165,7 @@ private struct CodeBlock: View {
             HStack {
                 Text((language ?? "code").lowercased())
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    #if os(macOS)
                     .foregroundStyle(ArcaTheme.dim)
-                    #else
-                    .foregroundStyle(.secondary)
-                    #endif
                 Spacer()
                 Button {
                     if ArcaClipboard.copy(code) {
@@ -196,16 +186,13 @@ private struct CodeBlock: View {
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .foregroundStyle(copied ? ArcaTheme.live : ArcaTheme.dim)
-                #else
-                .foregroundStyle(copied ? .green : .secondary)
-                #endif
+                .foregroundStyle(ArcaTheme.dim)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(ArcaTheme.surface)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
+                    .foregroundStyle(ArcaTheme.ink)
                     .font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled)
                     .padding(10)
