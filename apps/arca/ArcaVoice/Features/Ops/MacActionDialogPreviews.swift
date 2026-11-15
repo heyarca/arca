@@ -21,6 +21,11 @@ enum MacActionDialogPreviews {
         let task = ActionProposal(kind: "task", source: "paste", sender: "Rowan",
             subject: "Fictional review", summary: "Review the fictional agenda.",
             question: "Add a review task?", payloadJSON: "{}")
+        let calendar = ActionProposal(kind: "calendar", source: "paste", sender: "Rowan",
+            subject: "Fictional calendar meeting", summary: "Review the fictional planning agenda.",
+            question: "Add the planning conversation?",
+            payloadJSON: #"{"start":"2026-11-18T14:00:00Z","durationMinutes":45,"location":"Fictional Juniper planning room on the third floor, beside the north entrance"}"#)
+        container.mainContext.insert(calendar)
         container.mainContext.insert(proposal)
         container.mainContext.insert(task)
         container.mainContext.processPendingChanges()
@@ -50,13 +55,14 @@ enum MacActionDialogPreviews {
             capture("calendar-error", MacCalendarConnectContent(appleActive: false, appleCanRead: false,
                 googleActive: false, googleConnected: false, working: false,
                 note: "Fictional permission refusal. Calendar access was not granted. No event was created.",
-                connectApple: {}, connectGoogle: {}, done: {}))
+                connectApple: {}, connectGoogle: {}, done: {}), height: 580)
             capture("calendar-linked-busy", MacCalendarConnectContent(appleActive: true, appleCanRead: true,
                 googleActive: false, googleConnected: true, working: true, note: nil,
                 connectApple: {}, connectGoogle: {}, done: {}))
             capture("proposal-revision-error-narrow", ProposalCard.preview(proposal: proposal,
                 instruction: "Move the fictional conversation to the following afternoon.")
                 .padding(16), width: 380, native: true)
+            capture("proposal-calendar-details-narrow", ProposalCard(proposal: calendar).padding(16), width: 380)
             capture("proposal-revision-empty", ProposalCard.preview(proposal: task).padding(16), width: 380, native: true)
             capture("proposal-busy", ProposalCard.preview(proposal: task,
                 instruction: "Keep the fictional agenda.", busy: true).padding(16), width: 380, native: true)

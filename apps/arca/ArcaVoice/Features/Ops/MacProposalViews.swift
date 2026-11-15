@@ -78,6 +78,7 @@ struct MacPasteMessageContent: View {
 
 struct MacActionDialogButtonStyle: ButtonStyle {
     var prominent = false
+    var selected = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -86,7 +87,8 @@ struct MacActionDialogButtonStyle: ButtonStyle {
             .foregroundStyle(isEnabled ? (prominent ? ArcaTheme.primaryGlyph : ArcaTheme.ink) : ArcaTheme.mute)
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .background(prominent && isEnabled ? ArcaTheme.primaryButton : ArcaTheme.surface3, in: Capsule())
+            .background(prominent && isEnabled ? ArcaTheme.primaryButton
+                        : selected ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -188,7 +190,7 @@ struct ProposalCard: View {
                 } label: {
                     Text(L("바꾸기", "Change"))
                 }
-                .buttonStyle(MacActionDialogButtonStyle())
+                .buttonStyle(MacActionDialogButtonStyle(selected: revising))
                 .accessibilityAddTraits(revising ? .isSelected : [])
 
                 Spacer(minLength: 0)
