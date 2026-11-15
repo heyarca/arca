@@ -146,7 +146,14 @@ struct MacBrowserContent<Page: View>: View {
     }
 
     private var resultText: some View {
-        MarkdownText(lastResult, font: ArcaFont.font(15), tint: ArcaTheme.link)
+        Group {
+            if let last = steps.last, last.kind == .error,
+               last.detail.isEmpty, last.label == lastResult {
+                Text(lastResult)
+            } else {
+                MarkdownText(lastResult, font: ArcaFont.font(15), tint: ArcaTheme.link)
+            }
+        }
             .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
