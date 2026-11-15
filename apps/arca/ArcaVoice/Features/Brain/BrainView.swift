@@ -519,11 +519,18 @@ struct BrainView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Group {
-                        if fullText.isEmpty {
-                            Text(node.label)
-                        } else {
+                        if node.kind == .session, fullText.hasPrefix(node.label + ". ") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(node.label).fontWeight(.semibold)
+                                MarkdownText(String(fullText.dropFirst(node.label.count + 2)),
+                                             font: .system(.callout, design: .rounded),
+                                             tint: tint, secondaryColor: .white.opacity(0.92))
+                            }
+                        } else if !fullText.isEmpty, ["chat", "meeting", "brain"].contains(node.source) {
                             MarkdownText(fullText, font: .system(.callout, design: .rounded),
                                          tint: tint, secondaryColor: .white.opacity(0.92))
+                        } else {
+                            Text(fullText.isEmpty ? node.label : fullText)
                         }
                     }
                         .font(.system(.callout, design: .rounded))
