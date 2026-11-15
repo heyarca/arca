@@ -237,15 +237,41 @@ struct NotchBriefingCard: View {
     }
 
     private func section(_ title: String, items: [String], tint: Color, full: Bool = false) -> some View {
+        NotchBriefingSection(title: title, items: items, tint: tint, full: full)
+    }
+}
+
+struct NotchBriefingSection: View {
+    let title: String
+    let items: [String]
+    let tint: Color
+    var full = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(tint)
                 .frame(height: full ? nil : 16, alignment: .leading)
             ForEach(Array((full ? items : Array(items.prefix(2))).enumerated()), id: \.offset) { _, item in
-                Text("•  \(item)").arcaTypography(size: 13, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.dim).lineLimit(full ? nil : 1)
-                    .frame(height: full ? nil : 18, alignment: .leading).help(item)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if needsBullet(item) { Text("•") }
+                    if full {
+                        MarkdownText(item, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                    } else {
+                        MarkdownInlineText(item).lineLimit(1)
+                    }
+                }
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.dim)
+                .frame(height: full ? nil : 18, alignment: .leading).help(item)
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func needsBullet(_ item: String) -> Bool {
+        switch MarkdownBlockParser.parse(item).first {
+        case .bullets, .numbered: false
+        default: true
+        }
     }
 }
 
@@ -533,11 +559,22 @@ struct NotchLogRow: View {
     let text: String
     let isUser: Bool
 
+    @ViewBuilder private var messageBody: some View {
+        let blocks = MarkdownBlockParser.parse(text)
+        let tint = isUser ? ArcaTheme.userInk : ArcaTheme.link
+        if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
+            Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(paragraph), tint: tint))
+        } else {
+            MarkdownText(text, font: ArcaFont.font(16), tint: tint,
+                         secondaryColor: isUser ? ArcaTheme.userInk : ArcaTheme.dim)
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if isUser { Spacer(minLength: 30) }
             ArcaTextBubble(isUser: isUser) {
-                Text(text).fixedSize(horizontal: false, vertical: true)
+                messageBody.fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: isUser ? 272 : 312, alignment: isUser ? .trailing : .leading)
             if !isUser { Spacer(minLength: 30) }

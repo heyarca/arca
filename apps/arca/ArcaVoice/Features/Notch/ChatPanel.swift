@@ -72,7 +72,7 @@ struct ChatPanel: View {
         HStack(spacing: 8) {
             Image(systemName: "globe")
                 .foregroundStyle(.green)
-            Text(task)
+            MarkdownInlineText(task)
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.dim)
                 .lineLimit(2)

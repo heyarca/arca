@@ -146,7 +146,7 @@ struct MacBrowserContent<Page: View>: View {
     }
 
     private var resultText: some View {
-        Text(lastResult)
+        MarkdownText(lastResult, font: ArcaFont.font(15), tint: ArcaTheme.link)
             .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,7 +193,7 @@ struct MacBrowserContent<Page: View>: View {
 
     private func approvalCard(kind: BrowserAgent.Pending.Kind, text: String) -> some View {
         VStack(spacing: 0) {
-            ArcaActionCard(caption: text, symbol: kind == .approval ? "exclamationmark.circle" : "person") {
+            ArcaActionCard(caption: text, captionIsMarkdown: true, symbol: kind == .approval ? "exclamationmark.circle" : "person") {
                 Button { resolvePending(true) } label: {
                     (Text(kind == .approval ? L("확인이 필요해요 · ", "Needs your OK · ") : L("직접 해주세요 · ", "Your turn · "))
                         .foregroundStyle(ArcaTheme.mute)
@@ -278,13 +278,13 @@ private struct MacBrowserStepRow: View {
                 .frame(width: 18, height: 18)
                 .background(step.kind == .approval ? ArcaTheme.userBubble.opacity(0.65) : ArcaTheme.ink, in: Circle())
                 VStack(alignment: .leading, spacing: 1.33) {
-                    Text(step.label)
+                    stepLabel
                         .arcaTypography(size: 15, lineHeight: 20,
                                         weight: step.kind == .approval ? .medium : .regular, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink)
                         .lineLimit(1)
                     if !step.detail.isEmpty {
-                        Text(step.detail).arcaTypography(size: 13, lineHeight: 16,
+                        stepDetailPreview.arcaTypography(size: 13, lineHeight: 16,
                                                          weight: step.kind == .approval ? .medium : .regular)
                             .foregroundStyle(step.kind == .approval ? ArcaTheme.o1 : ArcaTheme.dim)
                             .lineLimit(1)
@@ -309,24 +309,20 @@ private struct MacBrowserStepRow: View {
             Button(L("단계 상세 보기", "Show step details")) { showsDetail = true }
         }
         .popover(isPresented: $showsDetail) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(step.label).arcaText(.headline)
-                    if !step.detail.isEmpty {
-                        Text(step.detail).arcaText(.sub)
-                    }
-                    if let thumbnail = step.thumbnail {
-                        Image(nsImage: thumbnail).resizable().scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                }
-                .textSelection(.enabled)
-                .foregroundStyle(ArcaTheme.ink)
-                .padding(20)
-            }
-            .frame(width: 400, height: step.thumbnail == nil ? 220 : 420)
-            .background(ArcaTheme.bg)
+            MacBrowserStepDetail(step: step)
         }
+    }
+
+    private var stepLabel: Text {
+        step.kind == .thought
+            ? Text(MarkdownInlineText.attributed(step.label, tint: ArcaTheme.link, allowsLinks: false))
+            : Text(step.label)
+    }
+
+    private var stepDetailPreview: Text {
+        step.hasGeneratedDetail
+            ? Text(MarkdownInlineText.attributed(step.detail, tint: ArcaTheme.link, allowsLinks: false))
+            : Text(step.detail)
     }
 
     private var symbol: String {
@@ -338,6 +334,51 @@ private struct MacBrowserStepRow: View {
         case .approval: "circle.fill"
         case .info: "flag.fill"
         }
+    }
+}
+
+private extension BrowserAgent.Step {
+    var hasGeneratedDetail: Bool {
+        switch kind {
+        case .approval, .result, .error: true
+        case .action, .thought, .info: false
+        }
+    }
+}
+
+struct MacBrowserStepDetail: View {
+    let step: BrowserAgent.Step
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Group {
+                    if step.kind == .thought {
+                        MarkdownInlineText(step.label)
+                    } else {
+                        Text(step.label)
+                    }
+                }.arcaText(.headline)
+                if !step.detail.isEmpty {
+                    Group {
+                        if step.hasGeneratedDetail {
+                            MarkdownText(step.detail, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                        } else {
+                            Text(step.detail)
+                        }
+                    }.arcaText(.sub)
+                }
+                if let thumbnail = step.thumbnail {
+                    Image(nsImage: thumbnail).resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .textSelection(.enabled)
+            .foregroundStyle(ArcaTheme.ink)
+            .padding(20)
+        }
+        .frame(width: 400, height: step.thumbnail == nil ? 220 : 420)
+        .background(ArcaTheme.bg)
     }
 }
 #endif

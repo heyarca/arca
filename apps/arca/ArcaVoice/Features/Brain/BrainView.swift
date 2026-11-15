@@ -518,7 +518,14 @@ struct BrainView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(fullText.isEmpty ? node.label : fullText)
+                    Group {
+                        if fullText.isEmpty {
+                            Text(node.label)
+                        } else {
+                            MarkdownText(fullText, font: .system(.callout, design: .rounded),
+                                         tint: tint, secondaryColor: .white.opacity(0.92))
+                        }
+                    }
                         .font(.system(.callout, design: .rounded))
                         .foregroundStyle(.white.opacity(0.92))
                         .textSelection(.enabled)
@@ -538,7 +545,9 @@ struct BrainView: View {
                                 HStack(alignment: .top, spacing: 6) {
                                     Image(systemName: "sparkle").font(.caption2).padding(.top, 3)
                                         .foregroundStyle(Color(hex: BrainEngine.NodeKind.insight.hex))
-                                    Text(line).font(.caption).foregroundStyle(.white.opacity(0.85))
+                                    MarkdownText(line, font: .caption, tint: Color(hex: BrainEngine.NodeKind.insight.hex),
+                                                 secondaryColor: .white.opacity(0.85))
+                                        .font(.caption).foregroundStyle(.white.opacity(0.85))
                                 }
                             }
                         }
