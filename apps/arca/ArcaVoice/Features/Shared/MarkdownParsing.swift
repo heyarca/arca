@@ -153,9 +153,10 @@ enum MarkdownInlineParser {
     /// Destinations/HTML are syntax, not prose. Never repair their bytes.
     private static func markupEnd(_ chars: [Character], from start: Int) -> Int? {
         if chars[start] == "<", let end = chars[(start + 1)...].firstIndex(of: ">") { return end + 1 }
-        if chars[start].isASCII && chars[start].isLetter {
+        if chars[start].isASCII && chars[start].isLetter,
+           start == 0 || !isSchemeCharacter(chars[start - 1]) {
             var end = start
-            while end < chars.count && (chars[end].isASCII && chars[end].isLetter || chars[end].isNumber || "+.-".contains(chars[end])) { end += 1 }
+            while end < chars.count && isSchemeCharacter(chars[end]) { end += 1 }
             if end < chars.count, chars[end] == ":",
                (String(chars[start..<end]).lowercased() == "mailto" || String(chars[end..<min(chars.count, end + 3)]) == "://") {
                 while end < chars.count && !chars[end].isWhitespace { end += 1 }
@@ -175,6 +176,10 @@ enum MarkdownInlineParser {
             cursor += 1
         }
         return chars.count
+    }
+
+    private static func isSchemeCharacter(_ character: Character) -> Bool {
+        character.isASCII && (character.isLetter || character.isNumber || "+.-".contains(character))
     }
 
     private static func codeEnd(_ chars: [Character], from start: Int) -> Int {

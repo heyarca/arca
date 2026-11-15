@@ -141,6 +141,31 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(MarkdownBlockParser.parse("- [x] done\n- [ ] pending"), [.bullets(["[x] done", "[ ] pending"])])
     }
 
+    func testLongOrdinaryTokensDoNotRescanEverySuffix() {
+        let routes: [(String) -> AttributedString] = [
+            { MarkdownInlineParser.parse($0) },
+            { MarkdownInlineParser.compact("**예시.**은 " + $0) }
+        ]
+        for (routeIndex, route) in routes.enumerated() {
+            _ = route("warmup")
+            var medians: [UInt64] = []
+            for count in [1000, 2000, 4000, 8000] {
+                let source = String(repeating: "a", count: count)
+                var samples: [UInt64] = []
+                for _ in 0..<3 {
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    let parsed = route(source)
+                    samples.append(DispatchTime.now().uptimeNanoseconds - start)
+                    XCTAssertEqual(text(parsed), (routeIndex == 0 ? "" : "예시.은 ") + source)
+                }
+                medians.append(samples.sorted()[1])
+            }
+            // Eight times the input may cost more than eight times on a shared
+            // runner, but must not show the prior roughly 64x suffix-rescan cost.
+            XCTAssertLessThan(medians[3], medians[0] * 20)
+        }
+    }
+
     func testStreamingPrefixesHaveNoInsertedTokens() {
         let source = "**\"가상 기록\"**는 `**코드.**은`과 \\(a_b * c\\)를 담아요."
         for count in 0...source.count {
