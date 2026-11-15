@@ -38,6 +38,8 @@ enum ArcaCraftPreviews {
         private let source = """
         > A fictional quoted note.
 
+        A **bold \\(a_b\\) span** and [formula $x$](https://example.test/math).
+
         - First item
         - **Second item**
 
