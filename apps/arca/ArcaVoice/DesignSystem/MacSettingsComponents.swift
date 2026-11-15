@@ -105,6 +105,7 @@ extension View {
             }
             .menuStyle(.button).buttonStyle(MacSettingsButtonStyle()).menuIndicator(.hidden)
             .accessibilityLabel(title)
+            .accessibilityValue(value)
         }
     }
 

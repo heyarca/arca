@@ -5,11 +5,7 @@ import AppKit
 #endif
 
 enum SettingsStatusColor {
-    #if os(macOS)
-    static let success = ArcaTheme.live
-    #else
     static let success = Color.adaptive(light: 0x237A3B, dark: 0x52DB73)
-    #endif
 }
 
 struct SettingsView: View {
@@ -121,7 +117,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
                         Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                            .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
+                            .foregroundStyle(granted ? ArcaTheme.live : ArcaTheme.o1)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(permission.title)
                             Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
@@ -130,7 +126,7 @@ struct SettingsView: View {
                                 #else
                                 .font(.caption)
                                 #endif
-                                .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
+                                .foregroundStyle(granted ? ArcaTheme.live : ArcaTheme.o1)
                         }
                         Spacer()
                         if !granted {
@@ -174,7 +170,7 @@ struct SettingsView: View {
                                 #else
                                 .font(.caption)
                                 #endif
-                                .foregroundStyle(SettingsStatusColor.success)
+                                .foregroundStyle(ArcaTheme.live)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
                                 #if os(macOS)
@@ -311,7 +307,7 @@ struct SettingsView: View {
                         .frame(width: 20)
                         #if os(macOS)
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                         ? SettingsStatusColor.success : ArcaTheme.dim)
+                                         ? ArcaTheme.live : ArcaTheme.dim)
                         #else
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                          ? SettingsStatusColor.success : .secondary)
@@ -328,7 +324,7 @@ struct SettingsView: View {
                             #endif
                             #if os(macOS)
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                             ? SettingsStatusColor.success : ArcaTheme.dim)
+                                             ? ArcaTheme.live : ArcaTheme.dim)
                             #else
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                              ? SettingsStatusColor.success : .secondary)
@@ -352,7 +348,11 @@ struct SettingsView: View {
                         .disabled(!connectorHub.isConfigured || connectingSlug == connector.slug)
                     } else {
                         Image(systemName: "checkmark.circle.fill")
+                            #if os(macOS)
+                            .foregroundStyle(ArcaTheme.live)
+                            #else
                             .foregroundStyle(SettingsStatusColor.success)
+                            #endif
                     }
                 }
             }
