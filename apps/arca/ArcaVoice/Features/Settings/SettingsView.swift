@@ -5,7 +5,11 @@ import AppKit
 #endif
 
 enum SettingsStatusColor {
+    #if os(macOS)
+    static let success = ArcaTheme.live
+    #else
     static let success = Color.adaptive(light: 0x237A3B, dark: 0x52DB73)
+    #endif
 }
 
 struct SettingsView: View {
@@ -61,6 +65,9 @@ struct SettingsView: View {
     @State private var saved = false
 
     var body: some View {
+        #if os(macOS)
+        MacSettingsPage { fullSections }
+        #else
         Form {
             #if os(iOS)
             simpleSections.listRowBackground(ArcaTheme.surface)
@@ -75,6 +82,7 @@ struct SettingsView: View {
         #elseif os(macOS)
         .scrollContentBackground(.hidden)
         .background(ArcaTheme.bg)
+        #endif
         #endif
         .navigationTitle(L("설정", "Settings"))
         #if os(iOS)
@@ -115,7 +123,11 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(permission.title)
                             Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
+                                #if os(macOS)
+                                .arcaTypography(size: 13, lineHeight: 18)
+                                #else
                                 .font(.caption)
+                                #endif
                                 .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         }
                         Spacer()
@@ -125,13 +137,29 @@ struct SettingsView: View {
                                    : L("설정 열기", "Open Settings")) {
                                 permissionCoach.begin(permission)
                             }
+                            #if os(macOS)
+                            .buttonStyle(MacSettingsButtonStyle())
+                            #else
                             .buttonStyle(.borderedProminent)
+                            #endif
+                            #if os(macOS)
+                            .controlSize(.regular)
+                            #else
                             .controlSize(.small)
+                            #endif
                         }
                     }
                     Text(permission.why)
+                        #if os(macOS)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        #else
                         .font(.caption)
+                        #endif
+                        #if os(macOS)
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .foregroundStyle(.secondary)
+                        #endif
                         .fixedSize(horizontal: false, vertical: true)
 
                     if permissionCoach.grantedJustNow == permission,
@@ -139,11 +167,19 @@ struct SettingsView: View {
                         HStack(spacing: 8) {
                             Text(L("허용했어요. 다시 시작하면 적용돼요.",
                                    "Allowed. Restart ARCA to apply it."))
+                                #if os(macOS)
+                                .arcaTypography(size: 13, lineHeight: 18)
+                                #else
                                 .font(.caption)
+                                #endif
                                 .foregroundStyle(SettingsStatusColor.success)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
+                                #if os(macOS)
+                                .controlSize(.regular)
+                                #else
                                 .controlSize(.small)
+                                #endif
                         }
                     }
                 }
@@ -183,15 +219,27 @@ struct SettingsView: View {
             }
 
             Text(transcriptionEngine.detail)
+                #if os(macOS)
+                .arcaTypography(size: 13, lineHeight: 18)
+                #else
                 .font(.caption)
+                #endif
+                #if os(macOS)
+                .foregroundStyle(ArcaTheme.dim)
+                #else
                 .foregroundStyle(.secondary)
+                #endif
                 .fixedSize(horizontal: false, vertical: true)
 
             if transcriptionEngine == .cloudDiarized, !EngineFactory.hasFinalPassKey {
                 Label(L("인터넷에 연결되면 이 엔진이 자동으로 켜져요.",
                         "This engine turns on by itself once you're online."),
                       systemImage: "exclamationmark.triangle.fill")
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    #else
                     .font(.caption)
+                    #endif
                     .foregroundStyle(ArcaTheme.o1)
             }
         } header: {
@@ -217,16 +265,34 @@ struct SettingsView: View {
                     Label(L("Composio 키를 넣으면 커넥터를 연결할 수 있어요",
                             "Add a Composio key to link connectors"),
                           systemImage: "exclamationmark.triangle.fill")
+                        #if os(macOS)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                        #else
                         .font(.callout.weight(.semibold))
+                        #endif
                         .foregroundStyle(ArcaTheme.o1)
                     Text(L("아래에 키와 사용자 ID를 넣어주세요. 맥에서는 ~/.arca/connections.json 파일이 있으면 자동으로 읽어요.",
                            "Enter a key and user ID below. On the Mac, ARCA reads ~/.arca/connections.json automatically."))
+                        #if os(macOS)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        #else
                         .font(.caption)
+                        #endif
+                        #if os(macOS)
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .foregroundStyle(.secondary)
+                        #endif
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 SecureField(L("Composio API 키", "Composio API key"), text: $composioKey)
+                #if os(macOS)
+                .macSettingsField(L("Composio API 키", "Composio API key"))
+                #endif
                 TextField(L("Composio 사용자 ID", "Composio user ID"), text: $composioUserId)
+                #if os(macOS)
+                .macSettingsField(L("Composio 사용자 ID", "Composio user ID"))
+                #endif
                 Button(L("키 저장하기", "Save key")) {
                     saveComposioCredentials()
                 }
@@ -238,24 +304,46 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Image(systemName: connector.symbol)
                         .frame(width: 20)
+                        #if os(macOS)
+                        .foregroundStyle(connectorHub.accounts[connector.slug] != nil
+                                         ? SettingsStatusColor.success : ArcaTheme.dim)
+                        #else
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                          ? SettingsStatusColor.success : .secondary)
+                        #endif
                     VStack(alignment: .leading, spacing: 1) {
                         Text(connector.displayName)
                         Text(connectorHub.accounts[connector.slug] != nil
                              ? L("연결됨", "Connected")
                              : L("미연결", "Not connected"))
+                            #if os(macOS)
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            #else
                             .font(.caption)
+                            #endif
+                            #if os(macOS)
+                            .foregroundStyle(connectorHub.accounts[connector.slug] != nil
+                                             ? SettingsStatusColor.success : ArcaTheme.dim)
+                            #else
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                              ? SettingsStatusColor.success : .secondary)
+                            #endif
                     }
                     Spacer()
                     if connectorHub.accounts[connector.slug] == nil {
                         Button(L("연결하기", "Connect")) {
                             connectFromSettings(connector)
                         }
+                        #if os(macOS)
+                        .buttonStyle(MacSettingsButtonStyle())
+                        #else
                         .buttonStyle(.bordered)
+                        #endif
+                        #if os(macOS)
+                        .controlSize(.regular)
+                        #else
                         .controlSize(.small)
+                        #endif
                         .disabled(!connectorHub.isConfigured || connectingSlug == connector.slug)
                     } else {
                         Image(systemName: "checkmark.circle.fill")
@@ -346,8 +434,16 @@ struct SettingsView: View {
             .disabled(NightlyDigest.shared.isRunning)
             if let result = NightlyDigest.shared.lastResult {
                 Text(result)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    #else
                     .font(.caption)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
             }
         } header: {
@@ -534,6 +630,10 @@ struct SettingsView: View {
                 TextField(L("이름 (받아쓰기에서 내 말에 붙어요)",
                             "Your name (shown on what you say in transcripts)"),
                           text: $ownerName)
+                #if os(macOS)
+                .macSettingsField(L("이름 (받아쓰기에서 내 말에 붙어요)",
+                            "Your name (shown on what you say in transcripts)"))
+                #endif
                 Picker(L("받아쓰기 언어", "Transcription language"), selection: $localeID) {
                     Text(L("자동 (말하는 언어를 알아봐요)", "Automatic (detects your language)")).tag("auto")
                     Text(L("한국어", "Korean")).tag("ko-KR")
@@ -543,8 +643,17 @@ struct SettingsView: View {
 
             Section {
                 SecureField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"), text: $openAIKey)
+                #if os(macOS)
+                .macSettingsField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"))
+                #endif
                 SecureField(L("ElevenLabs API 키", "ElevenLabs API key"), text: $elevenLabsKey)
+                #if os(macOS)
+                .macSettingsField(L("ElevenLabs API 키", "ElevenLabs API key"))
+                #endif
                 SecureField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"), text: $anthropicKey)
+                #if os(macOS)
+                .macSettingsField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"))
+                #endif
                 Button(saved ? L("저장했어요", "Saved") : L("키 저장하기", "Save keys")) {
                     #if os(iOS)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -578,8 +687,14 @@ struct SettingsView: View {
                        isOn: $ambientHarvest)
                 TextField(L("나를 부르는 Slack 핸들", "Slack handles that ping me"),
                           text: $slackMentionHandles)
+                #if os(macOS)
+                .macSettingsField(L("나를 부르는 Slack 핸들", "Slack handles that ping me"))
+                #endif
                 TextField(L("무시할 내 Slack 이름", "My Slack names to ignore"),
                           text: $slackSelfNames)
+                #if os(macOS)
+                .macSettingsField(L("무시할 내 Slack 이름", "My Slack names to ignore"))
+                #endif
             } footer: {
                 Text(L("Slack 핸들과 이름은 쉼표로 구분해 적어주세요. ARCA는 나를 부르거나 내가 처리할 일만 찾아요. 여기 적은 내 이름으로 온 메시지는 건너뛰어요. 답장은 내가 확인해야 보내요.",
                        "Separate Slack handles and names with commas. ARCA only looks for pings and real asks. Messages from your own names here are skipped. Replies go out only after you approve them."))
@@ -591,8 +706,16 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("문서함", "Document vault"))
                         Text(documentVaultDisplayPath)
+                            #if os(macOS)
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            #else
                             .font(.caption)
+                            #endif
+                            #if os(macOS)
+                            .foregroundStyle(ArcaTheme.dim)
+                            #else
                             .foregroundStyle(.secondary)
+                            #endif
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -623,8 +746,16 @@ struct SettingsView: View {
                     }
                 }
                 Text((AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly).detail)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    #else
                     .font(.caption)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
             } header: {
                 Text(L("ARCA 자율성", "ARCA Autonomy"))
             } footer: {
@@ -655,6 +786,9 @@ struct SettingsView: View {
                          "Email a summary when a meeting ends"),
                        isOn: $autoEmailSummary)
                 TextField(L("받는 사람 이메일", "Recipient email"), text: $emailRecipient)
+                #if os(macOS)
+                .macSettingsField(L("받는 사람 이메일", "Recipient email"))
+                #endif
                     .disabled(!autoEmailSummary)
                     .onChange(of: emailRecipient) { _, value in
                         AccountDefaults.set(value, for: "summaryEmailRecipient")
@@ -768,13 +902,22 @@ struct SettingsView: View {
 
     private var accountSection: some View {
         Section {
+            #if os(macOS)
+            MacSettingsAccountSummary(name: currentAccount.displayName,
+                isDefault: AccountStore.isDefault(currentAccount.id),
+                email: currentAccount.email, notice: accountNotice)
+            #else
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(currentAccount.displayName)
                         .font(.headline)
                     if AccountStore.isDefault(currentAccount.id) {
                         Text(L("기본 계정", "Default account"))
+                            #if os(macOS)
+                            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                            #else
                             .font(.caption.weight(.semibold))
+                            #endif
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(.secondary.opacity(0.14), in: Capsule())
@@ -782,15 +925,28 @@ struct SettingsView: View {
                 }
                 if let email = currentAccount.email, !email.isEmpty {
                     Text(email)
+                        #if os(macOS)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        #else
                         .font(.caption)
+                        #endif
+                        #if os(macOS)
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .foregroundStyle(.secondary)
+                        #endif
                 }
                 if let accountNotice {
                     Text(accountNotice)
+                        #if os(macOS)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        #else
                         .font(.caption)
+                        #endif
                         .foregroundStyle(ArcaTheme.o1)
                 }
             }
+            #endif
 
             Menu {
                 ForEach(accounts) { account in
