@@ -209,6 +209,10 @@ enum NotchCraftPreviews {
                         NotchLogRow(text: message, isUser: true)
                         NotchLogRow(text: message, isUser: false)
                         NotchLogRow(text: "Streaming **unfinished and `code", isUser: false)
+                        NotchLogRow(text: "📎 Shared text: **raw_evidence** from file_name_v2.md",
+                                    isUser: true, rendersMarkdown: false)
+                        NotchLogRow(text: "Couldn't read this. HTTP 500: **bad_request** [x](https://example.invalid)",
+                                    isUser: false, rendersMarkdown: false)
                     }.frame(width: 342)
                     VStack(alignment: .leading, spacing: 20) {
                         NotchBriefingSection(title: "Compact briefing", items: briefing, tint: ArcaTheme.o1)
