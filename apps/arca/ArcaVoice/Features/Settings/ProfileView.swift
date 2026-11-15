@@ -22,6 +22,7 @@ struct ProfileView: View {
     #if os(macOS)
     var body: some View {
         MacProfileEditor(profile: $profile, pickedItem: $pickedItem, localPhoto: localPhoto,
+                         fallbackNames: [AccountDefaults.string("cloudAccountName") ?? "", ownerName],
                          loaded: loaded, saving: saving, notice: notice, onSave: save)
             .navigationTitle(L("프로필", "Profile"))
             .task { await load() }
@@ -180,6 +181,8 @@ struct MacProfileEditor: View {
     @Binding var profile: ArcaProfileClient.Profile
     @Binding var pickedItem: PhotosPickerItem?
     let localPhoto: Data?
+    /// What the Profile page shows for the owner while the name field is blank.
+    let fallbackNames: [String]
     let loaded: Bool
     let saving: Bool
     let notice: String?
@@ -189,7 +192,9 @@ struct MacProfileEditor: View {
         MacSettingsPage {
             Section {
                 HStack(spacing: 16) {
-                    let name = profile.displayName.trimmingCharacters(in: .whitespaces)
+                    let name = ([profile.displayName] + fallbackNames)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .first { !$0.isEmpty } ?? L("나", "Me")
                     let remotePhoto = profile.avatarUrl
                     PhotosPicker(selection: $pickedItem, matching: .images) {
                         ProfileIdentityAvatar(name: name, photo: localPhoto, url: remotePhoto, size: 64)

@@ -57,6 +57,7 @@ private struct MacProfileEditorFixture: View {
     var body: some View {
         MacProfileEditor(profile: $profile, pickedItem: $pickedItem,
                          localPhoto: state == "photo" ? Self.portrait : nil,
+                         fallbackNames: state == "loading" ? ["Mira Rowan"] : [],
                          loaded: state != "loading", saving: state == "saving",
                          notice: notice, onSave: { })
     }
