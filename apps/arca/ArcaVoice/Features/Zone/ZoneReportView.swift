@@ -12,6 +12,8 @@ struct ZoneReportView: View {
     @State private var index = 0
     @State private var vitals = VitalsEngine.shared
 
+    init(zone: ZoneEngine) { self.zone = zone }
+
     #if DEBUG
     private var previewHandled: [ZoneEngine.HandledItem]?
     private var previewAttentionCount: Int?
