@@ -190,7 +190,7 @@ struct ContextView: View {
                     Text(L("생각하는 중이에요", "Thinking")).font(.caption).foregroundStyle(.white.opacity(0.6))
                 }
             } else if let directReply {
-                MarkdownText(directReply, font: .subheadline, tint: Self.ember, secondaryColor: .white.opacity(0.9))
+                Text(directReply)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(12)
@@ -298,7 +298,8 @@ private struct SuggestionCard: View {
                     MarkdownInlineText(suggestion.label, tint: ember, allowsLinks: false)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                    MarkdownInlineText(result ?? suggestion.detail, tint: ember, allowsLinks: false)
+                    (result.map { Text($0) }
+                     ?? Text(MarkdownInlineText.attributed(suggestion.detail, tint: ember, allowsLinks: false)))
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
                         .lineLimit(3)
