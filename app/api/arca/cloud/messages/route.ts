@@ -5,6 +5,9 @@ export const maxDuration = 300;
 import { authorizeInvite, composioEntity } from "@/lib/cloud";
 import { meterCloud } from "@/lib/cloud-meter";
 import { callOpenAI, fromOpenAIResponse, needsUnsupportedTool, toAnthropicStream, toOpenAIRequest } from "@/lib/anthropic-compat";
+import { isChatRouter, isChatTurn } from "@/lib/arca/monthly-limits-logic";
+import { CHAT_TURN_MODEL_PREFIX, checkChatCap } from "@/lib/arca/monthly-limits";
+import { record } from "@/lib/arca/usage";
 
 // A long meeting's structured report runs past 8K output tokens, and a cut-off
 // tool call is a summary that fails outright. The meter bounds the spend.
@@ -35,6 +38,22 @@ export async function POST(req: Request): Promise<Response> {
   // Anthropic wants an opaque id here, not an email — reuse the entity hash.
   body.metadata = { user_id: composioEntity(auth.email) };
 
+  // Monthly chat cap: only a user-sent chat message counts (see isChatTurn).
+  // Over the cap the user gets a normal assistant reply saying so, and no
+  // provider is called. Under it, the turn is counted once the provider
+  // accepted the request (a failed call doesn't use up the month).
+  const chatTurn = isChatTurn(body);
+  if (chatTurn) {
+    const capped = await checkChatCap(auth.email, body.stream === true);
+    if (capped) return capped;
+  } else if (isChatRouter(body)) {
+    // The quick routing look in front of every chat message. Over the cap it
+    // gets the notice instead of a `route` tool call; the app reads that as
+    // "answer inline", and the turn that follows is the one that shows it.
+    const capped = await checkChatCap(auth.email, false);
+    if (capped) return capped;
+  }
+
   if (needsUnsupportedTool(body)) {
     return Response.json({ type: "error", error: { type: "invalid_request_error", message: "computer use is not available on ARCA Cloud" } }, { status: 400 });
   }
@@ -44,6 +63,9 @@ export async function POST(req: Request): Promise<Response> {
   if (!upstream.ok) {
     const detail = (await upstream.text()).slice(0, 300);
     return Response.json({ type: "error", error: { type: "api_error", message: `upstream ${upstream.status}: ${detail}` } }, { status: upstream.status === 429 ? 429 : 502 });
+  }
+  if (chatTurn) {
+    await record({ owner: `email:${auth.email}`, kind: "chat", model: `${CHAT_TURN_MODEL_PREFIX}${model}`, ok: true });
   }
   if (body.stream) {
     return new Response(toAnthropicStream(upstream.body!), {

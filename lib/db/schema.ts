@@ -710,3 +710,26 @@ export const maxRunners = pgTable("max_runners", {
   caps: jsonb("caps").$type<string[]>().notNull().default([]),
   lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Free-tier enrollments (`/api/arca/cloud/enroll`): one row per device handed
+ * a grant, so a renewal is told apart from a new identity and new identities
+ * can be counted per IP hash and per day. Created on first use by
+ * lib/arca/enrollments.ts (mirrors drizzle/0010_cloud_enrollments.sql).
+ */
+export const cloudEnrollments = pgTable(
+  "cloud_enrollments",
+  {
+    deviceId: text("device_id").primaryKey(),
+    /** sha256(ip + UTC day + server secret) — counts, can't identify. */
+    ipHash: text("ip_hash"),
+    platform: text("platform"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastEnrolledAt: timestamp("last_enrolled_at", { withTimezone: true }).notNull().defaultNow(),
+    enrollCount: integer("enroll_count").notNull().default(1),
+  },
+  (table) => [
+    index("cloud_enrollments_ip_created_idx").on(table.ipHash, table.createdAt),
+    index("cloud_enrollments_created_idx").on(table.createdAt),
+  ],
+);

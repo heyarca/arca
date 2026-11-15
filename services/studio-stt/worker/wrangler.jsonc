@@ -1,0 +1,9 @@
+{
+  "name": "arca-studio-stt",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "vpc_services": [
+    { "binding": "STUDIO", "service_id": "01a1ce92-01b7-7ad0-97ef-95982f8becc7" }
+  ]
+}
