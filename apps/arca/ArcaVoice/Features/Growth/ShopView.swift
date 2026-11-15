@@ -8,7 +8,11 @@ struct ShopView: View {
     @State private var wearing = ArcaSkins.current.id
     @State private var shortFor: String?
 
+    #if os(macOS)
+    private let columns = [GridItem(.adaptive(minimum: 170), spacing: 14, alignment: .top)]
+    #else
     private let columns = [GridItem(.adaptive(minimum: 170), spacing: 14)]
+    #endif
 
     var body: some View {
         ScrollView {
@@ -113,7 +117,7 @@ private struct MacShopEarnList: View {
     private var events: [CompanionProgress.Event] { CompanionProgress.Event.allCases.filter { $0.coins > 0 } }
 
     var body: some View {
-        ArcaListCard {
+        VStack(spacing: 0) {
             ForEach(events, id: \.self) { event in
                 ArcaListRow(showsSeparator: event != events.last) {
                     ViewThatFits(in: .horizontal) {
@@ -131,6 +135,8 @@ private struct MacShopEarnList: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private func rewards(_ event: CompanionProgress.Event) -> some View {
@@ -196,6 +202,7 @@ private struct ShopSkinCard: View {
             .padding(.vertical, 14)
             #if os(macOS)
             .padding(.horizontal, 12)
+            .frame(maxHeight: .infinity, alignment: .top)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay {
                 if wearing {
