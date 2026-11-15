@@ -252,12 +252,15 @@ struct NotchBriefingSection: View {
             Text(title).arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(tint)
                 .frame(height: full ? nil : 16, alignment: .leading)
             ForEach(Array((full ? items : Array(items.prefix(2))).enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if needsBullet(item) { Text("•") }
+                Group {
                     if full {
-                        MarkdownText(item, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if needsBullet(item) { Text("•") }
+                            MarkdownText(item, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                        }
                     } else {
-                        MarkdownInlineText(item).lineLimit(1)
+                        (Text(needsBullet(item) ? "•  " : "")
+                         + Text(MarkdownInlineText.attributed(item, tint: ArcaTheme.link))).lineLimit(1)
                     }
                 }
                 .arcaTypography(size: 13, lineHeight: 18)
