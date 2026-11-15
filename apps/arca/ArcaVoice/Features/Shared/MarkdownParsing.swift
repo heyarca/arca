@@ -80,6 +80,9 @@ enum MarkdownInlineParser {
         var buffer = ""
         var i = 0
         while i < chars.count {
+            if let end = markupEnd(chars, from: i) {
+                buffer += String(chars[i..<end]); i = end; continue
+            }
             if chars[i] == "`" {
                 let end = codeEnd(chars, from: i)
                 buffer += String(chars[i..<end]); i = end
@@ -97,7 +100,7 @@ enum MarkdownInlineParser {
             } else if chars[i] == "$", i + 1 < chars.count, chars[i + 1] == "$" {
                 closing = ["$", "$"]; openingLength = 2
             } else if chars[i] == "$", i + 1 < chars.count,
-                      !chars[i + 1].isWhitespace, !chars[i + 1].isNumber {
+                      !chars[i + 1].isWhitespace {
                 closing = ["$"]; openingLength = 1
             }
             if openingLength > 0 {
@@ -109,6 +112,8 @@ enum MarkdownInlineParser {
                     end += 1
                 }
                 let found = end < chars.count && Array(chars[end..<min(chars.count, end + closing.count)]) == closing
+                    && (closing.count > 1 || (!chars[end - 1].isWhitespace
+                        && (end + 1 == chars.count || !chars[end + 1].isNumber)))
                 // An unclosed dollar may be ordinary prose; backslash and double-
                 // dollar delimiters remain literal while an answer is streaming.
                 if found || openingLength == 2 {
@@ -122,6 +127,21 @@ enum MarkdownInlineParser {
         }
         if !buffer.isEmpty { result.append(Segment(text: buffer, literal: false)) }
         return result
+    }
+
+    /// Destinations/HTML are syntax, not prose. Never repair their bytes.
+    private static func markupEnd(_ chars: [Character], from start: Int) -> Int? {
+        if chars[start] == "<", let end = chars[(start + 1)...].firstIndex(of: ">") { return end + 1 }
+        guard chars[start] == "]", start + 1 < chars.count, chars[start + 1] == "(" else { return nil }
+        var depth = 1
+        var cursor = start + 2
+        while cursor < chars.count {
+            if chars[cursor] == "\\" { cursor += 2; continue }
+            if chars[cursor] == "(" { depth += 1 }
+            if chars[cursor] == ")" { depth -= 1; if depth == 0 { return cursor + 1 } }
+            cursor += 1
+        }
+        return chars.count
     }
 
     private static func codeEnd(_ chars: [Character], from start: Int) -> Int {
@@ -144,6 +164,9 @@ enum MarkdownInlineParser {
         var open = false
         var i = 0
         while i < chars.count {
+            if let end = markupEnd(chars, from: i) {
+                output += String(chars[i..<end]); i = end; continue
+            }
             if chars[i] == "\\", i + 1 < chars.count {
                 output += String(chars[i...i + 1]); i += 2; continue
             }
@@ -218,14 +241,16 @@ enum MarkdownBlockParser {
                     index += 1; code.append(lines[index])
                 }
                 blocks.append(.code(language: nil, code: code.joined(separator: "\n")))
-            } else if line == "\\[" || line == "$$" {
-                let closing = line == "\\[" ? "\\]" : "$$"
+            } else if line.hasPrefix("\\[") || line.hasPrefix("$$") {
+                let closing = line.hasPrefix("\\[") ? "\\]" : "$$"
                 var source = [raw]
-                index += 1
-                while index < lines.count {
-                    source.append(lines[index])
-                    if lines[index].trimmingCharacters(in: .whitespaces) == closing { break }
+                if !line.dropFirst(2).contains(closing) {
                     index += 1
+                    while index < lines.count {
+                        source.append(lines[index])
+                        if lines[index].contains(closing) { break }
+                        index += 1
+                    }
                 }
                 blocks.append(.literal(source.joined(separator: "\n")))
             } else if line.isEmpty {

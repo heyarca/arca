@@ -49,8 +49,16 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(parsed), "web mail bad local data image")
     }
 
+    func testNormalizationDoesNotMutateLinkDestinationsOrHTML() throws {
+        let source = #"[source](https://example.test/**예시.**은)"#
+        let parsed = MarkdownInlineParser.parse(source)
+        let native = try AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        XCTAssertEqual(parsed.runs.first!.link, native.runs.first!.link)
+        XCTAssertEqual(text(MarkdownInlineParser.parse(#"<span title="**예시.**은">literal</span>"#)), #"<span title="**예시.**은">literal</span>"#)
+    }
+
     func testMathSourceIsPreservedWithoutTypesetting() {
-        for source in [#"\(a_b * c\)"#, #"\[a_b * c\]"#, #"$$a_b * c$$"#, #"$a_b * c$"#,
+        for source in [#"\(a_b * c\)"#, #"\[a_b * c\]"#, #"$$a_b * c$$"#, #"$a_b * c$"#, #"$2*x*$"#,
                        #"\(a_b * unfinished"#, "$$a_b * unfinished", "$5 and $10"] {
             XCTAssertEqual(text(MarkdownInlineParser.parse(source)), source)
         }
@@ -95,7 +103,7 @@ final class MarkdownParsingTests: XCTestCase {
     }
 
     func testDisplayMathBypassesBlockGrammar() {
-        for source in ["\\[\n- a_b\n=\n\\]", "$$\n* a_b\n$$", "\\[\n# unfinished"] {
+        for source in ["\\[\n- a_b\n=\n\\]", "$$\n* a_b\n$$", "$$a\n- b\n$$", "\\[a\n* b\n\\]", "\\[\n# unfinished"] {
             XCTAssertEqual(MarkdownBlockParser.parse(source), [.literal(source)])
         }
     }
