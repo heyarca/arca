@@ -100,7 +100,6 @@ struct ReplyApprovalRow: View {
                     .foregroundStyle(ArcaSkins.current.mid)
                     #endif
                     .padding(.top, 1)
-                #if os(macOS)
                 Group {
                     if let question = proposal.question, !question.isEmpty {
                         MarkdownInlineText(question, tint: ArcaTheme.link)
@@ -108,13 +107,12 @@ struct ReplyApprovalRow: View {
                         Text(questionText)
                     }
                 }
+                #if os(macOS)
                 .arcaTypography(size: adaptiveStyle ? 16 : 13, lineHeight: adaptiveStyle ? 20 : 18, weight: .semibold)
-                .lineLimit(3)
                 #else
-                Text(questionText)
-                    .font(.caption.weight(.bold))
-                    .lineLimit(3)
+                .font(.caption.weight(.bold))
                 #endif
+                .lineLimit(3)
                 Spacer()
                 Text(proposal.createdAt, style: .relative)
                     #if os(macOS)
