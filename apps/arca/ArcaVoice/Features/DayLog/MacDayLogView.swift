@@ -295,7 +295,7 @@ struct MacDayContent: View {
                                          + session.createdAt.formatted(date: .omitted, time: .shortened))
                                         .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "chevron.right").font(.system(size: 16)).foregroundStyle(ArcaTheme.mute)
+                                ArcaRowChevron()
                             }
                         }
                         .contentShape(Rectangle())

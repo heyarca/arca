@@ -361,6 +361,17 @@ struct ArcaCompanionGlow: View {
     }
 }
 
+/// The trailing chevron of a navigating row: the 16 pt line glyph of the Mac frames.
+struct ArcaRowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Color.adaptive(light: 0xA3A7B0, dark: 0x6B6E76))
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+    }
+}
+
 #endif
 struct ArcaComposerShell<Content: View>: View {
     var desktop = false

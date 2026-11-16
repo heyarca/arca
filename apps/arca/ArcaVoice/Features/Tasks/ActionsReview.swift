@@ -1086,10 +1086,14 @@ struct ActionsAttachmentRow: View {
             }
             Spacer(minLength: 0)
             if fileURL != nil {
+                #if os(macOS)
+                ArcaRowChevron()
+                #else
                 Image(systemName: "chevron.right")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(ArcaTheme.mute)
                     .accessibilityHidden(true)
+                #endif
             }
         }
         .contentShape(Rectangle())

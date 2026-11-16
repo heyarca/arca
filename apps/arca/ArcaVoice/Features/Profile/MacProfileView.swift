@@ -245,8 +245,7 @@ struct MacProfileView: View {
                         Text(hub.accounts[slug] == nil ? L("연결", "Connect") : L("연결됨", "Connected"))
                             .foregroundStyle(hub.accounts[slug] == nil ? ArcaTheme.link : ArcaTheme.mute)
                         if hub.accounts[slug] != nil {
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
-                                .frame(width: 18).foregroundStyle(ArcaTheme.mute)
+                            ArcaRowChevron()
                         }
                     }.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .frame(height: 44).padding(.horizontal, 18)
