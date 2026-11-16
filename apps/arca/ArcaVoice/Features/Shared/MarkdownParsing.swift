@@ -60,8 +60,11 @@ enum MarkdownInlineParser {
         for block in MarkdownBlockParser.parse(source) {
             if !result.characters.isEmpty { result += AttributedString(" ") }
             switch block {
-            case .heading(_, let text), .paragraph(let text), .quote(let text):
+            case .heading(_, let text), .quote(let text):
                 result += parse(text)
+            case .paragraph(let text):
+                // One-line previews keep flattening paragraph line breaks.
+                result += parse(text.replacingOccurrences(of: "\n", with: " "))
             case .bullets(let items):
                 for (index, item) in items.enumerated() {
                     if let task = taskListItem(item) {
@@ -266,10 +269,25 @@ enum MarkdownBlockParser {
     }
 
     static func parse(_ markdown: String) -> [Block] {
+        located(markdown).map(\.block)
+    }
+
+    /// The leading paragraph and the source after it, for callers that style
+    /// the first paragraph differently. Nil when the first block is not a paragraph.
+    static func leadingParagraph(_ markdown: String) -> (paragraph: String, remainder: String)? {
+        guard let first = located(markdown).first, case .paragraph(let paragraph) = first.block else { return nil }
+        let lines = markdown.components(separatedBy: "\n")
+        return (paragraph, lines[first.lines.upperBound...].joined(separator: "\n"))
+    }
+
+    private static func located(_ markdown: String) -> [(block: Block, lines: Range<Int>)] {
         let lines = markdown.components(separatedBy: "\n")
         var blocks: [Block] = []
+        var ranges: [Range<Int>] = []
         var index = 0
         while index < lines.count {
+            let start = index
+            let count = blocks.count
             let raw = lines[index]
             let line = raw.trimmingCharacters(in: .whitespaces)
             if let fence = fence(raw) {
@@ -336,12 +354,29 @@ enum MarkdownBlockParser {
             } else {
                 if index > 0, !lines[index - 1].trimmingCharacters(in: .whitespaces).isEmpty,
                    case .paragraph(let previous) = blocks.last {
-                    blocks[blocks.count - 1] = .paragraph(previous + " " + line)
+                    // Authored line breaks inside a paragraph are kept as line breaks.
+                    blocks[blocks.count - 1] = .paragraph(withoutHardBreakMarker(previous) + "\n" + line)
                 } else { blocks.append(.paragraph(raw)) }
+            }
+            let consumed = min(index + 1, lines.count)
+            if blocks.count > count {
+                ranges.append(start..<consumed)
+            } else if let last = ranges.last {
+                ranges[ranges.count - 1] = last.lowerBound..<consumed
             }
             index += 1
         }
-        return blocks
+        return Array(zip(blocks, ranges)).map { (block: $0.0, lines: $0.1) }
+    }
+
+    /// Two trailing spaces or a trailing backslash mark a hard break. The joined
+    /// newline is the break, so the marker itself is dropped. An escaped
+    /// backslash (an even run) stays literal.
+    private static func withoutHardBreakMarker(_ line: String) -> String {
+        var line = line
+        while line.last == " " || line.last == "\t" { line.removeLast() }
+        if line.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1 { line.removeLast() }
+        return line
     }
 
     private static func fence(_ line: String) -> (marker: Character, count: Int, rest: String)? {
