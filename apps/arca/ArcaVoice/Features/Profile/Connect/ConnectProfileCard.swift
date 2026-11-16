@@ -30,7 +30,7 @@ enum ConnectCopy {
         L("반지에는 iPhone의 ARCA Connect에서 기록해요.", "Your ring is written in ARCA Connect on iPhone.")
     }
     static var handleReadOnly: String {
-        L("핸들은 이 명함을 만든 기기에서 바꿀 수 있어요. 핸들을 바꾸면 반지에는 iPhone의 ARCA Connect에서 다시 기록해요.",
+        L("핸들은 이 명함을 만든 기기에서 바꿀 수 있어요. 핸들을 바꾸면 반지에는 iPhone의 ARCA Connect에서 다시 기록해야 해요.",
           "You can change the handle on the device where this card was made. After a change, write your ring again in ARCA Connect on iPhone.")
     }
     static func renameWarning(old: String, new: String) -> String {
@@ -269,6 +269,8 @@ struct ConnectCardStateContent<AccountPage: View>: View {
     @State private var signingIn = false
 
     private var linkOnScreen: Bool { !model.cards.isEmpty || !model.pairings.isEmpty }
+    /// No card and no pairing on screen: main always offered the website here.
+    private var noLink: Bool { !linkOnScreen }
 
     var body: some View {
         let cards = model.cards
@@ -284,19 +286,20 @@ struct ConnectCardStateContent<AccountPage: View>: View {
         ForEach(model.shownPairings, id: \.relayOwnerId) { handle in
             ConnectPairingLink(handle: handle)
         }
-        switch model.phase {
+        switch model.shownPhase {
         case .loading:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 note(L("명함을 확인하는 중이에요", "Checking your card"))
             }
+            if noLink { ConnectWebsiteLink() }
         case .notSignedIn:
             note(L("ARCA 앱에서 명함을 만들고 편집하려면 ARCA 계정에 로그인해야 해요. 이 기기를 계정에 연결하면 돼요.",
                    "To make and edit your card in the ARCA app, sign in to your ARCA account. This links this device to the account."))
             stack { signInActions }
-            if model.pairings.isEmpty { ConnectWebsiteLink() }
+            if noLink { ConnectWebsiteLink() }
         case .noCard where !model.pairings.isEmpty:
-            note(L("ARCA Connect에서 만든 명함은 iPhone에서 최신 ARCA Connect를 한 번 열면 여기서 고칠 수 있어요.",
+            note(L("ARCA Connect에서 만든 명함은 iPhone에서 최신 ARCA Connect를 한 번 열면 여기서 편집할 수 있어요.",
                    "The card you made in ARCA Connect can be edited here after you open the updated ARCA Connect on your iPhone once."))
             ConnectPill(title: L("대신 새 명함 만들기", "Create a new card instead")) { onEdit(ConnectEditorRequest(ownerId: nil)) }
         case .noCard:
@@ -309,6 +312,7 @@ struct ConnectCardStateContent<AccountPage: View>: View {
         case .cards:
             if model.refreshFailed {
                 note(L("새로 불러오지 못했어요. 이전에 불러온 명함을 표시해요.", "Couldn't refresh. Showing the card loaded earlier."))
+                ConnectPill(title: L("다시 시도", "Try again")) { Task { await model.load() } }
             }
             note(ConnectCopy.ringNote)
         case .unreachable:
@@ -317,7 +321,10 @@ struct ConnectCardStateContent<AccountPage: View>: View {
                      "Can't reach ARCA Connect right now. Your card is unchanged. Try again in a moment.")
                  : L("지금은 ARCA Connect에 연결할 수 없어요. 잠시 뒤에 다시 시도해주세요.",
                      "Can't reach ARCA Connect right now. Try again in a moment."))
-            ConnectPill(title: L("다시 시도", "Try again")) { Task { await model.load() } }
+            stack {
+                ConnectPill(title: L("다시 시도", "Try again")) { Task { await model.load() } }
+                if noLink { ConnectWebsiteLink() }
+            }
         }
     }
 
