@@ -196,6 +196,50 @@ import Testing
         #expect(store.note == note())
     }
 
+    @Test func limitsAtTheBoundaries() throws {
+        let long = String(repeating: "a", count: MeetingNoteEdit.maxFindLength)
+        let base = MeetingNoteSnapshot(summaryMarkdown: long + " Rowan", decisionsJSON: nil, actionItemsJSON: nil)
+        // Exactly at the limits: applied.
+        #expect(throws: Never.self) {
+            try MeetingNoteEdit.apply([.init(find: long, replace: String(repeating: "b", count: MeetingNoteEdit.maxReplaceLength))],
+                                      to: base).get()
+        }
+        let ten = (0..<MeetingNoteEdit.maxReplacements).map { _ in MeetingNoteEdit.Replacement(find: "Rowan", replace: "Rowan!") }
+        let (tenApplied, tenCounts) = try MeetingNoteEdit.apply(ten, to: base).get()
+        #expect(tenApplied.summaryMarkdown == long + " Rowan" + String(repeating: "!", count: 10))
+        #expect(tenCounts.total == 10)
+        // One past each limit: refused, nothing changes.
+        #expect(throws: MeetingNoteEdit.Refusal.tooManyReplacements(count: 11)) {
+            try MeetingNoteEdit.apply(ten + [.init(find: "Rowan", replace: "Robin")], to: base).get()
+        }
+        #expect(throws: MeetingNoteEdit.Refusal.findTooLong(find: long + "a")) {
+            try MeetingNoteEdit.apply([.init(find: long + "a", replace: "x")], to: base).get()
+        }
+        #expect(throws: MeetingNoteEdit.Refusal.replaceTooLong(find: "Rowan")) {
+            try MeetingNoteEdit.apply([.init(find: "Rowan",
+                                             replace: String(repeating: "b", count: MeetingNoteEdit.maxReplaceLength + 1))],
+                                      to: base).get()
+        }
+        // A limit anywhere in the batch refuses it before anything is applied.
+        #expect(throws: MeetingNoteEdit.Refusal.noChange(find: "Rowan")) {
+            try MeetingNoteEdit.apply([.init(find: long, replace: "x"), .init(find: "Rowan", replace: "Rowan")], to: base).get()
+        }
+    }
+
+    @Test func limitRefusalsTellTheModelToMakeItSmaller() throws {
+        let store = FakeStore(note())
+        let same = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Rowan"}]}"#, store: store)
+        #expect(!same.ok && same.result.contains("nothing to change"))
+        #expect(try #require(same.receipt).state == .refused(.noChange(find: "Rowan")))
+        let entries = (0...MeetingNoteEdit.maxReplacements).map { _ in #"{"find":"Rowan","replace":"Robin"}"# }
+        let many = MeetingNoteEditTool.run(inputJSON: #"{"replacements":["# + entries.joined(separator: ",") + "]}",
+                                           store: store)
+        #expect(!many.ok && many.result.contains("Make the change smaller"))
+        #expect(store.saves == 0)
+        #expect(store.note == note())
+    }
+
     @Test func instructionMatchesWhetherTheToolIsOffered() {
         #expect(MeetingNoteEditTool.instruction(toolOffered: true).contains(MeetingNoteEditTool.name))
         let fallback = MeetingNoteEditTool.instruction(toolOffered: false)

@@ -302,16 +302,21 @@ struct MeetingNoteEditRow: View {
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
         case .refused(.ambiguous(_, let count)):
             return L("노트의 \(count)곳에 있어서 바꾸지 않았어요", "Found in \(count) places, so nothing changed")
-        case .refused:
+        case .refused(.tooManyReplacements), .refused(.findTooLong), .refused(.replaceTooLong):
+            return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
+        case .refused(.noChange):
+            return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
+        case .refused(.emptyFind), .refused(.notFound):
             return L("노트에서 찾지 못해서 바꾸지 않았어요", "Not found in the note, so nothing changed")
         }
     }
 
     private var detail: String? {
         switch receipt.state {
-        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)):
+        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)),
+             .refused(.noChange(let find)), .refused(.replaceTooLong(let find)):
             return find
-        case .refused(.emptyFind):
+        case .refused(.emptyFind), .refused(.tooManyReplacements), .refused(.findTooLong):
             return nil
         case .applied, .undone:
             return receipt.replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: "\n")
