@@ -60,6 +60,15 @@ struct SessionAudioBar: View {
             statusRow.padding(.horizontal, 8)
         }
         .task(id: waveformRequest) {
+            #if DEBUG && os(macOS)
+            if let preview = SessionAudioPreview.waveforms[session.directoryName] {
+                waveformSourceFiles = [SessionWaveformFile(URL(fileURLWithPath: "/dev/null"))]
+                hasCheckedLocalFiles = true
+                waveformPeaks = preview.peaks
+                playback.preparePreview(currentTime: preview.currentTime, duration: session.duration)
+                return
+            }
+            #endif
             waveformPeaks = nil
             let files = await SessionWaveformCache.shared.localFiles(at: waveformRequest.urls)
             guard !Task.isCancelled else { return }
@@ -260,6 +269,19 @@ struct SessionAudioBar: View {
     }
 }
 
+#if DEBUG && os(macOS)
+/// Screenshot-only waveform state keyed by session directory; no audio is read or played.
+@MainActor
+enum SessionAudioPreview {
+    struct Waveform {
+        var peaks: [Float]
+        var currentTime: Double
+    }
+
+    static var waveforms: [String: Waveform] = [:]
+}
+
+#endif
 #if os(macOS)
 struct MacAudioRelayStatus: View {
     let activity: AudioRelay.Activity
@@ -490,6 +512,13 @@ final class SessionPlayback: NSObject, AVAudioPlayerDelegate {
 
     var progress: Double { duration > 0 ? min(1, currentTime / duration) : 0 }
     var isLoaded: Bool { !players.isEmpty }
+    #if DEBUG && os(macOS)
+
+    func preparePreview(currentTime: Double, duration: Double) {
+        self.currentTime = currentTime
+        self.duration = duration
+    }
+    #endif
 
     func toggle(files: [URL]) {
         if players.isEmpty {

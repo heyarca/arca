@@ -108,6 +108,12 @@ enum MacLibraryRestPreviews {
                      CompanionLibraryView(selectedSession: .constant(nil), showRecorder: .constant(false),
                                           mode: .constant(.library))
                         .environment(fixtures.idleCoordinator))
+                SessionAudioPreview.waveforms[fixtures.waveform.directoryName] = Fixtures.figmaWaveform
+                for (key, width) in [("note-waveform", 1440.0), ("note-waveform-narrow", 900.0)] {
+                    shot(key, NSSize(width: width, height: 900), settle: true,
+                         CompanionHomeView.preview(initialSection: .library, selectedSession: fixtures.waveform))
+                }
+                SessionAudioPreview.waveforms[fixtures.waveform.directoryName] = nil
                 for (key, session) in [("note-live-segment", fixtures.liveSegment),
                                        ("note-transcript-retry", fixtures.transcriptPending),
                                        ("note-transcript-nothing", fixtures.transcriptNothing)] {
@@ -142,6 +148,14 @@ private struct Fixtures {
     let liveSegment: RecordingSession
     let transcriptPending: RecordingSession
     let transcriptNothing: RecordingSession
+    let waveform: RecordingSession
+    /// Bar heights of the Figma note player (4 + peak x 18 pt), stopped at 5:12 of 18:42.
+    static let figmaWaveform = SessionAudioPreview.Waveform(
+        peaks: [4, 6, 9, 5, 12, 17, 10, 6, 14, 19, 12, 8, 16, 22, 14, 8, 6, 13, 18, 10, 7, 16, 21,
+                13, 8, 5, 10, 16, 9, 6, 12, 17, 10, 6, 4, 8, 12, 6, 5, 4, 4, 6, 9, 5, 12, 17,
+                10, 6, 14, 19, 12, 8, 16, 22, 14, 8, 6, 13, 18, 10, 7, 16, 21, 13, 8, 5, 10, 16, 9,
+                6, 12, 17, 10, 6, 4, 8, 12, 6, 5, 4, 4, 6, 9, 5, 12, 17, 10, 6, 14, 19, 12, 8].map { Float(($0 - 4) / 18) },
+        currentTime: 312)
     let draftTask: TodoTask
     let idleCoordinator = RecordingCoordinator()
     let participants = [
@@ -186,6 +200,23 @@ private struct Fixtures {
         transcriptPending = session("Fictional transcript pending", "library-rest-transcript-pending")
         transcriptPending.qualityPassPending = true
         transcriptNothing = session("Fictional empty recording", "library-rest-transcript-nothing")
+        waveform = session("Fictional Juniper project review", "library-rest-waveform")
+        waveform.duration = 18 * 60 + 42
+        waveform.audioAssets = [AudioAsset(channel: .microphone,
+            relativePath: "library-rest-waveform/never-read.m4a", duration: waveform.duration)]
+        waveform.note?.summaryMarkdown = "Rowan reviews the fictional contract draft by Friday. Juniper sends the recap after the call."
+        waveform.note?.decisionsJSON = try? JSONEncoder().encode([
+            "Rowan reviews the fictional contract draft by Friday.",
+            "Juniper sends the recap and revised deck after the call."])
+        waveform.note?.actionItemsJSON = try? JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "Send the recap and revised deck", assigneeName: "Fictional Juniper"),
+            MeetingNotes.ActionItem(text: "Review the contract draft", assigneeName: "Fictional Rowan")])
+        waveform.segments = [
+            StoredSegment(text: "I'll review the fictional contract draft by Friday.", start: 872, end: 878,
+                          channel: .microphone, speakerKey: "Fictional Rowan", isFinal: true),
+            StoredSegment(text: "I'll send the recap and the revised deck after the call.", start: 884, end: 890,
+                          channel: .systemAudio, speakerKey: "Fictional Juniper", isFinal: true)
+        ]
         let task = TodoTask(title: "Email the fictional recap", actionKind: .send, source: "meeting:library-rest-chat-empty")
         task.state = .needsUser
         task.resultMarkdown = "Fictional recap draft. **Nothing has been sent.**"
