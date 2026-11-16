@@ -29,6 +29,8 @@ final class ConnectCardModel {
     /// listed, the card says "cannot reach", never "create" (a paired user must
     /// not be led to make a second card).
     var pairingsKnown = false
+    /// The pairings call of the current load has not answered yet.
+    var pairingsLoading = false
     /// The last refresh failed while cards were on screen; they stay.
     var refreshFailed = false
     /// A photo uploaded in this session, shown until the relay's copy loads.
@@ -62,9 +64,10 @@ final class ConnectCardModel {
     /// Pairings shown with main's actions: every pairing that is not one of the relay's cards.
     var shownPairings: [ConnectHandle] { pairings.filter { pairing in !cards.contains { $0.ownerId == pairing.relayOwnerId } } }
 
-    /// What the state sentence says: "no card" becomes "cannot reach" while the pairings are unknown.
+    /// What the state sentence says without a card: "checking" while the pairings
+    /// call is in flight, "cannot reach" once it failed, otherwise the relay's answer.
     var shownPhase: ConnectPhase {
-        if case .noCard = phase, !pairingsKnown { return .unreachable }
+        if case .noCard = phase, !pairingsKnown { return pairingsLoading ? .loading : .unreachable }
         return phase
     }
 
@@ -80,9 +83,11 @@ final class ConnectCardModel {
         let started = generation
         // A state already on screen stays while it reloads; only a first load shows "checking".
         // Pairings are applied as soon as the ARCA server answers, not after the relay.
+        pairingsLoading = true
         let pairingsTask = Task { @MainActor in
             let loaded = try? await client.pairings()
             guard generation == started else { return loaded }
+            pairingsLoading = false
             pairingsKnown = loaded != nil
             if let loaded { pairings = Self.sorted(loaded) }
             return loaded
@@ -132,6 +137,7 @@ final class ConnectCardModel {
         phase = .loading
         pairings = []
         pairingsKnown = false
+        pairingsLoading = false
         refreshFailed = false
         uploadedPhotos = [:]
         await load()
