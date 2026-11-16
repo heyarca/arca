@@ -267,13 +267,31 @@ public enum MeetingNoteEditTool {
 
     /// The line the system prompt carries for a chat with a note store: what to
     /// do with a correction, depending on whether this reply can call the tool.
-    nonisolated public static func instruction(toolOffered: Bool) -> String {
-        toolOffered
-            ? "When the user corrects this meeting note or asks to change it, change it yourself with "
+    /// `madeThisTurn`: edits the tool already made earlier in this same reply,
+    /// so a fallback model that takes over mid-turn reports them truthfully.
+    nonisolated public static func instruction(toolOffered: Bool,
+                                               madeThisTurn: [MeetingNoteEditReceipt] = []) -> String {
+        if toolOffered {
+            return "When the user corrects this meeting note or asks to change it, change it yourself with "
                 + "\(name), then say what changed. The transcript stays as recorded."
-            : "In this reply you cannot change the meeting note. If the user asks for a change, say that "
-                + "you could not change the note this time and that they can ask again. Never say that "
-                + "anything in the note changed."
+        }
+        let made = madeThisTurn.compactMap { receipt -> String? in
+            let pairs = receipt.replacements.map { "\"\($0.find)\" -> \"\($0.replace)\"" }.joined(separator: ", ")
+            switch receipt.state {
+            case .applied: return "- \(pairs)"
+            case .undone: return "- \(pairs) (the user then pressed Undo, so this one is back as it was)"
+            case .refused: return nil
+            }
+        }
+        guard made.isEmpty else {
+            return "Earlier in this reply the meeting note WAS changed:\n" + made.joined(separator: "\n")
+                + "\nThe meeting record above already shows the result. Tell the user in one short line what "
+                + "changed; the chat shows them an Undo. You cannot change anything more in this reply: if the "
+                + "user asked for more, say that part was not changed yet."
+        }
+        return "In this reply you cannot change the meeting note. If the user asks for a change, say that "
+            + "you could not change the note this time and that they can ask again. Never say that "
+            + "anything in the note changed."
     }
 
     public static func run(inputJSON: String, store: any MeetingNoteStore) -> Outcome {

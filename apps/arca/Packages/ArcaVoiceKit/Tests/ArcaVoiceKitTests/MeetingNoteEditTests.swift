@@ -248,6 +248,26 @@ import Testing
         #expect(fallback.contains("Never say"))
     }
 
+    @Test func fallbackAfterAnEditInThisTurnReportsItInsteadOfDenyingIt() throws {
+        let store = FakeStore(note())
+        let applied = try #require(MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true}]}"#, store: store).receipt)
+        let refused = try #require(MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Minji","replace":"Mina"}]}"#, store: store).receipt)
+        let text = MeetingNoteEditTool.instruction(toolOffered: false, madeThisTurn: [refused, applied])
+        #expect(text.contains("WAS changed"))
+        #expect(text.contains(#""Yunseong" -> "Taeyang""#))
+        #expect(!text.contains("Minji"))
+        #expect(!text.contains("Never say"))
+        #expect(!text.contains(MeetingNoteEditTool.name))
+        // Only refused attempts: nothing changed, so the plain fallback line.
+        #expect(MeetingNoteEditTool.instruction(toolOffered: false, madeThisTurn: [refused])
+                == MeetingNoteEditTool.instruction(toolOffered: false))
+        // The Claude path is not affected by earlier edits.
+        #expect(MeetingNoteEditTool.instruction(toolOffered: true, madeThisTurn: [applied])
+                == MeetingNoteEditTool.instruction(toolOffered: true))
+    }
+
     @Test func recordingStoreWritesTheSessionNoteOnly() throws {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
                              SpeakerRecord.self, SessionNote.self])

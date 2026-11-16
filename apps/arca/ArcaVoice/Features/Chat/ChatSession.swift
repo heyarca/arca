@@ -88,9 +88,12 @@ final class ChatSession {
         receipt.canUndo(current: noteStore?.load())
     }
 
-    /// The OpenAI fallback has no tools, so it must not be told to use one.
-    private func noteInstruction(toolOffered: Bool) -> String {
-        noteStore == nil ? "" : "\n\n" + MeetingNoteEditTool.instruction(toolOffered: toolOffered)
+    /// The OpenAI fallback has no tools, so it must not be told to use one,
+    /// and it must not deny an edit Claude already made in this turn.
+    private func noteInstruction(toolOffered: Bool, liveID: UUID) -> String {
+        guard noteStore != nil else { return "" }
+        return "\n\n" + MeetingNoteEditTool.instruction(toolOffered: toolOffered,
+                                                        madeThisTurn: noteEdits[liveID] ?? [])
     }
 
     private func editNote(inputJSON: String, liveID: UUID) -> (summary: String, result: String, ok: Bool) {
@@ -315,8 +318,11 @@ final class ChatSession {
         // How ARCA itself works + the user's real settings, so "통화도
         // 자동 녹음돼?" gets the app's answer, not generic advice.
         memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()
-        if let contextBlock {
-            memoryBlock = "\n\n" + contextBlock() + memoryBlock
+        // Built when each provider is asked, so a fallback that takes over
+        // after a note edit in this turn reads the edited record.
+        let baseSystem = memoryBlock
+        let system: @MainActor () -> String = { [contextBlock] in
+            (contextBlock.map { "\n\n" + $0() } ?? "") + baseSystem
         }
 
         // The live assistant turn: thoughts, tool steps and text stream into
@@ -330,13 +336,14 @@ final class ChatSession {
                 if let apiKey = anthropicKey, !apiKey.isEmpty {
                     do {
                         raw = try await runClaudeAgent(apiKey: apiKey, model: model,
-                                                       system: memoryBlock + noteInstruction(toolOffered: true),
+                                                       system: system() + noteInstruction(toolOffered: true, liveID: liveID),
                                                        history: history, liveID: liveID)
                     } catch {
                         DebugTrace.log("chat: claude failed — \(error)")
                         guard let apiKey = openAIKey, !apiKey.isEmpty else { throw error }
                         do {
-                            raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock + noteInstruction(toolOffered: false))
+                            raw = try await OpenAIChat(apiKey: apiKey,
+                                                       extraSystem: system() + noteInstruction(toolOffered: false, liveID: liveID))
                                 .reply(to: history)
                         } catch let fallbackError {
                             // The user asked Claude; when the fallback also dies,
@@ -346,7 +353,8 @@ final class ChatSession {
                         }
                     }
                 } else if let apiKey = openAIKey, !apiKey.isEmpty {
-                    raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock + noteInstruction(toolOffered: false))
+                    raw = try await OpenAIChat(apiKey: apiKey,
+                                               extraSystem: system() + noteInstruction(toolOffered: false, liveID: liveID))
                         .reply(to: history)
                 } else {
                     raw = L("설정에서 OpenAI나 Anthropic 키를 넣으면 대화할 수 있어요.", "Add an OpenAI or Anthropic key in Settings to chat.")
