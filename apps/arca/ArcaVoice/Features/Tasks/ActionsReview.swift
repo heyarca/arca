@@ -129,14 +129,11 @@ struct ActionsReviewBody: View {
         case .proposal(let p):
             let text = sourceText(p)
             if let url = ActionsLinks.gmailThread(p) {
-                Button {
-                    openURL(url)
-                } label: {
-                    #if os(macOS)
-                    text.contentShape(Rectangle())
-                    #else
+                Button { openURL(url) } label: {
                     text
-                    #endif
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                     .buttonStyle(.plain)
                     #if os(macOS)
