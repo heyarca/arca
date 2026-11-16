@@ -1484,14 +1484,16 @@ private struct MacConnectorsPage<Content: View>: View {
         List {
             ForEach(sections: content()) { section in
                 Section {
-                    ForEach(section.content.indices, id: \.self) { index in
-                        card(section, index: index)
+                    ForEach(section.content) { row in
+                        let isFirst = row.id == section.content.first?.id
+                        let isLast = row.id == section.content.last?.id
+                        card(section, row: row, isFirst: isFirst, isLast: isLast)
                             .frame(maxWidth: 760)
                             .frame(maxWidth: .infinity)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: index == 0 ? 9 : 0, leading: 18,
-                                bottom: index == section.content.count - 1 ? 9 : 0, trailing: 18))
+                            .listRowInsets(EdgeInsets(top: isFirst ? 9 : 0, leading: 18,
+                                bottom: isLast ? 9 : 0, trailing: 18))
                     }
                 }
                 .listSectionSeparator(.hidden)
@@ -1507,10 +1509,8 @@ private struct MacConnectorsPage<Content: View>: View {
         .toggleStyle(.switch)
     }
 
-    private func card(_ section: SectionConfiguration, index: Int) -> some View {
-        let isFirst = index == 0
-        let isLast = index == section.content.count - 1
-        return VStack(alignment: .leading, spacing: 12) {
+    private func card(_ section: SectionConfiguration, row: Subview, isFirst: Bool, isLast: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             if isFirst, !section.header.isEmpty {
                 section.header
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
@@ -1519,7 +1519,7 @@ private struct MacConnectorsPage<Content: View>: View {
             if !isFirst {
                 Rectangle().fill(ArcaTheme.line).frame(height: 1).accessibilityHidden(true)
             }
-            MacSettingsRow { section.content[index] }
+            MacSettingsRow { row }
             if isLast, !section.footer.isEmpty {
                 section.footer
                     .arcaTypography(size: 13, lineHeight: 18)
