@@ -240,6 +240,20 @@ import Testing
         #expect(store.note == note())
     }
 
+    @Test func aChainThatEndsWhereItStartedIsAlreadyTheSame() throws {
+        let store = FakeStore(note())
+        let swapBack = MeetingNoteEditTool.run(inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true},{"find":"Taeyang","replace":"Yunseong","all":true}]}"#, store: store)
+        #expect(!swapBack.ok)
+        #expect(swapBack.result.contains("nothing to change"))
+        #expect(try #require(swapBack.receipt).state == .refused(.noChange(find: "Yunseong")))
+        #expect(store.saves == 0)
+        #expect(store.note == note())
+        // A chain that does end somewhere else still applies.
+        let (after, _) = try MeetingNoteEdit.apply([.init(find: "Rowan", replace: "Robin"),
+                                                    .init(find: "Robin", replace: "Robin Lee")], to: note()).get()
+        #expect(after.summaryMarkdown == "Yunseong will send the recap. Robin Lee thanked Yunseong.")
+    }
+
     @Test func instructionMatchesWhetherTheToolIsOffered() {
         #expect(MeetingNoteEditTool.instruction(toolOffered: true).contains(MeetingNoteEditTool.name))
         let fallback = MeetingNoteEditTool.instruction(toolOffered: false)

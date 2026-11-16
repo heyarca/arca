@@ -119,6 +119,8 @@ public enum MeetingNoteEdit {
         if items.map(\.text) != originalItems.map(\.text) {
             edited.actionItemsJSON = try? JSONEncoder().encode(items)
         }
+        // A chain that ends where it started (A→B, then B→A) changes nothing.
+        guard edited != note else { return .failure(.noChange(find: replacements[0].find)) }
         return .success((edited, counts))
     }
 
@@ -424,8 +426,9 @@ public enum MeetingNoteEditTool {
         case .replaceTooLong:
             return "Nothing changed: replace is longer than \(MeetingNoteEdit.maxReplaceLength) characters. "
                 + "Make the change smaller: replace only the words that need to change."
-        case .noChange(let find):
-            return "Nothing changed: replace is the same as find (\"\(find)\"), so there is nothing to change."
+        case .noChange:
+            return "Nothing changed: after these replacements the note would be exactly as it is now, "
+                + "so there is nothing to change."
         }
     }
 }
