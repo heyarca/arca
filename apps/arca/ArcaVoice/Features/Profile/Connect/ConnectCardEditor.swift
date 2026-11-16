@@ -37,7 +37,7 @@ extension ConnectEditorModel {
 
     var handleMessage: String? {
         guard handleEditable, !handle.isEmpty || attempted, !handleValid else { return nil }
-        return L("영문 소문자, 숫자, _, - 로 1~32자, 첫 글자는 영문이나 숫자예요.", "1 to 32 lowercase letters, numbers, _ or -, starting with a letter or number.")
+        return L("핸들은 1~32자예요. 영문 소문자, 숫자, 밑줄, 하이픈만 쓸 수 있고 첫 글자는 영문이나 숫자예요.", "1 to 32 lowercase letters, numbers, _ or -, starting with a letter or number.")
     }
 
     /// Text binding that keeps the card and the editor in step.
@@ -304,15 +304,16 @@ struct ConnectCardEditor: View {
         scrollRequest += 1
         guard start else { return }
         focused = false
-        Task {
-            if await editor.save(into: model) { dismiss() } else { scrollRequest += 1 }
-        }
+        Task { finish(await editor.save(into: model)) }
     }
 
     private func confirmRename() {
-        Task {
-            if await editor.save(into: model, confirmedRename: true) { dismiss() } else { scrollRequest += 1 }
-        }
+        Task { finish(await editor.save(into: model, confirmedRename: true)) }
+    }
+
+    /// Closes after a clean save. A lost key keeps the editor open so its line is read.
+    private func finish(_ ok: Bool) {
+        if ok && !editor.keyLost { dismiss() } else { scrollRequest += 1 }
     }
 }
 #endif
