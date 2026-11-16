@@ -313,7 +313,7 @@ struct TodoColumn: View {
                     if let result = task.resultMarkdown, !result.isEmpty {
                         Group {
                             if ActionsTaskInfo.resultIsMarkdown(task) {
-                                MarkdownInlineText(result, tint: ArcaTheme.link)
+                                MarkdownInlineText(result, tint: ArcaTheme.link, allowsLinks: false)
                             } else {
                                 Text(result)
                             }
@@ -473,7 +473,7 @@ struct TodoTaskRow: View {
         case .done where task.resultMarkdown != nil:
             Group {
                 if ActionsTaskInfo.resultIsMarkdown(task) {
-                    MarkdownInlineText(task.resultMarkdown ?? "", tint: ArcaTheme.link)
+                    MarkdownInlineText(task.resultMarkdown ?? "", tint: ArcaTheme.link, allowsLinks: false)
                 } else {
                     Text(task.resultMarkdown ?? "")
                 }
