@@ -526,10 +526,18 @@ struct ActionsReviewBody: View {
                     Label(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
+                #if os(macOS)
+                .buttonStyle(.plain)
+                .arcaInteractiveCursor()
+                #endif
                 Spacer()
                 ShareLink(item: draftText) {
                     Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
                 }
+                #if os(macOS)
+                .buttonStyle(.plain)
+                .arcaInteractiveCursor()
+                #endif
             }
             .arcaTypography(size: 15, lineHeight: 20)
             .foregroundStyle(ArcaTheme.link)

@@ -183,7 +183,8 @@ struct SessionDetailView: View {
                                 SessionAudioBar(session: session)
                             }
                             if session.state == .processing || session.state == .recording {
-                                ShimmerText(text: processingLine, base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                                ShimmerText(text: processingLine, font: ArcaFont.font(15, weight: .medium),
+                                            base: ArcaTheme.mute, highlight: ArcaTheme.ink)
                                     .padding(.vertical, 24)
                             }
                             if let error = session.processingError {
@@ -241,8 +242,7 @@ struct SessionDetailView: View {
                 .frame(minWidth: 480, minHeight: 560)
         }
         .sheet(isPresented: $showingParticipants) {
-            VStack(alignment: .trailing, spacing: 16) {
-                Button(L("닫기", "Done")) { showingParticipants = false }.keyboardShortcut(.cancelAction)
+            MacParticipantsSheet(done: { showingParticipants = false }) {
                 ParticipantsCard(
                     participants: participants(names: model.speakerNames, emails: model.emailsByName),
                     speakerNames: model.speakerNames,
@@ -250,7 +250,7 @@ struct SessionDetailView: View {
                     sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
                     onSaveSpeaker: saveSpeaker(oldName:newName:email:),
                     onAddParticipantOnly: addParticipantOnly(name:email:))
-            }.padding(24).frame(minWidth: 480).background(ArcaTheme.bg)
+            }
         }
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
@@ -426,6 +426,7 @@ struct SessionDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                 Button(L("다시 보내기", "Try again"), action: sendNow).buttonStyle(.plain)
+                    .arcaInteractiveCursor()
             }
             .arcaText(.caption).foregroundStyle(ArcaTheme.o1)
         }
@@ -868,6 +869,26 @@ struct SessionDetailView: View {
             // deserves to know which one they're looking at: the recording had
             // nothing in it, or the pass still owes it a transcript. The second
             // one is recoverable, so it gets a button instead of a shrug.
+            #if os(macOS)
+            if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+                MacTranscriptMissingState(
+                    title: L("받아쓰기가 아직 없어요", "No transcript yet"),
+                    symbol: "arrow.trianglehead.2.clockwise",
+                    message: L("오디오는 이 기기에 있어요. 인터넷이 연결되면 다시 시도해요. 지금 바로 시작해도 돼요.",
+                               "The audio is still on this device. It retries once you're online, or you can start now."),
+                    costHint: recoveryCostHint,
+                    actionTitle: L("지금 다시 시도하기", "Try again now")) {
+                    FinalPassRunner.retry(
+                        record: session,
+                        ownerName: AppServices.shared.ownerName,
+                        languageHints: TranscriptionPrefs.languageHints,
+                        userInitiated: true)
+                }
+            } else {
+                MacTranscriptMissingState(title: L("받아 적은 말이 없어요", "Nothing was transcribed"),
+                                          symbol: "waveform.slash")
+            }
+            #else
             if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
                 ContentUnavailableView {
                     Label(L("받아쓰기가 아직 없어요", "No transcript yet"),
@@ -891,6 +912,7 @@ struct SessionDetailView: View {
                 ContentUnavailableView(L("받아 적은 말이 없어요", "Nothing was transcribed"),
                                        systemImage: "waveform.slash")
             }
+            #endif
         }
     }
 
@@ -1083,6 +1105,59 @@ private struct NoteCard: View {
     }
 }
 
+#if os(macOS)
+struct MacParticipantsSheet<Content: View>: View {
+    let done: () -> Void
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 16) {
+            ArcaHeaderCapsuleButton(title: L("닫기", "Done"), desktop: true, action: done)
+                .keyboardShortcut(.cancelAction)
+            content()
+        }
+        .padding(24).frame(minWidth: 480).background(ArcaTheme.bg)
+    }
+}
+
+struct MacTranscriptMissingState: View {
+    let title: String
+    let symbol: String
+    var message: String? = nil
+    var costHint: String = ""
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(ArcaTheme.mute)
+                .accessibilityHidden(true)
+            Text(title)
+                .arcaTypography(size: 20, lineHeight: 26, weight: .semibold, tracking: -0.32)
+                .multilineTextAlignment(.center)
+            if let message {
+                Text(costHint.isEmpty ? message : message + "\n" + costHint)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                    .arcaInteractiveCursor()
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+}
+
+#endif
 private struct TranscriptRow: View {
     let segment: StoredSegment
     let color: Color
@@ -1168,11 +1243,20 @@ private struct TranscriptRow: View {
                         .foregroundStyle(.tertiary)
                         #endif
                     if !segment.isFinal {
+                        #if os(macOS)
+                        Text(L("실시간", "Live"))
+                            .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(ArcaTheme.surface3, in: Capsule())
+                        #else
                         Text(L("실시간", "Live"))
                             .font(.caption)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(.quaternary, in: Capsule())
+                        #endif
                     }
                 }
                 Text(segment.text)
@@ -1225,6 +1309,125 @@ private struct EmailMinutesSheet: View {
         _selected = State(initialValue: Set(options.map(\.email)))
     }
 
+    #if os(macOS)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Label(L("회의록 보내기", "Email the notes"), systemImage: "envelope.fill")
+                    .arcaTypography(size: 20, lineHeight: 26, weight: .semibold, tracking: -0.32)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button(L("닫기", "Close")) { dismiss() }
+                    .buttonStyle(MacActionDialogButtonStyle())
+                    .arcaInteractiveCursor()
+            }
+
+            ArcaInfoCard(maxWidth: .infinity) {
+                if options.isEmpty {
+                    Text(L("메일 주소가 있는 참가자가 없어요. 아래에 직접 넣을 수 있어요.",
+                           "No participants have an email. Add one below."))
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(options) { option in
+                            if option.id != options.first?.id {
+                                Rectangle().fill(ArcaTheme.line).frame(height: 1).accessibilityHidden(true)
+                            }
+                            Toggle(isOn: Binding(
+                                get: { selected.contains(option.email) },
+                                set: { isOn in
+                                    if isOn { selected.insert(option.email) }
+                                    else { selected.remove(option.email) }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(option.name)
+                                            .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                        if option.isFallback {
+                                            Text(L("기본", "Default"))
+                                                .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                                                .foregroundStyle(ArcaTheme.dim)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(ArcaTheme.surface3, in: Capsule())
+                                        }
+                                    }
+                                    Text(option.email)
+                                        .arcaTypography(size: 13, lineHeight: 18)
+                                        .foregroundStyle(ArcaTheme.dim)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .toggleStyle(.switch)
+                            .tint(ArcaTheme.ember)
+                            .frame(minHeight: 44)
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
+                TextField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"),
+                          text: $extraEmails)
+                    .macSettingsField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"))
+            }
+
+            if !results.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(results) { result in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: result.success ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(result.success ? SettingsStatusColor.success : ArcaTheme.o1)
+                            Text(result.recipient)
+                                .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                            if let error = result.errorDescription, !result.success {
+                                Text(error)
+                                    .arcaTypography(size: 13, lineHeight: 18)
+                                    .foregroundStyle(ArcaTheme.dim)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button(L("취소", "Cancel")) { dismiss() }
+                    .buttonStyle(MacActionDialogButtonStyle())
+                    .arcaInteractiveCursor()
+                    .disabled(isSending)
+                Button {
+                    send()
+                } label: {
+                    if isSending {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Text(L("보내기", "Send"))
+                    }
+                }
+                .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                .arcaInteractiveCursor()
+                .keyboardShortcut(.defaultAction)
+                .disabled(isSending || recipients.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(minWidth: 420)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -1316,6 +1519,7 @@ private struct EmailMinutesSheet: View {
         .padding()
         .frame(minWidth: 420)
     }
+    #endif
 
     private var recipients: [String] {
         let extra = extraEmails
@@ -1349,6 +1553,33 @@ private struct EmailRecipientOption: Identifiable {
     var isFallback: Bool
 }
 
+#if DEBUG && os(macOS)
+@MainActor
+enum MacEmailMinutesPreview {
+    /// Synthetic recipients sheet: preset state only, so nothing is sent.
+    static func sheet(session: RecordingSession, participants: [SessionParticipant], fallbackRecipient: String,
+                      results: [EmailSendResult] = [], errorMessage: String? = nil,
+                      isSending: Bool = false) -> some View {
+        EmailMinutesSheet.preview(session: session, participants: participants, fallbackRecipient: fallbackRecipient,
+                                  results: results, errorMessage: errorMessage, isSending: isSending)
+    }
+}
+
+private extension EmailMinutesSheet {
+    static func preview(session: RecordingSession, participants: [SessionParticipant], fallbackRecipient: String,
+                        results: [EmailSendResult], errorMessage: String?, isSending: Bool) -> Self {
+        var sheet = Self(
+            session: session,
+            notes: MeetingNotes(title: session.title, summaryMarkdown: "Fictional summary."),
+            participants: participants, fallbackRecipient: fallbackRecipient)
+        sheet._results = State(initialValue: results)
+        sheet._errorMessage = State(initialValue: errorMessage)
+        sheet._isSending = State(initialValue: isSending)
+        return sheet
+    }
+}
+
+#endif
 
 #if os(iOS)
 /// Keeps note actions at their natural width inside the horizontal action row.
