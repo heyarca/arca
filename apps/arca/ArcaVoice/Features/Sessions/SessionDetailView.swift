@@ -385,9 +385,9 @@ struct SessionDetailView: View {
         return [recordingDateLine, source, names].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func macCardHeading(_ title: String, symbol: String) -> some View {
+    private func macCardHeading(_ title: String, symbol: String, symbolSize: CGFloat = 20) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+            Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
                 .frame(width: 20, height: 20)
             Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
         }
@@ -795,7 +795,7 @@ struct SessionDetailView: View {
                 ArcaInfoCard {
                     #if os(macOS)
                     VStack(alignment: .leading, spacing: 4.67) {
-                        macCardHeading(L("결정", "What you agreed"), symbol: "checklist")
+                        macCardHeading(L("결정", "What you agreed"), symbol: "checklist", symbolSize: 15)
                         Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
                             .arcaTypography(size: 13, lineHeight: 16)
                             .foregroundStyle(ArcaTheme.dim)
@@ -920,7 +920,7 @@ struct SessionDetailView: View {
     private func transcriptRows(model: TranscriptModel) -> some View {
         #if os(macOS)
         HStack(spacing: 8) {
-            macCardHeading(L("원문 받아쓰기", "Transcript"), symbol: "captions.bubble")
+            macCardHeading(L("원문 받아쓰기", "Transcript"), symbol: "text.rectangle", symbolSize: 15)
             Spacer()
             Text(L("화자 \(model.speakerNames.count)명", model.speakerNames.count == 1 ? "1 speaker" : "\(model.speakerNames.count) speakers"))
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)

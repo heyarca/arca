@@ -681,9 +681,7 @@ struct CompanionHomeView: View {
                 }
             } label: {
                 ZStack {
-                    Ellipse().fill(Color(hex: 0xFF8A3D).opacity(0.22))
-                        .frame(width: 180, height: 180).blur(radius: 44)
-                        .allowsHitTesting(false)
+                    ArcaCompanionGlow()
                     ArcaPet(size: 176, mood: coordinator.phase == .idle ? .idle : .listening,
                             level: coordinator.micLevel)
                 }

@@ -236,6 +236,9 @@ struct ArcaActionCard<Action: View>: View {
     var caption: String
     var symbol: String
     var symbolAsset: String? = nil
+    #if os(macOS)
+    var symbolSize: CGFloat = 18
+    #endif
     var captionLineLimit: Int? = nil
     var captionInsets = EdgeInsets()
     var selected = false
@@ -259,7 +262,11 @@ struct ArcaActionCard<Action: View>: View {
                             if let symbolAsset {
                                 Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
                             } else {
+                                #if os(macOS)
+                                Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
+                                #else
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                                #endif
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 captionText
@@ -275,7 +282,12 @@ struct ArcaActionCard<Action: View>: View {
                             if let symbolAsset {
                                 Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
                             } else {
+                                #if os(macOS)
+                                Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
+                                    .frame(width: symbolSize == 18 ? nil : 18)
+                                #else
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                                #endif
                             }
                             captionText.arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                 .lineLimit(captionLineLimit ?? (trailingLabel == nil ? nil : 1))
@@ -343,6 +355,36 @@ struct ArcaListRow<Content: View>: View {
     }
 }
 
+#if os(macOS)
+/// The warm light behind the companion on new chat and in the recorder, drawn as a
+/// radial falloff because layer blur on this shape does not reach the Mac window.
+struct ArcaCompanionGlow: View {
+    private static let stops: [(location: CGFloat, opacity: Double)] = [
+        (0, 0.22), (0.38, 0.215), (0.46, 0.204), (0.54, 0.181), (0.62, 0.145),
+        (0.69, 0.101), (0.77, 0.058), (0.85, 0.028), (0.92, 0.01), (1, 0),
+    ]
+
+    var body: some View {
+        RadialGradient(stops: Self.stops.map { Gradient.Stop(color: Color(hex: 0xFF8A3D).opacity($0.opacity), location: $0.location) },
+                       center: .center, startRadius: 0, endRadius: 130)
+            .frame(width: 260, height: 260)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The trailing chevron of a navigating row: the 16 pt line glyph of the Mac frames.
+struct ArcaRowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Color.adaptive(light: 0xA3A7B0, dark: 0x6B6E76))
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+    }
+}
+
+#endif
 struct ArcaComposerShell<Content: View>: View {
     var desktop = false
     @ViewBuilder var content: () -> Content

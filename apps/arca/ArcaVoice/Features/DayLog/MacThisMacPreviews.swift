@@ -35,18 +35,22 @@ enum MacThisMacPreviews {
             DayLogAppSummary(bundleId: "fixture.messages", appName: "Messages", seconds: 2460, lastActiveAt: now.addingTimeInterval(-3600)),
             DayLogAppSummary(bundleId: "fixture.calls", appName: "Calls", seconds: 1080, lastActiveAt: now.addingTimeInterval(-4800))
         ]
-        let snapshots = (0..<6).map { index -> URL in
-            let url = directory.appendingPathComponent("fixture-screen-\(index).png")
-            let image = NSImage(size: NSSize(width: 224, height: 140), flipped: false) { _ in
-                NSColor.white.setFill()
+        func fixtureScreen(dark: Bool) -> NSImage {
+            NSImage(size: NSSize(width: 224, height: 140), flipped: false) { _ in
+                (dark ? NSColor(srgbRed: 0x1B / 255, green: 0x1D / 255, blue: 0x21 / 255, alpha: 1) : .white).setFill()
                 NSRect(x: 0, y: 0, width: 224, height: 140).fill()
-                NSColor(calibratedWhite: 0.9, alpha: 1).setFill()
+                (dark ? NSColor(white: 1, alpha: 0.1) : NSColor(calibratedWhite: 0.9, alpha: 1)).setFill()
                 for row in 0..<3 {
                     NSBezierPath(roundedRect: NSRect(x: 20, y: 105 - row * 20,
                         width: 120 + (row % 2) * 40, height: 10), xRadius: 5, yRadius: 5).fill()
                 }
                 return true
             }
+        }
+        let darkScreen = fixtureScreen(dark: true)
+        let snapshots = (0..<6).map { index -> URL in
+            let url = directory.appendingPathComponent("fixture-screen-\(index).png")
+            let image = fixtureScreen(dark: false)
             if let data = image.tiffRepresentation,
                let bitmap = NSBitmapImageRep(data: data),
                let png = bitmap.representation(using: .png, properties: [:]) { try? png.write(to: url) }
@@ -70,7 +74,7 @@ enum MacThisMacPreviews {
                 let content = MacDayContent(date: now, summaries: state == "-empty" ? [] : apps,
                                            snapshots: state == "-empty" ? [] : snapshots,
                                            snapshotImages: Dictionary(uniqueKeysWithValues: snapshots.compactMap { url in
-                                               NSImage(contentsOf: url).map { (url, $0) }
+                                               scheme == .dark ? (url, darkScreen) : NSImage(contentsOf: url).map { (url, $0) }
                                            }), digests: state == "-empty" ? [] : digests,
                                            enabled: state != "-empty", snapshotsEnabled: true, interval: 5, digestHour: 21,
                                            permissionNeeded: state == "-empty", generating: state == "-loading",

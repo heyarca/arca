@@ -338,8 +338,7 @@ struct ProfileSettingsRow: View {
                 if !value.isEmpty { Text(value).foregroundStyle(ArcaTheme.mute) }
                 #endif
                 #if os(macOS)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
-                    .frame(width: 18).foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
+                ArcaRowChevron()
                 #else
                 Image(systemName: "chevron.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
                 #endif

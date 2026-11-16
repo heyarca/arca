@@ -745,7 +745,11 @@ private extension ActionsReviewBody {
             ArcaInfoCard {
                 VStack(alignment: .leading, spacing: 4.67) {
                     HStack(spacing: 8) {
-                        Image(systemName: headerSymbol).font(.system(size: 20, weight: .medium))
+                        if headerSymbol == "bubble.left" {
+                            Image(systemName: headerSymbol).font(.system(size: 20, weight: .medium))
+                        } else {
+                            Image("MacChatMail").resizable().renderingMode(.template).frame(width: 20, height: 20)
+                        }
                         headerTitle.arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                             .lineLimit(1).help(title)
                     }.frame(height: 20)
@@ -1094,10 +1098,14 @@ struct ActionsAttachmentRow: View {
             }
             Spacer(minLength: 0)
             if fileURL != nil {
+                #if os(macOS)
+                ArcaRowChevron()
+                #else
                 Image(systemName: "chevron.right")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(ArcaTheme.mute)
                     .accessibilityHidden(true)
+                #endif
             }
         }
         .contentShape(Rectangle())
