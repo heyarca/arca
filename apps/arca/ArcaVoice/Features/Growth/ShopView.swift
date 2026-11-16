@@ -8,7 +8,11 @@ struct ShopView: View {
     @State private var wearing = ArcaSkins.current.id
     @State private var shortFor: String?
 
+    #if os(macOS)
+    private let columns = [GridItem(.adaptive(minimum: 170), spacing: 14, alignment: .top)]
+    #else
     private let columns = [GridItem(.adaptive(minimum: 170), spacing: 14)]
+    #endif
 
     var body: some View {
         ScrollView {
@@ -18,7 +22,7 @@ struct ShopView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L("상점", "Shop"))
                             #if os(macOS)
-                            .font(ArcaFont.font(22, weight: .semibold))
+                            .arcaTypography(size: 22, lineHeight: 28, weight: .semibold)
                             .tracking(-0.352)
                             #else
                             .font(.system(.title2, design: .rounded, weight: .bold))
@@ -26,7 +30,7 @@ struct ShopView: View {
                         Text(L("회의를 요약하고, 리포트를 받고, 할 일을 끝내면 코인이 생겨요.",
                                "Earn coins by summarizing meetings, getting reports and finishing to-dos."))
                             #if os(macOS)
-                            .font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
+                            .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
                             #else
                             .font(.callout).foregroundStyle(.white.opacity(0.6))
                             #endif
@@ -36,7 +40,7 @@ struct ShopView: View {
                 }
 
                 #if os(macOS)
-                Text(L("코트", "Coats")).font(ArcaFont.font(15, weight: .semibold))
+                Text(L("코트", "Coats")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                 #else
                 Text(L("코트", "Coats")).font(.system(.headline, design: .rounded, weight: .bold))
                 #endif
@@ -66,49 +70,32 @@ struct ShopView: View {
                 }
 
                 #if os(macOS)
-                Text(L("코인 버는 법", "How coins are earned")).font(ArcaFont.font(15, weight: .semibold))
+                Text(L("코인 버는 법", "How coins are earned")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                 #else
                 Text(L("코인 버는 법", "How coins are earned")).font(.system(.headline, design: .rounded, weight: .bold))
                 #endif
+                #if os(macOS)
+                MacShopEarnList(count: progress.count)
+                #else
                 VStack(spacing: 6) {
                     ForEach(CompanionProgress.Event.allCases.filter { $0.coins > 0 }, id: \.self) { event in
                         HStack {
-                            #if os(macOS)
-                            Text(event.label).font(ArcaFont.font(13))
-                            #else
                             Text(event.label).font(.callout)
-                            #endif
                             Spacer()
-                            #if os(macOS)
-                            Text("+\(event.xp) XP").font(ArcaFont.font(12).monospacedDigit()).foregroundStyle(ArcaTheme.mute)
-                            #else
                             Text("+\(event.xp) XP").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
-                            #endif
                             Label("+\(event.coins)", systemImage: "circle.hexagongrid.circle.fill")
-                                #if os(macOS)
-                                .font(ArcaFont.font(12, weight: .semibold))
-                                .foregroundStyle(ArcaTheme.o1)
-                                #else
                                 .font(.system(.caption, design: .rounded, weight: .bold))
                                 .foregroundStyle(Color(hex: 0xFFC531))
-                                #endif
                                 .frame(width: 60, alignment: .trailing)
                             Text(L("\(progress.count(event))회", "\(progress.count(event))×"))
-                                #if os(macOS)
-                                .font(ArcaFont.font(12)).foregroundStyle(ArcaTheme.mute)
-                                #else
                                 .font(.caption).foregroundStyle(.white.opacity(0.35))
-                                #endif
                                 .frame(width: 40, alignment: .trailing)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
-                        #if os(macOS)
-                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        #else
                         .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-                        #endif
                     }
                 }
+                #endif
             }
             .padding(24)
         }
@@ -123,6 +110,47 @@ struct ShopView: View {
         }
     }
 }
+#if os(macOS)
+
+private struct MacShopEarnList: View {
+    let count: (CompanionProgress.Event) -> Int
+    private var events: [CompanionProgress.Event] { CompanionProgress.Event.allCases.filter { $0.coins > 0 } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(events, id: \.self) { event in
+                ArcaListRow(showsSeparator: event != events.last) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Text(event.label).arcaTypography(size: 15, lineHeight: 20)
+                            Spacer(minLength: 12)
+                            rewards(event)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(event.label).arcaTypography(size: 15, lineHeight: 20)
+                            rewards(event)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    private func rewards(_ event: CompanionProgress.Event) -> some View {
+        HStack(spacing: 12) {
+            Text("+\(event.xp) XP").foregroundStyle(ArcaTheme.mute)
+            Label("+\(event.coins)", systemImage: "circle.hexagongrid.circle.fill")
+                .foregroundStyle(ArcaTheme.o1)
+            Text(L("\(count(event))회", "\(count(event))×")).foregroundStyle(ArcaTheme.mute)
+        }
+        .arcaTypography(size: 12, lineHeight: 16).monospacedDigit()
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+#endif
 
 private struct ShopSkinCard: View {
     let skin: ArcaSkin
@@ -140,8 +168,9 @@ private struct ShopSkinCard: View {
                     .saturation(owned ? 1 : 0.35)
                     .opacity(owned ? 1 : 0.7)
                 #if os(macOS)
-                Text(skin.name).font(ArcaFont.font(14, weight: .semibold)).foregroundStyle(ArcaTheme.ink)
-                Text(skin.flavor).font(ArcaFont.font(12)).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                Text(skin.name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold).foregroundStyle(ArcaTheme.ink)
+                Text(skin.flavor).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
                 #else
                 Text(skin.name).font(.subheadline.weight(.bold))
                 Text(skin.flavor).font(.caption).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
@@ -158,8 +187,8 @@ private struct ShopSkinCard: View {
                     }
                 }
                 #if os(macOS)
-                .font(ArcaFont.font(12, weight: .semibold))
-                .padding(.horizontal, 10).padding(.vertical, 4)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                .padding(.horizontal, 14).frame(minHeight: 44)
                 .background(wearing ? ArcaTheme.primaryButton : ArcaTheme.surface2, in: Capsule())
                 .foregroundStyle(wearing ? ArcaTheme.primaryGlyph : short || !owned ? ArcaTheme.o1 : ArcaTheme.ink)
                 #else
@@ -172,6 +201,8 @@ private struct ShopSkinCard: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             #if os(macOS)
+            .padding(.horizontal, 12)
+            .frame(maxHeight: .infinity, alignment: .top)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay {
                 if wearing {
@@ -192,3 +223,21 @@ private struct ShopSkinCard: View {
         .buttonStyle(.arcaPress)
     }
 }
+#if DEBUG && os(macOS)
+
+extension ShopView {
+    static func cardsFixture() -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(L("코트", "Coats")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14, alignment: .top)], spacing: 14) {
+                ForEach(Array(ArcaSkins.all.enumerated()), id: \.element.id) { index, skin in
+                    ShopSkinCard(skin: skin, price: SkinPricing.price(for: skin.id), owned: index < 2,
+                                 wearing: index == 0, short: index == 2, action: {})
+                }
+            }
+            Text(L("코인 버는 법", "How coins are earned")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            MacShopEarnList(count: { _ in 128 })
+        }.allowsHitTesting(false)
+    }
+}
+#endif
