@@ -102,7 +102,7 @@ struct NotchDashboardHeader: View {
             ZoneToggle(zone: zone)
             Button(action: onOpen) {
                 Image(systemName: "macwindow")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
                     .frame(width: 30, height: 30)
                     .background(ArcaTheme.surface, in: Circle())
             }
