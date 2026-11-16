@@ -70,6 +70,9 @@ struct ActionItemsCard: View {
             )
             .frame(minWidth: 300)
             .padding()
+            #if os(macOS)
+            .background(ArcaTheme.bg)
+            #endif
             .presentationCompactAdaptation(.sheet)
         }
     }
@@ -411,6 +414,46 @@ private struct ActionItemEditor: View {
     let onCancel: () -> Void
     let onSave: (EditingDraft) -> Void
 
+    #if os(macOS)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TextField(L("할 일", "To-do"), text: $draft.text, axis: .vertical)
+                .macSettingsField(L("할 일", "To-do"))
+            Toggle(isOn: $draft.hasDue) {
+                Text(L("마감일", "Due date"))
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .tint(ArcaTheme.ember)
+            .frame(minHeight: 44)
+            if draft.hasDue {
+                DatePicker(selection: $draft.due, displayedComponents: .date) {
+                    Text(L("날짜", "Date"))
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .datePickerStyle(.compact)
+                .frame(minHeight: 44)
+            }
+            TextField(L("담당자", "Assignee"), text: $draft.assigneeName)
+                .macSettingsField(L("담당자", "Assignee"))
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button(L("취소", "Cancel"), action: onCancel)
+                    .buttonStyle(MacActionDialogButtonStyle())
+                    .arcaInteractiveCursor()
+                Button(L("저장", "Save")) { onSave(draft) }
+                    .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                    .arcaInteractiveCursor()
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .foregroundStyle(ArcaTheme.ink)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField(L("할 일", "To-do"), text: $draft.text, axis: .vertical)
@@ -432,5 +475,17 @@ private struct ActionItemEditor: View {
             }
         }
     }
+    #endif
 }
 
+#if DEBUG && os(macOS)
+@MainActor
+enum MacActionItemEditorPreview {
+    static func editor(text: String, assignee: String?, due: Date?) -> some View {
+        ActionItemEditor(
+            draft: EditingDraft(index: 0, item: MeetingNotes.ActionItem(text: text, assigneeName: assignee, due: due)),
+            onCancel: {}, onSave: { _ in })
+    }
+}
+
+#endif
