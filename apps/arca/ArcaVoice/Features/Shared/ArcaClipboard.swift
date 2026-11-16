@@ -83,6 +83,8 @@ struct CopyButton: View {
 /// source as written and confirms itself like `CopyButton`.
 struct MacMarkdownCopyButton: View {
     let markdown: String
+    /// What is copied, for VoiceOver: a page can show several of these.
+    let subject: String
     @State private var copied = false
 
     var body: some View {
@@ -103,9 +105,11 @@ struct MacMarkdownCopyButton: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(copied ? SettingsStatusColor.success : ArcaTheme.dim)
-        .padding(.horizontal, -6).padding(.vertical, -4)
+        // The hand cursor covers the whole clickable area, then the label is pulled back to the card's edge.
         .arcaInteractiveCursor()
+        .padding(.horizontal, -6).padding(.vertical, -4)
         .help(L("마크다운 그대로 복사해요", "Copy as Markdown"))
+        .accessibilityLabel(copied ? L("복사했어요", "Copied") : L("\(subject) 복사", "Copy \(subject)"))
     }
 }
 #endif

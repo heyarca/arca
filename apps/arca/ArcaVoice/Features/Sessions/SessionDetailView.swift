@@ -1109,7 +1109,7 @@ private struct NoteCard: View {
                 Label(title, systemImage: icon)
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                 Spacer(minLength: 0)
-                MacMarkdownCopyButton(markdown: markdown)
+                MacMarkdownCopyButton(markdown: markdown, subject: title)
             }
             MarkdownText(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
                 .arcaText(.document)
