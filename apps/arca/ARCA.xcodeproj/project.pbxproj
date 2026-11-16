@@ -396,6 +396,7 @@
 		996ECAC7C565B5C08C6490DE /* BrainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45667ADF4278F8378B7393B0 /* BrainView.swift */; };
 		9994D5A60E66A2FB059938AF /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C83D49E48C2C908912BF5 /* NotchView.swift */; };
 		99DAF8E2B8920D279EBCF8CD /* ContextEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22851F7BFFF353A5775CEA3 /* ContextEngine.swift */; };
+		9A068B239C7A1C1F9BE2958B /* MacTabHitAreaPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23A66A63C80319B126584EE /* MacTabHitAreaPreviews.swift */; };
 		9A247FAE4D6A75C494A10A1B /* PlusJakartaSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 94BDC32C3A506CE9DE293059 /* PlusJakartaSans-SemiBold.ttf */; };
 		9A3735F4D5405FD96636A84F /* PassRetryScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D28C36173C5BEC1625F471 /* PassRetryScheduler.swift */; };
 		9A4DFEEFFC30FC2048B189C9 /* VitalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEEF947D0CEDC84F37C7F8D /* VitalsView.swift */; };
@@ -410,6 +411,7 @@
 		9DA1D8EF06A3C84D3C5B953F /* ShopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CAC9D8D176F80F0CFD86D7B /* ShopView.swift */; };
 		9DC70E96CA4ECEBA49531B62 /* DebugTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E20975BF767500024D5E80F /* DebugTrace.swift */; };
 		9E9782675FB02D679D22FF39 /* CompanionHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77FEEDCAD2492CA691357BAE /* CompanionHomeView.swift */; };
+		9EABD4899875FD3ACEFC59BF /* MacTabHitAreaPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23A66A63C80319B126584EE /* MacTabHitAreaPreviews.swift */; };
 		9EFD9F7FB712CC211D2C0A37 /* MacOnboardingCoachPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4100DFCBEE357C7179679F53 /* MacOnboardingCoachPreviews.swift */; };
 		9EFDB32BC49F85C5E3A58074 /* MacSidebarRecordingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27CA051108333A3EAD51665 /* MacSidebarRecordingControl.swift */; };
 		9F72597771B3166D1DFDB789 /* MacProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FB002E7AA5AFF9AACBD79B0 /* MacProfileView.swift */; };
@@ -629,6 +631,7 @@
 		F7AD10DA730B6B756F6A2B4C /* UserWikiView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC9A9AED04BB6EA962518D23 /* UserWikiView.swift */; };
 		F7EAB233E0C158F3C2C80CD8 /* MacParticipantsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD4CD945EB2B89147FC6EE72 /* MacParticipantsPreviews.swift */; };
 		F83CBA468C3F66AA581EA179 /* ArcaHeaderRoundMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D35006FC9BC074D8447D58F /* ArcaHeaderRoundMenu.swift */; };
+		F84BCA18238B8C52C47E751B /* MacTabHitAreaPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23A66A63C80319B126584EE /* MacTabHitAreaPreviews.swift */; };
 		F87C9FF07036AF4468D88756 /* MacActionsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42E327C133B4DFA97187DEA3 /* MacActionsPane.swift */; };
 		F881568DC59052E883C15CF7 /* SessionAudioBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D298B08E99B3C3E752482E39 /* SessionAudioBar.swift */; };
 		F90AA3D0EAE9B5E963298EE4 /* ActionsCraftPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F671133D929BED4C87817350 /* ActionsCraftPreviews.swift */; };
@@ -908,6 +911,7 @@
 		E0293C0721923BE226F328B5 /* MacMemoryPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMemoryPane.swift; sourceTree = "<group>"; };
 		E0D01F1B4CB7F151B2E9EE5C /* ArcaVoiceKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ArcaVoiceKit; path = Packages/ArcaVoiceKit; sourceTree = SOURCE_ROOT; };
 		E128E58CD2E953B23492AEB1 /* MacActionDialogPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacActionDialogPreviews.swift; sourceTree = "<group>"; };
+		E23A66A63C80319B126584EE /* MacTabHitAreaPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTabHitAreaPreviews.swift; sourceTree = "<group>"; };
 		E37C83D49E48C2C908912BF5 /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
 		E4D8DCE930FE2F4A70415494 /* ZoneSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSources.swift; sourceTree = "<group>"; };
 		E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingCompanion.swift; sourceTree = "<group>"; };
@@ -1073,6 +1077,7 @@
 				42E327C133B4DFA97187DEA3 /* MacActionsPane.swift */,
 				D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */,
 				7594E5D2A833D1409FC00CBE /* MacMarkdownTaskReaderPreviews.swift */,
+				E23A66A63C80319B126584EE /* MacTabHitAreaPreviews.swift */,
 				0DF842C8DFF404FC80539511 /* MeetingDelegation.swift */,
 				A56B192B6C772E42CB6713D0 /* TaskEngine.swift */,
 				3A3CCCFF29D14A575824E7E2 /* TaskListView.swift */,
@@ -1988,6 +1993,7 @@
 				E3DDDEB653DFF6EC10A57DAC /* MacShellRestPreviews.swift in Sources */,
 				9EFDB32BC49F85C5E3A58074 /* MacSidebarRecordingControl.swift in Sources */,
 				F0957C723B191A4F455B01D2 /* MacStoragePreviews.swift in Sources */,
+				9EABD4899875FD3ACEFC59BF /* MacTabHitAreaPreviews.swift in Sources */,
 				BFD0C5227B0D811659E1215B /* MacThisMacPreviews.swift in Sources */,
 				D29F2372F16BB3137D1C99C1 /* MarkdownParsing.swift in Sources */,
 				5707E27CAB2A58DBEDA6F9B5 /* MeetingChatSheet.swift in Sources */,
@@ -2201,6 +2207,7 @@
 				6D96C4B37E3AE5536C564C8E /* MacShellRestPreviews.swift in Sources */,
 				B64A05312258180E4AC1B714 /* MacSidebarRecordingControl.swift in Sources */,
 				06DDC5EACB920CF610BC5D2C /* MacStoragePreviews.swift in Sources */,
+				9A068B239C7A1C1F9BE2958B /* MacTabHitAreaPreviews.swift in Sources */,
 				7334905F3B4FCED4552AE4B1 /* MacThisMacPreviews.swift in Sources */,
 				1DF564745A15A03FC29DD5A3 /* MarkdownParsing.swift in Sources */,
 				73F160F7D7F3796B876048AF /* MeetingChatSheet.swift in Sources */,
@@ -2401,6 +2408,7 @@
 				78B2A27FA869953D0BC23C39 /* MacShellRestPreviews.swift in Sources */,
 				154B851AE1F48E8402B9349D /* MacSidebarRecordingControl.swift in Sources */,
 				7B936AC93BD8E657AD89DEA4 /* MacStoragePreviews.swift in Sources */,
+				F84BCA18238B8C52C47E751B /* MacTabHitAreaPreviews.swift in Sources */,
 				2040154DF4D175161CE7933C /* MacThisMacPreviews.swift in Sources */,
 				5C8752D85102F018BB6D47ED /* MarkdownParsing.swift in Sources */,
 				8215C5E22B581C5DD5D11057 /* MeetingChatSheet.swift in Sources */,

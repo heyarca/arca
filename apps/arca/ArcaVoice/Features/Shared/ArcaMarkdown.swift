@@ -187,6 +187,9 @@ private struct CodeBlock: View {
                         .font(.system(size: 12, weight: .semibold))
                         #endif
                         .labelStyle(.titleAndIcon)
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
                 #if os(macOS)
