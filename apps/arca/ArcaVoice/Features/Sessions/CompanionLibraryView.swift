@@ -139,11 +139,9 @@ struct CompanionLibraryView: View {
                     }
                 }
         } else {
-            ContentUnavailableView(
-                L("녹음을 고르거나 새로 녹음하세요", "Pick a recording or start a new one"),
-                systemImage: "waveform.badge.mic",
-                description: Text(L("⌘N을 누르면 바로 녹음해요.", "Press ⌘N to start recording."))
-            )
+            ArcaEmptyState(
+                title: L("녹음을 고르거나 새로 녹음하세요", "Pick a recording or start a new one"),
+                message: L("⌘N을 누르면 바로 녹음해요.", "Press ⌘N to start recording."))
         }
     }
 
