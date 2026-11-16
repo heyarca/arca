@@ -30,6 +30,7 @@ enum MacMeetingNoteEditPreviews {
         let counts = MeetingNoteEdit.Counts(summary: 2, decisions: 1)
         let receipt: MeetingNoteEditReceipt
         let reply: String
+        var canUndo = false
         switch state {
         case "undone":
             receipt = MeetingNoteEditReceipt(replacements: rename, state: .undone(counts))
@@ -42,9 +43,8 @@ enum MacMeetingNoteEditPreviews {
             reply = L("노트에는 그 이름이 없어서 아무것도 바꾸지 않았어요. 받아쓰기는 들은 그대로 두어요.",
                       "That name isn't in the note, so nothing changed. The transcript stays as recorded.")
         default:
-            var applied = MeetingNoteEditReceipt(replacements: rename, state: .applied(counts), before: note, after: note)
-            applied.undoBlocked = state == "changed-since"
-            receipt = applied
+            receipt = MeetingNoteEditReceipt(replacements: rename, state: .applied(counts), before: note, after: note)
+            canUndo = state == "applied"
             reply = L("요약 2곳과 결정 1곳의 이름을 고쳤어요. 새 이름은 Fictional Taeyang 님이에요.",
                       "Changed the name to Fictional Taeyang in 2 places in the summary and 1 decision.")
         }
@@ -63,7 +63,7 @@ enum MacMeetingNoteEditPreviews {
         return VStack(alignment: .leading, spacing: 10) {
             ChatBubbleView(message: rows[0], compact: true, showFace: false)
             ChatBubbleView(message: rows[1], compact: true, showFace: false)
-            MeetingNoteEditRow(receipt: receipt, onUndo: {})
+            MeetingNoteEditRow(receipt: receipt, canUndo: canUndo, onUndo: {})
             if rows.count > 2 {
                 ChatBubbleView(message: rows[2], compact: true, showFace: false)
             }

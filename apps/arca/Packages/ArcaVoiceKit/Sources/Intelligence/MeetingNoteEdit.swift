@@ -194,8 +194,6 @@ public struct MeetingNoteEditReceipt: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let replacements: [MeetingNoteEdit.Replacement]
     public var state: State
-    /// Set when Undo was pressed after something else changed the note.
-    public var undoBlocked = false
     let before: MeetingNoteSnapshot?
     let after: MeetingNoteSnapshot?
 
@@ -208,9 +206,11 @@ public struct MeetingNoteEditReceipt: Identifiable, Equatable, Sendable {
         self.after = after
     }
 
-    public var canUndo: Bool {
-        if case .applied = state { return before != nil }
-        return false
+    /// Undo is offered while the stored note is exactly what this edit left,
+    /// so it comes back when a later edit is undone.
+    public func canUndo(current: MeetingNoteSnapshot?) -> Bool {
+        guard case .applied = state, before != nil else { return false }
+        return current != nil && current == after
     }
 }
 
@@ -290,18 +290,13 @@ public enum MeetingNoteEditTool {
     @discardableResult
     public static func undo(_ receipt: inout MeetingNoteEditReceipt, store: any MeetingNoteStore) -> Bool {
         guard case .applied(let counts) = receipt.state, let before = receipt.before,
-              let current = store.load(), current == receipt.after else {
-            receipt.undoBlocked = true
-            return false
-        }
+              receipt.canUndo(current: store.load()) else { return false }
         do {
             try store.save(before)
         } catch {
-            receipt.undoBlocked = true
             return false
         }
         receipt.state = .undone(counts)
-        receipt.undoBlocked = false
         return true
     }
 

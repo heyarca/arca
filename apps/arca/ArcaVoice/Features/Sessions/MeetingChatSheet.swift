@@ -122,7 +122,7 @@ struct MeetingChatSheet: View {
                     ForEach(chat.messages) { message in
                         MeetingChatBubble(message: message).id(message.id)
                         ForEach(chat.noteEdits[message.id] ?? []) { receipt in
-                            MeetingNoteEditRow(receipt: receipt) {
+                            MeetingNoteEditRow(receipt: receipt, canUndo: chat.canUndoNoteEdit(receipt)) {
                                 chat.undoNoteEdit(receipt.id, in: message.id)
                             }
                         }
@@ -224,7 +224,14 @@ private struct MeetingChatBubble: View {
 /// and an Undo that puts the note back as it was before.
 struct MeetingNoteEditRow: View {
     let receipt: MeetingNoteEditReceipt
+    /// True while the note is still what this edit left.
+    let canUndo: Bool
     let onUndo: () -> Void
+
+    private var changedSince: Bool {
+        if case .applied = receipt.state { return !canUndo }
+        return false
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -242,10 +249,15 @@ struct MeetingNoteEditRow: View {
                         .foregroundStyle(ArcaTheme.dim)
                         .textSelection(.enabled)
                 }
+                if changedSince {
+                    Text(L("그 뒤로 노트가 바뀌어서 지금은 되돌릴 수 없어요", "The note changed after this, so Undo isn't available now"))
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.mute)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if receipt.canUndo && !receipt.undoBlocked {
+            if canUndo {
                 Button(action: onUndo) {
                     Text(L("되돌리기", "Undo"))
                         .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
@@ -268,7 +280,7 @@ struct MeetingNoteEditRow: View {
 
     private var symbol: String {
         switch receipt.state {
-        case .applied: return receipt.undoBlocked ? "exclamationmark.circle" : "checkmark.circle.fill"
+        case .applied: return "checkmark.circle.fill"
         case .undone: return "arrow.uturn.backward.circle"
         case .refused: return "exclamationmark.circle"
         }
@@ -276,7 +288,7 @@ struct MeetingNoteEditRow: View {
 
     private var tint: Color {
         switch receipt.state {
-        case .applied: return receipt.undoBlocked ? ArcaTheme.o1 : SettingsStatusColor.success
+        case .applied: return SettingsStatusColor.success
         case .undone: return ArcaTheme.mute
         case .refused: return ArcaTheme.o1
         }
@@ -285,9 +297,6 @@ struct MeetingNoteEditRow: View {
     private var title: String {
         switch receipt.state {
         case .applied(let counts):
-            if receipt.undoBlocked {
-                return L("그 뒤로 노트가 바뀌어서 되돌리지 않았어요", "The note changed after this, so it wasn't undone")
-            }
             return L("노트를 고쳤어요 · \(places(counts, korean: true))", "Updated the note · \(places(counts, korean: false))")
         case .undone:
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")

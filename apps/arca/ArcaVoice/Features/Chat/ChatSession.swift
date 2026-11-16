@@ -84,6 +84,15 @@ final class ChatSession {
         persist(role: "assistant", text: text)
     }
 
+    func canUndoNoteEdit(_ receipt: MeetingNoteEditReceipt) -> Bool {
+        receipt.canUndo(current: noteStore?.load())
+    }
+
+    /// The OpenAI fallback has no tools, so it must not be told to use one.
+    private func noteInstruction(toolOffered: Bool) -> String {
+        noteStore == nil ? "" : "\n\n" + MeetingNoteEditTool.instruction(toolOffered: toolOffered)
+    }
+
     private func editNote(inputJSON: String, liveID: UUID) -> (summary: String, result: String, ok: Bool) {
         guard let noteStore else {
             return (L("이 대화에서는 노트를 고칠 수 없어요", "This chat can't change a note"), "No meeting note in this chat.", false)

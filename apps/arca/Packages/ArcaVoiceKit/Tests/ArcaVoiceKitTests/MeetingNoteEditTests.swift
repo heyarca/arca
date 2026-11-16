@@ -114,11 +114,11 @@ import Testing
         #expect(outcome.result.contains("summary 2, decisions 1, action items 0"))
         var receipt = try #require(outcome.receipt)
         #expect(receipt.state == .applied(.init(summary: 2, decisions: 1)))
-        #expect(receipt.canUndo)
+        #expect(receipt.canUndo(current: store.note))
         #expect(MeetingNoteEditTool.undo(&receipt, store: store))
         #expect(store.note == original)
         #expect(receipt.state == .undone(.init(summary: 2, decisions: 1)))
-        #expect(!receipt.canUndo)
+        #expect(!receipt.canUndo(current: store.note))
     }
 
     @Test func refusalsNeverSave() throws {
@@ -151,9 +151,28 @@ import Testing
         #expect(back.ok)
         #expect(store.note == note())
         #expect(!MeetingNoteEditTool.undo(&first, store: store))
-        #expect(first.undoBlocked)
+        #expect(!first.canUndo(current: store.note))
         #expect(store.note == note())
         #expect(store.saves == 2)
+    }
+
+    /// Reviewer's probe q3b: edit 1, edit 2, Undo on edit 1 is refused, Undo on
+    /// edit 2 works, and then edit 1 offers Undo again and it works.
+    @Test func olderUndoComesBackWhenALaterEditIsUndone() throws {
+        let original = MeetingNoteSnapshot(summaryMarkdown: "Yunseong met Rowan.", decisionsJSON: nil, actionItemsJSON: nil)
+        let store = FakeStore(original)
+        var first = try #require(MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang"}]}"#, store: store).receipt)
+        var second = try #require(MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Robin"}]}"#, store: store).receipt)
+        #expect(!first.canUndo(current: store.note))
+        #expect(!MeetingNoteEditTool.undo(&first, store: store))
+        #expect(store.note?.summaryMarkdown == "Taeyang met Robin.")
+        #expect(MeetingNoteEditTool.undo(&second, store: store))
+        #expect(store.note?.summaryMarkdown == "Taeyang met Rowan.")
+        #expect(first.canUndo(current: store.note))
+        #expect(MeetingNoteEditTool.undo(&first, store: store))
+        #expect(store.note == original)
     }
 
     @Test func instructionMatchesWhetherTheToolIsOffered() {
