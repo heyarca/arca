@@ -206,6 +206,9 @@ struct ChatUnavailableView: View {
                 .arcaTypography(size: 15, lineHeight: 20)
                 .foregroundStyle(ArcaTheme.mute)
             Button(L("닫기", "Close")) { dismiss() }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ArcaBackground())
