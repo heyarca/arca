@@ -90,12 +90,21 @@ enum ConnectFixtures {
         return .fixture(phase, pairings: pairings(name), client: client(owners: owners, pairings: pairings(name)))
     }
 
-    static let editorStates = ["new", "filled", "readonly", "key-lost", "long", "korean", "saving", "rename", "handle-taken", "bad-links",
+    /// `prefilled` is a new card opened from Profile: it starts from the ARCA profile.
+    static let editorStates = ["new", "prefilled", "filled", "readonly", "key-lost", "long", "korean", "saving", "rename", "handle-taken", "bad-links",
                                "bad-card", "photo-too-large", "too-many-cards", "network", "loading", "load-failed"]
 
     /// One editor in a fixed state. Errors are what the client throws for that answer.
     @MainActor
     static func editor(_ state: String) -> ConnectEditorModel {
+        if state == "prefilled" {
+            var profile = ArcaProfileClient.Profile(displayName: "Mira Rowan", headline: "Building thoughtful tools for people and their work.",
+                                                   company: "Juniper Studio")
+            profile.avatarUrl = ""
+            let editor = ConnectCardModel(client: client()).editorModel(for: ConnectEditorRequest(ownerId: nil), profile: profile)
+            editor.fixed = true
+            return editor
+        }
         let isNew = ["new", "handle-taken", "too-many-cards", "bad-card"].contains(state)
         let base = state == "long" ? longCard : state == "korean" ? koreanCard : card
         let existing = owner(base, handle: state == "long" ? "alexandria-rowan-juniper-lead" : "mira")
