@@ -57,8 +57,8 @@ struct MacLiveTranscriptCard: View {
     var body: some View {
         ArcaInfoCard {
             HStack(spacing: 8) {
-                Image(systemName: "captions.bubble")
-                    .font(.system(size: 20)).frame(width: 20, height: 20)
+                Image(systemName: "text.rectangle")
+                    .font(.system(size: 15, weight: .medium)).frame(width: 20, height: 20)
                 Text(L("실시간 받아쓰기", "Live transcript"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 Spacer(minLength: 8)
