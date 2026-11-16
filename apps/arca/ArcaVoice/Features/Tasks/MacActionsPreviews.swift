@@ -151,6 +151,7 @@ enum MacActionsPreviews {
         renderAttentionCoverage(to: dir)
         MacActionDialogPreviews.render(to: dir)
         MacMarkdownTaskReaderPreviews.render(to: dir)
+        MacTabHitAreaPreviews.render(to: dir)
     }
 
     private static func renderAttentionCoverage(to dir: URL) {
