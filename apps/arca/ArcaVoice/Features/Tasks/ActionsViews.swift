@@ -497,13 +497,34 @@ enum ActionsTaskInfo {
         case .needsUser:
             return steps.last?.kind == .draft || (steps.isEmpty && external)
         case .failed:
-            return steps.last?.kind == .failed && steps.contains { $0.kind == .draft }
+            return lastWriterIsGenerated(loggedSteps(task))
         case .done:
             if steps.isEmpty { return !external }
             return steps.last?.kind == .done && !steps.contains { $0.kind == .draft }
         case .open, .running, .tossed, .trashed:
             return false
         }
+    }
+
+    /// A failed task keeps whatever the last writing step left, possibly from
+    /// an earlier run. In TaskDesk a `.draft` writes a draft and a run's `.done`
+    /// a report; a run's `.failed` writes a diagnostic. An approval (a run that
+    /// already holds a `.draft`) writes nothing when it fails and appends send
+    /// evidence when it succeeds. Cancel, interrupt, plan and step lines never write.
+    @MainActor
+    private static func lastWriterIsGenerated(_ steps: [TaskStep]) -> Bool {
+        for index in steps.indices.reversed() {
+            let runStart = steps[...index].lastIndex { $0.kind == .plan } ?? steps.startIndex
+            let approval = steps[runStart..<index].contains { $0.kind == .draft }
+            switch steps[index].kind {
+            case .draft: return true
+            case .done: return !approval
+            case .failed where approval: continue
+            case .failed: return false
+            case .plan, .step, .cancelled, .interrupted: continue
+            }
+        }
+        return false
     }
 
     /// One plain line on what "네" will do — not the classifier's reasoning.
