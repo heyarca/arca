@@ -417,6 +417,9 @@ struct ProfileConnectLink: View {
                 ArcaInsetPill { Label(L("웹사이트 열기", "Open website"), systemImage: "arrow.up.right") }
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
         }
     }
 }
@@ -662,6 +665,9 @@ private struct ProfilePeopleGroups: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                 }
             }
         }
@@ -791,6 +797,9 @@ struct ProfilePersonView: View {
                         Text(services.coordinator.phase == .idle ? L("대화 시작", "Start conversation") : L("녹음 열기", "Open recording"))
                                 .frame(maxWidth: .infinity, minHeight: 50)
                     }.buttonStyle(.plain)
+                        #if os(macOS)
+                        .arcaInteractiveCursor()
+                        #endif
                 }
             }
         }
@@ -927,7 +936,7 @@ struct ProfilePersonView: View {
                 Text(L("연락처 카드 공유", "Share contact card")).underline()
                     .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.link)
                     .frame(minHeight: 44)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).arcaInteractiveCursor()
             #else
             Button(action: previewContact) {
                 Text(L("연락처 카드 공유", "Share contact card")).underline()
@@ -959,6 +968,9 @@ struct ProfilePersonView: View {
                         .padding(.horizontal, 12).frame(minHeight: 44).arcaGlass(radius: 22, desktop: profileDesktopGlass)
                 }
             }.buttonStyle(.plain).accessibilityLabel(link.label)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
         }
     }
 
@@ -1011,6 +1023,9 @@ struct ProfilePersonView: View {
                                 timelineRow(symbol: "checkmark.circle.fill", title: session.title,
                                             caption: encounterCaption(encounter, session: session))
                             }.buttonStyle(.plain)
+                                #if os(macOS)
+                                .arcaInteractiveCursor()
+                                #endif
                         } else {
                             timelineRow(symbol: encounter.via == "ring" ? "circle.circle" : "checkmark.circle.fill",
                                         title: encounter.placeLabel ?? encounter.place ?? encounterTitle(encounter),

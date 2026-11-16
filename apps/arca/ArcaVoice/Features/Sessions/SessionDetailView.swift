@@ -362,7 +362,7 @@ struct SessionDetailView: View {
                         .font(.system(size: 16.5, weight: .medium))
                         .offset(y: -0.5)
                         .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
-                }.buttonStyle(.plain).help(L("공유하기", "Share"))
+                }.buttonStyle(.plain).arcaInteractiveCursor().help(L("공유하기", "Share"))
                 macNoteMenu
             }.frame(width: 150, height: 43, alignment: .trailing)
         }
@@ -819,6 +819,9 @@ struct SessionDetailView: View {
                             .foregroundStyle(ArcaTheme.link)
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                 }
             }
         }
@@ -839,6 +842,9 @@ struct SessionDetailView: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                 }
             }
     }
@@ -1147,7 +1153,6 @@ struct MacTranscriptMissingState: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(MacActionDialogButtonStyle(prominent: true))
-                    .arcaInteractiveCursor()
                     .padding(.top, 4)
             }
         }
@@ -1319,7 +1324,6 @@ private struct EmailMinutesSheet: View {
                 Spacer(minLength: 8)
                 Button(L("닫기", "Close")) { dismiss() }
                     .buttonStyle(MacActionDialogButtonStyle())
-                    .arcaInteractiveCursor()
             }
 
             ArcaInfoCard(maxWidth: .infinity) {
@@ -1404,7 +1408,6 @@ private struct EmailMinutesSheet: View {
                 Spacer()
                 Button(L("취소", "Cancel")) { dismiss() }
                     .buttonStyle(MacActionDialogButtonStyle())
-                    .arcaInteractiveCursor()
                     .disabled(isSending)
                 Button {
                     send()
@@ -1417,7 +1420,6 @@ private struct EmailMinutesSheet: View {
                     }
                 }
                 .buttonStyle(MacActionDialogButtonStyle(prominent: true))
-                .arcaInteractiveCursor()
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSending || recipients.isEmpty)
             }

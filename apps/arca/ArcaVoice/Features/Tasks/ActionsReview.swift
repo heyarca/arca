@@ -131,6 +131,9 @@ struct ActionsReviewBody: View {
             if let url = ActionsLinks.gmailThread(p) {
                 Button { openURL(url) } label: { text }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
             } else {
                 text
             }
@@ -331,6 +334,9 @@ struct ActionsReviewBody: View {
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
             }
             if originalText != nil {
                 Button {
@@ -342,6 +348,9 @@ struct ActionsReviewBody: View {
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
             }
             if showingOriginal, let original = originalText {
                 Text(original)
@@ -399,6 +408,9 @@ struct ActionsReviewBody: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .disabled(sending || revising || !canSend)
             }
         }
@@ -474,6 +486,9 @@ struct ActionsReviewBody: View {
                             .background(ArcaTheme.surface, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                     .disabled(sending)
                     Spacer()
                     Button {
@@ -487,6 +502,9 @@ struct ActionsReviewBody: View {
                             .background(ArcaTheme.surface, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                     .disabled(sending)
                 }
                 if showDirection {
@@ -511,6 +529,9 @@ struct ActionsReviewBody: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        #if os(macOS)
+                        .arcaInteractiveCursor()
+                        #endif
                         .disabled(revising || sending || direction.isEmpty)
                     }
                 }
@@ -768,7 +789,7 @@ private extension ActionsReviewBody {
                         Text(editing ? L("고치기 끝내기", "Done editing") : L("초안 고치기", "Edit draft"))
                             .underline().foregroundStyle(ArcaTheme.link)
                             .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).arcaInteractiveCursor()
                 }
             }
             if showDirection {
@@ -781,6 +802,7 @@ private extension ActionsReviewBody {
                             .frame(width: 110, height: 52).arcaGlass(radius: 26, desktop: true)
                     }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                     .disabled(revising || sending || direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -847,7 +869,7 @@ private extension ActionsReviewBody {
                         Button { openURL(url) } label: {
                             Text(L("메일 보기", "View the email")).underline().foregroundStyle(ArcaTheme.link)
                                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).arcaInteractiveCursor()
                     }
                 }
             }
@@ -862,7 +884,7 @@ private extension ActionsReviewBody {
                             Text(L("\(session.title)에서 나온 일", "From \(session.title)"))
                                 .underline().foregroundStyle(ArcaTheme.link)
                                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).frame(height: 20)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).arcaInteractiveCursor()
                     }
                 }
             } else if task.sourceRaw.hasPrefix("meeting:") {
@@ -910,7 +932,7 @@ private extension ActionsReviewBody {
                     Text(L("건너뛰기", "Skip"))
                         .arcaTypography(size: 16, lineHeight: 20, weight: .medium, tracking: -0.16)
                         .frame(width: 110, height: 52).arcaGlass(radius: 26, desktop: true)
-                }.buttonStyle(.plain).disabled(sending || revising)
+                }.buttonStyle(.plain).arcaInteractiveCursor(enabled: ["proposed", "failed"].contains(proposal.stateRaw)).disabled(sending || revising)
             }
             if canSend || sending {
                 Button(action: send) {
@@ -926,7 +948,7 @@ private extension ActionsReviewBody {
                     }
                     .foregroundStyle(ArcaTheme.primaryGlyph).frame(width: 230, height: 52)
                     .background(ArcaTheme.primaryButton, in: Capsule())
-                }.buttonStyle(.plain).disabled(sending || revising || !canSend || showDirection)
+                }.buttonStyle(.plain).arcaInteractiveCursor().disabled(sending || revising || !canSend || showDirection)
             }
         }
     }
@@ -1001,6 +1023,9 @@ struct ActionsMeetingSourceLine: View {
                             .multilineTextAlignment(.center)
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                 } else {
                     Text(L("\(session.title)에서 나온 일", "From \(session.title)"))
                         .foregroundStyle(ArcaTheme.mute)
@@ -1063,6 +1088,9 @@ struct ActionsAttachmentRow: View {
             if let url = fileURL {
                 Button { previewURL = url } label: { row }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                     .accessibilityHint(L("첨부 파일 미리보기", "Previews the attachment"))
             } else {
                 row

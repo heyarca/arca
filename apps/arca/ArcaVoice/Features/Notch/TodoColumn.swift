@@ -53,18 +53,23 @@ struct TodoColumn: View {
                     Text(L("확인이 필요해요", "Needs you"))
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .help(L("할 일 추가, 제안, 완료 및 자율성 보기", "Add tasks, view suggestions, completed work and autonomy"))
                 .notchDashboardPresentation(isPresented: showMenu)
                 .popover(isPresented: $showMenu) {
                     VStack(alignment: .leading, spacing: 12) {
                         Button(L("할 일 추가하기", "Add a task")) { openManagement(.add) }
+                            .arcaInteractiveCursor()
                         Button(L("ARCA 제안 \(suggestions.count)개", "ARCA suggestions (\(suggestions.count))")) {
                             openManagement(.suggestions)
-                        }
+                        }.arcaInteractiveCursor()
                         Button(L("완료", "Completed")) { openManagement(.completed) }
+                            .arcaInteractiveCursor()
                         Button(L("처리했어요", "Handled for you")) { openManagement(.handled) }
+                            .arcaInteractiveCursor()
                         Divider()
                         Button(level.label) { openManagement(.autonomy) }
+                            .arcaInteractiveCursor()
                     }
                     .arcaTypography(size: 15, lineHeight: 20)
                     .buttonStyle(.plain).padding(16).frame(width: 280, alignment: .leading)
@@ -353,6 +358,7 @@ struct NotchActionDetailCard<Detail: View>: View {
             }
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .help(captionIsMarkdown
               ? Text(MarkdownInlineText.attributed(caption, tint: ArcaTheme.link, allowsLinks: false))
               : Text(caption))

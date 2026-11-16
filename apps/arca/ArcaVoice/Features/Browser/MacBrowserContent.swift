@@ -84,6 +84,7 @@ struct MacBrowserContent<Page: View>: View {
                         .foregroundStyle(ArcaTheme.mute)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .accessibilityLabel(L("새로고침", "Reload"))
             }
             .padding(.horizontal, 14).frame(height: 42)
@@ -108,6 +109,7 @@ struct MacBrowserContent<Page: View>: View {
                         .arcaGlass(radius: 16, desktop: true)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .disabled(!isRunning && (taskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !isAvailable))
             }
             .frame(height: 43)
@@ -209,6 +211,7 @@ struct MacBrowserContent<Page: View>: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
             }
             Button { resolvePending(false) } label: {
                 Text(kind == .approval ? L("아니요", "No") : L("취소", "Cancel"))
@@ -219,6 +222,7 @@ struct MacBrowserContent<Page: View>: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
             .padding(.bottom, 12)
         }
         .frame(maxWidth: 342)
@@ -312,6 +316,7 @@ private struct MacBrowserStepRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .contextMenu {
             Button(L("단계 상세 보기", "Show step details")) { showsDetail = true }
         }
