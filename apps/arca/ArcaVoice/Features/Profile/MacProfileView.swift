@@ -13,7 +13,8 @@ struct MacProfileView: View {
     @AppStorage("notchStyle") private var notchStyle = "cozy"
     @AppStorage("autonomyLevel") private var autonomyRaw = AutonomyLevel.readOnly.rawValue
     @State private var profile = ArcaProfileClient.Profile()
-    @State private var handles: [ConnectHandle] = []
+    @State private var connect = ConnectCardModel.app()
+    @State private var connectEditor: ConnectEditorRequest?
     @State private var recentPeople: [BrainPerson] = []
     @State private var peopleCount: Int?
     @State private var photo: Data?
@@ -74,8 +75,17 @@ struct MacProfileView: View {
             .navigationDestination(isPresented: $settings) { SettingsView().macProfileDestination().onDisappear(perform: reload) }
             .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry).macProfileDestination() }
             .navigationDestination(isPresented: $shop) { ShopView().macProfileDestination() }
+            .navigationDestination(item: $connectEditor) { request in
+                ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile)).macProfileDestination()
+                    .onDisappear { Task { await connect.load() } }
+            }
             .task(id: refreshGeneration) { await refresh() }
-            .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in reload() }
+            // The relay calls never hold up the rest of Profile.
+            .task(id: refreshGeneration) { await connect.load() }
+            .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
+                Task { await connect.accountChanged() }
+                reload()
+            }
         }
         .onAppear { openDestination() }
         .onChange(of: destination) { _, _ in openDestination() }
@@ -130,47 +140,26 @@ struct MacProfileView: View {
         ArcaInfoCard {
             HStack(spacing: 8) {
                 ProfileCardTitle(title: L("내 명함", "My card"), symbol: "person.text.rectangle")
-                if let handle = handles.first {
-                    Text(handle.ringURL?.absoluteString.replacingOccurrences(of: "https://", with: "") ?? handle.handle)
-                        .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
-                        .foregroundStyle(ArcaTheme.dim).lineLimit(1)
-                }
+                if let card = connect.cards.first { ConnectHandleLink(card: card) }
             }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 48)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                        if !profile.company.isEmpty {
-                            Text(profile.company).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if !profile.headline.isEmpty { Text(profile.headline).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15) }
-            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ArcaTheme.ink.opacity(0.05)))
-            if let handle = handles.first {
-                HStack(spacing: 8) {
-                    Link(destination: handle.ringURL ?? URL(string: "https://ring.heyarca.app")!) {
-                        ArcaInsetPill { Text(L("ARCA Connect 열기", "Open ARCA Connect")) }
-                    }.arcaInteractiveCursor()
-                    if let url = handle.shareURL {
-                        ShareLink(item: url) { ArcaInsetPill { Text(L("링크 공유", "Share link")) } }
-                            .arcaInteractiveCursor()
+            if connect.cards.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                            if !profile.company.isEmpty {
+                                Text(profile.company).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                }.buttonStyle(.plain)
-                .contextMenu {
-                    ForEach(handles, id: \.relayOwnerId) { handle in
-                        if let url = handle.shareURL { ShareLink(item: url) { Text(handle.handle) } }
-                    }
-                }
-            } else {
-                ProfileConnectLink()
+                    if !profile.headline.isEmpty { Text(profile.headline).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15) }
+                }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ArcaTheme.ink.opacity(0.05)))
             }
-            if loading {
-                ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link"))
-                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            ConnectCardStateContent(model: connect, onEdit: { connectEditor = $0 }) {
+                ConnectAccountPage().macProfileDestination()
             }
             if failed {
                 Text(L("새로 불러오지 못했어요. 다시 시도해주세요.", "Couldn't refresh your profile. Try again."))
@@ -298,16 +287,14 @@ struct MacProfileView: View {
         }
         photo = ProfilePhotoStore.load()
         let updatedProfile = await ArcaProfileClient.fetch()
-        let updatedHandles = await PeopleClient.connectHandles()
         let people = await PeopleClient.page()
         guard !Task.isCancelled else { return }
         if let updatedProfile { profile = updatedProfile }
-        if let updatedHandles { handles = updatedHandles.sorted { $0.handle.localizedStandardCompare($1.handle) == .orderedAscending } }
         if let people { recentPeople = people.people; peopleCount = people.nextOffset == nil ? people.people.count : nil }
         await hub.refresh()
         guard !Task.isCancelled else { return }
         readySkillCount = SkillsView.catalog.filter { SkillsView.isAwake($0, accounts: hub.accounts) }.count
-        failed = updatedProfile == nil || updatedHandles == nil || people == nil
+        failed = updatedProfile == nil || people == nil
         loading = false
     }
 }
@@ -316,14 +303,15 @@ struct MacProfileView: View {
 import AppKit
 
 extension MacProfileView {
-    static func fixture(_ state: String) -> MacProfileView {
+    /// `connectState` picks the ARCA Connect card state (`ConnectFixtures.phase`).
+    static func fixture(_ state: String, connectState: String? = nil) -> MacProfileView {
         var profile = ArcaProfileClient.Profile()
         profile.displayName = state == "korean" ? "서하 윤" : state == "long" ? "Alexandria Rowan Juniper Research Studio" : "Mira Rowan"
         profile.company = state == "long" ? "Fictional Juniper Research and Community Design Studio" : "Juniper Studio"
         profile.headline = state == "korean" ? "사람과 에이전트가 함께 일하는 방법을 만들어요." : "Building thoughtful tools for people and their work."
         var view = MacProfileView(onNavigate: { _ in }, onTry: { _ in })
         view._profile = State(initialValue: profile)
-        view._handles = State(initialValue: state == "empty" ? [] : [ProfileCraftFixtures.handle])
+        view._connect = State(initialValue: ConnectFixtures.profileModel(connectState ?? (state == "empty" ? "create" : "card")))
         view._recentPeople = State(initialValue: state == "empty" ? [] : people(state))
         view._peopleCount = State(initialValue: state == "empty" ? 0 : people(state).count)
         view._loading = State(initialValue: state == "loading")

@@ -6,8 +6,9 @@
 	<true/>
 	<key>com.apple.developer.healthkit.access</key>
 	<array/>
-	<!-- Shares ONLY the ARCA Cloud device token with ARCA Connect
-	     (docs/ARCA-PEOPLE.md §3, SharedAccountBridge.swift). The app's own
+	<!-- Shares ONLY two items with ARCA Connect: the ARCA Cloud device token
+	     (docs/ARCA-PEOPLE.md §3, SharedAccountBridge.swift) and the relay owner
+	     token of a Connect card created in this app (ConnectOwnerStore.swift). The app's own
 	     group must stay first: the first entry is the default for every item
 	     written without an explicit group, and those are the user's API keys. -->
 	<key>keychain-access-groups</key>

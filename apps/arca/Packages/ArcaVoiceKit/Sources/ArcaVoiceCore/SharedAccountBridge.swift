@@ -5,11 +5,13 @@ import Security
 /// (`app.heyarca.connect`, same Apple team) so the connect app writes people
 /// into the same ARCA account with no second sign-in (docs/ARCA-PEOPLE.md §3).
 ///
-/// Only the device token crosses. It lives in one Keychain item in the shared
-/// access group `Q85V836Q45.app.heyarca.shared`; every other secret (BYOK
-/// keys, GitHub token) stays in the app's own default group, because the
-/// entitlement lists the app's own group FIRST — the first entry is where
-/// items without an explicit group land.
+/// The device token lives in one Keychain item in the shared access group
+/// `Q85V836Q45.app.heyarca.shared`. The only other item there is the relay
+/// owner token of an ARCA Connect card created in this app (`ConnectOwnerStore`,
+/// account `connect-owner`). Every other secret (BYOK keys, GitHub token)
+/// stays in the app's own default group, because the entitlement lists the
+/// app's own group FIRST — the first entry is where items without an explicit
+/// group land.
 ///
 /// The token is what `ArcaCloudAccount` already shows the user as a link
 /// code; sharing it with a second app of the same team gives that app the
