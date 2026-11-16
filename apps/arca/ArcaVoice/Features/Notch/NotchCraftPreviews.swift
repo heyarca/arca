@@ -255,6 +255,9 @@ enum NotchCraftPreviews {
 
         Keep the original draft and the proposed milestones together so the next review can continue from the same context.
         """
+        let noLogFailure = TodoTask(title: markdownFailure.title, actionKind: .research, source: "preview")
+        noLogFailure.state = .failed
+        noLogFailure.resultMarkdown = markdownFailure.resultMarkdown
         let doneTask = TodoTask(title: "Review the fictional recap", source: "preview")
         doneTask.state = .done
         doneTask.resultMarkdown = "The fictional recap is ready for a final review."
@@ -268,7 +271,12 @@ enum NotchCraftPreviews {
             original: "Fictional recap", draft: "Fictional reply")
         sent.stateRaw = "sent"
         sent.sentAt = now
-        [longTask, failedTask, markdownFailure, doneTask].forEach { container.mainContext.insert($0) }
+        [longTask, failedTask, markdownFailure, noLogFailure, doneTask].forEach { container.mainContext.insert($0) }
+        for (offset, step) in [(TaskStepKind.plan, "Started"), (.step, "Read the fictional outline"),
+                               (.draft, "Draft ready"), (.cancelled, "Cancelled")].enumerated() {
+            container.mainContext.insert(TaskStep(taskUID: markdownFailure.uid, text: step.1, kind: step.0,
+                                                  at: now.addingTimeInterval(Double(offset - 4) * 60)))
+        }
         container.mainContext.insert(reply)
         container.mainContext.insert(sent)
         for scheme in [ColorScheme.light, .dark] {
@@ -355,7 +363,7 @@ enum NotchCraftPreviews {
             capture(ScrollView {
                 VStack(spacing: 12) {
                     TodoTaskRow(task: failedDraft, level: .readOnly, adaptiveStyle: true)
-                    TodoTaskRow(task: markdownFailure, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: noLogFailure, level: .readOnly, adaptiveStyle: true)
                     TodoTaskRow(task: codexDone, level: .readOnly, adaptiveStyle: true)
                     TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
                 }.padding(16)
@@ -365,7 +373,7 @@ enum NotchCraftPreviews {
             capture(ScrollView {
                 VStack(spacing: 12) {
                     TodoTaskRow(task: compactDone, level: .readOnly)
-                    TodoTaskRow(task: markdownFailure, level: .readOnly)
+                    TodoTaskRow(task: noLogFailure, level: .readOnly)
                     NotchActionDetailCard(caption: richReply.question!, symbol: "envelope", status: "Draft",
                         actionTitle: "Review reply", captionIsMarkdown: true) { Text("Fictional detail") }
                 }.padding(16)
