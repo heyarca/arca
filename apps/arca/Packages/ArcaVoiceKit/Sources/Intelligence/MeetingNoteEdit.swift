@@ -87,6 +87,7 @@ public enum MeetingNoteEdit {
         var items = originalItems
         var counts = Counts()
 
+        guard !replacements.isEmpty else { return .failure(.emptyFind) }
         guard replacements.count <= maxReplacements else {
             return .failure(.tooManyReplacements(count: replacements.count))
         }

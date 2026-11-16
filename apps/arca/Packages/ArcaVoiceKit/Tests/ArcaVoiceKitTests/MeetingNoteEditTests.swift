@@ -226,6 +226,12 @@ import Testing
         }
     }
 
+    @Test func anEmptyListOfReplacementsIsRefused() {
+        #expect(throws: MeetingNoteEdit.Refusal.emptyFind) {
+            try MeetingNoteEdit.apply([], to: note()).get()
+        }
+    }
+
     @Test func limitRefusalsTellTheModelToMakeItSmaller() throws {
         let store = FakeStore(note())
         let same = MeetingNoteEditTool.run(
