@@ -14,7 +14,11 @@ enum ActionsTimelineColors {
     static let empty = Color.adaptive(light: 0xDADCE2, dark: 0x3A3B40)
     #endif
     /// The hollow "next" circle on the rail (#B4B8C1).
+    #if os(macOS)
+    static let rail = Color(hex: 0xB4B8C1)
+    #else
     static let rail = Color.adaptive(light: 0xB4B8C1, dark: 0x5E5E60)
+    #endif
 }
 
 /// A meeting and its follow-up timeline: title, progress, the five steps
@@ -59,7 +63,12 @@ struct ActionsProjectCard: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Image(systemName: "folder")
+                    #if os(macOS)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 20, height: 20)
+                    #else
                     .font(.system(size: 20, weight: .medium))
+                    #endif
                     .foregroundStyle(ArcaTheme.ink)
                 Text(project.session.title)
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)

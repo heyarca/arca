@@ -277,7 +277,7 @@ struct FloatingHoverPill: View {
         HStack(spacing: 2) {
             Button(action: onRecord) {
                 Image(systemName: isRecording ? "stop.fill" : "waveform")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: isRecording ? 15 : 13, weight: isRecording ? .bold : .heavy))
                     .frame(width: 32, height: 32)
                     .foregroundStyle(isRecording ? ArcaTheme.recording : ArcaTheme.ink)
                     .contentShape(Circle())
@@ -287,7 +287,7 @@ struct FloatingHoverPill: View {
             .accessibilityLabel(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
             Button(action: onChat) {
                 Image(systemName: "keyboard")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .frame(width: 32, height: 32)
                     .foregroundStyle(ArcaTheme.ink)
                     .contentShape(Circle())
@@ -297,9 +297,9 @@ struct FloatingHoverPill: View {
             .accessibilityLabel(L("채팅 열기", "Open chat"))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .arcaGlass(radius: 20, desktop: true)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .arcaGlass(radius: 21, desktop: true)
     }
 }
 

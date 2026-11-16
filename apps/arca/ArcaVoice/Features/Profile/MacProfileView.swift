@@ -92,7 +92,7 @@ struct MacProfileView: View {
     }
     private var thirdColumn: some View {
         VStack(spacing: 12) {
-            ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
+            ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2", symbolSize: 13) {
                 NavigationLink { ProfilePeopleView().macProfileDestination(hasBackHeader: true) } label: {
                     HStack(spacing: 0) {
                         if let peopleCount { Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).fontWeight(.regular).foregroundStyle(ArcaTheme.mute) }
@@ -108,14 +108,14 @@ struct MacProfileView: View {
                     }
                 }.padding(.top, 19).padding(.trailing, 18).accessibilityHidden(true)
             }
-            ArcaActionCard(caption: L("메모리", "Memory"), symbol: "point.3.connected.trianglepath.dotted") {
+            ArcaActionCard(caption: L("메모리", "Memory"), symbol: "point.3.connected.trianglepath.dotted", symbolAsset: "MacSidebarMemory") {
                 Button { onNavigate(.memory) } label: {
                     (Text(L("\(facts.count)개의 기억 · ", "\(facts.count) memories · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("그래프 열기", "Open the graph")))
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }.buttonStyle(.plain)
             }
             if !ArcaEdition.isBeta {
-                ArcaActionCard(caption: L("컨디션", "Condition"), symbol: "waveform.path.ecg") {
+                ArcaActionCard(caption: L("컨디션", "Condition"), symbol: "waveform.path.ecg", symbolAsset: "MacSidebarCondition") {
                     Button { onNavigate(.condition) } label: {
                         (Text(L("준비도 \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ", "Readiness \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("오늘 보기", "See today")))
                             .frame(maxWidth: .infinity, minHeight: 50)
@@ -129,7 +129,7 @@ struct MacProfileView: View {
     private var myCard: some View {
         ArcaInfoCard {
             HStack(spacing: 8) {
-                ProfileCardTitle(title: L("내 명함", "My card"), symbol: "person.crop.rectangle")
+                ProfileCardTitle(title: L("내 명함", "My card"), symbol: "person.text.rectangle")
                 if let handle = handles.first {
                     Text(handle.ringURL?.absoluteString.replacingOccurrences(of: "https://", with: "") ?? handle.handle)
                         .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
@@ -238,15 +238,20 @@ struct MacProfileView: View {
             ForEach(["GMAIL", "GOOGLECALENDAR", "SLACK"], id: \.self) { slug in
                 NavigationLink { ConnectorsView().macProfileDestination().onDisappear(perform: reload) } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: slug == "GMAIL" ? "envelope" : slug == "SLACK" ? "number" : "calendar")
-                            .font(.system(size: 18)).frame(width: 18).foregroundStyle(ArcaTheme.dim)
+                        Group {
+                            if slug == "SLACK" {
+                                Image(systemName: "number").font(.system(size: 18))
+                            } else {
+                                Image(slug == "GMAIL" ? "MacChatMail" : "MacActionsCalendar").resizable()
+                                    .renderingMode(.template).frame(width: 18, height: 18)
+                            }
+                        }.frame(width: 18).foregroundStyle(ArcaTheme.dim)
                         Text(slug == "GMAIL" ? "Gmail" : slug == "SLACK" ? "Slack" : "Google Calendar")
                         Spacer(minLength: 0)
                         Text(hub.accounts[slug] == nil ? L("연결", "Connect") : L("연결됨", "Connected"))
                             .foregroundStyle(hub.accounts[slug] == nil ? ArcaTheme.link : ArcaTheme.mute)
                         if hub.accounts[slug] != nil {
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
-                                .frame(width: 18).foregroundStyle(ArcaTheme.mute)
+                            ArcaRowChevron()
                         }
                     }.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .frame(height: 44).padding(.horizontal, 18)

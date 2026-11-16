@@ -295,7 +295,7 @@ struct MacChatPlanCard: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 11.67) {
                 HStack(spacing: 8) {
-                    ArcaPetAvatar(size: 22)
+                    ArcaPetFrame(size: 22, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
                     Text(task.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                         .lineLimit(1).frame(height: 20)
                     Spacer(minLength: 0)

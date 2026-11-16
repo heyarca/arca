@@ -16,7 +16,7 @@ struct FocusRing: View {
     var lineWidth: CGFloat = 10
     var trackOpacity: Double = 0.10
     #if os(macOS)
-    enum Palette { case original, crafted }
+    enum Palette { case original, crafted, notch }
     var palette: Palette = .original
     #endif
 
@@ -33,7 +33,8 @@ struct FocusRing: View {
         ZStack {
             Circle()
                 #if os(macOS)
-                .stroke((palette == .crafted ? ArcaTheme.ink : Color.white).opacity(trackOpacity), lineWidth: lineWidth)
+                .stroke(palette == .notch ? ArcaTheme.progressTrack
+                        : (palette == .crafted ? ArcaTheme.ink : Color.white).opacity(trackOpacity), lineWidth: lineWidth)
                 #else
                 .stroke(.white.opacity(trackOpacity), lineWidth: lineWidth)
                 #endif
@@ -103,6 +104,7 @@ struct FocusRing: View {
     #if os(macOS)
 
     static func tint(for score: Int?, palette: Palette) -> Color {
+        if palette == .notch, let score, score >= 80 { return ArcaTheme.live }
         guard palette == .crafted else { return tint(for: score) }
         guard let score else { return ArcaTheme.mute }
         switch score {
