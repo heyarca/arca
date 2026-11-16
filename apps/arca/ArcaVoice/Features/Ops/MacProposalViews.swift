@@ -60,6 +60,7 @@ struct MacPasteMessageContent: View {
                 Button(action: refresh) {
                     Label(L("메일 다시 읽기", "Re-read inbox"), systemImage: "arrow.clockwise")
                         .arcaTypography(size: 13, lineHeight: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .arcaInteractiveCursor()

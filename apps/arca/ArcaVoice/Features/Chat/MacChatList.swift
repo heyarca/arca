@@ -171,6 +171,7 @@ struct MacChatList: View {
                                 radius: 2, y: 1)
                 }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.arcaPress)
         .help(L("\(conversation.count)턴", "\(conversation.count) turns"))

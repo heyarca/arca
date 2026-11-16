@@ -337,6 +337,7 @@ struct MacMemoryPane: View {
                 } icon: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(ArcaTheme.link)
             .arcaInteractiveCursor()

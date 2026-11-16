@@ -114,6 +114,9 @@ struct ChatBubbleView: View {
                     Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
                         .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                         .foregroundStyle(ArcaTheme.o1)
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
                 #if os(macOS)
@@ -184,6 +187,9 @@ struct ThoughtCloud: View {
                             .font(.system(size: 10, weight: .bold)).foregroundStyle(ArcaTheme.mute)
                     }
                 }
+                #if os(macOS)
+                .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
             #if os(macOS)
