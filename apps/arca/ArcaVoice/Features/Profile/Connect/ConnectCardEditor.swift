@@ -223,14 +223,16 @@ struct ConnectCardEditor: View {
                 if editor.confirmingRename {
                     ArcaInfoCard { ConnectRenameConfirmation(editor: editor) { save() } }
                 }
-                ConnectEditorStatus(editor: editor).padding(.horizontal, 18).id("ring")
+                ConnectEditorStatus(editor: editor).padding(.horizontal, 18)
+                Color.clear.frame(height: 1).id("ring")
                }
                #if DEBUG
-               .onAppear {
-                   if let scene = UserDefaults.standard.string(forKey: "arcaConnectScene"),
-                      let target = ConnectFixtures.scrollTarget(String(scene.dropFirst("editor-".count))) {
-                       proxy.scrollTo(target, anchor: target == "ring" ? .bottom : .top)
-                   }
+               .task {
+                   // Simulator screenshots: bring the state on screen once the page has laid out.
+                   guard let scene = UserDefaults.standard.string(forKey: "arcaConnectScene"),
+                         let target = ConnectFixtures.scrollTarget(String(scene.dropFirst("editor-".count))) else { return }
+                   try? await Task.sleep(for: .milliseconds(600))
+                   withAnimation(nil) { proxy.scrollTo(target, anchor: target == "ring" ? .bottom : .top) }
                }
                #endif
               }
