@@ -58,6 +58,7 @@ struct CompanionTodoRail: View {
                             .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
                     }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                     .accessibilityLabel(L("확인 패널 숨기기", "Hide inspector"))
                     .help(L("확인 패널 숨기기", "Hide inspector"))
                 }
@@ -257,6 +258,7 @@ private struct CompanionInspectorTaskCard: View {
             if task.state == .running {
                 Button { reviewingFailedDraft = false; expanded = true } label: { runningCard }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                     .accessibilityLabel(L("작업 검토: \(task.title)", "Review task: \(task.title)"))
             } else {
                 ArcaActionCard(caption: task.title, symbol: task.state == .failed ? "exclamationmark.circle" : isDraftReview ? "envelope" : "checklist",
@@ -276,6 +278,7 @@ private struct CompanionInspectorTaskCard: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                 }
             }
         }
@@ -385,6 +388,7 @@ private struct CompanionReplyCard: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
         }
         .contextMenu {
             Button(L("답장 확인", "Review reply"), action: openReview)
@@ -424,6 +428,7 @@ private struct CompanionActionProposalCard: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
         }
         .contextMenu {
             Button(L("제안 확인", "Review action")) { reviewing = true }
@@ -460,6 +465,7 @@ private struct CompanionHandledTaskRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .contextMenu {
             Button(L("결과 보기", "View result")) { showResult = true }
         }

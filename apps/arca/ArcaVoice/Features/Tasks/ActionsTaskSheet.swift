@@ -176,6 +176,9 @@ struct ActionsTaskSheet: View {
                 #endif
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
         }
     }
 
@@ -225,6 +228,9 @@ struct ActionsTaskSheet: View {
                                       : AnyShapeStyle(ArcaTheme.surface), in: Capsule())
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
 
     private func complete() {

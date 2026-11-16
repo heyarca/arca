@@ -219,7 +219,7 @@ struct MacMemoryPane: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .top, spacing: 8) {
                     Image("MacSidebarMemory").resizable().renderingMode(.template)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 20, height: 20).accessibilityHidden(true)
                     let split = Self.titleSplit(text)
                     VStack(alignment: .leading, spacing: 8) {
                         if let title = split.title {

@@ -175,6 +175,7 @@ struct ParticipantsCard: View {
         }
         #if os(macOS)
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         #endif
         .disabled(isFetching)
     }
@@ -356,6 +357,7 @@ struct SpeakerAssignmentPopover: View {
                         }
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .arcaInteractiveCursor()
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(L("연결할 화자", "Link to speaker"))
                     .accessibilityValue(request.selectedSpeakerName ?? L("참가자로만 추가하기", "Add as participant only"))
@@ -389,6 +391,7 @@ struct SpeakerAssignmentPopover: View {
                     ArcaInsetPill { Text(L("취소", "Cancel")) }
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 Button { onSave(request) } label: {
                     Text(L("저장하기", "Save"))
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
@@ -398,6 +401,7 @@ struct SpeakerAssignmentPopover: View {
                         .opacity(request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .keyboardShortcut(.defaultAction)
                 .disabled(request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

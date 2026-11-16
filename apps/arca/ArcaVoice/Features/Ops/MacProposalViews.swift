@@ -62,6 +62,7 @@ struct MacPasteMessageContent: View {
                         .arcaTypography(size: 13, lineHeight: 18)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .foregroundStyle(ArcaTheme.dim)
                 Spacer(minLength: 12)
                 Button(L("읽고 제안하기", "Read and propose"), action: propose)
@@ -90,6 +91,7 @@ struct MacActionDialogButtonStyle: ButtonStyle {
             .background(prominent && isEnabled ? ArcaTheme.primaryButton
                         : selected ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
             .opacity(configuration.isPressed ? 0.75 : 1)
+            .arcaInteractiveCursor()
     }
 }
 

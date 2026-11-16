@@ -292,6 +292,7 @@ struct RecordView: View {
                     .background(ArcaTheme.primaryButton, in: Capsule())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
             .disabled(coordinator.phase == .stopping)
             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
         }
@@ -333,6 +334,7 @@ struct RecordView: View {
             if coordinator.phase == .idle {
                 Button { coordinator.includeSystemAudio.toggle() } label: { macSystemAudioLabel }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
             } else {
                 macSystemAudioLabel
             }

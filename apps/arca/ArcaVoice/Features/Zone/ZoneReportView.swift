@@ -237,6 +237,7 @@ struct ZoneReportView: View {
                     .background(ArcaTheme.primaryButton, in: Capsule())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
         }
     }
 

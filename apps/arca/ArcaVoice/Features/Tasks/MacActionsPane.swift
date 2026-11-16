@@ -151,6 +151,7 @@ struct MacActionsContent: View {
                             .background(segment == item ? ArcaTheme.surface3 : .clear, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                     .accessibilityAddTraits(segment == item ? .isSelected : [])
                 }
             }
@@ -239,6 +240,7 @@ struct MacActionsContent: View {
                             pillText(muted: ActionsTaskInfo.urgencyAndDue(task) + " · ",
                                      title: L("맡기기", "Let ARCA do it"))
                         }.buttonStyle(.plain)
+                        .arcaInteractiveCursor(enabled: task.isTossable(at: level) && task.state == .open)
                     } else {
                         selectButton(item,
                                      muted: task.state == .done || task.state == .failed ? nil
@@ -258,10 +260,12 @@ struct MacActionsContent: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 26))
         .onTapGesture { select(item) }
+        .arcaInteractiveCursor()
     }
 
     private func selectButton(_ item: Selection, muted: String? = nil, title: String) -> some View {
         Button { select(item) } label: { pillText(muted: muted, title: title) }.buttonStyle(.plain)
+            .arcaInteractiveCursor()
     }
 
     private func isReview(_ item: Selection) -> Bool {

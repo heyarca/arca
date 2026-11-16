@@ -115,6 +115,9 @@ struct ChatTaskCard: View {
     private func pillButton(_ status: String, action: String, run: @escaping () -> Void) -> some View {
         Button(action: run) { pillRuns(status, action) }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
             .accessibilityLabel("\(status) · \(action)")
     }
 

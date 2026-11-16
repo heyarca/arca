@@ -98,7 +98,7 @@ struct MacProfileView: View {
                         if let peopleCount { Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).fontWeight(.regular).foregroundStyle(ArcaTheme.mute) }
                         Text(L("모두 보기", "See everyone"))
                     }.frame(maxWidth: .infinity, minHeight: 50)
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).arcaInteractiveCursor()
             }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: -6) {
@@ -112,14 +112,14 @@ struct MacProfileView: View {
                 Button { onNavigate(.memory) } label: {
                     (Text(L("\(facts.count)개의 기억 · ", "\(facts.count) memories · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("그래프 열기", "Open the graph")))
                         .frame(maxWidth: .infinity, minHeight: 50)
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).arcaInteractiveCursor()
             }
             if !ArcaEdition.isBeta {
                 ArcaActionCard(caption: L("컨디션", "Condition"), symbol: "waveform.path.ecg", symbolAsset: "MacSidebarCondition") {
                     Button { onNavigate(.condition) } label: {
                         (Text(L("준비도 \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ", "Readiness \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("오늘 보기", "See today")))
                             .frame(maxWidth: .infinity, minHeight: 50)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).arcaInteractiveCursor()
                 }
             }
             devicesCard
@@ -154,9 +154,10 @@ struct MacProfileView: View {
                 HStack(spacing: 8) {
                     Link(destination: handle.ringURL ?? URL(string: "https://ring.heyarca.app")!) {
                         ArcaInsetPill { Text(L("ARCA Connect 열기", "Open ARCA Connect")) }
-                    }
+                    }.arcaInteractiveCursor()
                     if let url = handle.shareURL {
                         ShareLink(item: url) { ArcaInsetPill { Text(L("링크 공유", "Share link")) } }
+                            .arcaInteractiveCursor()
                     }
                 }.buttonStyle(.plain)
                 .contextMenu {
@@ -188,13 +189,18 @@ struct MacProfileView: View {
                         .frame(height: 14)
                         .foregroundStyle(ArcaTheme.mute).padding(.horizontal, 6).padding(.vertical, 2)
                         .background(ArcaTheme.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                }.buttonStyle(.plain).accessibilityLabel(L("모든 설정", "All settings"))
+                }.buttonStyle(.plain).arcaInteractiveCursor().accessibilityLabel(L("모든 설정", "All settings"))
             }.padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
             Button { settings = true } label: { ProfileSettingsRow(title: L("언어", "Language"), value: language.choice.label) }
+                .arcaInteractiveCursor()
             Button { settings = true } label: { ProfileSettingsRow(title: L("노치의 ARCA", "ARCA in the notch"), value: notchStyle == "cozy" ? L("포근하게", "Cozy") : L("깔끔하게", "Clean")) }
+                .arcaInteractiveCursor()
             Button { settings = true } label: { ProfileSettingsRow(title: L("플로팅 ARCA", "Floating ARCA"), value: (UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true) ? L("켜짐", "On") : L("꺼짐", "Off")) }
+                .arcaInteractiveCursor()
             Button { settings = true } label: { ProfileSettingsRow(title: L("ARCA가 혼자 할 수 있는 일", "What ARCA may do alone"), value: AutonomyLevel(rawValue: autonomyRaw)?.label ?? "") }
+                .arcaInteractiveCursor()
             NavigationLink { StorageSettingsView().macProfileDestination() } label: { ProfileSettingsRow(title: L("저장 공간", "Storage"), value: StorageJanitor.format(StorageJanitor.shared.report.audioBytes + StorageJanitor.shared.report.dayLogBytes + StorageJanitor.shared.report.logBytes), separator: false) }
+                .arcaInteractiveCursor()
             Color.clear.frame(height: 6)
         }.buttonStyle(.plain)
         .contextMenu {
@@ -224,7 +230,9 @@ struct MacProfileView: View {
             if !ArcaEdition.isBeta {
                 VStack(spacing: 0) {
                     NavigationLink { SkillsView(onTry: onTry).macProfileDestination() } label: { ProfileSettingsRow(title: L("스킬", "Skills"), value: readySkillCount.map { L("\(SkillsView.catalog.count)개 중 \($0)개", "\($0) of \(SkillsView.catalog.count)") } ?? L("불러오는 중", "Loading…")) }
+                        .arcaInteractiveCursor()
                     NavigationLink { ShopView().macProfileDestination() } label: { ProfileSettingsRow(title: L("코트", "Coats"), value: L("\(progress.ownedSkinIds.count)개 보유", "\(progress.ownedSkinIds.count) owned"), separator: false) }
+                        .arcaInteractiveCursor()
                 }.padding(.horizontal, -18)
             }
         }.buttonStyle(.plain)
@@ -245,7 +253,7 @@ struct MacProfileView: View {
                                 Image(slug == "GMAIL" ? "MacChatMail" : "MacActionsCalendar").resizable()
                                     .renderingMode(.template).frame(width: 18, height: 18)
                             }
-                        }.frame(width: 18).foregroundStyle(ArcaTheme.dim)
+                        }.frame(width: 18).foregroundStyle(ArcaTheme.dim).accessibilityHidden(true)
                         Text(slug == "GMAIL" ? "Gmail" : slug == "SLACK" ? "Slack" : "Google Calendar")
                         Spacer(minLength: 0)
                         Text(hub.accounts[slug] == nil ? L("연결", "Connect") : L("연결됨", "Connected"))
@@ -257,7 +265,7 @@ struct MacProfileView: View {
                         .frame(height: 44).padding(.horizontal, 18)
                         .overlay(alignment: .bottom) { if slug != "SLACK" { ArcaTheme.line.frame(height: 1).padding(.horizontal, 18) } }
                         .padding(.bottom, slug == "SLACK" ? 0 : 1)
-                }
+                }.arcaInteractiveCursor()
             }
             Color.clear.frame(height: 6)
         }.buttonStyle(.plain)

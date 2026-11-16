@@ -144,6 +144,7 @@ struct ActionItemsCard: View {
                         .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                         .foregroundStyle(ArcaTheme.o1)
                         .buttonStyle(.plain)
+                        .arcaInteractiveCursor()
                         .fixedSize()
                         .disabled(linkingIndices.contains(entry.index))
                 }
@@ -443,10 +444,8 @@ private struct ActionItemEditor: View {
                 Spacer()
                 Button(L("취소", "Cancel"), action: onCancel)
                     .buttonStyle(MacActionDialogButtonStyle())
-                    .arcaInteractiveCursor()
                 Button(L("저장", "Save")) { onSave(draft) }
                     .buttonStyle(MacActionDialogButtonStyle(prominent: true))
-                    .arcaInteractiveCursor()
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

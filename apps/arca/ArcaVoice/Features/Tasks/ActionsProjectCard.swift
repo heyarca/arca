@@ -165,16 +165,25 @@ struct ActionsProjectCard: View {
                 row.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
             .accessibilityLabel(spokenLabel)
             .accessibilityHint(L("녹음을 열어요", "Opens the recording"))
         } else if let task = step.reviewTask {
             Button { onEvent(.reviewTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .accessibilityLabel(spokenLabel)
                 .accessibilityHint(L("초안을 검토해요", "Opens the draft review"))
         } else if let task = step.receiptTask {
             Button { onEvent(.receiptTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .accessibilityLabel(spokenLabel)
                 .accessibilityHint(L("결과를 확인해요", "Opens the result"))
         } else {
@@ -267,6 +276,9 @@ struct ActionsProjectTaskRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .accessibilityLabel(L("완료", "Complete"))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.title)
@@ -293,6 +305,9 @@ struct ActionsProjectTaskRow: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         .onTapGesture { onEvent(.openTask(task)) }
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
         .contextMenu { ActionsTaskMenu(task: task, onEvent: onEvent) }
         .onAppear { if isAsking { ActionsAskRow.markAsked(task) } }
         .onChange(of: isAsking) { _, asking in if asking { ActionsAskRow.markAsked(task) } }
