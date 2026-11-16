@@ -138,12 +138,23 @@ account with a short-lived signed **account proof**.
   `{proof, expiresAt}`: a compact JWT, header
   `{"alg":"ES256","typ":"JWT","kid":"<key id>"}`, claims `iss: "arca"`,
   `aud: "arca-connect-relay"`, `sub: "user:<uuid>"` (the owner string from
-  `resolveOwner`), `iat`, `exp = iat + 300`, random `jti`. Only `user:`
-  owners (signed in, or a device linked to an account) get one. No owner ->
-  401 `unauthorized`; a `device:` or `email:` owner -> 403
-  `sign_in_required`. The signing key is `ARCA_CONNECT_PROOF_KEY`, a private
-  EC P-256 JWK with `kid`; missing or invalid -> 503
-  `connect_proof_unconfigured`. The relay holds only the public half
+  `resolveOwner`), `iat`, `exp = iat + 300`, random `jti`. Only a
+  signed-in ARCA account gets one: the owner must be `user:<id>` AND that
+  user's e-mail must not be on the free-tier pseudo-domain `@arca.device`
+  (`isFreeTier`, one read of `users` by id). The same rule holds for a
+  session and for a device linked to an account. A `user:` owner alone is
+  not enough: `GET /api/arca/profile` runs `ensureDeviceUser`, which gives
+  every device-only install a synthetic `dev-<id>@arca.device` user and links
+  the device to it, and a later real sign-in re-points the device to another
+  user, which would leave relay cards bound to an account nobody can sign in
+  to. No owner -> 401 `unauthorized`; a `device:`, `email:` or synthetic
+  device-user owner -> 403 `sign_in_required` (for clients this 403 is the
+  only source of truth for "not signed in"); the account cannot be looked up
+  (no database) -> 503 `unavailable`, never a proof. The signing key is
+  `ARCA_CONNECT_PROOF_KEY`, a private EC P-256 JWK with `kid`; missing or
+  invalid -> 503 `connect_proof_unconfigured` (an invalid value logs
+  `arca.connect.proof_key_invalid`, never the key). The answer carries
+  `cache-control: no-store`. The relay holds only the public half
   (`ARCA_PROOF_KEYS`, a JWK array so a key can be rotated), so it can check a
   proof but cannot mint one. Sessions stay HS256 and their secret never
   leaves this server. `node scripts/gen-connect-proof-key.mjs` prints a new
