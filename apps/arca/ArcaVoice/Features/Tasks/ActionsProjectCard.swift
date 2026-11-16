@@ -64,7 +64,7 @@ struct ActionsProjectCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "folder")
                     #if os(macOS)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .frame(width: 20, height: 20)
                     #else
                     .font(.system(size: 20, weight: .medium))
