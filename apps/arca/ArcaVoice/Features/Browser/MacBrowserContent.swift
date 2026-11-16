@@ -278,7 +278,7 @@ private struct MacBrowserStepRow: View {
                         Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
                     } else {
                         Image(systemName: symbol)
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: step.kind == .action || step.kind == .result ? 9 : 10, weight: .bold))
                             .foregroundStyle(ArcaTheme.primaryGlyph)
                     }
                 }
@@ -334,7 +334,7 @@ private struct MacBrowserStepRow: View {
 
     private var symbol: String {
         switch step.kind {
-        case .action: "cursorarrow.click"
+        case .action: "checkmark"
         case .thought: "bubble.left"
         case .result: "checkmark"
         case .error: "exclamationmark"
