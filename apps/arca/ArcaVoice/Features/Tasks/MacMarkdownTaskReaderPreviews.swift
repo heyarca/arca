@@ -62,6 +62,36 @@ enum MacMarkdownTaskReaderPreviews {
             openTasks: [], others: [MeetingNotes.ActionItem(text: "Review **the action**", assigneeName: "Avery_*")])
         let waiting = ActionsBoard.Project(session: seeds.betaMeeting, primary: nil, openTasks: [],
             others: [MeetingNotes.ActionItem(text: "Send **the revised plan**", assigneeName: "Avery_*")])
+        let report = """
+        ## Kept result
+        A **generated** report with `report_file` and a [source](https://example.invalid).
+
+        - [x] Read the outline
+        - [ ] Confirm the dates
+        """
+        let now = Date.now
+        func keptResult(_ title: String, _ text: String, _ steps: [TaskStepKind]) -> TodoTask {
+            let task = TodoTask(title: title, actionKind: .send, source: "preview")
+            task.state = .failed
+            task.resultMarkdown = text
+            container.mainContext.insert(task)
+            for (offset, kind) in steps.enumerated() {
+                container.mainContext.insert(TaskStep(taskUID: task.uid, text: "Fixture \(kind.rawValue)", kind: kind,
+                    at: now.addingTimeInterval(Double(offset - steps.count) * 60)))
+            }
+            return task
+        }
+        let keptCases = [
+            keptResult("Draft, then cancelled", report, [.plan, .step, .draft, .step, .cancelled]),
+            keptResult("Draft, then interrupted", report, [.plan, .draft, .step, .interrupted]),
+            keptResult("Report, then a later run interrupted", report, [.plan, .done, .plan, .step, .interrupted]),
+            keptResult("Run failure, then cancelled", "Failed: config_file *missing* at /tmp/a_b_c",
+                       [.plan, .failed, .cancelled]),
+        ]
+        let linkPreview = TodoTask(title: "Draft preview with an address", actionKind: .research, source: "preview")
+        linkPreview.state = .done
+        linkPreview.resultMarkdown = "Hi **Rowan**, the outline is attached. Reply to rowan@example.invalid or [the thread](https://example.invalid)."
+        container.mainContext.insert(linkPreview)
         container.mainContext.processPendingChanges()
 
         for scheme in [ColorScheme.light, .dark] {
@@ -88,6 +118,18 @@ enum MacMarkdownTaskReaderPreviews {
                     ActionsTaskSheet.preview(task: plain, expanded: true)
                     ActionsTaskSheet.preview(task: streaming, expanded: true)
                     ActionsTaskSheet.preview(task: diagnostic, expanded: true)
+                }
+            })
+            capture("kept-drafts", HStack(alignment: .top, spacing: 16) {
+                column("Failed, kept draft or report") {
+                    ForEach(keptCases.prefix(2)) { TodoTaskRow(task: $0, level: .readOnly, adaptiveStyle: true) }
+                }
+                column("Later run and run failure") {
+                    ForEach(keptCases.suffix(2)) { TodoTaskRow(task: $0, level: .readOnly, adaptiveStyle: true) }
+                }
+                column("Collapsed and expanded links") {
+                    ActionsTaskSheet.preview(task: linkPreview, expanded: false)
+                    ActionsTaskSheet.preview(task: linkPreview, expanded: true)
                 }
             })
             capture("proposals", HStack(alignment: .top, spacing: 16) {
