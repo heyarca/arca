@@ -236,8 +236,11 @@ struct ConnectCardEditor: View {
                     ArcaInfoCard { ConnectRenameConfirmation(editor: editor) { confirmRename() } }
                         .id("confirm")
                 }
-                ConnectEditorStatus(editor: editor).padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 1, alignment: .leading)
-                    .id("status")
+                VStack(alignment: .leading, spacing: 0) {
+                    ConnectEditorStatus(editor: editor).padding(.horizontal, 18)
+                    Color.clear.frame(height: 1)
+                }
+                .id("status")
                }
                .onChange(of: editor.confirmingRename) { _, open in
                    guard open else { return }
