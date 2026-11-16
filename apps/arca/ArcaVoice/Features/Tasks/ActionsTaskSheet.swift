@@ -155,7 +155,7 @@ struct ActionsTaskSheet: View {
                 } else if showingResult {
                     MarkdownText(result, font: ArcaFont.font(13), tint: ArcaTheme.link)
                 } else {
-                    MarkdownInlineText(result)
+                    MarkdownInlineText(result, allowsLinks: false)
                         .lineLimit(4)
                 }
             }
