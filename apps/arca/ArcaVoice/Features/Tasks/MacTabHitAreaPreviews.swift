@@ -2,6 +2,7 @@
 import SwiftUI
 import SwiftData
 import AppKit
+import ArcaVoiceKit
 
 /// Clicks the real Library and Actions segment controls in an off-screen window
 /// and records whether the click changed the selection. Mouse events go only to
