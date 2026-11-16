@@ -297,16 +297,16 @@ struct SessionListView: View {
                     .frame(height: 18)
                 HStack(spacing: 6) {
                     Image(systemName: "mic").font(.system(size: 13)).frame(height: 14)
-                    HStack(spacing: 6) {
+                    Group {
                         if coordinator.captureHealth != .capturing {
-                            Text(L("일시 중지", "Paused"))
-                            Text("·")
+                            Text(verbatim: "\(L("일시 중지", "Paused")) · \(L("이 Mac", "This Mac"))")
                         } else if let startedAt = coordinator.startedAt {
-                            Text(startedAt, style: .timer).monospacedDigit().fixedSize()
-                            Text("·")
+                            Text("\(Text(startedAt, style: .timer).monospacedDigit()) · \(L("이 Mac", "This Mac"))")
+                        } else {
+                            Text(L("이 Mac", "This Mac"))
                         }
-                        Text(L("이 Mac", "This Mac"))
                     }
+                    .lineLimit(1).fixedSize()
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                 .frame(height: 16, alignment: .bottom)
