@@ -164,7 +164,7 @@ struct MacDayContent: View {
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain).disabled(generating)
+                    .buttonStyle(.plain).arcaInteractiveCursor().disabled(generating)
                 }
                 .help(enabled ? L("오늘의 기록을 라이브러리에 저장해요", "Save today's wrap-up in Library")
                       : L("데이 트래커를 켜면 하루를 정리할 수 있어요", "Turn on the Day Tracker to wrap up today"))
@@ -194,6 +194,7 @@ struct MacDayContent: View {
             if !enabled {
                 Button(L("켜기", "Turn on"), action: turnOn)
                     .buttonStyle(.plain).foregroundStyle(ArcaTheme.link)
+                    .arcaInteractiveCursor()
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
             }
         }
@@ -298,7 +299,7 @@ struct MacDayContent: View {
                             }
                         }
                         .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(session.title)
+                    }.buttonStyle(.plain).arcaInteractiveCursor().help(session.title)
                     if index < digests.count - 1 { Rectangle().fill(ArcaTheme.line).frame(height: 1).padding(.horizontal, 18) }
                 }
                 Color.clear.frame(height: 8)

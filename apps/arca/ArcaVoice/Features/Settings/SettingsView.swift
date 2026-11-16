@@ -126,7 +126,7 @@ struct SettingsView: View {
                                 #else
                                 .font(.caption)
                                 #endif
-                                .foregroundStyle(granted ? ArcaTheme.live : ArcaTheme.o1)
+                                .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         }
                         Spacer()
                         if !granted {
@@ -170,7 +170,7 @@ struct SettingsView: View {
                                 #else
                                 .font(.caption)
                                 #endif
-                                .foregroundStyle(ArcaTheme.live)
+                                .foregroundStyle(SettingsStatusColor.success)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
                                 #if os(macOS)
@@ -324,7 +324,7 @@ struct SettingsView: View {
                             #endif
                             #if os(macOS)
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                             ? ArcaTheme.live : ArcaTheme.dim)
+                                             ? SettingsStatusColor.success : ArcaTheme.dim)
                             #else
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                              ? SettingsStatusColor.success : .secondary)

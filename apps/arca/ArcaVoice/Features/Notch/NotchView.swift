@@ -339,7 +339,7 @@ struct NotchView: View {
 
         case .screenshotPrompt(let url):
             promptRow(
-                icon: "camera.viewfinder", tint: .orange,
+                icon: "camera.viewfinder", tint: ArcaTheme.o1,
                 title: L("새 스크린샷", "New screenshot"),
                 subtitle: L("읽고 실행 계획을 만들 수 있어요.",
                             "I can read it and draft an action plan."),
@@ -358,7 +358,7 @@ struct NotchView: View {
 
         case .planReady(let offer):
             promptRow(
-                icon: "sparkles", tint: .green,
+                icon: "sparkles", tint: SettingsStatusColor.success,
                 title: offer, titleIsMarkdown: true,
                 subtitle: L("실행 계획을 저장했어요.", "Action plan saved."),
                 acceptTitle: L("열기", "Open"), onAccept: { agent.openPlan() },

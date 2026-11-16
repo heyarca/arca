@@ -109,7 +109,7 @@ struct VitalsView: View {
                         .contentTransition(.numericText())
                     Text(vitals.ringIsLive ? L("몰입 깊이", "Focus depth") : L("몰입 준비도", "Readiness"))
                         #if os(macOS)
-                        .font(ArcaFont.font(12, weight: .bold))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -121,7 +121,7 @@ struct VitalsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(vitals.ringLabel)
                     #if os(macOS)
-                    .font(ArcaFont.font(20, weight: .bold))
+                    .arcaTypography(size: 20, lineHeight: 26, weight: .semibold)
                     #else
                     .font(.system(.title3, design: .rounded, weight: .bold))
                     #endif
@@ -129,7 +129,7 @@ struct VitalsView: View {
                     Text(L("워치를 차고 하루를 보내면 여기에 이유가 보여요.",
                            "Wear your watch for a day to see the reasons here."))
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .regular))
+                        .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(.caption, design: .rounded))
@@ -147,7 +147,7 @@ struct VitalsView: View {
                             #endif
                             Text(driver)
                                 #if os(macOS)
-                                .font(ArcaFont.font(13, weight: .regular))
+                                .arcaTypography(size: 13, lineHeight: 18)
                                 .foregroundStyle(ArcaTheme.dim)
                                 #else
                                 .font(.system(.caption, design: .rounded))
@@ -162,7 +162,7 @@ struct VitalsView: View {
                         ? Text("업데이트 \(at, style: .relative) 전")
                         : Text("Updated \(at, style: .relative) ago"))
                         #if os(macOS)
-                        .font(ArcaFont.font(12, weight: .regular))
+                        .arcaTypography(size: 12, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(size: 12, design: .rounded))
@@ -368,7 +368,7 @@ struct VitalsView: View {
             VStack(alignment: .leading, spacing: ArcaSpacing.md) {
                 Text(vitals.focusNarrative)
                     #if os(macOS)
-                    .font(ArcaFont.font(15, weight: .semibold))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                     #else
                     .font(.system(.callout, design: .rounded, weight: .semibold))
                     #endif
@@ -377,7 +377,7 @@ struct VitalsView: View {
                 if let bucket = vitals.focusBucket {
                     Label(bucket.label, systemImage: "person.fill.checkmark")
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .semibold))
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.dim)
                         #else
                         .font(.system(.caption, design: .rounded, weight: .semibold))
@@ -389,7 +389,7 @@ struct VitalsView: View {
                     Text(L("맥에서 몰입한 시간이 3시간쯤 쌓이면 시간대별 패턴이 생겨요. 한 앱을 오래 쓴 시간과 ZONE 세션을 몰입으로 봐요.",
                            "After about three hours of focus on your Mac, your hour-by-hour pattern appears. Long stretches in one app and ZONE sessions count as focus."))
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .regular))
+                        .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(.caption, design: .rounded))
@@ -404,7 +404,7 @@ struct VitalsView: View {
                                 "Save your hardest work for the next golden hour, \(next.label)"),
                               systemImage: "arrow.right.circle.fill")
                             #if os(macOS)
-                            .font(ArcaFont.font(13, weight: .semibold))
+                            .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                             .foregroundStyle(ArcaTheme.link)
                             #else
                             .font(.system(.caption, design: .rounded, weight: .semibold))
@@ -415,7 +415,7 @@ struct VitalsView: View {
                     Text(L("지금까지 몰입한 시간 \(VitalsFormat.hoursMinutes(observed)) 기준이에요",
                            "Based on \(VitalsFormat.hoursMinutes(observed)) of observed focus"))
                         #if os(macOS)
-                        .font(ArcaFont.font(12, weight: .regular))
+                        .arcaTypography(size: 12, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(size: 12, design: .rounded))
@@ -442,7 +442,7 @@ struct VitalsView: View {
                         if let bedtime = sleep.bedtime, let wake = sleep.wakeTime {
                             Text("\(bedtime, style: .time) → \(wake, style: .time)")
                                 #if os(macOS)
-                                .font(ArcaFont.font(13, weight: .regular))
+                                .arcaTypography(size: 13, lineHeight: 18)
                                 .foregroundStyle(ArcaTheme.mute)
                                 #else
                                 .font(.system(.caption, design: .rounded))
@@ -466,7 +466,7 @@ struct VitalsView: View {
                         Text(L("이 기기로는 수면 단계를 나눌 수 없어요. 애플워치를 차고 자면 깊은 수면과 REM도 볼 수 있어요. 지금 점수는 수면 시간과 연속성으로만 계산했어요.",
                                "This device can’t split sleep into stages. Wear your Apple Watch to bed to see deep sleep and REM. This score uses only duration and continuity."))
                             #if os(macOS)
-                            .font(ArcaFont.font(13, weight: .regular))
+                            .arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.mute)
                             #else
                             .font(.system(.caption, design: .rounded))
@@ -479,7 +479,7 @@ struct VitalsView: View {
                 Text(L("애플워치를 차고 자면 다음 날 아침 여기에 수면 기록이 생겨요.",
                        "Wear your Apple Watch to bed and your sleep shows up here the next morning."))
                     #if os(macOS)
-                    .font(ArcaFont.font(13, weight: .regular))
+                    .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
                     #else
                     .font(.system(.caption, design: .rounded))
@@ -534,7 +534,7 @@ struct VitalsView: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 #if os(macOS)
-                .font(ArcaFont.font(12, weight: .semibold))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 .foregroundStyle(ArcaTheme.mute)
                 #else
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -542,7 +542,7 @@ struct VitalsView: View {
                 #endif
             Text(isCount ? L("\(value)회", "\(value)") : VitalsFormat.hoursMinutes(value))
                 #if os(macOS)
-                .font(ArcaFont.font(13, weight: .bold))
+                .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                 .foregroundStyle(ArcaTheme.dim)
                 #else
                 .font(.system(.caption, design: .rounded, weight: .bold))
@@ -565,7 +565,7 @@ struct VitalsView: View {
                         #endif
                     Text("kcal")
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .semibold))
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(.caption, design: .rounded, weight: .semibold))
@@ -574,7 +574,7 @@ struct VitalsView: View {
                     if let burned = today?.metrics.totalEnergyKcal, burned > 0 {
                         Text(L("· 소모 \(Int(burned))kcal", "· \(Int(burned))kcal burned"))
                             #if os(macOS)
-                            .font(ArcaFont.font(13, weight: .regular))
+                            .arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.mute)
                             #else
                             .font(.system(.caption, design: .rounded))
@@ -604,13 +604,13 @@ struct VitalsView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(meal.label)
                                     #if os(macOS)
-                                    .font(ArcaFont.font(15, weight: .semibold))
+                                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                                     #else
                                     .font(.system(.callout, design: .rounded, weight: .semibold))
                                     #endif
                                 Text(macroLine(meal))
                                     #if os(macOS)
-                                    .font(ArcaFont.font(12, weight: .regular))
+                                    .arcaTypography(size: 12, lineHeight: 16)
                                     .foregroundStyle(ArcaTheme.mute)
                                     #else
                                     .font(.system(size: 12, design: .rounded))
@@ -636,7 +636,7 @@ struct VitalsView: View {
                 Text(L("채팅에 “점심 김치찌개 먹었어”라고 말하면 돼요. 칼로리를 계산해서 애플 건강에 저장해요.",
                        "Just say “had kimchi stew for lunch” in chat. ARCA estimates the calories and saves them to Apple Health."))
                     #if os(macOS)
-                    .font(ArcaFont.font(13, weight: .regular))
+                    .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
                     #else
                     .font(.system(.caption, design: .rounded))
@@ -676,7 +676,7 @@ struct VitalsView: View {
                 if let coach {
                     MarkdownInlineText(coach.headline)
                         #if os(macOS)
-                        .font(ArcaFont.font(15, weight: .bold))
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                         #else
                         .font(.system(.callout, design: .rounded, weight: .bold))
                         #endif
@@ -691,7 +691,7 @@ struct VitalsView: View {
                             #endif
                         MarkdownInlineText(coach.oneThing)
                             #if os(macOS)
-                            .font(ArcaFont.font(13, weight: .semibold))
+                            .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                             #else
                             .font(.system(.caption, design: .rounded, weight: .semibold))
                             #endif
@@ -710,7 +710,7 @@ struct VitalsView: View {
                         ? Text("\(coach.generatedAt, style: .relative) 전에 만든 조언")
                         : Text("Advice written \(coach.generatedAt, style: .relative) ago"))
                         #if os(macOS)
-                        .font(ArcaFont.font(12, weight: .regular))
+                        .arcaTypography(size: 12, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(size: 12, design: .rounded))
@@ -720,7 +720,7 @@ struct VitalsView: View {
                     Text(L("며칠 기록이 쌓이면 수면과 몰입 시간에 대한 조언을 받을 수 있어요.",
                            "After a few days of records, you can get advice on sleep and focus time."))
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .regular))
+                        .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim)
                         #else
                         .font(.system(.caption, design: .rounded))
@@ -736,7 +736,7 @@ struct VitalsView: View {
                                             : L("조언 받기", "Get advice"),
                           systemImage: vitals.isCoaching ? "hourglass" : "wand.and.stars")
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .bold))
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
                         #else
                         .font(.system(.caption, design: .rounded, weight: .bold))
                         #endif
@@ -759,7 +759,7 @@ struct VitalsView: View {
             if !items.isEmpty {
                 Text(title)
                     #if os(macOS)
-                    .font(ArcaFont.font(12, weight: .bold))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                     .foregroundStyle(ArcaTheme.mute)
                     #else
                     .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -776,7 +776,7 @@ struct VitalsView: View {
                         #endif
                         MarkdownInlineText(item)
                             #if os(macOS)
-                            .font(ArcaFont.font(13, weight: .regular))
+                            .arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.dim)
                             #else
                             .font(.system(.caption, design: .rounded))
@@ -796,14 +796,14 @@ struct VitalsView: View {
             Label(L("Apple 건강을 연결해주세요", "Connect Apple Health"),
                   systemImage: "heart.text.square")
                 #if os(macOS)
-                .font(ArcaFont.font(15, weight: .bold))
+                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                 #else
                 .font(.system(.callout, design: .rounded, weight: .bold))
                 #endif
             Text(L("수면, 심박, HRV, 활동으로 몰입 준비도와 스트레스를 계산해요. 데이터는 이 기기에만 있고, 맥에는 요약만 보내요.",
                    "ARCA uses sleep, heart rate, HRV and activity to work out readiness and stress. Your data stays on this device. Only a summary goes to your Mac."))
                 #if os(macOS)
-                .font(ArcaFont.font(13, weight: .regular))
+                .arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.dim)
                 #else
                 .font(.system(.caption, design: .rounded))
@@ -842,7 +842,7 @@ struct VitalsView: View {
                 "Turn on vitals in Settings to start measuring again."),
               systemImage: "pause.circle")
             #if os(macOS)
-            .font(ArcaFont.font(13, weight: .semibold))
+            .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
             .foregroundStyle(ArcaTheme.o1)
             #else
             .font(.system(.caption, design: .rounded, weight: .semibold))
@@ -860,7 +860,7 @@ struct VitalsView: View {
     private func statusCard(_ message: String) -> some View {
         Label(message, systemImage: "exclamationmark.triangle")
             #if os(macOS)
-            .font(ArcaFont.font(13, weight: .regular))
+            .arcaTypography(size: 13, lineHeight: 18)
             .foregroundStyle(ArcaTheme.o1)
             #else
             .font(.system(.caption, design: .rounded))
@@ -934,6 +934,7 @@ struct VitalsView: View {
                 Link(L("열기", "Open"), destination: link)
                     .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                     .foregroundStyle(ArcaTheme.link)
+                    .arcaInteractiveCursor()
             }
             Spacer()
         }
@@ -944,7 +945,7 @@ struct VitalsView: View {
         Text(L("ARCA는 의료 기기가 아니어서 진단하지 않아요. 여기 숫자는 애플 건강의 측정값과 그걸로 계산한 지표예요.",
                "ARCA is not a medical device and doesn't diagnose. These numbers come from Apple Health and what ARCA works out from them."))
             #if os(macOS)
-            .font(ArcaFont.font(12, weight: .regular))
+            .arcaTypography(size: 12, lineHeight: 16)
             .foregroundStyle(ArcaTheme.mute)
             #else
             .font(.system(size: 12, design: .rounded))
@@ -960,8 +961,8 @@ struct VitalsView: View {
         VStack(alignment: .leading, spacing: ArcaSpacing.md) {
             Label(title, systemImage: systemImage)
                 #if os(macOS)
-                .font(ArcaFont.font(13, weight: .bold))
-                .foregroundStyle(ArcaTheme.mute)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                .foregroundStyle(ArcaTheme.ink)
                 #else
                 .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(.white.opacity(0.5))

@@ -133,7 +133,7 @@ struct VitalsStatTile: View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: systemImage)
                 #if os(macOS)
-                .font(ArcaFont.font(13, weight: .bold))
+                .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                 .foregroundStyle(ArcaTheme.mute)
                 #else
                 .font(.system(.caption, design: .rounded, weight: .bold))
@@ -154,7 +154,7 @@ struct VitalsStatTile: View {
                 if score != nil {
                     Text("/100")
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .semibold))
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(.caption, design: .rounded, weight: .semibold))
@@ -165,7 +165,7 @@ struct VitalsStatTile: View {
 
             Text(caption)
                 #if os(macOS)
-                .font(ArcaFont.font(13, weight: .regular))
+                .arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.dim)
                 #else
                 .font(.system(.caption, design: .rounded))
@@ -215,7 +215,7 @@ struct FocusWindowChart: View {
                 ForEach([0, 6, 12, 18], id: \.self) { hour in
                     Text(hour == 0 ? L("0시", "0:00") : L("\(hour)시", "\(hour):00"))
                         #if os(macOS)
-                        .font(ArcaFont.font(12, weight: .semibold))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(size: 12, weight: .semibold, design: .rounded))

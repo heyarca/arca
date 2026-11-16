@@ -189,7 +189,12 @@ private struct CodeBlock: View {
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .foregroundStyle(copied ? SettingsStatusColor.success : ArcaTheme.dim)
+                .arcaInteractiveCursor()
+                #else
                 .foregroundStyle(ArcaTheme.dim)
+                #endif
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(ArcaTheme.surface)

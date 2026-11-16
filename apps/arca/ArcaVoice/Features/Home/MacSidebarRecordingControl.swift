@@ -26,6 +26,7 @@ struct MacSidebarRecordingControl: View {
                     .background(ArcaTheme.ember, in: Circle())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
             .keyboardShortcut("n", modifiers: .command)
             .help(L("녹음 중 · 열기", "Recording · Open"))
             .accessibilityLabel(L("녹음 화면 열기", "Open recording"))
@@ -50,6 +51,7 @@ struct MacSidebarRecordingControl: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .keyboardShortcut("n", modifiers: .command)
                 .help(L("녹음 중 · 열기", "Recording · Open"))
                 .accessibilityLabel(L("녹음 화면 열기", "Open recording"))
@@ -65,6 +67,7 @@ struct MacSidebarRecordingControl: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .disabled(isStopping)
                 .help(L("녹음 끝내기", "Stop recording"))
                 .accessibilityLabel(L("녹음 끝내기", "Stop recording"))

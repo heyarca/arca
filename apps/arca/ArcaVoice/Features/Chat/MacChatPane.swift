@@ -68,6 +68,7 @@ struct MacChatHeader: View {
                         .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .accessibilityLabel(L("확인할 일 보기", "Show Needs you"))
                 .help(L("확인할 일 보기", "Show Needs you"))
             }
@@ -185,7 +186,7 @@ struct CompanionChatInput: View {
                     Image(systemName: "plus").font(.system(size: 20))
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain).accessibilityLabel(L("사진 첨부", "Attach photo"))
+                .buttonStyle(.plain).arcaInteractiveCursor().accessibilityLabel(L("사진 첨부", "Attach photo"))
             }
             VStack(alignment: .leading, spacing: 8) {
                 if let attachment, let image = NSImage(data: attachment) {
@@ -195,8 +196,10 @@ struct CompanionChatInput: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         Button { self.attachment = nil } label: {
                             Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(ArcaTheme.dim)
                         }
-                        .buttonStyle(.plain).accessibilityLabel(L("첨부한 사진 삭제", "Remove attached photo"))
+                        .buttonStyle(.plain).arcaInteractiveCursor().accessibilityLabel(L("첨부한 사진 삭제", "Remove attached photo"))
                     }
                 }
                 TextField("", text: $text, axis: .vertical)
@@ -213,6 +216,7 @@ struct CompanionChatInput: View {
                     .background(ArcaTheme.primaryButton, in: Circle())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
             .accessibilityLabel(L("보내기", "Send"))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(isEmpty && attachment == nil)
@@ -358,6 +362,7 @@ struct MacChatPlanCard: View {
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+        .arcaInteractiveCursor()
         .accessibilityLabel(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)"))
     }
 }
