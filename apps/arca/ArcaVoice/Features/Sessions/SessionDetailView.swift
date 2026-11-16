@@ -1103,10 +1103,14 @@ private struct NoteCard: View {
 
     var body: some View {
         #if os(macOS)
-        // As wide as the transcript card.
+        // As wide as the transcript card, with the card's Markdown source one click away.
         ArcaInfoCard(maxWidth: 800) {
-            Label(title, systemImage: icon)
-                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            HStack(spacing: 12) {
+                Label(title, systemImage: icon)
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                Spacer(minLength: 0)
+                MacMarkdownCopyButton(markdown: markdown)
+            }
             MarkdownText(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
                 .arcaText(.document)
         }
