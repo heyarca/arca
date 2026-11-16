@@ -238,7 +238,7 @@ enum NotchCraftPreviews {
         let failedTask = TodoTask(title: "Prepare a fictional follow-up", source: "preview")
         failedTask.state = .failed
         failedTask.resultMarkdown = "The fictional preparation could not finish. No message was sent and no account was accessed."
-        let markdownFailure = TodoTask(title: "Review the fictional Juniper delivery plan", actionKind: .research, source: "preview")
+        let markdownFailure = TodoTask(title: "Review the fictional Juniper delivery plan", actionKind: .send, source: "preview")
         markdownFailure.state = .failed
         markdownFailure.resultMarkdown = """
         ## Review could not finish
@@ -255,6 +255,9 @@ enum NotchCraftPreviews {
 
         Keep the original draft and the proposed milestones together so the next review can continue from the same context.
         """
+        let noLogFailure = TodoTask(title: markdownFailure.title, actionKind: .research, source: "preview")
+        noLogFailure.state = .failed
+        noLogFailure.resultMarkdown = markdownFailure.resultMarkdown
         let doneTask = TodoTask(title: "Review the fictional recap", source: "preview")
         doneTask.state = .done
         doneTask.resultMarkdown = "The fictional recap is ready for a final review."
@@ -268,7 +271,13 @@ enum NotchCraftPreviews {
             original: "Fictional recap", draft: "Fictional reply")
         sent.stateRaw = "sent"
         sent.sentAt = now
-        [longTask, failedTask, markdownFailure, doneTask].forEach { container.mainContext.insert($0) }
+        [longTask, failedTask, markdownFailure, noLogFailure, doneTask].forEach { container.mainContext.insert($0) }
+        let draftLog: [(TaskStepKind, String)] = [(.plan, "Started"), (.step, "Reading the ask"), (.step, "Writing the draft"),
+                                                  (.step, "Checking the result"), (.draft, "Draft ready"), (.cancelled, "Cancelled")]
+        for (offset, step) in draftLog.enumerated() {
+            container.mainContext.insert(TaskStep(taskUID: markdownFailure.uid, text: step.1, kind: step.0,
+                                                  at: now.addingTimeInterval(Double(offset - draftLog.count) * 60)))
+        }
         container.mainContext.insert(reply)
         container.mainContext.insert(sent)
         for scheme in [ColorScheme.light, .dark] {
@@ -339,23 +348,26 @@ enum NotchCraftPreviews {
         richReply.question = "**가상의 검토 결과**와 [delivery notes](https://example.invalid/notes)를 확인할까요?"
         container.mainContext.insert(compactDone)
         container.mainContext.insert(richReply)
-        let failedDraft = TodoTask(title: "Failed after a fictional draft", actionKind: .draft, source: "preview")
+        let failedDraft = TodoTask(title: "Failed after a fictional draft", actionKind: .send, source: "preview")
         failedDraft.state = .failed
         failedDraft.resultMarkdown = "## Fictional draft\nThe **draft** is ready, but sending did not finish."
         let codexDone = TodoTask(title: "Fictional tool output", actionKind: .send, source: "preview")
         codexDone.state = .done
         codexDone.resultMarkdown = "stdout: **raw_log** `tool_v2` [not a link](https://example.invalid)"
         [failedDraft, codexDone].forEach { container.mainContext.insert($0) }
-        container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: "Fictional draft", kind: .draft, at: now))
-        container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: "Fictional send failure", kind: .failed,
-                                              at: now.addingTimeInterval(1)))
+        let sendFailureLog: [(TaskStepKind, String)] = [(.plan, "Started"), (.step, "Reading the ask"), (.step, "Writing the draft"),
+            (.step, "Checking the result"), (.draft, "Fictional draft"), (.step, "Approved, sending"), (.failed, "Fictional send failure")]
+        for (offset, step) in sendFailureLog.enumerated() {
+            container.mainContext.insert(TaskStep(taskUID: failedDraft.uid, text: step.1, kind: step.0,
+                                                  at: now.addingTimeInterval(Double(offset - sendFailureLog.count))))
+        }
         try? container.mainContext.save()
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             capture(ScrollView {
                 VStack(spacing: 12) {
                     TodoTaskRow(task: failedDraft, level: .readOnly, adaptiveStyle: true)
-                    TodoTaskRow(task: markdownFailure, level: .readOnly, adaptiveStyle: true)
+                    TodoTaskRow(task: noLogFailure, level: .readOnly, adaptiveStyle: true)
                     TodoTaskRow(task: codexDone, level: .readOnly, adaptiveStyle: true)
                     TodoTaskRow(task: compactDone, level: .readOnly, adaptiveStyle: true)
                 }.padding(16)
@@ -365,7 +377,7 @@ enum NotchCraftPreviews {
             capture(ScrollView {
                 VStack(spacing: 12) {
                     TodoTaskRow(task: compactDone, level: .readOnly)
-                    TodoTaskRow(task: markdownFailure, level: .readOnly)
+                    TodoTaskRow(task: noLogFailure, level: .readOnly)
                     NotchActionDetailCard(caption: richReply.question!, symbol: "envelope", status: "Draft",
                         actionTitle: "Review reply", captionIsMarkdown: true) { Text("Fictional detail") }
                 }.padding(16)

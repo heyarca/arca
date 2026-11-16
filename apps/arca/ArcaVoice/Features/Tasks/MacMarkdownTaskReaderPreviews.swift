@@ -62,6 +62,43 @@ enum MacMarkdownTaskReaderPreviews {
             openTasks: [], others: [MeetingNotes.ActionItem(text: "Review **the action**", assigneeName: "Avery_*")])
         let waiting = ActionsBoard.Project(session: seeds.betaMeeting, primary: nil, openTasks: [],
             others: [MeetingNotes.ActionItem(text: "Send **the revised plan**", assigneeName: "Avery_*")])
+        let report = """
+        ## Kept result
+        A **generated** report with `report_file` and a [source](https://example.invalid).
+
+        - [x] Read the outline
+        - [ ] Confirm the dates
+        """
+        let now = Date.now
+        // Step logs the engine writes: a desk run is .plan, three .step lines, then
+        // .draft (send/broad) or a report .done (research/draft); approval adds a
+        // .step. A quick run (TaskEngine.toss) writes the result and logs nothing.
+        let deskRun: [TaskStepKind] = [.plan, .step, .step, .step]
+        func keptResult(_ title: String, _ kind: TaskActionKind, _ text: String, _ steps: [TaskStepKind]) -> TodoTask {
+            let task = TodoTask(title: title, actionKind: kind, source: "preview")
+            task.state = .failed
+            task.resultMarkdown = text
+            container.mainContext.insert(task)
+            for (offset, step) in steps.enumerated() {
+                container.mainContext.insert(TaskStep(taskUID: task.uid, text: "Fixture \(step.rawValue)", kind: step,
+                    at: now.addingTimeInterval(Double(offset - steps.count) * 60)))
+            }
+            return task
+        }
+        let keptCases = [
+            keptResult("Draft, then cancelled", .send, report, deskRun + [.draft, .cancelled]),
+            keptResult("Draft approved, then interrupted", .send, report, deskRun + [.draft, .step, .interrupted]),
+            keptResult("Report, then a desk run interrupted", .research, report,
+                       deskRun + [.done] + deskRun.prefix(2) + [.interrupted]),
+            keptResult("Report, then a quick run interrupted", .research, "▸ Started",
+                       deskRun + [.done, .interrupted]),
+            keptResult("Run failure, then a rerun cancelled", .send, "Failed: config_file *missing* at /tmp/a_b_c",
+                       deskRun.prefix(2) + [.failed] + deskRun.prefix(2) + [.cancelled]),
+        ]
+        let linkPreview = TodoTask(title: "Draft preview with an address", actionKind: .research, source: "preview")
+        linkPreview.state = .done
+        linkPreview.resultMarkdown = "Hi **Rowan**, the outline is attached. Reply to rowan@example.invalid or [the thread](https://example.invalid)."
+        container.mainContext.insert(linkPreview)
         container.mainContext.processPendingChanges()
 
         for scheme in [ColorScheme.light, .dark] {
@@ -88,6 +125,18 @@ enum MacMarkdownTaskReaderPreviews {
                     ActionsTaskSheet.preview(task: plain, expanded: true)
                     ActionsTaskSheet.preview(task: streaming, expanded: true)
                     ActionsTaskSheet.preview(task: diagnostic, expanded: true)
+                }
+            })
+            capture("kept-drafts", HStack(alignment: .top, spacing: 16) {
+                column("Kept draft, cancelled or interrupted") {
+                    ForEach(keptCases.prefix(3)) { TodoTaskRow(task: $0, level: .readOnly, adaptiveStyle: true) }
+                }
+                column("Quick run and run failure") {
+                    ForEach(keptCases.suffix(2)) { TodoTaskRow(task: $0, level: .readOnly, adaptiveStyle: true) }
+                }
+                column("Collapsed and expanded links") {
+                    ActionsTaskSheet.preview(task: linkPreview, expanded: false)
+                    ActionsTaskSheet.preview(task: linkPreview, expanded: true)
                 }
             })
             capture("proposals", HStack(alignment: .top, spacing: 16) {
