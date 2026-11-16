@@ -312,8 +312,12 @@ struct MeetingNoteEditRow: View {
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
         case .refused(.ambiguous(_, let count)):
             return L("노트의 \(count)곳에 있어서 바꾸지 않았어요", "Found in \(count) places, so nothing changed")
-        case .refused(.tooManyReplacements), .refused(.findTooLong), .refused(.replaceTooLong):
+        case .refused(.tooManyReplacements), .refused(.findTooLong), .refused(.replaceTooLong), .refused(.findsTooLong):
             return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
+        case .refused(.findHasNoWords):
+            return L("찾을 글자가 없어서 바꾸지 않았어요", "No letters to match, so nothing changed")
+        case .refused(.turnLimit):
+            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
         case .refused(.noChange):
             return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
         case .refused(.emptyFind), .refused(.notFound):
@@ -326,7 +330,8 @@ struct MeetingNoteEditRow: View {
         case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)),
              .refused(.noChange(let find)), .refused(.replaceTooLong(let find)):
             return find
-        case .refused(.emptyFind), .refused(.tooManyReplacements), .refused(.findTooLong):
+        case .refused(.emptyFind), .refused(.tooManyReplacements), .refused(.findTooLong),
+             .refused(.findHasNoWords), .refused(.findsTooLong), .refused(.turnLimit):
             return nil
         case .applied, .undone:
             return receipt.replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: "\n")

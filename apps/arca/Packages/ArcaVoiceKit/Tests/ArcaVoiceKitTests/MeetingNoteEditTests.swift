@@ -254,6 +254,71 @@ import Testing
         #expect(after.summaryMarkdown == "Yunseong will send the recap. Robin Lee thanked Yunseong.")
     }
 
+    @Test func findNeedsALetterOrDigit() throws {
+        let base = MeetingNoteSnapshot(summaryMarkdown: "Rowan met Yun.\n\n- a, b\n- 3 items", decisionsJSON: nil, actionItemsJSON: nil)
+        for find in ["\n", " ", ", ", "- ", "\n\n", "…", "·"] {
+            #expect(throws: MeetingNoteEdit.Refusal.findHasNoWords(find: find)) {
+                try MeetingNoteEdit.apply([.init(find: find, replace: "", all: true)], to: base).get()
+            }
+        }
+        // One letter or one digit is enough, in any script.
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply([.init(find: "a,", replace: "c,")], to: base).get() }
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply([.init(find: "3", replace: "4")], to: base).get() }
+        let korean = MeetingNoteSnapshot(summaryMarkdown: "윤성 님", decisionsJSON: nil, actionItemsJSON: nil)
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply([.init(find: "윤성", replace: "태양")], to: korean).get() }
+    }
+
+    @Test func findTextsOfOneCallAreBoundedTogether() throws {
+        // Finds of 400, 400 and 200 characters: exactly 1,000 together. Each matches once.
+        let parts = ["a", "b", "c"].map { String(repeating: $0, count: 400) }
+        let summary = parts[0] + " " + parts[1] + " " + String(parts[2].prefix(201)) + "d"
+        let base = MeetingNoteSnapshot(summaryMarkdown: summary, decisionsJSON: nil, actionItemsJSON: nil)
+        let atLimit = [MeetingNoteEdit.Replacement(find: parts[0], replace: "A"),
+                       .init(find: parts[1], replace: "B"),
+                       .init(find: String(parts[2].prefix(199)) + "d", replace: "C")]
+        #expect(atLimit.reduce(0) { $0 + $1.find.count } == MeetingNoteEdit.maxTotalFindLength)
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply(atLimit, to: base).get() }
+        let overLimit = atLimit.dropLast() + [.init(find: String(parts[2].prefix(200)) + "d", replace: "C")]
+        #expect(throws: MeetingNoteEdit.Refusal.findsTooLong(total: 1_001)) {
+            try MeetingNoteEdit.apply(Array(overLimit), to: base).get()
+        }
+    }
+
+    @Test func atMostThreeAppliedEditsPerReply() throws {
+        let store = FakeStore(MeetingNoteSnapshot(summaryMarkdown: "One two three four five.", decisionsJSON: nil, actionItemsJSON: nil))
+        var turn: [MeetingNoteEditReceipt] = []
+        func call(_ find: String, _ replace: String) -> MeetingNoteEditTool.Outcome {
+            let outcome = MeetingNoteEditTool.run(
+                inputJSON: #"{"replacements":[{"find":"\#(find)","replace":"\#(replace)"}]}"#, store: store,
+                earlierThisTurn: turn)
+            if let receipt = outcome.receipt { turn.append(receipt) }
+            return outcome
+        }
+        #expect(call("One", "1").ok)
+        // A refused attempt does not use up the reply's budget.
+        #expect(!call("Six", "6").ok)
+        #expect(call("two", "2").ok)
+        #expect(call("three", "3").ok)
+        let fourth = call("four", "4")
+        #expect(!fourth.ok)
+        #expect(fourth.result.contains("Stop changing the note now"))
+        #expect(fourth.result.contains("ask them before changing more"))
+        #expect(try #require(fourth.receipt).state == .refused(.turnLimit(applied: 3)))
+        #expect(store.note?.summaryMarkdown == "1 2 3 four five.")
+        #expect(store.saves == 3)
+        // The next reply starts with a fresh budget.
+        #expect(MeetingNoteEditTool.run(inputJSON: #"{"replacements":[{"find":"four","replace":"4"}]}"#, store: store).ok)
+    }
+
+    @Test func toolDescriptionStatesTheBounds() {
+        let text = MeetingNoteEditTool.spec.description
+        for bound in ["at most 10 replacements", "up to 400 characters", "at least one letter or digit",
+                      "up to 1000 characters", "up to 800 characters", "At most 3 changes per reply",
+                      "stop and ask the user"] {
+            #expect(text.contains(bound), "\(bound)")
+        }
+    }
+
     @Test func instructionMatchesWhetherTheToolIsOffered() {
         #expect(MeetingNoteEditTool.instruction(toolOffered: true).contains(MeetingNoteEditTool.name))
         let fallback = MeetingNoteEditTool.instruction(toolOffered: false)

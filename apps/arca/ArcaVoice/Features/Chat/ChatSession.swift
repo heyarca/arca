@@ -100,7 +100,8 @@ final class ChatSession {
         guard let noteStore else {
             return (L("이 대화에서는 노트를 고칠 수 없어요", "This chat can't change a note"), "No meeting note in this chat.", false)
         }
-        let outcome = MeetingNoteEditTool.run(inputJSON: inputJSON, store: noteStore)
+        let outcome = MeetingNoteEditTool.run(inputJSON: inputJSON, store: noteStore,
+                                              earlierThisTurn: noteEdits[liveID] ?? [])
         if let receipt = outcome.receipt {
             noteEdits[liveID, default: []].append(receipt)
         }
