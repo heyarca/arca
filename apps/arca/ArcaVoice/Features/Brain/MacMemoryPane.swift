@@ -218,10 +218,21 @@ struct MacMemoryPane: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 20, weight: .medium)).frame(width: 20, height: 20)
-                    Text(text)
-                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                    let split = Self.titleSplit(text)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let title = split.title {
+                            Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(title), tint: ArcaTheme.link))
+                                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        if let body = split.body {
+                            MarkdownText(body, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
                 Text(rememberedLabel(node.createdAt))
                     .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
@@ -235,10 +246,26 @@ struct MacMemoryPane: View {
                     linkedMemories(linkedNodes)
                 }
                 if !insightLines.isEmpty {
-                    ArcaInfoField(label: L("이어진 인사이트", "Linked insights"), value: insightLines.joined(separator: "\n"))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("이어진 인사이트", "Linked insights"))
+                            .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                        MarkdownText(insightLines.joined(separator: "\n\n"), font: ArcaFont.font(15), tint: ArcaTheme.link)
+                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+    }
+
+    /// A leading Markdown paragraph is the card title; the remaining source is body.
+    private static func titleSplit(_ text: String) -> (title: String?, body: String?) {
+        guard case .paragraph(let title)? = MarkdownBlockParser.parse(text).first else { return (nil, text) }
+        let lines = text.components(separatedBy: "\n")
+        var end = (lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? 0) + 1
+        while end < lines.count, case .paragraph? = MarkdownBlockParser.parse(lines[end]).first { end += 1 }
+        let body = lines[end...].joined(separator: "\n")
+        return (title, body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body)
     }
 
     private func closeSearch() {
