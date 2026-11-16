@@ -260,12 +260,9 @@ struct MacMemoryPane: View {
 
     /// A leading Markdown paragraph is the card title; the remaining source is body.
     private static func titleSplit(_ text: String) -> (title: String?, body: String?) {
-        guard case .paragraph(let title)? = MarkdownBlockParser.parse(text).first else { return (nil, text) }
-        let lines = text.components(separatedBy: "\n")
-        var end = (lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? 0) + 1
-        while end < lines.count, case .paragraph? = MarkdownBlockParser.parse(lines[end]).first { end += 1 }
-        let body = lines[end...].joined(separator: "\n")
-        return (title, body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body)
+        guard let lead = MarkdownBlockParser.leadingParagraph(text) else { return (nil, text) }
+        let body = lead.remainder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : lead.remainder
+        return (lead.paragraph, body)
     }
 
     private func closeSearch() {

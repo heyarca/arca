@@ -80,7 +80,7 @@ final class MarkdownParsingTests: XCTestCase {
 
     func testParagraphAndLegacyBoldHeading() {
         XCTAssertEqual(MarkdownBlockParser.parse("one\ntwo\n\nthree\n\n**Label**"),
-                       [.paragraph("one two"), .paragraph("three"), .heading(3, "Label")])
+                       [.paragraph("one\ntwo"), .paragraph("three"), .heading(3, "Label")])
     }
 
     func testFenceLengthAndCodePayload() {
@@ -192,6 +192,63 @@ final class MarkdownParsingTests: XCTestCase {
             // Eight times the input must not show the prior roughly 64x rescan cost.
             XCTAssertLessThan(medians[3], medians[0] * 20)
         }
+    }
+
+    func testParagraphsKeepAuthoredLineBreaks() {
+        let draft = "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.\n\nBest,\nAvery"
+        XCTAssertEqual(MarkdownBlockParser.parse(draft), [
+            .paragraph("Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached."),
+            .paragraph("Best,\nAvery")
+        ])
+        XCTAssertEqual(text(MarkdownInlineParser.parse("Best,\nAvery")), "Best,\nAvery")
+        let korean = "김대표님, 오늘 통화 감사합니다.\n논의한 내용을 정리해 보내드립니다."
+        XCTAssertEqual(MarkdownBlockParser.parse(korean), [.paragraph(korean)])
+        XCTAssertEqual(text(MarkdownInlineParser.parse(korean)), korean)
+    }
+
+    func testInlineMarkupSpansAuthoredLineBreaks() {
+        let strong = MarkdownInlineParser.parse("**bold\ncontinued** after")
+        XCTAssertEqual(text(strong), "bold\ncontinued after")
+        XCTAssertTrue(strong.runs.first!.inlinePresentationIntent!.contains(.stronglyEmphasized))
+        let korean = MarkdownInlineParser.parse("**확인한 내용.**은\n다음 줄이에요.")
+        XCTAssertEqual(text(korean), "확인한 내용.은\n다음 줄이에요.")
+        XCTAssertTrue(korean.runs.first!.inlinePresentationIntent!.contains(.stronglyEmphasized))
+        let link = MarkdownInlineParser.parse("[label\nwrapped](https://example.test)")
+        XCTAssertEqual(text(link), "label\nwrapped")
+        XCTAssertTrue(link.runs.allSatisfy { $0.link?.absoluteString == "https://example.test" })
+        // CommonMark turns a line break inside a code span into a space.
+        XCTAssertEqual(text(MarkdownInlineParser.parse("`code\nmore`")), "code more")
+    }
+
+    func testHardBreakMarkersRenderOneBreak() {
+        XCTAssertEqual(MarkdownBlockParser.parse("a  \nb"), [.paragraph("a\nb")])
+        XCTAssertEqual(MarkdownBlockParser.parse("a\\\nb"), [.paragraph("a\nb")])
+        XCTAssertEqual(MarkdownBlockParser.parse("a\\\\\nb"), [.paragraph("a\\\\\nb")])
+        XCTAssertEqual(text(MarkdownInlineParser.parse("a\\\\\nb")), "a\\\nb")
+        for source in ["a  \nb", "a\\\nb"] {
+            let parsed = MarkdownBlockParser.parse(source)
+            guard case .paragraph(let paragraph) = parsed.first else { return XCTFail() }
+            XCTAssertEqual(text(MarkdownInlineParser.parse(paragraph)), "a\nb")
+        }
+    }
+
+    func testOtherBlocksAndCompactPreviewsAreUnchanged() {
+        XCTAssertEqual(MarkdownBlockParser.parse("Intro\nsecond\n- item\n> quote\n> more\n```\ncode\n```\n# Heading"), [
+            .paragraph("Intro\nsecond"), .bullets(["item"]), .quote("quote\nmore"),
+            .code(language: nil, code: "code"), .heading(1, "Heading")
+        ])
+        XCTAssertEqual(text(MarkdownInlineParser.compact("Hi Rowan,\nThanks.\n\nBest,\nAvery")), "Hi Rowan, Thanks. Best, Avery")
+    }
+
+    func testLeadingParagraphSplitIsLossless() {
+        let source = "First line\nsecond line\n\n- item\n\nAfter"
+        let lead = try! XCTUnwrap(MarkdownBlockParser.leadingParagraph(source))
+        XCTAssertEqual(lead.paragraph, "First line\nsecond line")
+        XCTAssertEqual(lead.remainder, "\n- item\n\nAfter")
+        XCTAssertEqual([.paragraph(lead.paragraph)] + MarkdownBlockParser.parse(lead.remainder), MarkdownBlockParser.parse(source))
+        XCTAssertEqual(MarkdownBlockParser.leadingParagraph("Only title\nwrapped")?.remainder, "")
+        XCTAssertNil(MarkdownBlockParser.leadingParagraph("# Heading\nbody"))
+        XCTAssertEqual(MarkdownBlockParser.leadingParagraph("Title\n- item")?.remainder, "- item")
     }
 
     func testStreamingPrefixesHaveNoInsertedTokens() {
