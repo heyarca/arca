@@ -79,18 +79,19 @@ public struct ConnectCard: Codable, Sendable, Equatable {
     public static let bioLimit = 120
     public static let linkLimit = 3
     public static let linkLengthLimit = 200
-    /// The relay's link rule (`server/src/index.js` validateCard).
-    static let linkPattern = try! NSRegularExpression(pattern: #"^https://[^\s/@:]+\.[^\s/@:]+(/\S*)?$"#)
+    /// The relay's link rule (`server/src/index.js` validateCard), with JavaScript's
+    /// `\s` spelled out and `$` as end of input (ICU's `$` also matches before a final line break).
+    static let linkPattern = try! NSRegularExpression(
+        pattern: "\\Ahttps://[^\(ConnectRules.jsSpace)/@:]+\\.[^\(ConnectRules.jsSpace)/@:]+(/[^\(ConnectRules.jsSpace)]*)?\\z")
 
-    /// What is sent: text trimmed like the relay trims it, empty link rows dropped.
+    /// What is sent: text trimmed like the relay trims it (JavaScript `trim`), empty link rows dropped.
     public var normalized: ConnectCard {
         var card = self
-        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        card.name = trim(name)
-        card.role = trim(role)
-        card.company = trim(company)
-        card.bio = trim(bio)
-        card.links = links.map(trim).filter { !$0.isEmpty }
+        card.name = ConnectRules.jsTrim(name)
+        card.role = ConnectRules.jsTrim(role)
+        card.company = ConnectRules.jsTrim(company)
+        card.bio = ConnectRules.jsTrim(bio)
+        card.links = links.map(ConnectRules.jsTrim).filter { !$0.isEmpty }
         return card
     }
 
@@ -126,10 +127,28 @@ public enum ConnectCardProblem: Sendable, Equatable {
     case linkInvalid(Int)
 }
 
-/// The relay's handle and photo rules.
+/// The relay's handle and photo rules, and JavaScript's white space.
 public enum ConnectRules {
-    public static let handlePattern = try! NSRegularExpression(pattern: "^[a-z0-9][a-z0-9_-]{0,31}$")
+    public static let handlePattern = try! NSRegularExpression(pattern: "\\A[a-z0-9][a-z0-9_-]{0,31}\\z")
     public static let maxPhotoBytes = 150 * 1024
+
+    /// JavaScript's WhiteSpace and LineTerminator (what `trim` removes and `\s` matches).
+    /// Unlike Foundation's set it includes U+FEFF and excludes U+0085.
+    static let jsSpaceScalars: Set<Unicode.Scalar> = Set(
+        [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]
+            .compactMap(Unicode.Scalar.init) + (0x2000...0x200A).compactMap(Unicode.Scalar.init))
+    static let jsSpace = "\\t\\n\\x{0B}\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}"
+
+    /// JavaScript's `String.prototype.trim`, which the relay applies to every field.
+    public static func jsTrim(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard let start = scalars.firstIndex(where: { !jsSpaceScalars.contains($0) }),
+              let end = scalars.lastIndex(where: { !jsSpaceScalars.contains($0) }) else { return "" }
+        return String(scalars[start...end])
+    }
+
+    /// The handle as the relay reads it: trimmed (callers send this value).
+    public static func normalizedHandle(_ handle: String) -> String { jsTrim(handle) }
 
     public static func isValidHandle(_ handle: String) -> Bool {
         handlePattern.firstMatch(in: handle, range: NSRange(handle.startIndex..., in: handle)) != nil
@@ -182,14 +201,17 @@ public enum ConnectError: Error, Sendable, Equatable {
     case network
     case unexpected(status: Int, code: String?)
 
-    public enum Origin: Sendable { case server, relay }
+    /// `proof` is the ARCA server's proof endpoint: the only answer that can mean "not signed in".
+    public enum Origin: Sendable { case proof, server, relay }
 
     /// Maps a non-success answer by its `{"error": code}` first, then its status.
     public static func from(status: Int, data: Data, origin: Origin) -> ConnectError {
         struct Body: Decodable { let error: String? }
         let code = (try? JSONDecoder().decode(Body.self, from: data))?.error
+        if origin == .proof, (status == 403 && code == "sign_in_required") || (status == 401 && code == "unauthorized") {
+            return .signInRequired
+        }
         switch code {
-        case "sign_in_required": return .signInRequired
         case "handle_taken": return .handleTaken
         case "bad_handle": return .badHandle
         case "bad_card", "bad_socials": return .badCard
@@ -204,7 +226,6 @@ public enum ConnectError: Error, Sendable, Equatable {
         default: break
         }
         switch status {
-        case 401 where origin == .server: return .signInRequired
         case 413: return .photoTooLarge
         case 429: return .rateLimited
         case 502, 503, 504: return .unavailable

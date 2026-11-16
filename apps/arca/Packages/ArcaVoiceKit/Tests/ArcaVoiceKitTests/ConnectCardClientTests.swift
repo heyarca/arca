@@ -23,6 +23,8 @@ import Testing
         var syncStatus = 200
         var failNetwork = false
         var rejectProofOnce = false
+        /// Answers one request before the model does (a failure injected once).
+        var failNext: ((URLRequest) -> (Int, String)?)?
         var now = Date(timeIntervalSince1970: 2_000_000_000)
 
         func handle(_ request: URLRequest) throws -> (Data, Int) {
@@ -61,6 +63,7 @@ import Testing
             }
             #expect(request.value(forHTTPHeaderField: "x-arca-proof")?.hasPrefix("proof-") == true)
             if rejectProofOnce { rejectProofOnce = false; return (json(["error": "bad_proof"]), 401) }
+            if let hook = failNext, let (status, body) = hook(request) { failNext = nil; return (Data(body.utf8), status) }
             if let relayOverride { return (Data(relayOverride.body.utf8), relayOverride.status) }
             let owner = request.value(forHTTPHeaderField: "x-arca-owner")
             switch (method, url.path) {
@@ -106,10 +109,26 @@ import Testing
         func paths() -> [String] { lock.lock(); defer { lock.unlock() }; return requests.map { "\($0.httpMethod ?? "GET") \($0.url!.path)" } }
     }
 
+    final class Locked<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: T
+        init(_ value: T) { stored = value }
+        var value: T {
+            get { lock.lock(); defer { lock.unlock() }; return stored }
+            set { lock.lock(); stored = newValue; lock.unlock() }
+        }
+    }
+
     final class Keep: @unchecked Sendable {
         private let lock = NSLock()
         var stored: [String: ConnectOwnerCredentials] = [:]
-        func save(_ c: ConnectOwnerCredentials) { lock.lock(); stored[c.ownerId] = c; lock.unlock() }
+        var refuse = false
+        func save(_ c: ConnectOwnerCredentials) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if refuse { return false }
+            stored[c.ownerId] = c
+            return true
+        }
         func load(_ id: String) -> ConnectOwnerCredentials? { lock.lock(); defer { lock.unlock() }; return stored[id] }
     }
 
@@ -167,10 +186,56 @@ import Testing
 
     @Test func handleAndPhotoRules() {
         for ok in ["a", "min", "0x", "a_b-c", String(repeating: "a", count: 32)] { #expect(ConnectRules.isValidHandle(ok)) }
-        for bad in ["", "_a", "-a", "Min", "a b", "민", String(repeating: "a", count: 33), "a.b"] { #expect(!ConnectRules.isValidHandle(bad)) }
+        for bad in ["", "_a", "-a", "Min", "a b", "민", String(repeating: "a", count: 33), "a.b", "min\n", "min\u{85}"] {
+            #expect(!ConnectRules.isValidHandle(bad))
+        }
+        // Sent trimmed like the relay trims it.
+        #expect(ConnectRules.normalizedHandle(" min\n") == "min")
+        #expect(!ConnectRules.isValidHandle(ConnectRules.normalizedHandle("min\u{85}")))
         #expect(ConnectRules.isAcceptablePhoto(Data([0xFF, 0xD8, 0xFF, 0xE0])))
         #expect(!ConnectRules.isAcceptablePhoto(Data([0x89, 0x50, 0x4E, 0x47])))
         #expect(!ConnectRules.isAcceptablePhoto(Data([0xFF, 0xD8, 0xFF]) + Data(count: 150 * 1024)))
+    }
+
+    /// The review's differential (relay `validateCard` in node vs the app): the
+    /// mismatching inputs now get the relay's verdict on what the app sends.
+    @Test func unusualWhiteSpaceGetsTheRelayVerdict() {
+        #expect(ConnectCard(name: "\u{FEFF}").problems == [.nameMissing])
+        #expect(ConnectCard(name: "\u{FEFF}" + String(repeating: "a", count: 40)).problems.isEmpty)
+        #expect(ConnectCard(name: "\u{85}").problems.isEmpty)
+        // A trailing U+FEFF is trimmed before sending (the relay checks links as sent).
+        #expect(ConnectCard(name: "a", links: ["https://a.com/\u{FEFF}"]).problems.isEmpty)
+        #expect(ConnectCard(name: "a", links: ["https://a.com/\u{FEFF}"]).normalized.links == ["https://a.com/"])
+        #expect(ConnectCard(name: "a", links: ["https://a.\u{FEFF}com"]).problems == [.linkInvalid(0)])
+        #expect(ConnectCard(name: "a", links: ["https://a.com\u{FEFF}"]).problems.isEmpty)
+        #expect(ConnectCard(name: "a", links: ["https://a.com/\u{85}x"]).problems.isEmpty)
+        #expect(ConnectCard(name: "a", links: ["https://a.\u{85}com"]).problems.isEmpty)
+        #expect(ConnectCard(name: "a", links: ["https://a.com\n"]).problems.isEmpty)
+        #expect(ConnectCard(name: "a", links: ["https://a.com/x\u{2028}"]).problems.isEmpty)
+        #expect(ConnectCard(name: "a", links: ["https://a.com/ b"]).problems == [.linkInvalid(0)])
+        #expect(ConnectCard(name: "\t\n a \r\n").normalized.name == "a")
+    }
+
+    @Test func aChangedCredentialNeverReusesTheProof() async throws {
+        let fake = Fake()
+        let device = Locked("d1.a.sig")
+        let c = ConnectCardClient(
+            transport: ConnectTransport { try fake.handle($0) }, relayBase: URL(string: "https://relay.test")!,
+            serverRequest: { path, method in
+                var r = URLRequest(url: URL(string: "https://arca.test/api/brain")!.appendingPathComponent(path))
+                r.httpMethod = method
+                r.setValue(device.value, forHTTPHeaderField: "x-arca-device")
+                return r
+            }, now: { fake.now })
+        _ = try await c.mine()
+        _ = try await c.mine()
+        #expect(fake.proofCalls == 1)
+        device.value = "d1.b.sig"
+        _ = try await c.mine()
+        #expect(fake.proofCalls == 2)
+        await c.resetProof()
+        fake.proofStatus = 403; fake.proofError = "sign_in_required"
+        await #expect(throws: ConnectError.signInRequired) { try await c.mine() }
     }
 
     @Test func errorMapping() {
@@ -178,8 +243,13 @@ import Testing
             let body = code.map { Data(#"{"error":"\#($0)"}"#.utf8) } ?? Data("<html>".utf8)
             return ConnectError.from(status: status, data: body, origin: origin)
         }
-        #expect(map(403, "sign_in_required", .server) == .signInRequired)
-        #expect(map(401, "unauthorized", .server) == .signInRequired)
+        #expect(map(403, "sign_in_required", .proof) == .signInRequired)
+        #expect(map(401, "unauthorized", .proof) == .signInRequired)
+        // Only the proof endpoint can say "not signed in"; the relay and other server routes never do.
+        #expect(map(403, "sign_in_required", .relay) != .signInRequired)
+        #expect(map(401, "unauthorized", .relay) != .signInRequired)
+        #expect(map(401, "unauthorized", .server) != .signInRequired)
+        #expect(map(401, nil, .proof) != .signInRequired)
         #expect(map(409, "handle_taken") == .handleTaken)
         #expect(map(400, "bad_handle") == .badHandle)
         #expect(map(400, "bad_card") == .badCard)
@@ -189,7 +259,7 @@ import Testing
         #expect(map(403, "rename_needs_owner_token") == .renameNeedsOwnerToken)
         #expect(map(401, "bad_proof") == .badProof)
         #expect(map(413, "too_large") == .photoTooLarge)
-        #expect(map(503, "connect_proof_unconfigured", .server) == .unavailable)
+        #expect(map(503, "connect_proof_unconfigured", .proof) == .unavailable)
         #expect(map(503, "account_login_unavailable") == .unavailable)
         #expect(map(502, "relay_unreachable", .server) == .unavailable)
         #expect(map(503, nil) == .unavailable)
@@ -266,7 +336,9 @@ import Testing
         let c = client(fake, keep: keep)
         var card = ConnectCard(name: "Min Park", role: "Founder", company: "Arca Labs", bio: "Hi", links: ["https://arca.app"])
         card.avatar = .int(2)
-        let saved = try await c.save(existing: nil, handle: "min", card: card, photo: .replace(Data([0xFF, 0xD8, 0xFF, 0xE0, 1])))
+        let outcome = try await c.save(existing: nil, handle: "min", card: card, photo: .replace(Data([0xFF, 0xD8, 0xFF, 0xE0, 1])))
+        let saved = outcome.card
+        #expect(outcome.keyKept)
         #expect(saved.ownerId == "owner-1" && saved.handle == "min" && saved.card?.name == "Min Park")
         #expect(saved.photoUrl == "https://relay.test/photo/min?v=1")
         #expect(keep.load("owner-1") == ConnectOwnerCredentials(ownerId: "owner-1", token: "test-token-owner-1", handle: "min"))
@@ -275,6 +347,13 @@ import Testing
         // Create sends no owner; the card calls name the new owner.
         #expect(fake.requests[1].value(forHTTPHeaderField: "x-arca-owner") == nil)
         #expect(fake.requests.last { $0.url!.path == "/profile" }?.value(forHTTPHeaderField: "x-arca-owner") == "owner-1")
+    }
+
+    @Test func aRefusedKeychainWriteIsReported() async throws {
+        let fake = Fake(), keep = Keep()
+        keep.refuse = true
+        let outcome = try await client(fake, keep: keep).save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep)
+        #expect(!outcome.keyKept && outcome.card.ownerId == "owner-1")
     }
 
     @Test func editSendsAvatarAndSocialsBackUnchanged() async throws {
@@ -296,14 +375,16 @@ import Testing
     @Test func renameUpdatesTheKeptHandle() async throws {
         let fake = Fake(), keep = Keep()
         let c = client(fake, keep: keep)
-        let created = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep)
-        let renamed = try await c.save(existing: created, handle: "minpark", card: ConnectCard(name: "Min"), photo: .remove)
+        let created = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep).card
+        let renamed = try await c.save(existing: created, handle: "minpark", card: ConnectCard(name: "Min"), photo: .remove).card
         #expect(renamed.handle == "minpark" && renamed.photoUrl == nil)
         #expect(keep.load("owner-1")?.handle == "minpark")
         #expect(fake.paths().contains("DELETE /photo"))
         let rename = try #require(fake.requests.last { $0.httpMethod == "POST" && $0.url!.path == "/owners" })
         #expect(rename.value(forHTTPHeaderField: "authorization") == "Bearer test-token-owner-1")
-        #expect(rename.value(forHTTPHeaderField: "x-arca-owner") == nil)
+        // A stale token then gets 401 from the relay instead of creating an owner.
+        #expect(rename.value(forHTTPHeaderField: "x-arca-owner") == "owner-1")
+        #expect(rename.value(forHTTPHeaderField: "x-arca-proof") == nil)
     }
 
     @Test func aCardMadeElsewhereCannotBeRenamedHere() async throws {
@@ -312,7 +393,7 @@ import Testing
         let c = client(fake, keep: keep)
         #expect(await c.canRename(ownerId: "o9") == false)
         await #expect(throws: ConnectError.renameNeedsOwnerToken) { _ = try await c.rename(ownerId: "o9", handle: "new") }
-        await #expect(throws: ConnectError.renameNeedsOwnerToken) {
+        await #expect(throws: ConnectSaveFailure(error: .renameNeedsOwnerToken, card: nil, cardSaved: false, photoSaved: false, keyKept: true)) {
             _ = try await c.save(existing: fake.owners[0], handle: "new", card: ConnectCard(name: "x"), photo: .keep)
         }
         #expect(fake.requests.isEmpty)
@@ -350,9 +431,81 @@ import Testing
     @Test func aFailedSyncDoesNotUndoTheSave() async throws {
         let fake = Fake()
         fake.syncStatus = 502
-        let saved = try await client(fake).save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep)
+        let saved = try await client(fake).save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep).card
         #expect(saved.handle == "min" && fake.owners.count == 1)
         await #expect(throws: ConnectError.unavailable) { try await client(fake).sync() }
+    }
+
+    /// The live transport refuses redirects so the proof never reaches another host.
+    /// Tested on the session delegate; no socket is opened.
+    @Test func theLiveTransportRefusesRedirects() async {
+        let delegate = ConnectTransport.NoRedirects()
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: URL(string: "https://relay.test/owners/mine")!)
+        let response = HTTPURLResponse(url: URL(string: "https://relay.test/owners/mine")!, statusCode: 307, httpVersion: nil,
+                                       headerFields: ["Location": "https://elsewhere.test/owners/mine"])!
+        let next = await delegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                                             newRequest: URLRequest(url: URL(string: "https://elsewhere.test/owners/mine")!))
+        #expect(next == nil)
+        task.cancel()
+        session.invalidateAndCancel()
+    }
+
+    // MARK: Partly failed saves (review probes p5, p5b, p6)
+
+    /// p5: create succeeds, the card save fails. The failure carries the created
+    /// card, `sync` is sent, and the retry continues with the card: no "handle taken", no second owner.
+    @Test func createThenCardFailsContinuesOnRetry() async throws {
+        let fake = Fake(), keep = Keep()
+        let c = client(fake, keep: keep)
+        fake.failNext = { $0.httpMethod == "PUT" && $0.url!.path == "/profile" ? (429, #"{"error":"slow_down"}"#) : nil }
+        var failure: ConnectSaveFailure?
+        do { _ = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep) }
+        catch { failure = error }
+        let partial = try #require(failure)
+        #expect(partial.error == .rateLimited && partial.card?.ownerId == "owner-1" && partial.card?.handle == "min" && !partial.cardSaved)
+        #expect(fake.paths().contains("POST /api/brain/connect/sync"))
+        let retried = try await c.save(existing: partial.card, handle: "min", card: ConnectCard(name: "Min"), photo: .keep).card
+        #expect(retried.ownerId == "owner-1" && retried.card?.name == "Min")
+        #expect(fake.owners.count == 1 && fake.paths().filter { $0 == "POST /owners" }.count == 1)
+    }
+
+    /// p5b: create and card succeed, the photo fails. The retry sends only the photo.
+    @Test func createAndCardThenPhotoFailsRetriesOnlyThePhoto() async throws {
+        let fake = Fake()
+        let c = client(fake)
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1])
+        fake.failNext = { $0.httpMethod == "PUT" && $0.url!.path == "/photo" ? (502, "upstream") : nil }
+        var failure: ConnectSaveFailure?
+        do { _ = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .replace(jpeg)) }
+        catch { failure = error }
+        let partial = try #require(failure)
+        #expect(partial.error == .unavailable && partial.cardSaved && !partial.photoSaved && partial.card?.card?.name == "Min")
+        #expect(fake.paths().contains("POST /api/brain/connect/sync"))
+        let before = fake.paths().count
+        let retried = try await c.save(existing: partial.card, handle: "min", card: nil, photo: .replace(jpeg)).card
+        let sent = fake.paths().dropFirst(before).filter { $0 != "POST /api/brain/connect/proof" }
+        #expect(Array(sent) == ["PUT /photo", "POST /api/brain/connect/sync"])
+        #expect(retried.photoUrl != nil && fake.owners.count == 1)
+    }
+
+    /// p6: rename succeeds, the card save fails. The failure carries the new
+    /// handle, `sync` is sent, and saving again does not rename back or again.
+    @Test func renameThenCardFailsKeepsTheNewHandle() async throws {
+        let fake = Fake(), keep = Keep()
+        let c = client(fake, keep: keep)
+        let created = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep).card
+        let syncsBefore = fake.paths().filter { $0 == "POST /api/brain/connect/sync" }.count
+        fake.failNext = { $0.httpMethod == "PUT" && $0.url!.path == "/profile" ? (429, #"{"error":"slow_down"}"#) : nil }
+        var failure: ConnectSaveFailure?
+        do { _ = try await c.save(existing: created, handle: "minpark", card: ConnectCard(name: "Min P"), photo: .keep) }
+        catch { failure = error }
+        let partial = try #require(failure)
+        #expect(partial.error == .rateLimited && partial.card?.handle == "minpark" && fake.owners[0].handle == "minpark")
+        #expect(fake.paths().filter { $0 == "POST /api/brain/connect/sync" }.count == syncsBefore + 1)
+        let again = try await c.save(existing: partial.card, handle: "minpark", card: ConnectCard(name: "Min P"), photo: .keep).card
+        #expect(again.handle == "minpark" && again.card?.name == "Min P")
+        #expect(fake.paths().filter { $0 == "POST /owners" }.count == 2)
     }
 
     // MARK: Photo

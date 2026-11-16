@@ -14,20 +14,25 @@ public enum ConnectOwnerStore {
 
     static func localAccount(_ ownerId: String) -> String { "connect-owner.\(ownerId)" }
 
-    /// Keeps `credentials`. The shared item is written for a card new to this
-    /// device and rewritten when it already describes the same owner (a rename
-    /// here), so renaming an older card never replaces the one Connect holds.
-    public static func save(_ credentials: ConnectOwnerCredentials) {
-        guard let data = try? JSONEncoder().encode(credentials) else { return }
+    /// Keeps `credentials`; false when this device's own item could not be
+    /// written. The shared item is written for a card new to this device and
+    /// rewritten when it already describes the same owner (a rename here), so
+    /// renaming an older card never replaces the one Connect holds.
+    @discardableResult
+    public static func save(_ credentials: ConnectOwnerCredentials) -> Bool {
+        guard let data = try? JSONEncoder().encode(credentials) else { return false }
         let isNew = load(ownerId: credentials.ownerId) == nil
-        write(data, query: localQuery(credentials.ownerId))
+        let kept = write(data, query: localQuery(credentials.ownerId)) == errSecSuccess
         #if os(iOS)
         if isNew || readShared()?.ownerId == credentials.ownerId {
-            write(data, query: sharedQuery())
+            // An unsigned build has no shared-group entitlement
+            // (errSecMissingEntitlement); the card still works from this app.
+            _ = write(data, query: sharedQuery())
         }
         #else
         _ = isNew
         #endif
+        return kept
     }
 
     public static func load(ownerId: String) -> ConnectOwnerCredentials? {
@@ -43,7 +48,7 @@ public enum ConnectOwnerStore {
         #endif
     }
 
-    private static func write(_ data: Data, query: [String: Any]) {
+    private static func write(_ data: Data, query: [String: Any]) -> OSStatus {
         let update: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -54,9 +59,7 @@ public enum ConnectOwnerStore {
             add.merge(update) { $1 }
             status = SecItemAdd(add as CFDictionary, nil)
         }
-        // An unsigned build has no shared-group entitlement
-        // (errSecMissingEntitlement); the card still works from this app.
-        _ = status
+        return status
     }
 
     private static func read(_ query: [String: Any]) -> ConnectOwnerCredentials? {

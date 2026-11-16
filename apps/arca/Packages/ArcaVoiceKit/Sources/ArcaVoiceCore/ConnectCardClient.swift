@@ -10,18 +10,25 @@ public struct ConnectTransport: Sendable {
     }
 
     /// URLSession with a hard limit per call: a blocked network or a server
-    /// that never answers ends in `.network`, never in a spinner.
+    /// that never answers ends in `.network`, never in a spinner. Redirects are
+    /// refused, so the account proof never reaches another host; the 3xx itself
+    /// comes back and reads as "cannot reach".
     public static let live: ConnectTransport = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 20
         configuration.waitsForConnectivity = false
-        let session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         return ConnectTransport { request in
             let (data, response) = try await session.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         }
     }()
+
+    final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
 }
 
 /// The relay owner token minted when ARCA creates a card. Only this device
@@ -45,6 +52,24 @@ public enum ConnectPhotoChange: Sendable, Equatable {
     case remove
 }
 
+/// A finished editor save.
+public struct ConnectSaveOutcome: Sendable, Equatable {
+    public var card: ConnectOwnerCard
+    /// False when a card was created here but this device could not keep its owner token.
+    public var keyKept: Bool
+}
+
+/// A save that stopped part way. `card` is the relay's state after the steps
+/// that succeeded (nil when nothing reached the relay), so a retry continues
+/// instead of creating or renaming again.
+public struct ConnectSaveFailure: Error, Sendable, Equatable {
+    public var error: ConnectError
+    public var card: ConnectOwnerCard?
+    public var cardSaved: Bool
+    public var photoSaved: Bool
+    public var keyKept: Bool
+}
+
 /// ARCA Connect card management for a signed-in ARCA account (contract §4).
 ///
 /// The ARCA server signs a short-lived proof of the account; the relay accepts
@@ -56,22 +81,23 @@ public actor ConnectCardClient {
     private let transport: ConnectTransport
     private let relayBase: URL
     private let serverRequest: @Sendable (String, String) async -> URLRequest?
-    private let storeOwner: @Sendable (ConnectOwnerCredentials) -> Void
+    private let storeOwner: @Sendable (ConnectOwnerCredentials) -> Bool
     private let storedOwner: @Sendable (String) -> ConnectOwnerCredentials?
     private let now: @Sendable () -> Date
-    private var proof: (value: String, expiresAt: Date)?
+    /// Keyed by the ARCA credentials that obtained it, so another credential never reuses it.
+    private var proof: (value: String, expiresAt: Date, credential: String)?
 
     /// - Parameters:
     ///   - serverRequest: a request to `/api/brain/<path>` with this install's
     ///     ARCA credentials, or nil when none could be obtained. Only the
     ///     server's `sign_in_required` means "not signed in"; a missing
     ///     credential is the cloud being unreachable.
-    ///   - storeOwner: keeps the owner token of a card created here.
+    ///   - storeOwner: keeps the owner token of a card created here; false when the Keychain refused.
     ///   - storedOwner: the owner token kept for an owner id, if this device created it.
     public init(transport: ConnectTransport,
                 relayBase: URL = ConnectCardClient.relayBaseURL,
                 serverRequest: @escaping @Sendable (String, String) async -> URLRequest?,
-                storeOwner: @escaping @Sendable (ConnectOwnerCredentials) -> Void = { _ in },
+                storeOwner: @escaping @Sendable (ConnectOwnerCredentials) -> Bool = { _ in true },
                 storedOwner: @escaping @Sendable (String) -> ConnectOwnerCredentials? = { _ in nil },
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.transport = transport
@@ -99,15 +125,23 @@ public actor ConnectCardClient {
 
     /// A cached proof, renewed 60 s before it expires.
     func currentProof() async throws -> String {
-        if let proof, now() < proof.expiresAt.addingTimeInterval(-60) { return proof.value }
+        guard let request = await serverRequest("connect/proof", "POST") else { throw ConnectError.network }
+        let credential = [request.value(forHTTPHeaderField: "x-arca-device"), request.value(forHTTPHeaderField: "x-arca-token")]
+            .map { $0 ?? "" }.joined(separator: "|")
+        if let proof, proof.credential == credential, now() < proof.expiresAt.addingTimeInterval(-60) { return proof.value }
         struct Reply: Decodable { let proof: String; let expiresAt: Date }
-        let data = try await server("connect/proof", method: "POST")
+        let (data, status) = try await send(request)
+        guard status == 200 else { throw ConnectError.from(status: status, data: data, origin: .proof) }
         guard let reply = try? PeopleClient.decoder.decode(Reply.self, from: data) else {
             throw ConnectError.unexpected(status: 200, code: nil)
         }
-        proof = (reply.proof, reply.expiresAt)
+        proof = (reply.proof, reply.expiresAt, credential)
         return reply.proof
     }
+
+    /// Forgets the proof: the account behind this install changed (linked,
+    /// signed in as someone else, switched).
+    public func resetProof() { proof = nil }
 
     /// Asks the ARCA server to record the account's relay cards as its pairings.
     @discardableResult
@@ -147,15 +181,16 @@ public actor ConnectCardClient {
     }
 
     /// Registers `handle` as a new card bound to the account and keeps its owner token.
-    public func create(handle: String) async throws -> ConnectOwnerCard {
+    public func create(handle: String) async throws -> (card: ConnectOwnerCard, keyKept: Bool) {
+        let handle = ConnectRules.normalizedHandle(handle)
         guard ConnectRules.isValidHandle(handle) else { throw ConnectError.badHandle }
         struct Reply: Decodable { let ownerId: String; let handle: String; let token: String }
         let data = try await relay("owners", method: "POST", ok: [200, 201], json: ["handle": handle])
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
             throw ConnectError.unexpected(status: 201, code: nil)
         }
-        storeOwner(ConnectOwnerCredentials(ownerId: reply.ownerId, token: reply.token, handle: reply.handle))
-        return ConnectOwnerCard(ownerId: reply.ownerId, handle: reply.handle)
+        let kept = storeOwner(ConnectOwnerCredentials(ownerId: reply.ownerId, token: reply.token, handle: reply.handle))
+        return (ConnectOwnerCard(ownerId: reply.ownerId, handle: reply.handle), kept)
     }
 
     /// Whether this device can rename the card: only with the owner token it
@@ -165,11 +200,14 @@ public actor ConnectCardClient {
     /// Renames a card created on this device, with its bearer owner token. The
     /// old handle becomes free for anyone.
     public func rename(ownerId: String, handle: String) async throws -> String {
+        let handle = ConnectRules.normalizedHandle(handle)
         guard ConnectRules.isValidHandle(handle) else { throw ConnectError.badHandle }
         guard var kept = storedOwner(ownerId) else { throw ConnectError.renameNeedsOwnerToken }
         var request = URLRequest(url: relayBase.appendingPathComponent("owners"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(kept.token)", forHTTPHeaderField: "authorization")
+        // With a token the relay no longer knows, this makes it answer 401 instead of creating an owner.
+        request.setValue(ownerId, forHTTPHeaderField: "x-arca-owner")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try JSONEncoder().encode(["handle": handle])
         let (data, status) = try await send(request)
@@ -177,7 +215,7 @@ public actor ConnectCardClient {
         struct Reply: Decodable { let handle: String }
         let renamed = (try? JSONDecoder().decode(Reply.self, from: data))?.handle ?? handle
         kept.handle = renamed
-        storeOwner(kept)
+        _ = storeOwner(kept)
         return renamed
     }
 
@@ -210,38 +248,62 @@ public actor ConnectCardClient {
     // MARK: - Editor save
 
     /// Applies one editor save: create or rename, card, photo, then `sync` on
-    /// the ARCA server. `existing` is the card as `mine` returned it (nil for a
-    /// new card). A failed `sync` does not undo a save the relay accepted.
-    public func save(existing: ConnectOwnerCard?, handle: String, card: ConnectCard,
-                     photo: ConnectPhotoChange) async throws -> ConnectOwnerCard {
-        let card = card.normalized
-        if let problem = card.problems.first {
-            if case .nameMissing = problem { throw ConnectError.badCard }
-            if case .tooLong = problem { throw ConnectError.badCard }
-            throw ConnectError.badLinks
+    /// the ARCA server (also after a partial change). `existing` is the card as
+    /// the relay has it (nil for a new card); `card` nil means the card text is
+    /// already saved. A failure carries what already reached the relay.
+    public func save(existing: ConnectOwnerCard?, handle: String, card: ConnectCard?,
+                     photo: ConnectPhotoChange) async throws(ConnectSaveFailure) -> ConnectSaveOutcome {
+        let handle = ConnectRules.normalizedHandle(handle)
+        func fail(_ error: ConnectError) -> ConnectSaveFailure {
+            ConnectSaveFailure(error: error, card: nil, cardSaved: false, photoSaved: false, keyKept: true)
         }
-        guard ConnectRules.isValidHandle(handle) else { throw ConnectError.badHandle }
-        if case .replace(let jpeg) = photo, jpeg.count > ConnectRules.maxPhotoBytes { throw ConnectError.photoTooLarge }
-
-        var result: ConnectOwnerCard
-        if let existing {
-            result = existing
-            if existing.handle != handle {
-                result.handle = try await rename(ownerId: existing.ownerId, handle: handle)
+        let card = card?.normalized
+        if let problem = card?.problems.first {
+            switch problem {
+            case .nameMissing, .tooLong: throw fail(.badCard)
+            default: throw fail(.badLinks)
             }
-        } else {
-            result = try await create(handle: handle)
         }
-        result.card = try await saveCard(ownerId: result.ownerId, card: card)
-        switch photo {
-        case .keep: break
-        case .replace(let jpeg): result.photoUrl = try await putPhoto(ownerId: result.ownerId, jpeg: jpeg)
-        case .remove:
-            try await deletePhoto(ownerId: result.ownerId)
-            result.photoUrl = nil
+        guard ConnectRules.isValidHandle(handle) else { throw fail(.badHandle) }
+        if case .replace(let jpeg) = photo, jpeg.count > ConnectRules.maxPhotoBytes { throw fail(.photoTooLarge) }
+        if let existing, existing.handle != handle, storedOwner(existing.ownerId) == nil { throw fail(.renameNeedsOwnerToken) }
+
+        var result = existing
+        var changed = false, cardSaved = false, photoSaved = false, keyKept = true
+        do {
+            if let current = result {
+                if current.handle != handle {
+                    result?.handle = try await rename(ownerId: current.ownerId, handle: handle)
+                    changed = true
+                }
+            } else {
+                let created = try await create(handle: handle)
+                result = created.card
+                keyKept = created.keyKept
+                changed = true
+            }
+            guard let ownerId = result?.ownerId else { throw ConnectError.unexpected(status: 0, code: nil) }
+            if let card {
+                result?.card = try await saveCard(ownerId: ownerId, card: card)
+                cardSaved = true
+                changed = true
+            }
+            switch photo {
+            case .keep: break
+            case .replace(let jpeg): result?.photoUrl = try await putPhoto(ownerId: ownerId, jpeg: jpeg)
+            case .remove:
+                try await deletePhoto(ownerId: ownerId)
+                result?.photoUrl = nil
+            }
+            if photo != .keep { photoSaved = true; changed = true }
+        } catch {
+            if changed { _ = try? await sync() }
+            throw ConnectSaveFailure(error: error as? ConnectError ?? .network, card: changed ? result : nil,
+                                     cardSaved: cardSaved, photoSaved: photoSaved, keyKept: keyKept)
         }
-        _ = try? await sync()
-        return result
+        if changed { _ = try? await sync() }
+        // `result` is set: either `existing` or the card created above.
+        return ConnectSaveOutcome(card: result!, keyKept: keyKept)
     }
 
     // MARK: - Wire
