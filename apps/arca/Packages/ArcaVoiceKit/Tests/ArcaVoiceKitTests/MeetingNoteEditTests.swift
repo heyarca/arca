@@ -377,13 +377,21 @@ import Testing
 
     @Test func toolDescriptionFollowsTheReferenceAndStatesTheBounds() {
         let text = MeetingNoteEditTool.spec.description
-        for part in ["`summary`", "`decisions`", "`action_items`", "op: \"replace\", pos:", "end:", "lines: null",
-                     "op: \"prepend\", pos:", "op: \"append\", pos:", "insert at the end", "insert at the start",
-                     "Tag mismatch (`>>>`)", "at most 10 edits per call", "at most 4000 characters",
-                     "At most 3 changes per reply", "stop and ask the user", "never show them to the user",
-                     "replace ONE line with exactly ONE non-empty line"] {
+        for part in ["SECTIONS:", "WORKFLOW:", "<must>", "OPERATION CHOICE:", "CONTENT FORMAT:", "RULES:", "EXAMPLES",
+                     "RECOVERY:", "summary:", "decisions:", "action_items:",
+                     #"op: "replace", pos: "2#YB", lines:"#, #"end: "3#PJ""#, "lines: null",
+                     #"op: "append", pos: "5#JQ""#, #"op: "prepend", pos: "5#JQ""#,
+                     #"op: "append", lines:"#, #"op: "prepend", lines:"#,
+                     "Tag mismatch (>>>)", "at most 10 edits per call", "at most 4000 characters",
+                     "At most 3 changes per reply", "stop and ask the user", "Never show them to the user",
+                     "replace ONE line with exactly ONE non-empty line", "never a blank line"] {
             #expect(text.contains(part), "\(part)")
         }
+        // The example tags are the real tags of the example lines.
+        let example = ["## 논의", "- Yunseong sends the recap on Friday.", "- The budget is set later.", "", "- Launch in May."]
+        #expect(text.contains(Hashline.format(example).split(separator: "\n").map { "  \($0)" }.joined(separator: "\n")))
+        #expect(text.contains(Hashline.tag(1, "Yunseong owns the launch date.")))
+        #expect(text.contains(Hashline.tag(2, "Send the deck to Yunseong")))
         #expect(!text.contains("find"))
         #expect(MeetingNoteEditTool.spec.schemaJSON.contains(#""required":["section","op","lines"]"#))
     }
