@@ -84,6 +84,15 @@ final class ChatSession {
         persist(role: "assistant", text: text)
     }
 
+    func canUndoNoteEdit(_ receipt: MeetingNoteEditReceipt) -> Bool {
+        receipt.canUndo(current: noteStore?.load())
+    }
+
+    /// The OpenAI fallback has no tools, so it must not be told to use one.
+    private func noteInstruction(toolOffered: Bool) -> String {
+        noteStore == nil ? "" : "\n\n" + MeetingNoteEditTool.instruction(toolOffered: toolOffered)
+    }
+
     private func editNote(inputJSON: String, liveID: UUID) -> (summary: String, result: String, ok: Bool) {
         guard let noteStore else {
             return (L("이 대화에서는 노트를 고칠 수 없어요", "This chat can't change a note"), "No meeting note in this chat.", false)
@@ -320,13 +329,15 @@ final class ChatSession {
                 let raw: String
                 if let apiKey = anthropicKey, !apiKey.isEmpty {
                     do {
-                        raw = try await runClaudeAgent(apiKey: apiKey, model: model, system: memoryBlock,
+                        raw = try await runClaudeAgent(apiKey: apiKey, model: model,
+                                                       system: memoryBlock + noteInstruction(toolOffered: true),
                                                        history: history, liveID: liveID)
                     } catch {
                         DebugTrace.log("chat: claude failed — \(error)")
                         guard let apiKey = openAIKey, !apiKey.isEmpty else { throw error }
                         do {
-                            raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
+                            raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock + noteInstruction(toolOffered: false))
+                                .reply(to: history)
                         } catch let fallbackError {
                             // The user asked Claude; when the fallback also dies,
                             // the Claude failure is the one worth reading.
@@ -335,7 +346,8 @@ final class ChatSession {
                         }
                     }
                 } else if let apiKey = openAIKey, !apiKey.isEmpty {
-                    raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock).reply(to: history)
+                    raw = try await OpenAIChat(apiKey: apiKey, extraSystem: memoryBlock + noteInstruction(toolOffered: false))
+                        .reply(to: history)
                 } else {
                     raw = L("설정에서 OpenAI나 Anthropic 키를 넣으면 대화할 수 있어요.", "Add an OpenAI or Anthropic key in Settings to chat.")
                 }

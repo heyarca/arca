@@ -122,9 +122,10 @@ struct MeetingChatSheet: View {
                     ForEach(chat.messages) { message in
                         MeetingChatBubble(message: message).id(message.id)
                         ForEach(chat.noteEdits[message.id] ?? []) { receipt in
-                            MeetingNoteEditRow(receipt: receipt) {
+                            MeetingNoteEditRow(receipt: receipt, canUndo: chat.canUndoNoteEdit(receipt)) {
                                 chat.undoNoteEdit(receipt.id, in: message.id)
                             }
+                            .id(receipt.id)
                         }
                     }
                     if chat.isThinking {
@@ -138,11 +139,8 @@ struct MeetingChatSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .onChange(of: chat.messages.last?.parts.last?.text) {
-                if let id = chat.messages.last?.id {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
-                }
-            }
+            .onChange(of: chat.messages.last?.parts.last?.text) { scrollToBottom(proxy) }
+            .onChange(of: bottomID) { scrollToBottom(proxy) }
             .overlay {
                 if chat.messages.isEmpty {
                     #if os(macOS)
@@ -161,6 +159,18 @@ struct MeetingChatSheet: View {
                 }
             }
         }
+    }
+
+    /// The last row of the thread: a note edit receipt under the last reply
+    /// when there is one, so its Undo is on screen.
+    private var bottomID: UUID? {
+        guard let last = chat.messages.last else { return nil }
+        return chat.noteEdits[last.id]?.last?.id ?? last.id
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        guard let id = bottomID else { return }
+        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
     }
 
     #if os(macOS)
@@ -224,7 +234,14 @@ private struct MeetingChatBubble: View {
 /// and an Undo that puts the note back as it was before.
 struct MeetingNoteEditRow: View {
     let receipt: MeetingNoteEditReceipt
+    /// True while the note is still what this edit left.
+    let canUndo: Bool
     let onUndo: () -> Void
+
+    private var changedSince: Bool {
+        if case .applied = receipt.state { return !canUndo }
+        return false
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -242,10 +259,15 @@ struct MeetingNoteEditRow: View {
                         .foregroundStyle(ArcaTheme.dim)
                         .textSelection(.enabled)
                 }
+                if changedSince {
+                    Text(L("그 뒤로 노트가 바뀌어서 지금은 되돌릴 수 없어요", "The note changed after this, so Undo isn't available now"))
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.mute)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if receipt.canUndo && !receipt.undoBlocked {
+            if canUndo {
                 Button(action: onUndo) {
                     Text(L("되돌리기", "Undo"))
                         .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
@@ -268,7 +290,7 @@ struct MeetingNoteEditRow: View {
 
     private var symbol: String {
         switch receipt.state {
-        case .applied: return receipt.undoBlocked ? "exclamationmark.circle" : "checkmark.circle.fill"
+        case .applied: return "checkmark.circle.fill"
         case .undone: return "arrow.uturn.backward.circle"
         case .refused: return "exclamationmark.circle"
         }
@@ -276,7 +298,7 @@ struct MeetingNoteEditRow: View {
 
     private var tint: Color {
         switch receipt.state {
-        case .applied: return receipt.undoBlocked ? ArcaTheme.o1 : SettingsStatusColor.success
+        case .applied: return SettingsStatusColor.success
         case .undone: return ArcaTheme.mute
         case .refused: return ArcaTheme.o1
         }
@@ -285,24 +307,26 @@ struct MeetingNoteEditRow: View {
     private var title: String {
         switch receipt.state {
         case .applied(let counts):
-            if receipt.undoBlocked {
-                return L("그 뒤로 노트가 바뀌어서 되돌리지 않았어요", "The note changed after this, so it wasn't undone")
-            }
             return L("노트를 고쳤어요 · \(places(counts, korean: true))", "Updated the note · \(places(counts, korean: false))")
         case .undone:
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
         case .refused(.ambiguous(_, let count)):
             return L("노트의 \(count)곳에 있어서 바꾸지 않았어요", "Found in \(count) places, so nothing changed")
-        case .refused:
+        case .refused(.tooManyReplacements), .refused(.findTooLong), .refused(.replaceTooLong):
+            return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
+        case .refused(.noChange):
+            return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
+        case .refused(.emptyFind), .refused(.notFound):
             return L("노트에서 찾지 못해서 바꾸지 않았어요", "Not found in the note, so nothing changed")
         }
     }
 
     private var detail: String? {
         switch receipt.state {
-        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)):
+        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)),
+             .refused(.noChange(let find)), .refused(.replaceTooLong(let find)):
             return find
-        case .refused(.emptyFind):
+        case .refused(.emptyFind), .refused(.tooManyReplacements), .refused(.findTooLong):
             return nil
         case .applied, .undone:
             return receipt.replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: "\n")
@@ -383,7 +407,6 @@ enum MeetingChatContext {
         }
 
         lines.append("\nGround every answer in this record. Reply in the user's language.")
-        lines.append("When the user corrects this note or asks to change it, change it yourself with edit_meeting_note, then say what changed. The transcript stays as recorded.")
         return lines.joined(separator: "\n")
     }
 }

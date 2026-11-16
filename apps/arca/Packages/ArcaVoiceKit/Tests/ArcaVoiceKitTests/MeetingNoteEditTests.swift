@@ -114,11 +114,11 @@ import Testing
         #expect(outcome.result.contains("summary 2, decisions 1, action items 0"))
         var receipt = try #require(outcome.receipt)
         #expect(receipt.state == .applied(.init(summary: 2, decisions: 1)))
-        #expect(receipt.canUndo)
+        #expect(receipt.canUndo(current: store.note))
         #expect(MeetingNoteEditTool.undo(&receipt, store: store))
         #expect(store.note == original)
         #expect(receipt.state == .undone(.init(summary: 2, decisions: 1)))
-        #expect(!receipt.canUndo)
+        #expect(!receipt.canUndo(current: store.note))
     }
 
     @Test func refusalsNeverSave() throws {
@@ -151,9 +151,101 @@ import Testing
         #expect(back.ok)
         #expect(store.note == note())
         #expect(!MeetingNoteEditTool.undo(&first, store: store))
-        #expect(first.undoBlocked)
+        #expect(!first.canUndo(current: store.note))
         #expect(store.note == note())
         #expect(store.saves == 2)
+    }
+
+    /// Reviewer's probe q3b: edit 1, edit 2, Undo on edit 1 is refused, Undo on
+    /// edit 2 works, and then edit 1 offers Undo again and it works.
+    @Test func olderUndoComesBackWhenALaterEditIsUndone() throws {
+        let original = MeetingNoteSnapshot(summaryMarkdown: "Yunseong met Rowan.", decisionsJSON: nil, actionItemsJSON: nil)
+        let store = FakeStore(original)
+        var first = try #require(MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang"}]}"#, store: store).receipt)
+        var second = try #require(MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Robin"}]}"#, store: store).receipt)
+        #expect(!first.canUndo(current: store.note))
+        #expect(!MeetingNoteEditTool.undo(&first, store: store))
+        #expect(store.note?.summaryMarkdown == "Taeyang met Robin.")
+        #expect(MeetingNoteEditTool.undo(&second, store: store))
+        #expect(store.note?.summaryMarkdown == "Taeyang met Rowan.")
+        #expect(first.canUndo(current: store.note))
+        #expect(MeetingNoteEditTool.undo(&first, store: store))
+        #expect(store.note == original)
+    }
+
+    @Test func oneMalformedEntryRejectsTheWholeCall() {
+        let store = FakeStore(note())
+        for input in [#"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"launch"}]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":7,"replace":"x"}]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},"Rowan"]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"","replace":"x"}]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin","all":1}]}"#,
+                      #"{"replacements":[]}"#,
+                      #"{"replacements":{"find":"Rowan","replace":"Robin"}}"#] {
+            let outcome = MeetingNoteEditTool.run(inputJSON: input, store: store)
+            #expect(!outcome.ok, "\(input)")
+            #expect(outcome.receipt == nil)
+            #expect(outcome.result.hasPrefix("Nothing changed: "))
+        }
+        let second = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"launch"}]}"#, store: store)
+        #expect(second.result.contains("entry 2 has no string replace"))
+        #expect(store.saves == 0)
+        #expect(store.note == note())
+    }
+
+    @Test func limitsAtTheBoundaries() throws {
+        let long = String(repeating: "a", count: MeetingNoteEdit.maxFindLength)
+        let base = MeetingNoteSnapshot(summaryMarkdown: long + " Rowan", decisionsJSON: nil, actionItemsJSON: nil)
+        // Exactly at the limits: applied.
+        #expect(throws: Never.self) {
+            try MeetingNoteEdit.apply([.init(find: long, replace: String(repeating: "b", count: MeetingNoteEdit.maxReplaceLength))],
+                                      to: base).get()
+        }
+        let ten = (0..<MeetingNoteEdit.maxReplacements).map { _ in MeetingNoteEdit.Replacement(find: "Rowan", replace: "Rowan!") }
+        let (tenApplied, tenCounts) = try MeetingNoteEdit.apply(ten, to: base).get()
+        #expect(tenApplied.summaryMarkdown == long + " Rowan" + String(repeating: "!", count: 10))
+        #expect(tenCounts.total == 10)
+        // One past each limit: refused, nothing changes.
+        #expect(throws: MeetingNoteEdit.Refusal.tooManyReplacements(count: 11)) {
+            try MeetingNoteEdit.apply(ten + [.init(find: "Rowan", replace: "Robin")], to: base).get()
+        }
+        #expect(throws: MeetingNoteEdit.Refusal.findTooLong(find: long + "a")) {
+            try MeetingNoteEdit.apply([.init(find: long + "a", replace: "x")], to: base).get()
+        }
+        #expect(throws: MeetingNoteEdit.Refusal.replaceTooLong(find: "Rowan")) {
+            try MeetingNoteEdit.apply([.init(find: "Rowan",
+                                             replace: String(repeating: "b", count: MeetingNoteEdit.maxReplaceLength + 1))],
+                                      to: base).get()
+        }
+        // A limit anywhere in the batch refuses it before anything is applied.
+        #expect(throws: MeetingNoteEdit.Refusal.noChange(find: "Rowan")) {
+            try MeetingNoteEdit.apply([.init(find: long, replace: "x"), .init(find: "Rowan", replace: "Rowan")], to: base).get()
+        }
+    }
+
+    @Test func limitRefusalsTellTheModelToMakeItSmaller() throws {
+        let store = FakeStore(note())
+        let same = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Rowan"}]}"#, store: store)
+        #expect(!same.ok && same.result.contains("nothing to change"))
+        #expect(try #require(same.receipt).state == .refused(.noChange(find: "Rowan")))
+        let entries = (0...MeetingNoteEdit.maxReplacements).map { _ in #"{"find":"Rowan","replace":"Robin"}"# }
+        let many = MeetingNoteEditTool.run(inputJSON: #"{"replacements":["# + entries.joined(separator: ",") + "]}",
+                                           store: store)
+        #expect(!many.ok && many.result.contains("Make the change smaller"))
+        #expect(store.saves == 0)
+        #expect(store.note == note())
+    }
+
+    @Test func instructionMatchesWhetherTheToolIsOffered() {
+        #expect(MeetingNoteEditTool.instruction(toolOffered: true).contains(MeetingNoteEditTool.name))
+        let fallback = MeetingNoteEditTool.instruction(toolOffered: false)
+        #expect(!fallback.contains(MeetingNoteEditTool.name))
+        #expect(fallback.contains("cannot change the meeting note"))
+        #expect(fallback.contains("Never say"))
     }
 
     @Test func recordingStoreWritesTheSessionNoteOnly() throws {
