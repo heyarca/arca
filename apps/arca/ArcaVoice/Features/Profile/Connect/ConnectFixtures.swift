@@ -57,28 +57,39 @@ enum ConnectFixtures {
                                  storedOwner: { id in holdsToken ? ConnectOwnerCredentials(ownerId: id, token: "fixture", handle: nil) : nil })
     }
 
-    static let profilePhases = ["loading", "signed-out", "create", "older", "card", "unreachable"]
+    /// Profile card states. `pairing-*`: ARCA lists a pairing made by ARCA Connect,
+    /// and the relay lists no card (main's link and actions stay on screen).
+    static let profilePhases = ["loading", "signed-out", "create", "older", "card", "cards", "unreachable",
+                                "pairing-signed-out", "pairing-unreachable"]
+
+    static let pairing = ConnectHandle(handle: "mira-old", relayOwnerId: "fixture-old", linkedAt: .now)
+    static let secondCard = ConnectOwnerCard(ownerId: "fixture-owner-2", handle: "mira-events",
+                                             card: ConnectCard(name: "Mira Rowan", role: "Host", company: "Juniper Meetups",
+                                                               bio: "Card for community events."))
 
     static func phase(_ name: String) -> ConnectPhase {
         switch name {
         case "loading": .loading
-        case "signed-out": .notSignedIn
-        case "older": .olderPairing([ConnectHandle(handle: "mira-old", relayOwnerId: "fixture-old", linkedAt: .now)])
+        case "signed-out", "pairing-signed-out": .notSignedIn
         case "card", "card-korean", "card-long": .cards([owner(name == "card-korean" ? koreanCard : name == "card-long" ? longCard : card,
                                                               handle: name == "card-long" ? "alexandria-rowan-juniper-lead" : "mira")])
-        case "unreachable": .unreachable
-        default: .create
+        case "cards": .cards([owner(), secondCard])
+        case "unreachable", "pairing-unreachable": .unreachable
+        default: .noCard
         }
+    }
+
+    static func pairings(_ name: String) -> [ConnectHandle] {
+        name == "older" || name.hasPrefix("pairing-") ? [pairing] : []
     }
 
     @MainActor
     static func profileModel(_ name: String) -> ConnectCardModel {
         let phase = phase(name)
         let owners: [ConnectOwnerCard] = if case .cards(let cards) = phase { cards } else { [] }
-        return .fixture(phase, client: client(owners: owners))
+        return .fixture(phase, pairings: pairings(name), client: client(owners: owners, pairings: pairings(name)))
     }
 
-    /// `readonly` is `filled` scrolled to the ring link: a card made elsewhere, handle read-only.
     static let editorStates = ["new", "filled", "readonly", "long", "korean", "saving", "rename", "handle-taken", "bad-links",
                                "bad-card", "photo-too-large", "too-many-cards", "network", "loading", "load-failed"]
 

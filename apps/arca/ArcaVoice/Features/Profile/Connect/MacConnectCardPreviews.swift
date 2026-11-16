@@ -28,7 +28,7 @@ enum MacConnectCardPreviews {
                     size: NSSize(width: 1206, height: 898), scheme: scheme,
                     to: directory.appendingPathComponent("mac-connect-profile-\(phase)-\(suffix).png"))
             }
-            for state in ConnectFixtures.editorStates {
+            for state in ConnectFixtures.editorStates where state != "filled" {
                 ArcaLanguage.shared.set(state == "korean" ? .korean : .english)
                 let editor = ConnectFixtures.editor(state)
                 MacWindowPreviews.capture(
