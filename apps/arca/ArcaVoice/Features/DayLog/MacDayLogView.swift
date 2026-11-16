@@ -288,7 +288,7 @@ struct MacDayContent: View {
                         ArcaListRow(height: 50, showsSeparator: false) {
                             HStack(spacing: 10) {
                                 Image("MacDaySunrise").resizable().renderingMode(.template)
-                                    .frame(width: 18, height: 18).foregroundStyle(ArcaTheme.o1)
+                                    .frame(width: 18, height: 18).foregroundStyle(ArcaTheme.o1).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(session.title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15).lineLimit(1)
                                     Text(session.createdAt.formatted(.dateTime.month(.abbreviated).day()) + " · "
@@ -310,6 +310,7 @@ struct MacDayContent: View {
     private func cardTitle(_ title: String, asset: String, detail: String? = nil) -> some View {
         HStack(spacing: 8) {
             Image(asset).resizable().renderingMode(.template).frame(width: 20, height: 20)
+                .accessibilityHidden(true)
             Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if let detail { Text(detail).arcaTypography(size: 13, lineHeight: 16, weight: .medium).foregroundStyle(ArcaTheme.dim) }

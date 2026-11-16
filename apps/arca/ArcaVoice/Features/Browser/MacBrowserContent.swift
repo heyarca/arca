@@ -241,7 +241,7 @@ struct MacBrowserContent<Page: View>: View {
         ArcaInfoCard {
             HStack(spacing: 8) {
                 Image("MacBrowserSteps").resizable().renderingMode(.template)
-                    .frame(width: 20, height: 20)
+                    .frame(width: 20, height: 20).accessibilityHidden(true)
                 Text(L("단계", "Steps"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 Spacer(minLength: 0)

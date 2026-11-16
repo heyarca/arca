@@ -261,6 +261,9 @@ struct ArcaActionCard<Action: View>: View {
                         HStack(alignment: .top, spacing: 7.33) {
                             if let symbolAsset {
                                 Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
+                                    #if os(macOS)
+                                    .accessibilityHidden(true)
+                                    #endif
                             } else {
                                 #if os(macOS)
                                 Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
@@ -281,6 +284,9 @@ struct ArcaActionCard<Action: View>: View {
                         HStack(spacing: 7.33) {
                             if let symbolAsset {
                                 Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
+                                    #if os(macOS)
+                                    .accessibilityHidden(true)
+                                    #endif
                             } else {
                                 #if os(macOS)
                                 Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))

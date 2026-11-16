@@ -253,7 +253,7 @@ struct MacProfileView: View {
                                 Image(slug == "GMAIL" ? "MacChatMail" : "MacActionsCalendar").resizable()
                                     .renderingMode(.template).frame(width: 18, height: 18)
                             }
-                        }.frame(width: 18).foregroundStyle(ArcaTheme.dim)
+                        }.frame(width: 18).foregroundStyle(ArcaTheme.dim).accessibilityHidden(true)
                         Text(slug == "GMAIL" ? "Gmail" : slug == "SLACK" ? "Slack" : "Google Calendar")
                         Spacer(minLength: 0)
                         Text(hub.accounts[slug] == nil ? L("연결", "Connect") : L("연결됨", "Connected"))
