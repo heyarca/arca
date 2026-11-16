@@ -198,7 +198,7 @@ struct NotchBriefingCard: View {
                 HStack(alignment: .top, spacing: 14) {
                     section(L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1)
                     section(L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link)
-                    section(L("끝난 일", "Done"), items: briefing.done, tint: SettingsStatusColor.success)
+                    section(L("끝난 일", "Done"), items: briefing.done, tint: ArcaTheme.live)
                 }
             } else {
                 Button(action: generate) {
@@ -285,7 +285,7 @@ struct NotchBriefingDetails: View {
                 if let briefing {
                     NotchBriefingSection(title: L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1, full: true)
                     NotchBriefingSection(title: L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link, full: true)
-                    NotchBriefingSection(title: L("끝난 일", "Done"), items: briefing.done, tint: SettingsStatusColor.success, full: true)
+                    NotchBriefingSection(title: L("끝난 일", "Done"), items: briefing.done, tint: ArcaTheme.live, full: true)
                 } else {
                     Text(emptyMessage)
                         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
