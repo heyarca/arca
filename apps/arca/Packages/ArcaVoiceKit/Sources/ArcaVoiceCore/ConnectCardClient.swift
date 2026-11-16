@@ -95,19 +95,6 @@ public actor ConnectCardClient {
                           storedOwner: { ConnectOwnerStore.load(ownerId: $0) })
     }
 
-    // MARK: - Overview
-
-    /// What the Profile card shows. Throws `.network` / `.unavailable` and the like
-    /// when either service cannot answer.
-    public func overview() async throws -> ConnectOverview {
-        let owners: [ConnectOwnerCard]
-        do { owners = try await mine() }
-        catch ConnectError.signInRequired { return .notSignedIn }
-        if !owners.isEmpty { return .cards(owners) }
-        let older = try await pairings()
-        return older.isEmpty ? .create : .olderPairing(older)
-    }
-
     // MARK: - ARCA server
 
     /// A cached proof, renewed 60 s before it expires.

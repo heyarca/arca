@@ -194,41 +194,42 @@ import Testing
         #expect(map(502, "relay_unreachable", .server) == .unavailable)
         #expect(map(503, nil) == .unavailable)
         #expect(map(404, nil) == .unexpected(status: 404, code: nil))
-        #expect(map(404, nil).isUnreachable && ConnectError.network.isUnreachable && ConnectError.unavailable.isUnreachable)
-        #expect(!ConnectError.handleTaken.isUnreachable && !ConnectError.signInRequired.isUnreachable)
     }
 
-    // MARK: Overview
+    // MARK: Reading
 
-    @Test func overviewStates() async throws {
+    @Test func mineAndPairingsReadTheirOwnServices() async throws {
         let fake = Fake()
         // No credential could be obtained: the cloud is unreachable, not "signed out".
-        await #expect(throws: ConnectError.network) { try await client(fake, signedIn: false).overview() }
+        await #expect(throws: ConnectError.network) { try await client(fake, signedIn: false).mine() }
         fake.proofStatus = 403; fake.proofError = "sign_in_required"
-        #expect(try await client(fake).overview() == .notSignedIn)
-        fake.proofStatus = 200; fake.proofError = nil
-        #expect(try await client(fake).overview() == .create)
+        await #expect(throws: ConnectError.signInRequired) { try await client(fake).mine() }
+        // Pairings come from the ARCA server alone, with no proof and no relay.
         fake.pairings = [ConnectHandle(handle: "old", relayOwnerId: "r1", linkedAt: fake.now)]
-        #expect(try await client(fake).overview() == .olderPairing(fake.pairings))
+        #expect(try await client(fake).pairings().map(\.handle) == ["old"])
+        #expect(fake.paths().last == "GET /api/brain/people/connect-handle")
+        fake.proofStatus = 200; fake.proofError = nil
+        #expect(try await client(fake).mine().isEmpty)
         fake.owners = [ConnectOwnerCard(ownerId: "o1", handle: "min")]
         fake.cards["o1"] = Data(#"{"name":"Min","links":[],"avatar":3,"socials":null}"#.utf8)
-        guard case .cards(let cards) = try await client(fake).overview() else { Issue.record("expected cards"); return }
+        let cards = try await client(fake).mine()
         #expect(cards.first?.card?.name == "Min" && cards.first?.card?.avatar == .int(3))
     }
 
     @Test func unreachableServicesThrowInsteadOfHanging() async {
         let fake = Fake()
         fake.failNetwork = true
-        await #expect(throws: ConnectError.network) { try await client(fake).overview() }
+        await #expect(throws: ConnectError.network) { try await client(fake).mine() }
+        await #expect(throws: ConnectError.network) { try await client(fake).pairings() }
         fake.failNetwork = false
         fake.proofStatus = 503; fake.proofError = "connect_proof_unconfigured"
-        await #expect(throws: ConnectError.unavailable) { try await client(fake).overview() }
+        await #expect(throws: ConnectError.unavailable) { try await client(fake).mine() }
         fake.proofStatus = 200; fake.proofError = nil
         fake.relayOverride = (503, #"{"error":"account_login_unavailable"}"#)
-        await #expect(throws: ConnectError.unavailable) { try await client(fake).overview() }
+        await #expect(throws: ConnectError.unavailable) { try await client(fake).mine() }
         // Routes not deployed yet: a 404 page is "cannot reach", not a crash.
         fake.relayOverride = (404, "Not Found")
-        await #expect(throws: ConnectError.unexpected(status: 404, code: nil)) { try await client(fake).overview() }
+        await #expect(throws: ConnectError.unexpected(status: 404, code: nil)) { try await client(fake).mine() }
     }
 
     // MARK: Proof

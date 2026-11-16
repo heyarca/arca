@@ -162,16 +162,6 @@ public struct ConnectOwnerCard: Codable, Sendable, Equatable, Identifiable {
     public var shareURL: URL? { link.shareURL }
 }
 
-/// What the Profile card shows once the account and the relay have answered.
-public enum ConnectOverview: Sendable, Equatable {
-    case notSignedIn
-    case create
-    /// No card bound to the account yet, but ARCA lists pairings made by an
-    /// older ARCA Connect build; they appear once Connect claims them.
-    case olderPairing([ConnectHandle])
-    case cards([ConnectOwnerCard])
-}
-
 /// Relay and ARCA server answers the app distinguishes.
 public enum ConnectError: Error, Sendable, Equatable {
     case signInRequired
@@ -219,14 +209,6 @@ public enum ConnectError: Error, Sendable, Equatable {
         case 429: return .rateLimited
         case 502, 503, 504: return .unavailable
         default: return .unexpected(status: status, code: code)
-        }
-    }
-
-    /// The Profile card's "cannot reach" state rather than a message next to a field.
-    public var isUnreachable: Bool {
-        switch self {
-        case .unavailable, .network, .rateLimited, .unexpected: true
-        default: false
         }
     }
 }
