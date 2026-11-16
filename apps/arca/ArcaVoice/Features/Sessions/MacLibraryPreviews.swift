@@ -99,6 +99,7 @@ enum MacLibraryPreviews {
         MacParticipantsPreviews.render(to: directory)
         MacMarkdownAdvicePreviews.render(to: directory, container: container)
         MacLibraryRestPreviews.render(to: directory, container: container)
+        MacMeetingNoteEditPreviews.render(to: directory)
     }
 
     private static func capture(_ session: RecordingSession, container: ModelContainer,

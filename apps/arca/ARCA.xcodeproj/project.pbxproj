@@ -312,6 +312,7 @@
 		7C0F482DF62D569EA9D80F2F /* ArcaTitleMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E98F100AC3F21FD12D986FB /* ArcaTitleMenu.swift */; };
 		7C1B1409A047F195A00AC538 /* MacProfileDevicesCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124392D24BDB8F1C76A4D67F /* MacProfileDevicesCard.swift */; };
 		7C4356EA433E6B2B2CA654FA /* MacChatPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5391B74D2FFE734315F4727 /* MacChatPane.swift */; };
+		7C4E1C5AB5DC7997DA669DFB /* MacMeetingNoteEditPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F36BDA274D48EDE9FBC404 /* MacMeetingNoteEditPreviews.swift */; };
 		7CB12156FE0382F7C7B4DEF8 /* MacChatList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8625660FE43F01948635303 /* MacChatList.swift */; };
 		7CC4774607EB4733E5EF326C /* VitalsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AF49E49651BBE466E45012 /* VitalsEngine.swift */; };
 		7D0054A8227A9A4818BDF47E /* CompanionProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799893AA765465142E125D54 /* CompanionProgress.swift */; };
@@ -368,6 +369,7 @@
 		8C4B057CF86886211E22CAF8 /* PlusJakartaSans-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 00A4CAC6D00C6A83A3BBFFFE /* PlusJakartaSans-Medium.ttf */; };
 		8CEA12548E3BCBC82984E619 /* MorningMoment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A455369D5DD48B9F437A391 /* MorningMoment.swift */; };
 		8D05F5D8F754CBFD17CD5368 /* MacDayLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E37FFAF21C6347CB6D4E9 /* MacDayLogView.swift */; };
+		8D2B1EB519994F09B3A6C9AC /* MacMeetingNoteEditPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F36BDA274D48EDE9FBC404 /* MacMeetingNoteEditPreviews.swift */; };
 		8D4BB69D4610DC2A0AE72C4B /* ArcaVoiceKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1599B4E5607159B229B81BEF /* ArcaVoiceKit */; };
 		8D5139B23D64B467DA16DDB6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 331A655D08E04AC43DB31558 /* Assets.xcassets */; };
 		8D5DFB00FB130273CBEA164A /* HealthVitals.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2BBCB0EF5ECC4481A98E4D /* HealthVitals.swift */; };
@@ -665,6 +667,7 @@
 		FE2A4F632A845E2070EC884E /* ConnectCardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 486831F700924E04E44110AD /* ConnectCardModel.swift */; };
 		FE768817571590D07AC89C90 /* ArcaVoiceKit in Frameworks */ = {isa = PBXBuildFile; productRef = 43B589F1254CC496D339F2A1 /* ArcaVoiceKit */; };
 		FF70AD33492BBD2C0CA42CE6 /* SessionPaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AA434C8AF00098C130A7852 /* SessionPaths.swift */; };
+		FF7133049D78D123C928AEC8 /* MacMeetingNoteEditPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F36BDA274D48EDE9FBC404 /* MacMeetingNoteEditPreviews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -765,6 +768,7 @@
 		2F4FB406C7CD214415138E30 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
 		307DCB4AEF89DB33596DBD99 /* ArcaVoiceWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ArcaVoiceWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		30954CEF8090ACBD1A63750D /* ARCA.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ARCA.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		30F36BDA274D48EDE9FBC404 /* MacMeetingNoteEditPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMeetingNoteEditPreviews.swift; sourceTree = "<group>"; };
 		32119B9D537A00E6D116EA27 /* RecordingLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLiveActivity.swift; sourceTree = "<group>"; };
 		32EEAB185D8D9C1E05876262 /* NotchCraftPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchCraftPreviews.swift; sourceTree = "<group>"; };
 		331A655D08E04AC43DB31558 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -1283,6 +1287,7 @@
 				FFAC1C9F0E17751AB0C28273 /* MacLibraryPreviews.swift */,
 				FCFB2C3D1CAFECF3F2622383 /* MacLibraryRestPreviews.swift */,
 				34683265568A4A6F6FDD7AF2 /* MacMarkdownAdvicePreviews.swift */,
+				30F36BDA274D48EDE9FBC404 /* MacMeetingNoteEditPreviews.swift */,
 				FD4CD945EB2B89147FC6EE72 /* MacParticipantsPreviews.swift */,
 				F842220B887A99DAB0CC81B2 /* MeetingChatSheet.swift */,
 				A76AC60358CDDC9221D71D72 /* ParticipantsCard.swift */,
@@ -2010,6 +2015,7 @@
 				CCFD715E74047BE98D013CAE /* MacLibraryRestPreviews.swift in Sources */,
 				0AC7C2FF3987F4C9B2B05042 /* MacMarkdownAdvicePreviews.swift in Sources */,
 				E7DB0DAA9DD208E64C64BBDE /* MacMarkdownTaskReaderPreviews.swift in Sources */,
+				FF7133049D78D123C928AEC8 /* MacMeetingNoteEditPreviews.swift in Sources */,
 				805FF7690415E4AEFB924094 /* MacMemoryGraph.swift in Sources */,
 				54EAD3CA2F1DAFDA95B5B51A /* MacMemoryPane.swift in Sources */,
 				01D8AC2CC49882F4E8235EDD /* MacMemoryPreviews.swift in Sources */,
@@ -2229,6 +2235,7 @@
 				557DA062719FA0DB46FFB861 /* MacLibraryRestPreviews.swift in Sources */,
 				4F5CE830678308E9F004C507 /* MacMarkdownAdvicePreviews.swift in Sources */,
 				DAF6958A517C5705910EB254 /* MacMarkdownTaskReaderPreviews.swift in Sources */,
+				8D2B1EB519994F09B3A6C9AC /* MacMeetingNoteEditPreviews.swift in Sources */,
 				05D1C2AA5B14E2907EDA21B4 /* MacMemoryGraph.swift in Sources */,
 				B3640974E3EB05A6E42D8B15 /* MacMemoryPane.swift in Sources */,
 				1069D6F13ECDF603E265258D /* MacMemoryPreviews.swift in Sources */,
@@ -2435,6 +2442,7 @@
 				5D2D19CFBD1BD883739DFFC7 /* MacLibraryRestPreviews.swift in Sources */,
 				852CA378D3CF13E4DBDEB7B7 /* MacMarkdownAdvicePreviews.swift in Sources */,
 				53CB0C6A0BF760DC8AA69412 /* MacMarkdownTaskReaderPreviews.swift in Sources */,
+				7C4E1C5AB5DC7997DA669DFB /* MacMeetingNoteEditPreviews.swift in Sources */,
 				3FF9C0F2C35B0A36A06433DD /* MacMemoryGraph.swift in Sources */,
 				6EE8CE542B54EE0F2B39C5B2 /* MacMemoryPane.swift in Sources */,
 				BC25C739BF3CC0D4C88A842C /* MacMemoryPreviews.swift in Sources */,
