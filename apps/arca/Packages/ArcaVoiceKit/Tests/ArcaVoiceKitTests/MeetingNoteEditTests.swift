@@ -156,6 +156,14 @@ import Testing
         #expect(store.saves == 2)
     }
 
+    @Test func instructionMatchesWhetherTheToolIsOffered() {
+        #expect(MeetingNoteEditTool.instruction(toolOffered: true).contains(MeetingNoteEditTool.name))
+        let fallback = MeetingNoteEditTool.instruction(toolOffered: false)
+        #expect(!fallback.contains(MeetingNoteEditTool.name))
+        #expect(fallback.contains("cannot change the meeting note"))
+        #expect(fallback.contains("Never say"))
+    }
+
     @Test func recordingStoreWritesTheSessionNoteOnly() throws {
         let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
                              SpeakerRecord.self, SessionNote.self])

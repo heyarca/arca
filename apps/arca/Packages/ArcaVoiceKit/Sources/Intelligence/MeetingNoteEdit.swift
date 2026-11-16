@@ -243,6 +243,17 @@ public enum MeetingNoteEditTool {
         public var receipt: MeetingNoteEditReceipt?
     }
 
+    /// The line the system prompt carries for a chat with a note store: what to
+    /// do with a correction, depending on whether this reply can call the tool.
+    nonisolated public static func instruction(toolOffered: Bool) -> String {
+        toolOffered
+            ? "When the user corrects this meeting note or asks to change it, change it yourself with "
+                + "\(name), then say what changed. The transcript stays as recorded."
+            : "In this reply you cannot change the meeting note. If the user asks for a change, say that "
+                + "you could not change the note this time and that they can ask again. Never say that "
+                + "anything in the note changed."
+    }
+
     public static func run(inputJSON: String, store: any MeetingNoteStore) -> Outcome {
         let replacements = parse(inputJSON)
         guard !replacements.isEmpty else {

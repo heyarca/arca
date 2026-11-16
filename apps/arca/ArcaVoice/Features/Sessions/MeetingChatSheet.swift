@@ -383,7 +383,6 @@ enum MeetingChatContext {
         }
 
         lines.append("\nGround every answer in this record. Reply in the user's language.")
-        lines.append("When the user corrects this note or asks to change it, change it yourself with edit_meeting_note, then say what changed. The transcript stays as recorded.")
         return lines.joined(separator: "\n")
     }
 }
