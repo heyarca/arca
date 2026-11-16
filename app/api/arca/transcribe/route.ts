@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveIdentity } from "@/lib/arca/identity";
 import { authorizeInvite } from "@/lib/cloud";
 import { meterCloud } from "@/lib/cloud-meter";
+import { checkTranscribeCap } from "@/lib/arca/monthly-limits";
+import { studioDownBody, studioTranscribe, transcribeBackend } from "@/lib/arca/studio";
 import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
 import { record } from "@/lib/arca/usage";
 import { elevenLabsKey, elevenLabsModel, openAiKey } from "@/lib/config";
@@ -56,6 +58,20 @@ export async function POST(request: NextRequest) {
     if (denial) {
       return NextResponse.json(quotaDenialResponseBody(denial), { status: 429 });
     }
+  }
+
+  // Free cloud transcription is capped by audio minutes per month (before the
+  // body is parsed, and before meterCloud records anything). 402 is not a
+  // retryable status in the app, so it moves straight to on-device
+  // transcription instead of re-sending the chunk.
+  if (invite) {
+    const capped = await checkTranscribeCap(invite.email);
+    if (capped) return capped;
+  }
+
+  const backend = transcribeBackend();
+  if (backend === "studio") {
+    return transcribeOnStudio(request, { invite, deviceId, userId, organizationId });
   }
 
   let form: FormData;
@@ -226,4 +242,72 @@ async function transcribeWhisper(file: File, key: string, model: string, form: F
 
 function asString(value: FormDataEntryValue | null): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+/**
+ * `ARCA_TRANSCRIBE_BACKEND=studio`: the clip goes to Arca Labs' Mac Studio,
+ * never to OpenAI. Any Studio failure is a 503 with no fallback provider; the
+ * app retries, then transcribes on-device. Usage is recorded only after a
+ * successful pass, so an outage doesn't spend anyone's monthly minutes.
+ */
+async function transcribeOnStudio(
+  request: NextRequest,
+  who: { invite: { email: string } | null; deviceId?: string; userId?: string; organizationId?: string },
+) {
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
+  }
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return NextResponse.json({ error: "A non-empty `file` part is required." }, { status: 400 });
+  }
+  if (file.size > MAX_BYTES) {
+    return NextResponse.json(
+      { error: `Clip is ${(file.size / 1024 / 1024).toFixed(1)}MB — split it below 4MB.` },
+      { status: 413 },
+    );
+  }
+  const language = asString(form.get("language")) ?? "ko";
+  const prompt = asString(form.get("prompt"));
+  const audioSeconds = Number(asString(form.get("audioSeconds")) ?? "") || undefined;
+
+  // Spend brake (per-minute / per-day request ceilings) without writing the
+  // usage row yet.
+  if (who.invite) {
+    const limited = await meterCloud(who.invite.email, "transcribe", {}, { record: false });
+    if (limited) return limited;
+  }
+
+  const result = await studioTranscribe(file, { language, prompt });
+  if (!result.ok) {
+    console.log(`arca.transcribe.studio_failed ${JSON.stringify({ status: result.status, reason: result.reason })}`);
+    if (result.status === 400) {
+      return NextResponse.json({ error: result.reason || "The audio could not be decoded." }, { status: 400 });
+    }
+    return NextResponse.json(studioDownBody(result.reason), {
+      status: 503,
+      headers: { "cache-control": "no-store", "retry-after": "30" },
+    });
+  }
+
+  const t = result.transcript;
+  const seconds = audioSeconds ?? t.duration;
+  await record({
+    ...(who.invite ? { owner: `email:${who.invite.email}` } : {}),
+    deviceId: who.invite ? undefined : who.deviceId,
+    userId: who.userId,
+    organizationId: who.organizationId,
+    kind: "transcribe",
+    model: t.model,
+    audioSeconds: seconds,
+    ok: true,
+  });
+  return NextResponse.json({
+    text: t.text || t.segments.map((s) => s.text).join(" "),
+    duration: t.duration,
+    segments: t.segments.filter((s) => s.text.trim().length > 0),
+  });
 }
