@@ -97,7 +97,7 @@ struct MacProfileView: View {
                     HStack(spacing: 0) {
                         if let peopleCount { Text(L("\(peopleCount)명 · ", "\(peopleCount) people · ")).fontWeight(.regular).foregroundStyle(ArcaTheme.mute) }
                         Text(L("모두 보기", "See everyone"))
-                    }.frame(maxWidth: .infinity, minHeight: 50)
+                    }.frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
                 }.buttonStyle(.plain).arcaInteractiveCursor()
             }
             .overlay(alignment: .topTrailing) {
@@ -111,14 +111,14 @@ struct MacProfileView: View {
             ArcaActionCard(caption: L("메모리", "Memory"), symbol: "point.3.connected.trianglepath.dotted", symbolAsset: "MacSidebarMemory") {
                 Button { onNavigate(.memory) } label: {
                     (Text(L("\(facts.count)개의 기억 · ", "\(facts.count) memories · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("그래프 열기", "Open the graph")))
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
                 }.buttonStyle(.plain).arcaInteractiveCursor()
             }
             if !ArcaEdition.isBeta {
                 ArcaActionCard(caption: L("컨디션", "Condition"), symbol: "waveform.path.ecg", symbolAsset: "MacSidebarCondition") {
                     Button { onNavigate(.condition) } label: {
                         (Text(L("준비도 \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ", "Readiness \(VitalsEngine.shared.ringScore.map(String.init) ?? "—") · ")).fontWeight(.regular).foregroundColor(ArcaTheme.mute) + Text(L("오늘 보기", "See today")))
-                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
                     }.buttonStyle(.plain).arcaInteractiveCursor()
                 }
             }
@@ -265,6 +265,7 @@ struct MacProfileView: View {
                         .frame(height: 44).padding(.horizontal, 18)
                         .overlay(alignment: .bottom) { if slug != "SLACK" { ArcaTheme.line.frame(height: 1).padding(.horizontal, 18) } }
                         .padding(.bottom, slug == "SLACK" ? 0 : 1)
+                        .contentShape(Rectangle())
                 }.arcaInteractiveCursor()
             }
             Color.clear.frame(height: 6)
