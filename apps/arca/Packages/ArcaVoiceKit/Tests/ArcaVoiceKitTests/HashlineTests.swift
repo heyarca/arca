@@ -2,231 +2,340 @@ import Foundation
 import Testing
 @testable import Intelligence
 
-/// Ports of the reference hashline tests (plugsuits `cea/src/tools/utils/hashline`
-/// `hash-computation.test.ts`, `validation.test.ts`, `edit-operations.test.ts`).
-/// Expected ids and texts were produced by running the reference with bun.
+/// Ports of the canonical hashline tests (`@oh-my-opencode/hashline-core`:
+/// `hash-computation.test.ts`, `validation.test.ts`, `edit-operations.test.ts`,
+/// `normalize-edits.test.ts`). Expected tags and texts were produced by
+/// running the canonical code with bun.
 @Suite struct HashlineTests {
-    private func tag(_ lines: [String], _ number: Int) -> String { Hashline.tag(number, lines[number - 1]) }
+    private func anchor(_ lines: [String], _ number: Int) -> String { Hashline.tag(number, lines[number - 1]) }
     private func apply(_ lines: [String], _ edits: [Hashline.Edit]) throws(Hashline.Failure) -> [String] {
         try Hashline.apply(edits, to: lines).lines
     }
-
-    // MARK: - hash-computation.test.ts
-
-    @Test func computesTwoLetterIds() {
-        #expect(Hashline.lineHash(1, "hello").count == 2)
-        #expect(Hashline.lineHash(1, "hello").allSatisfy { "ZPMQVRWSNKTXJBYH".contains($0) })
+    private func replace(_ lines: [String], _ pos: Int, _ new: [String]) throws(Hashline.Failure) -> [String] {
+        try apply(lines, [.init(op: .replace, pos: anchor(lines, pos), lines: new)])
+    }
+    private func replace(_ lines: [String], _ pos: Int, _ end: Int, _ new: [String]) throws(Hashline.Failure) -> [String] {
+        try apply(lines, [.init(op: .replace, pos: anchor(lines, pos), end: anchor(lines, end), lines: new)])
     }
 
-    @Test func usesTheLineNumberForSymbolOnlyLines() {
-        #expect(Hashline.lineHash(1, "***") != Hashline.lineHash(2, "***"))
+    // MARK: - Hash (hash-computation.test.ts)
+
+    @Test func xxh32MatchesTheOfficialVector() {
+        #expect(Hashline.xxh32(Array("abc".utf8), seed: 0) == 0x32D1_53FF)
+        #expect(Hashline.xxh32([], seed: 0) == 0x02CC_5D05)
     }
 
-    @Test func ignoresTheLineNumberForLinesWithLettersOrDigits() {
-        #expect(Hashline.lineHash(1, "hello") == Hashline.lineHash(2, "hello"))
-    }
-
-    /// The same tag as the TypeScript engine for the same line.
-    @Test func matchesTheReferenceIds() {
+    /// Every tag the canonical engine gives these lines.
+    @Test func matchesTheCanonicalGoldens() {
         let expected: [(Int, String, String)] = [
-            (1, "hello", "WB"), (2, "hello", "WB"), (1, "***", "PM"), (2, "***", "VR"),
-            (1, "", "YK"), (2, "", "QJ"), (3, "", "NS"), (4, "", "PB"),
-            (1, "a", "HT"), (2, "b", "HB"), (3, "c", "KQ"),
-            (5, "  indented code();", "TR"), (5, "indented code();", "TR"),
-            (7, "윤성님이 요약을 보내요.", "PV"), (3, "- [ ] task one", "PZ"), (1, "# Heading", "VM"),
-            (9, "| a | b |", "WQ"), (4, "café", "MS"), (6, "\t  ", "VZ"), (8, "---", "RV"),
-            (2, "a\r", "HT"), (10, "Yunseong will send the recap.", "ST"), (11, "태양 님이 다음 회의를 잡아요", "WB"),
-            (3, "\u{00A0}x\u{3000}y", "WT"), (3, "xy", "WT"), (1, "①", "BZ"), (2, "…", "SM"), (2, "· ·", "MQ"),
-            (20, "**결정**", "ZM"), (12, "alpha 15", "VK"), (12, "foxtrot 3", "VK"),
+            (1, "function hello() {", "RM"),
+            (2, "  console.log(\"hi\");", "YH"),
+            (3, "}", "RZ"),
+            (4, "", "RW"),
+            (5, "   ", "BT"),
+            (6, "---", "SM"),
+            (1, "윤성이 형과 만든 특허 유사도 분석 앱", "KP"),
+            (2, "- 화자 1은 버전 1이 특허 유사도 분석까지만 제공한다고 말했다.", "VZ"),
+            (3, "## 논의", "KJ"),
+            (7, "**v2 핵심 기능: AI 보고서 생성과 KIPRIS Chrome 플러그인**", "NV"),
+            (8, "  - 들여쓴 항목", "BV"),
+            (9, "trailing spaces   ", "JS"),
+            (10, "tab\tinside", "XW"),
+            (11, "CRLF line\r", "NW"),
+            (12, "이모지 🎉 포함", "YB"),
+            (13, "1. 숫자 목록", "BW"),
+            (14, "|", "QY"),
+            (15, "* * *", "RP"),
+            (16, "Ｆｕｌｌｗｉｄｔｈ", "WN"),
+            (17, "e\u{0301} decomposed", "TQ"),
+            (18, "\u{00E9} composed", "HP"),
+            (19, "가 \u{00A0}나", "BZ"),
+            (20, String(repeating: "a", count: 100), "NX"),
         ]
         for (number, text, id) in expected {
             #expect(Hashline.lineHash(number, text) == id, "\(number) \(text)")
+            #expect(Hashline.formatLine(number, text) == "\(number)#\(id)|\(text)")
         }
-        #expect(Hashline.tag(12, "alpha 15") == "12#VK")
     }
 
-    /// Ported from "streams hashline numbering from lines": numbering from 1.
+    @Test func returnsADeterministicTwoLetterId() {
+        let hash = Hashline.lineHash(1, "function hello() {")
+        #expect(hash == Hashline.lineHash(1, "function hello() {"))
+        #expect(hash.count == 2 && hash.allSatisfy { "ZPMQVRWSNKTXJBYH".contains($0) })
+    }
+
+    @Test func significantLinesHashTheSameOnAnyLine() {
+        #expect(Hashline.lineHash(1, "function hello() {") == Hashline.lineHash(2, "function hello() {"))
+    }
+
+    @Test func punctuationOnlyLinesMixInTheLineNumber() {
+        #expect(Hashline.lineHash(1, "{}") != Hashline.lineHash(2, "{}"))
+    }
+
+    @Test func leadingIndentChangesTheHash() {
+        #expect(Hashline.lineHash(1, "function hello() {") != Hashline.lineHash(1, "  function hello() {"))
+    }
+
+    @Test func trailingWhiteSpaceAndCarriageReturnDoNotChangeTheHash() {
+        #expect(Hashline.lineHash(1, "function hello() {") == Hashline.lineHash(1, "function hello() {  "))
+        #expect(Hashline.lineHash(1, "function hello() {") == Hashline.lineHash(1, "function hello() {\r"))
+    }
+
     @Test func formatsTaggedLines() {
-        #expect(Hashline.format(["a", "b", "c"]) == "1#HT|a\n2#HB|b\n3#KQ|c")
+        #expect(Hashline.formatLine(42, "const x = 42") == "42#\(Hashline.lineHash(42, "const x = 42"))|const x = 42")
+        let formatted = Hashline.format(["a", "b", "c"]).split(separator: "\n").map(String.init)
+        #expect(formatted.count == 3)
+        #expect(formatted[0] == "1#\(Hashline.lineHash(1, "a"))|a" && formatted[2] == "3#\(Hashline.lineHash(3, "c"))|c")
         #expect(Hashline.format([]) == "")
-        #expect(Hashline.lines(of: "a\nb\n") == ["a", "b", ""])
+        #expect(Hashline.lines(of: "x\ny\n") == ["x", "y", ""])
         #expect(Hashline.lines(of: "") == [])
     }
 
-    // MARK: - validation.test.ts
+    // MARK: - Tags (validation.test.ts)
 
-    @Test func parsesTagsWithNoise() throws {
+    @Test func parsesTags() throws {
         let cases: [(String, Int, String)] = [
-            (">>> 12#ZP", 12, "ZP"), ("42#VK", 42, "VK"), (">>> 42#VK", 42, "VK"), ("42 # VK", 42, "VK"),
-            ("12#ZP|some content", 12, "ZP"), ("1#HK|alpha\n2#KM|bravo", 1, "HK"),
-            ("+ 3#MQ", 3, "MQ"), ("- 3 #MQ|x", 3, "MQ"), ("line 3#MQ", 3, "MQ"),
+            ("42#VK", 42, "VK"), ("LINE42#VK", 42, "VK"), (">>> 42#VK|const value = 1", 42, "VK"),
+            (">>> 42#VK", 42, "VK"), ("42 # VK", 42, "VK"), ("+ 3#MQ", 3, "MQ"), ("1#HK|alpha\n2#KM|bravo", 1, "HK"),
         ]
         for (text, line, hash) in cases {
             #expect(try Hashline.parseRef(text) == .init(line: line, hash: hash), "\(text)")
         }
     }
 
-    @Test func refusesInvalidTagsWithTheReferenceMessages() {
+    @Test func refusesBadTagsWithTheCanonicalMessages() {
         #expect(throws: Hashline.Failure.invalidReference(
-            #"Invalid line reference format: "invalid". Expected format: "{line_number}#{hash_id}""#)) {
-            try Hashline.parseRef("invalid")
+            #"Invalid line reference format: "42:VK". Expected format: "{line_number}#{hash_id}""#)) {
+            try Hashline.parseRef("42:VK")
+        }
+        for text in ["LINE#HK", "POS#VK", "line-ref#VK", "line.ref#VK"] {
+            do {
+                _ = try Hashline.parseRef(text)
+                Issue.record("expected a refusal for \(text)")
+            } catch {
+                #expect(error.message.contains("is not a line number"), "\(text)")
+            }
         }
         #expect(throws: Hashline.Failure.invalidReference(
-            #"Invalid line reference format: "3#AA". Expected format: "{line_number}#{hash_id}""#)) {
-            try Hashline.parseRef("3#AA")
-        }
-        #expect(throws: Hashline.Failure.invalidReference(
-            #"Invalid line reference: "abc#VK". "abc" is not a line number. Use the actual line number from the tagged lines."#)) {
-            try Hashline.parseRef("abc#VK")
-        }
-    }
-
-    @Test func hintsWhereAHashIsWhenTheLineNumberIsWrong() {
-        let lines = ["alpha", "bravo"]
-        #expect(throws: Hashline.Failure.invalidReference(
-            #"Invalid line reference: "x#SM". "x" is not a line number. Use the actual line number from the tagged lines. Did you mean "2#SM"?"#)) {
-            try apply(lines, [.init(op: .replace, pos: "x#SM", lines: ["B"])])
+            #"Invalid line reference: "line-ref#VK". "line-ref" is not a line number. Use the actual line number from the tagged lines."#)) {
+            try Hashline.parseRef("line-ref#VK")
         }
     }
 
-    @Test func stripsEchoedTagPrefixesFromLines() {
-        #expect(Hashline.stripLinePrefixes(["1#ZP|foo", "2#MQ|bar", ""]) == ["foo", "bar", ""])
-        #expect(Hashline.stripLinePrefixes([">>> 1#ZP|foo", "2 # MQ|bar"]) == ["foo", "bar"])
+    @Test func acceptsAMatchingTag() throws {
+        let lines = ["function hello() {", "  return 42", "}"]
+        try Hashline.validate([try Hashline.parseRef(anchor(lines, 1))], in: lines)
     }
 
-    @Test func keepsMarkdownListsAndDoublePlus() {
-        #expect(Hashline.stripLinePrefixes(["- item one", "- item two", ""]) == ["- item one", "- item two", ""])
-        #expect(Hashline.stripLinePrefixes(["- [ ] task one", "- [x] task two", ""]) == ["- [ ] task one", "- [x] task two", ""])
-        #expect(Hashline.stripLinePrefixes(["++conflict marker", "++another", ""]) == ["++conflict marker", "++another", ""])
-        #expect(Hashline.stripLinePrefixes(["+added", "+more", "plain"]) == ["added", "more", "plain"])
-    }
-
-    @Test func validatesMatchingTags() throws {
-        let lines = ["a", "b", "c"]
-        try Hashline.validate([.init(line: 2, hash: Hashline.lineHash(2, "b"))], in: lines)
-        try Hashline.validate([.init(line: 1, hash: Hashline.lineHash(1, "a")),
-                               .init(line: 2, hash: Hashline.lineHash(2, "b"))], in: lines)
-    }
-
-    @Test func collectsEveryMismatchWithRemaps() {
-        let lines = ["a", "b", "c"]
-        let staleB = Hashline.lineHash(2, "B")
-        let staleC = Hashline.lineHash(3, "C")
+    @Test func refusesAStaleTagWithTheFreshOne() {
         do {
-            try Hashline.validate([.init(line: 2, hash: staleB), .init(line: 3, hash: staleC)], in: lines)
+            try Hashline.validate([.init(line: 1, hash: "ZZ")], in: ["function hello() {"])
             Issue.record("expected a mismatch")
         } catch {
-            guard case .mismatch(let changed, let remaps, _) = error else { Issue.record("\(error)"); return }
-            #expect(changed == [2, 3])
-            #expect(remaps.count == 2)
-            #expect(remaps["2#\(staleB)"] == Hashline.tag(2, "b"))
+            guard case .mismatch(let changed, let remaps, let message) = error else { Issue.record("\(error)"); return }
+            #expect(changed == [1])
+            #expect(remaps["1#ZZ"] == Hashline.tag(1, "function hello() {"))
+            #expect(message.contains(">>> \(Hashline.tag(1, "function hello() {"))|"))
         }
-    }
-
-    // MARK: - edit-operations.test.ts
-
-    @Test func replacesAnAnchoredLine() throws {
-        let lines = ["alpha", "bravo", "charlie"]
-        #expect(try apply(lines, [.init(op: .replace, pos: tag(lines, 2), lines: ["BRAVO"])]) == ["alpha", "BRAVO", "charlie"])
-    }
-
-    @Test func insertsWithAppendAndPrepend() throws {
-        let lines = ["a", "b"]
-        let result = try apply(lines, [.init(op: .prepend, pos: tag(lines, 2), lines: ["before-b"]),
-                                       .init(op: .append, pos: tag(lines, 2), lines: ["after-b"])])
-        #expect(result == ["a", "before-b", "b", "after-b"])
-    }
-
-    @Test func appendsAtTheEndAndPrependsAtTheStart() throws {
-        #expect(try apply(["a", "b"], [.init(op: .append, lines: ["c"])]) == ["a", "b", "c"])
-        #expect(try apply(["a", "b"], [.init(op: .prepend, lines: ["start"])]) == ["start", "a", "b"])
-        #expect(try apply([], [.init(op: .append, lines: ["first"])]) == ["first"])
-        #expect(try apply([""], [.init(op: .append, lines: ["first"])]) == ["first"])
-    }
-
-    @Test func keepsTheReferenceOrderForTheSameAnchor() throws {
-        let lines = ["a", "b"]
-        #expect(try apply(lines, [.init(op: .append, pos: tag(lines, 2), lines: ["first"]),
-                                  .init(op: .append, pos: tag(lines, 2), lines: ["second"])]) == ["a", "b", "second", "first"])
-        #expect(try apply(lines, [.init(op: .prepend, pos: tag(lines, 2), lines: ["first"]),
-                                  .init(op: .prepend, pos: tag(lines, 2), lines: ["second"])]) == ["a", "second", "first", "b"])
-    }
-
-    @Test func dropsIdenticalEdits() throws {
-        let lines = ["a", "b"]
-        let report = try Hashline.apply([.init(op: .append, pos: tag(lines, 2), lines: ["dup"]),
-                                         .init(op: .append, pos: tag(lines, 2), lines: ["dup"])], to: lines)
-        #expect(report.lines == ["a", "b", "dup"])
-        #expect(report.deduplicatedEdits == 1)
-    }
-
-    @Test func dedupeDoesNotDependOnInputOrder() throws {
-        let lines = ["a", "b", "c"]
-        let dup = Hashline.Edit(op: .append, pos: tag(lines, 2), lines: ["dup"])
-        let unique = Hashline.Edit(op: .append, pos: tag(lines, 3), lines: ["unique"])
-        let first = try Hashline.apply([dup, unique, dup], to: lines)
-        let second = try Hashline.apply([dup, dup, unique], to: lines)
-        #expect(first == second)
-        #expect(first.deduplicatedEdits == 1)
-        #expect(first.lines == ["a", "b", "dup", "c", "unique"])
-    }
-
-    @Test func refusesStaleTagsWithFreshTagsAndContext() {
-        let lines = ["one", "two", "three"]
-        let stale = Hashline.lineHash(2, "TWO")
         do {
-            _ = try apply(lines, [.init(op: .replace, pos: "2#\(stale)", lines: ["two-updated"])])
-            Issue.record("expected a mismatch")
+            try Hashline.validate([.init(line: 2, hash: "ZZ")], in: ["one", "two", "three", "four"])
         } catch {
-            guard case .mismatch(_, let remaps, let message) = error else { Issue.record("\(error)"); return }
-            #expect(remaps["2#\(stale)"] == "2#\(Hashline.lineHash(2, "two"))")
-            #expect(message.contains(">>> 2#\(Hashline.lineHash(2, "two"))|two"))
+            #expect(error.message.contains(">>> \(Hashline.tag(2, "two"))|two"))
         }
     }
 
-    /// The exact reference message for two stale tags far apart.
-    @Test func mismatchMessageMatchesTheReference() {
+    /// The canonical message for two stale tags far apart.
+    @Test func mismatchMessageMatchesTheCanonicalText() {
         let lines = (1...8).map { "l\($0)" }
-        let edits: [Hashline.Edit] = [.init(op: .replace, pos: "2#YY", lines: ["x"]),
-                                      .init(op: .replace, pos: "7#NP", lines: ["y"])]
-        #expect(throws: Hashline.Failure.self) { try apply(lines, edits) }
         do {
-            _ = try apply(lines, edits)
+            _ = try apply(lines, [.init(op: .replace, pos: "2#BP", lines: ["x"]), .init(op: .replace, pos: "7#TR", lines: ["y"])])
+            Issue.record("expected a mismatch")
         } catch {
             #expect(error.message == """
             2 lines have changed since last read. Use updated {line_number}#{hash_id} references below (>>> marks changed lines).
 
-                1#BX|l1
-            >>> 2#VQ|l2
-                3#YX|l3
-                4#PY|l4
-                5#VM|l5
-                6#KM|l6
-            >>> 7#VR|l7
-                8#RT|l8
+                1#YM|l1
+            >>> 2#RX|l2
+                3#KW|l3
+                4#YK|l4
+                5#XN|l5
+                6#BB|l6
+            >>> 7#XP|l7
+                8#PP|l8
             """)
         }
     }
 
-    @Test func emptyLinesDelete() throws {
-        let lines = ["hello", "world"]
-        #expect(try apply(lines, [.init(op: .replace, pos: tag(lines, 1), lines: [])]) == ["world"])
-        let four = ["a", "b", "c", "d"]
-        #expect(try apply(four, [.init(op: .replace, pos: tag(four, 2), end: tag(four, 3), lines: [])]) == ["a", "d"])
+    @Test func suggestsTheLineWhereTheHashIs() {
+        let lines = ["function hello() {", "  return 42", "}"]
+        let hash = Hashline.lineHash(1, lines[0])
+        do {
+            _ = try apply(lines, [.init(op: .replace, pos: "LINE#\(hash)", lines: ["x"])])
+            Issue.record("expected a refusal")
+        } catch {
+            #expect(error.message.hasSuffix("Did you mean \"1#\(hash)\"?"))
+        }
+        // Also when it is not the only edit (parsed before sorting).
+        do {
+            _ = try apply(lines, [.init(op: .replace, pos: anchor(lines, 3), lines: ["}"]),
+                                  .init(op: .replace, pos: "x#\(hash)", lines: ["x"])])
+            Issue.record("expected a refusal")
+        } catch {
+            #expect(error.message.hasSuffix("Did you mean \"1#\(hash)\"?"))
+        }
     }
 
-    @Test func countsEditsThatChangeNothing() throws {
-        let lines = ["hello", "world"]
-        let report = try Hashline.apply([.init(op: .replace, pos: tag(lines, 1), lines: ["hello"])], to: lines)
-        #expect(report.noopEdits == 1)
-        #expect(report.lines == lines)
+    // MARK: - Edits (edit-operations.test.ts)
+
+    @Test func replacesOneLineAndARange() throws {
+        let lines = ["line 1", "line 2", "line 3", "line 4"]
+        #expect(try replace(lines, 2, ["new line 2"]) == ["line 1", "new line 2", "line 3", "line 4"])
+        #expect(try replace(lines, 2, 3, ["replaced"]) == ["line 1", "replaced", "line 4"])
     }
 
-    @Test func refusesOverlappingRangesInAnyOrder() {
-        let lines = ["a", "b", "c", "d", "e"]
-        let first = Hashline.Edit(op: .replace, pos: tag(lines, 1), end: tag(lines, 3), lines: ["x", "y", "z"])
-        let second = Hashline.Edit(op: .replace, pos: tag(lines, 2), end: tag(lines, 4), lines: ["x", "y", "z"])
-        for edits in [[first, second], [second, first]] {
+    @Test func insertsAfterAndBefore() throws {
+        let lines = ["line 1", "line 2", "line 3"]
+        #expect(try apply(lines, [.init(op: .append, pos: anchor(lines, 2), lines: ["inserted"])])
+                == ["line 1", "line 2", "inserted", "line 3"])
+        #expect(try apply(lines, [.init(op: .prepend, pos: anchor(lines, 2), lines: ["before 2"])])
+                == ["line 1", "before 2", "line 2", "line 3"])
+    }
+
+    @Test func refusesEmptyInserts() {
+        let lines = ["line 1", "line 2"]
+        for op in [Hashline.Op.append, .prepend] {
+            do {
+                _ = try apply(lines, [.init(op: op, pos: anchor(lines, 1), lines: [])])
+                Issue.record("expected a refusal")
+            } catch {
+                #expect(error.message.contains("non-empty"))
+            }
+        }
+        // An append that only repeats its anchor line is empty too.
+        #expect(throws: Hashline.Failure.self) {
+            try apply(lines, [.init(op: .append, pos: anchor(lines, 1), lines: ["line 1"])])
+        }
+    }
+
+    @Test func appliesMixedEditsBottomUp() throws {
+        let lines = ["line 1", "line 2", "line 3"]
+        #expect(try apply(lines, [.init(op: .append, pos: anchor(lines, 1), lines: ["inserted"]),
+                                  .init(op: .replace, pos: anchor(lines, 3), lines: ["modified"])])
+                == ["line 1", "inserted", "line 2", "modified"])
+        #expect(try apply(lines, [.init(op: .prepend, pos: anchor(lines, 2), lines: ["before line 2"]),
+                                  .init(op: .replace, pos: anchor(lines, 2), lines: ["modified line 2"])])
+                == ["line 1", "before line 2", "modified line 2", "line 3"])
+    }
+
+    @Test func keepsTheCanonicalOrderForTheSameAnchor() throws {
+        let lines = ["a", "b"]
+        #expect(try apply(lines, [.init(op: .append, pos: anchor(lines, 2), lines: ["first"]),
+                                  .init(op: .append, pos: anchor(lines, 2), lines: ["second"])]) == ["a", "b", "second", "first"])
+        #expect(try apply(lines, [.init(op: .prepend, pos: anchor(lines, 2), lines: ["first"]),
+                                  .init(op: .prepend, pos: anchor(lines, 2), lines: ["second"])]) == ["a", "second", "first", "b"])
+        #expect(try apply(lines, [.init(op: .append, lines: ["end"]), .init(op: .append, pos: anchor(lines, 1), lines: ["after a"])])
+                == ["a", "after a", "b", "end"])
+    }
+
+    @Test func dropsIdenticalEditsIncludingSpacedTags() throws {
+        let lines = ["line 1", "line 2"]
+        #expect(try apply(lines, [.init(op: .append, pos: anchor(lines, 1), lines: ["inserted"]),
+                                  .init(op: .append, pos: anchor(lines, 1), lines: ["inserted"])]) == ["line 1", "inserted", "line 2"])
+        let hash = Hashline.lineHash(1, "line 1")
+        let report = try Hashline.apply([.init(op: .append, pos: "1#\(hash)", lines: ["inserted"]),
+                                         .init(op: .append, pos: " 1 # \(hash) ", lines: ["inserted"])], to: lines)
+        #expect(report.deduplicatedEdits == 1)
+        #expect(report.lines == ["line 1", "inserted", "line 2"])
+    }
+
+    @Test func keepsALiteralBackslashN() throws {
+        let lines = ["line 1", "line 2", "line 3"]
+        #expect(try replace(lines, 2, ["join(\\n)"]) == ["line 1", "join(\\n)", "line 3"])
+    }
+
+    @Test func stripsCopiedTagPrefixesAndDiffMarkers() throws {
+        let lines = ["line 1", "line 2", "line 3"]
+        #expect(try replace(lines, 2, ["1#VK|first", "2#NP|second"]) == ["line 1", "first", "second", "line 3"])
+        #expect(try replace(lines, 2, ["+changed"]) == ["line 1", "changed", "line 3"])
+        #expect(Hashline.stripLinePrefixes(["- item one", "- item two", ""]) == ["- item one", "- item two", ""])
+        #expect(Hashline.stripLinePrefixes(["++conflict", "++another"]) == ["++conflict", "++another"])
+        // Fewer than half of the non-empty lines carry a prefix: kept.
+        #expect(Hashline.stripLinePrefixes(["1#VK|a", "b", "c"]) == ["1#VK|a", "b", "c"])
+    }
+
+    @Test func dropsAnEchoedAnchorLine() throws {
+        let lines = ["line 1", "line 2"]
+        #expect(try apply(lines, [.init(op: .append, pos: anchor(lines, 1), lines: ["line 1", "inserted"])])
+                == ["line 1", "inserted", "line 2"])
+        #expect(try apply(lines, [.init(op: .prepend, pos: anchor(lines, 2), lines: ["inserted", "line 2"])])
+                == ["line 1", "inserted", "line 2"])
+    }
+
+    @Test func restoresAndRemovesIndentAsTheCanonicalEngine() throws {
+        #expect(try replace(["if (x) {", "  return 1", "}"], 2, ["return 2"]) == ["if (x) {", "  return 2", "}"])
+        #expect(try replace(["# Title", "\t1절", "content"], 2, ["1절"]) == ["# Title", "1절", "content"])
+        #expect(try replace(["function foo() {", "    indented", "}"], 2, ["indented"]) == ["function foo() {", "indented", "}"])
+        #expect(try replace(["if (x) {", "  return 1", "  return 2", "}"], 2, 3, ["return 3", "return 4"])
+                == ["if (x) {", "  return 3", "  return 4", "}"])
+        #expect(try replace(["- item", "  - nested old", "- last"], 2, ["- nested new"]) == ["- item", "  - nested new", "- last"])
+    }
+
+    @Test func stripsExactBoundaryEchoOnly() throws {
+        #expect(try replace(["before", "old 1", "old 2", "after"], 2, 3, ["before", "new 1", "new 2", "after"])
+                == ["before", "new 1", "new 2", "after"])
+        let lines = ["    before_context", "old_line_1", "old_line_2", "old_line_3", "    after_context"]
+        #expect(try replace(lines, 2, 4, ["    before_context", "new_line_1", "new_line_2", "      after_context"])
+                == ["    before_context", "new_line_1", "new_line_2", "      after_context", "    after_context"])
+        // A neighbour that differs in white space is not an echo.
+        #expect(try replace(["one", "two", "three", "four"], 2, 3, [" one", "TWO", "THREE", "four"])
+                == ["one", " one", "TWO", "THREE", "four"])
+    }
+
+    @Test func keepsBlankLinesInARangeReplace() throws {
+        let lines = ["", "동해물과 백두산이 마르고 닳도록", "하느님이 보우하사 우리나라 만세", "", "무궁화 삼천리 화려강산",
+                     "대한사람 대한으로 길이 보전하세", ""]
+        let new = ["", "  동해물과 백두산이 마르고 닳도록", "  하느님이 보우하사 우리나라 만세", "", "  무궁화 삼천리 화려강산",
+                   "  대한사람 대한으로 길이 보전하세", ""]
+        #expect(try replace(lines, 1, 7, new) == new)
+    }
+
+    @Test func collapsesAReWrappedLineOnlyWhenUniqueAndLongEnough() throws {
+        let request = "const request = buildRequest({ method: \"GET\", retries: 3 })"
+        #expect(try replace([request, "const done = true"], 1, 1, ["const request = buildRequest({", "method: \"GET\", retries: 3 })"])
+                == [request, "const done = true"])
+        #expect(try replace(["const query = a + b", "const query = a+b", "const done = true"], 1, 2, ["const query = a +", "b"])
+                == ["const query = a +", "b", "const done = true"])
+        let twice = ["const expression = alpha +", "beta + gamma", "const expression = alpha +", "beta + gamma"]
+        #expect(try replace(["const expression = alpha + beta + gamma", "const done = true"], 1, 1, twice)
+                == twice + ["const done = true"])
+        #expect(try replace(["a + b", "const done = true"], 1, 1, ["a +", "b"]) == ["a +", "b", "const done = true"])
+        #expect(try replace(["The team agreed to ship the beta in May.", "Next item"], 1, 2,
+                            ["The team agreed to ship", "the beta in May.", "Next item changed"])
+                == ["The team agreed to ship the beta in May.", "Next item changed"])
+    }
+
+    /// Not ported: the canonical engine splits one merged line back over the
+    /// range (at "; " and code operators). That is wrong for prose, so a
+    /// merged line stays one line here.
+    @Test func doesNotSplitAMergedLine() throws {
+        #expect(try replace(["const a = 1;", "const b = 2;"], 1, 2, ["const a = 10; const b = 20;"]) == ["const a = 10; const b = 20;"])
+        #expect(try replace(["Rowan met Yun.", "They agreed on May."], 1, 2, ["Rowan met Yun. They agreed on May."])
+                == ["Rowan met Yun. They agreed on May."])
+    }
+
+    @Test func appendsAndPrependsWithoutAnchor() throws {
+        #expect(try apply(["line 1", "line 2"], [.init(op: .append, lines: ["line 3"]), .init(op: .prepend, lines: ["line 0"])])
+                == ["line 0", "line 1", "line 2", "line 3"])
+        #expect(try apply([""], [.init(op: .append, lines: ["line1"])]) == ["line1"])
+        #expect(try apply([""], [.init(op: .prepend, lines: ["line1"])]) == ["line1"])
+        #expect(try apply([], [.init(op: .append, lines: ["first"])]) == ["first"])
+    }
+
+    @Test func refusesOverlappingRangesAndAllowsSeparateOnes() throws {
+        let lines = ["line 1", "line 2", "line 3", "line 4", "line 5"]
+        let a = Hashline.Edit(op: .replace, pos: anchor(lines, 1), end: anchor(lines, 3), lines: ["replaced A"])
+        let b = Hashline.Edit(op: .replace, pos: anchor(lines, 2), end: anchor(lines, 4), lines: ["replaced B"])
+        for edits in [[a, b], [b, a]] {
             do {
                 _ = try apply(lines, edits)
                 Issue.record("expected an overlap")
@@ -235,24 +344,26 @@ import Testing
                 #expect(message.contains("Overlapping"))
             }
         }
+        #expect(try apply(lines, [.init(op: .replace, pos: anchor(lines, 1), end: anchor(lines, 2), lines: ["replaced A"]),
+                                  .init(op: .replace, pos: anchor(lines, 4), end: anchor(lines, 5), lines: ["replaced B"])])
+                == ["replaced A", "line 3", "replaced B"])
     }
 
-    /// Not in the reference: a single-line replace inside a range, or two
-    /// different replaces of one line, would otherwise let one silently win.
+    /// Not in the canonical engine: two different replaces of one line, or a
+    /// line replace inside a range, would otherwise let one silently win.
     @Test func refusesTwoReplacesOfTheSameLine() {
         let lines = ["a", "b", "c"]
         let refused: [[Hashline.Edit]] = [
-            [.init(op: .replace, pos: tag(lines, 2), lines: ["x"]), .init(op: .replace, pos: tag(lines, 2), lines: ["y"])],
-            [.init(op: .replace, pos: tag(lines, 1), end: tag(lines, 3), lines: ["x"]),
-             .init(op: .replace, pos: tag(lines, 2), lines: ["y"])],
+            [.init(op: .replace, pos: anchor(lines, 2), lines: ["x"]), .init(op: .replace, pos: anchor(lines, 2), lines: ["y"])],
+            [.init(op: .replace, pos: anchor(lines, 1), end: anchor(lines, 3), lines: ["x"]),
+             .init(op: .replace, pos: anchor(lines, 2), lines: ["y"])],
         ]
         for edits in refused {
             #expect(throws: Hashline.Failure.self) { try apply(lines, edits) }
         }
-        // The very same replace twice is a duplicate, not an overlap.
         #expect(throws: Never.self) {
-            try apply(lines, [.init(op: .replace, pos: tag(lines, 2), lines: ["x"]),
-                              .init(op: .replace, pos: tag(lines, 2), lines: ["x"])])
+            try apply(lines, [.init(op: .replace, pos: anchor(lines, 2), lines: ["x"]),
+                              .init(op: .replace, pos: anchor(lines, 2), lines: ["x"])])
         }
     }
 
@@ -262,75 +373,46 @@ import Testing
         }
         let lines = ["a", "b", "c"]
         #expect(throws: Hashline.Failure.invalidRange(start: 3, end: 1)) {
-            try apply(lines, [.init(op: .replace, pos: tag(lines, 3), end: tag(lines, 1), lines: ["x"])])
-        }
-        #expect(throws: Hashline.Failure.emptyInsert("append (anchored) requires non-empty text for 1#HT")) {
-            try apply(["a", "b"], [.init(op: .append, pos: "1#HT", lines: [])])
+            try apply(lines, [.init(op: .replace, pos: anchor(lines, 3), end: anchor(lines, 1), lines: ["x"])])
         }
     }
 
-    // MARK: - Autocorrect (expected values from the reference)
-
-    @Test func autocorrectMatchesTheReference() throws {
-        func run(_ lines: [String], _ edits: ([String]) -> [Hashline.Edit]) throws -> [String] {
-            try apply(lines, edits(lines))
-        }
-        // Echoed `N#ID|` prefixes and a diff `+`.
-        #expect(try run(["alpha", "bravo", "charlie"]) {
-            [.init(op: .replace, pos: tag($0, 2), end: tag($0, 3), lines: ["2#SM|BRAVO", "3#PQ|CHARLIE"])]
-        } == ["alpha", "BRAVO", "CHARLIE"])
-        #expect(try run(["alpha", "bravo", "charlie"]) {
-            [.init(op: .replace, pos: tag($0, 2), lines: ["+BRAVO"])]
-        } == ["alpha", "BRAVO", "charlie"])
-        // The lines around a range repeated in its replacement.
-        #expect(try run(["one", "two", "three", "four"]) {
-            [.init(op: .replace, pos: tag($0, 2), end: tag($0, 3), lines: ["one", "TWO", "THREE", "four"])]
-        } == ["one", "TWO", "THREE", "four"])
-        // The anchor line repeated in an insert.
-        #expect(try run(["one", "two"]) { [.init(op: .append, pos: tag($0, 1), lines: ["one", "inserted"])] }
-                == ["one", "inserted", "two"])
-        #expect(try run(["one", "two"]) { [.init(op: .prepend, pos: tag($0, 2), lines: ["inserted", "two"])] }
-                == ["one", "inserted", "two"])
-        // Leading indent restored.
-        #expect(try run(["- item", "  - nested old", "- last"]) {
-            [.init(op: .replace, pos: tag($0, 2), lines: ["- nested new"])]
-        } == ["- item", "  - nested new", "- last"])
-        #expect(try run(["- a", "  - b", "  - c"]) {
-            [.init(op: .replace, pos: tag($0, 2), end: tag($0, 3), lines: ["- B", "- C"])]
-        } == ["- a", "  - B", "  - C"])
-        // A merged line split back over the range it replaces.
-        let merged = try Hashline.apply([.init(op: .replace, pos: Hashline.tag(1, "Rowan met Yun."),
-                                               end: Hashline.tag(2, "They agreed on May."),
-                                               lines: ["Rowan met Yun. They agreed on May."])],
-                                        to: ["Rowan met Yun.", "They agreed on May."])
-        #expect(merged.lines == ["Rowan met Yun.", "They agreed on May."])
-        #expect(merged.noopEdits == 1)
-        #expect(try run(["const a = 1;", "const b = 2;"]) {
-            [.init(op: .replace, pos: tag($0, 1), end: tag($0, 2), lines: ["let a = 1; let b = 2;"])]
-        } == ["let a = 1;", "let b = 2;"])
-        // An original line re-wrapped over two lines is put back.
-        #expect(try run(["The team agreed to ship the beta in May.", "Next item"]) {
-            [.init(op: .replace, pos: tag($0, 1), end: tag($0, 2),
-                   lines: ["The team agreed to ship", "the beta in May.", "Next item changed"])]
-        } == ["The team agreed to ship the beta in May.", "Next item changed"])
-        // Korean, two edits, a blank line kept.
-        #expect(try run(["## 요약", "윤성님이 요약을 보내요.", "- 다음 회의는 금요일"]) {
-            [.init(op: .replace, pos: tag($0, 2), lines: ["태양님이 요약을 보내요."]),
-             .init(op: .append, pos: tag($0, 3), lines: ["- 예산은 다음 주에 정해요"])]
-        } == ["## 요약", "태양님이 요약을 보내요.", "- 다음 회의는 금요일", "- 예산은 다음 주에 정해요"])
-        #expect(try run(["a", "", "b", ""]) { [.init(op: .replace, pos: tag($0, 2), lines: ["middle"])] }
-                == ["a", "middle", "b", ""])
+    @Test func countsEditsThatChangeNothing() throws {
+        let lines = ["hello", "world"]
+        let report = try Hashline.apply([.init(op: .replace, pos: anchor(lines, 1), lines: ["hello"])], to: lines)
+        #expect(report.noopEdits == 1)
+        #expect(report.lines == lines)
+        #expect(try replace(lines, 1, [String]()) == ["world"])
     }
 
     @Test func aBadTagAnywhereRefusesTheWholeCall() {
         let lines = ["a", "b", "c"]
         #expect(throws: Hashline.Failure.self) {
-            try apply(lines, [.init(op: .replace, pos: tag(lines, 1), lines: ["A"]),
+            try apply(lines, [.init(op: .replace, pos: anchor(lines, 1), lines: ["A"]),
                               .init(op: .replace, pos: "3#\(Hashline.lineHash(3, "C"))", lines: ["x"])])
         }
-        #expect(throws: Hashline.Failure.self) {
-            try apply(lines, [.init(op: .replace, pos: tag(lines, 1), lines: ["A"]),
-                              .init(op: .append, pos: "9#ZZ", lines: ["x"])])
-        }
+    }
+
+    @Test func koreanEditsMatchTheCanonicalEngine() throws {
+        let lines = ["## 요약", "윤성님이 요약을 보내요.", "- 다음 회의는 금요일"]
+        #expect(anchor(lines, 2) == "2#JR" && anchor(lines, 3) == "3#RX")
+        #expect(try apply(lines, [.init(op: .replace, pos: "2#JR", lines: ["태양님이 요약을 보내요."]),
+                                  .init(op: .append, pos: "3#RX", lines: ["- 예산은 다음 주에 정해요"])])
+                == ["## 요약", "태양님이 요약을 보내요.", "- 다음 회의는 금요일", "- 예산은 다음 주에 정해요"])
+    }
+
+    // MARK: - Normalising (normalize-edits.test.ts)
+
+    @Test func normalisesAnchorsAsTheCanonicalEngine() throws {
+        let lines = (1...8).map { "line \($0)" }
+        func parsed(_ edit: Hashline.Edit) throws -> Hashline.Edit { try Hashline.Parsed(edit, index: 0, lines: lines).edit }
+        #expect(try parsed(.init(op: .replace, pos: "2#VK", lines: ["updated"])) == .init(op: .replace, pos: "2#VK", lines: ["updated"]))
+        #expect(try parsed(.init(op: .replace, pos: "2#VK", end: "4#MB", lines: ["a", "b"]))
+                == .init(op: .replace, pos: "2#VK", end: "4#MB", lines: ["a", "b"]))
+        #expect(try parsed(.init(op: .append, pos: "2#VK", lines: ["after"])) == .init(op: .append, pos: "2#VK", lines: ["after"]))
+        #expect(try parsed(.init(op: .prepend, pos: "3#ZZ", end: "7#PP", lines: ["before"]))
+                == .init(op: .prepend, pos: "3#ZZ", lines: ["before"]))
+        #expect(try parsed(.init(op: .append, pos: "  ", end: "7#PP", lines: ["after"])) == .init(op: .append, pos: "7#PP", lines: ["after"]))
+        #expect(throws: Hashline.Failure.self) { try parsed(.init(op: .replace, pos: " ", lines: ["x"])) }
     }
 }

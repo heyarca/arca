@@ -1,27 +1,67 @@
-import CryptoKit
 import Foundation
 
 /// Line edits addressed by hash-verified tags: a Swift port of the owner's
-/// hashline engine (plugsuits `packages/cea/src/tools/utils/hashline`).
-/// Every line is shown as `N#ID|text`. An edit names the lines it changes by
-/// their `N#ID` tag, and the whole call is refused when any tag no longer
-/// matches its line, so an edit never lands on a line the caller did not see.
+/// hashline engine (`@oh-my-opencode/hashline-core`). Every line is shown as
+/// `N#ID|text`. An edit names the lines it changes by their `N#ID` tag, and
+/// the whole call is refused when any tag no longer matches its line, so an
+/// edit never lands on a line the caller did not see.
 public enum Hashline {
     // MARK: - Tags
 
     static let alphabet: [Character] = Array("ZPMQVRWSNKTXJBYH")
-    static let ids: [String] = (0..<256).map { String([alphabet[$0 / 16], alphabet[$0 % 16]]) }
+    static let ids: [String] = (0..<256).map { String([alphabet[$0 >> 4], alphabet[$0 & 0x0F]]) }
 
-    /// The two-letter id of a line: SHA-256 of `"<seed>:<line without white
-    /// space>"`, first four bytes read big-endian, mod 256. The seed is 0 when
-    /// the line has a letter or digit, else the line number, so blank and
-    /// punctuation-only lines still get distinct ids.
+    /// The two-letter id of a line: XXH32 of the line without "\r" and
+    /// without trailing white space, mod 256. The seed is 0 when the line has
+    /// a letter or number, else the line number, so blank and punctuation-only
+    /// lines still get distinct ids. Leading white space counts.
     public static func lineHash(_ number: Int, _ text: String) -> String {
-        let stripped = String(String.UnicodeScalarView(text.unicodeScalars.filter { !isWhitespace($0) }))
-        let seed = stripped.unicodeScalars.contains(where: isLetterOrDigit) ? 0 : number
-        let digest = Array(SHA256.hash(data: Data("\(seed):\(stripped)".utf8)))
-        // A big-endian UInt32 mod 256 is its last byte.
-        return ids[Int(digest[3])]
+        let withoutCR = text.unicodeScalars.filter { $0 != "\r" }
+        let trimmed = String(String.UnicodeScalarView(withoutCR.reversed().drop(while: isWhitespace).reversed()))
+        let seed = trimmed.unicodeScalars.contains(where: isLetterOrDigit) ? 0 : UInt32(truncatingIfNeeded: number)
+        return ids[Int(xxh32(Array(trimmed.utf8), seed: seed) % 256)]
+    }
+
+    /// XXH32, as `xxHash32Js` in the reference.
+    static func xxh32(_ input: [UInt8], seed: UInt32) -> UInt32 {
+        let prime1: UInt32 = 0x9E37_79B1, prime2: UInt32 = 0x85EB_CA77, prime3: UInt32 = 0xC2B2_AE3D
+        let prime4: UInt32 = 0x27D4_EB2F, prime5: UInt32 = 0x1656_67B1
+        func rotl(_ value: UInt32, _ bits: UInt32) -> UInt32 { (value << bits) | (value >> (32 - bits)) }
+        func word(_ offset: Int) -> UInt32 {
+            UInt32(input[offset]) | UInt32(input[offset + 1]) << 8 | UInt32(input[offset + 2]) << 16
+                | UInt32(input[offset + 3]) << 24
+        }
+        func round(_ accumulator: UInt32, _ value: UInt32) -> UInt32 {
+            rotl(accumulator &+ value &* prime2, 13) &* prime1
+        }
+        let length = input.count
+        var offset = 0
+        var hash: UInt32
+        if length >= 16 {
+            var v1 = seed &+ prime1 &+ prime2, v2 = seed &+ prime2, v3 = seed, v4 = seed &- prime1
+            while offset <= length - 16 {
+                v1 = round(v1, word(offset))
+                v2 = round(v2, word(offset + 4))
+                v3 = round(v3, word(offset + 8))
+                v4 = round(v4, word(offset + 12))
+                offset += 16
+            }
+            hash = rotl(v1, 1) &+ rotl(v2, 7) &+ rotl(v3, 12) &+ rotl(v4, 18)
+        } else {
+            hash = seed &+ prime5
+        }
+        hash = hash &+ UInt32(truncatingIfNeeded: length)
+        while offset + 4 <= length {
+            hash = rotl(hash &+ word(offset) &* prime3, 17) &* prime4
+            offset += 4
+        }
+        while offset < length {
+            hash = rotl(hash &+ UInt32(input[offset]) &* prime5, 11) &* prime1
+            offset += 1
+        }
+        hash = (hash ^ (hash >> 15)) &* prime2
+        hash = (hash ^ (hash >> 13)) &* prime3
+        return hash ^ (hash >> 16)
     }
 
     /// `N#ID`.
@@ -117,15 +157,12 @@ public enum Hashline {
             parsed.append(try Parsed(raw, index: index, lines: original))
         }
 
-        let sorted = parsed.sorted { a, b in
+        var seen = Set<String>()
+        let deduplicated = parsed.filter { seen.insert($0.dedupeKey).inserted }
+        let unique = deduplicated.sorted { a, b in
             if a.sortLine != b.sortLine { return a.sortLine > b.sortLine }
             if a.edit.op.precedence != b.edit.op.precedence { return a.edit.op.precedence < b.edit.op.precedence }
             return a.index < b.index
-        }
-        var seen = Set<String>()
-        var unique: [Parsed] = []
-        for edit in sorted where seen.insert(edit.dedupeKey).inserted {
-            unique.append(edit)
         }
 
         try validate(unique.flatMap { [$0.pos, $0.end].compactMap { $0 } }, in: original)
@@ -141,7 +178,7 @@ public enum Hashline {
                 lines = next
             }
         }
-        return Report(lines: lines, noopEdits: noop, deduplicatedEdits: sorted.count - unique.count)
+        return Report(lines: lines, noopEdits: noop, deduplicatedEdits: parsed.count - deduplicated.count)
     }
 
     /// One edit with its tags parsed, in the reference's normal form: trimmed
@@ -170,13 +207,12 @@ public enum Hashline {
         var sortLine: Double {
             switch edit.op {
             case .replace: return Double((end ?? pos)?.line ?? 0)
-            case .append: return pos.map { Double($0.line) } ?? .infinity
-            case .prepend: return pos.map { Double($0.line) } ?? -.infinity
+            case .append, .prepend: return pos.map { Double($0.line) } ?? -.infinity
             }
         }
 
         var dedupeKey: String {
-            [edit.op.rawValue, edit.pos ?? "", edit.end ?? "",
+            [edit.op.rawValue, edit.pos.map(Hashline.normalizeRef) ?? "", edit.end.map(Hashline.normalizeRef) ?? "",
              Hashline.stripLinePrefixes(edit.lines).joined(separator: "\n")].joined(separator: "|")
         }
 
@@ -201,7 +237,7 @@ public enum Hashline {
     private static let mismatchContext = 2
 
     /// Every tag must point inside the lines and match the line it names.
-    static func validate(_ refs: [LineRef], in lines: [String]) throws(Failure) {
+    public static func validate(_ refs: [LineRef], in lines: [String]) throws(Failure) {
         var mismatched: [LineRef] = []
         for ref in refs {
             guard ref.line >= 1, ref.line <= lines.count else {
@@ -221,7 +257,7 @@ public enum Hashline {
                         message: mismatchMessage(mismatched.map(\.line), lines: lines))
     }
 
-    static func mismatchMessage(_ changed: [Int], lines: [String]) -> String {
+    public static func mismatchMessage(_ changed: [Int], lines: [String]) -> String {
         var shown = Set<Int>()
         for line in changed {
             let low = max(1, line - mismatchContext)
@@ -274,7 +310,7 @@ public enum Hashline {
 
     /// Accepts `12#VK`, `>>> 12#VK`, `+12#VK`, `12 # VK`, `12#VK|text`, and
     /// the first tag inside longer text.
-    static func normalizeRef(_ ref: String) -> String {
+    public static func normalizeRef(_ ref: String) -> String {
         let original = trim(ref)
         var text = replacing(diffPrefixPattern, in: original, with: "")
         text = replacing(hashSpacePattern, in: text, with: "#")
@@ -305,7 +341,7 @@ public enum Hashline {
     }
 
     /// `parseRef`, adding "Did you mean …?" when the hash is on some line.
-    static func parseRef(_ ref: String, hintFrom lines: [String]) throws(Failure) -> LineRef {
+    public static func parseRef(_ ref: String, hintFrom lines: [String]) throws(Failure) -> LineRef {
         do {
             return try parseRef(ref)
         } catch {
@@ -355,14 +391,15 @@ public enum Hashline {
         return Array(lines.dropLast())
     }
 
-    /// A range replacement that also repeats the line before or after it.
+    /// A range replacement that also repeats, exactly, the line before or
+    /// after it.
     static func stripRangeBoundaryEcho(_ lines: [String], start: Int, end: Int, _ new: [String]) -> [String] {
         guard new.count > 1, new.count > end - start + 1 else { return new }
         var out = new
-        if start >= 2, equalIgnoringWhitespace(out[0], lines[start - 2]) {
+        if start >= 2, out[0].utf8.elementsEqual(lines[start - 2].utf8) {
             out.removeFirst()
         }
-        if end < lines.count, let last = out.last, equalIgnoringWhitespace(last, lines[end]) {
+        if end < lines.count, let last = out.last, last.utf8.elementsEqual(lines[end].utf8) {
             out.removeLast()
         }
         return out
@@ -422,11 +459,11 @@ public enum Hashline {
 
     // MARK: - Autocorrect of replacement lines
 
+    /// The reference also splits one merged line back over a range
+    /// (`maybeExpandSingleLineMerge`); that heuristic splits at "; " and code
+    /// operators, which is wrong for prose, so it is left out.
     static func autocorrectReplacementLines(_ original: [String], _ replacement: [String]) -> [String] {
-        var next = maybeExpandSingleLineMerge(original, replacement)
-        next = restoreOldWrappedLines(original, next)
-        next = restoreIndentForPairedReplacement(original, next)
-        return next
+        restoreIndentForPairedReplacement(original, restoreOldWrappedLines(original, replacement))
     }
 
     /// Original lines the replacement re-wrapped over several lines (same
@@ -460,14 +497,8 @@ public enum Hashline {
         var keyCounts: [String: Int] = [:]
         for candidate in candidates { keyCounts[candidate.canonical, default: 0] += 1 }
         let unique = candidates.filter { keyCounts[$0.canonical] == 1 }.sorted { $0.start > $1.start }
-        var accepted: [(start: Int, length: Int, replacement: String)] = []
-        var nextAvailable = Int.max
-        for candidate in unique where candidate.start + candidate.length <= nextAvailable {
-            accepted.append((candidate.start, candidate.length, candidate.replacement))
-            nextAvailable = candidate.start
-        }
         var corrected = replacement
-        for candidate in accepted {
+        for candidate in unique {
             corrected.replaceSubrange(candidate.start..<(candidate.start + candidate.length), with: [candidate.replacement])
         }
         return corrected
@@ -480,93 +511,9 @@ public enum Hashline {
         return zip(original, replacement).map { old, line in
             guard !line.isEmpty, leadingWhitespace(line).isEmpty else { return line }
             let indent = leadingWhitespace(old)
-            guard !indent.isEmpty, !trim(old).isEmpty, trim(old) != trim(line) else { return line }
+            guard !indent.isEmpty, trim(old) != trim(line) else { return line }
             return indent + line
         }
-    }
-
-    // MARK: - Merge expansion
-
-    private static let continuationPattern = regex(#"(?:&&|\|\||\?\?|\?|:|=|,|\+|-|\*|/|\.|\()\s*\z"#)
-    private static let semicolonSplitPattern = regex(#";\s+"#)
-    private static let mergeOperators: Set<UInt16> = Set("|&?".utf16)
-
-    /// One replacement line for several original lines: split it back at the
-    /// original lines' text, or at "; ", when that gives the same count.
-    static func maybeExpandSingleLineMerge(_ original: [String], _ replacement: [String]) -> [String] {
-        guard replacement.count == 1, original.count > 1 else { return replacement }
-        let merged = Array(replacement[0].utf16)
-        let parts = original.map(trim).filter { !$0.isEmpty }
-        guard parts.count == original.count else { return replacement }
-        if let indices = orderedMatchIndices(merged, parts.map { Array($0.utf16) }),
-           let expanded = expand(merged, at: indices), expanded.count == original.count {
-            return expanded
-        }
-        let split = splitMergedBySemicolons(replacement[0])
-        return split.count == original.count ? split : replacement
-    }
-
-    private static func orderedMatchIndices(_ merged: [UInt16], _ parts: [[UInt16]]) -> [Int]? {
-        var indices: [Int] = []
-        var offset = 0
-        for part in parts {
-            guard let match = exactOrTrimmedMatch(merged, part, from: offset) ?? fuzzyMatch(merged, part, from: offset)
-            else { return nil }
-            indices.append(match.index)
-            offset = match.index + match.length
-        }
-        return indices
-    }
-
-    private static func exactOrTrimmedMatch(_ merged: [UInt16], _ part: [UInt16],
-                                            from offset: Int) -> (index: Int, length: Int)? {
-        if let index = indexOf(part, in: merged, from: offset) { return (index, part.count) }
-        let partText = String(decoding: part, as: UTF16.self)
-        let stripped = Array(replacing(continuationPattern, in: partText, with: "").utf16)
-        guard stripped != part, let index = indexOf(stripped, in: merged, from: offset) else { return nil }
-        return (index, stripped.count)
-    }
-
-    /// Matches while ignoring `|`, `&` and `?`, which a merge often adds.
-    private static func fuzzyMatch(_ merged: [UInt16], _ part: [UInt16], from offset: Int) -> (index: Int, length: Int)? {
-        let segment = Array(merged[min(offset, merged.count)...])
-        let segmentStripped = segment.filter { !mergeOperators.contains($0) }
-        let partStripped = part.filter { !mergeOperators.contains($0) }
-        guard let strippedIndex = indexOf(partStripped, in: segmentStripped, from: 0) else { return nil }
-        var strippedPos = 0
-        var position = 0
-        while strippedPos < strippedIndex, position < segment.count {
-            if !mergeOperators.contains(segment[position]) { strippedPos += 1 }
-            position += 1
-        }
-        var consumed = 0
-        var length = 0
-        while consumed < partStripped.count, position + length < segment.count {
-            if !mergeOperators.contains(segment[position + length]) { consumed += 1 }
-            length += 1
-        }
-        return (offset + position, length)
-    }
-
-    private static func expand(_ merged: [UInt16], at indices: [Int]) -> [String]? {
-        var expanded: [String] = []
-        for (number, start) in indices.enumerated() {
-            let end = number + 1 < indices.count ? indices[number + 1] : merged.count
-            guard start <= end else { return nil }
-            let candidate = trim(String(decoding: merged[start..<end], as: UTF16.self))
-            guard !candidate.isEmpty else { return nil }
-            expanded.append(candidate)
-        }
-        return expanded
-    }
-
-    private static func splitMergedBySemicolons(_ merged: String) -> [String] {
-        let pieces = split(semicolonSplitPattern, merged)
-        return pieces.enumerated().map { index, piece in
-            index < pieces.count - 1 && !piece.hasSuffix(";") ? piece + ";" : piece
-        }
-        .map(trim)
-        .filter { !$0.isEmpty }
     }
 
     // MARK: - Text helpers (JavaScript semantics)
@@ -617,17 +564,6 @@ public enum Hashline {
         a.count == b.count && zip(a, b).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
     }
 
-    private static func indexOf(_ needle: [UInt16], in haystack: [UInt16], from offset: Int) -> Int? {
-        let start = min(max(offset, 0), haystack.count)
-        guard !needle.isEmpty else { return start }
-        guard needle.count <= haystack.count - start else { return nil }
-        for index in start...(haystack.count - needle.count)
-            where haystack[index..<(index + needle.count)].elementsEqual(needle) {
-            return index
-        }
-        return nil
-    }
-
     private static func regex(_ pattern: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern)
     }
@@ -649,18 +585,6 @@ public enum Hashline {
         guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range, in: text) else { return text }
         return text.replacingCharacters(in: range, with: replacement)
-    }
-
-    private static func split(_ regex: NSRegularExpression, _ text: String) -> [String] {
-        var pieces: [String] = []
-        var start = text.startIndex
-        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text) else { continue }
-            pieces.append(String(text[start..<range.lowerBound]))
-            start = range.upperBound
-        }
-        pieces.append(String(text[start...]))
-        return pieces
     }
 }
 
