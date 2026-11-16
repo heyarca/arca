@@ -3,8 +3,9 @@ import AppKit
 import SwiftUI
 import ArcaVoiceKit
 
-/// The meeting chat after ARCA changed the note: applied, undone, not found,
-/// and Undo refused because the note changed again. Fictional text; the rows'
+/// The meeting chat after ARCA changed the note: applied (a replaced, an
+/// inserted and a deleted line), undone, refused because a line tag did not
+/// match, and Undo refused because the note changed again. Fictional text; the rows'
 /// Undo does nothing here.
 @MainActor
 enum MacMeetingNoteEditPreviews {
@@ -13,9 +14,9 @@ enum MacMeetingNoteEditPreviews {
         defer { ArcaLanguage.shared.set(oldLanguage) }
         for language in [ArcaLanguageChoice.english, .korean] {
             ArcaLanguage.shared.set(language)
-            for state in ["applied", "undone", "not-found", "changed-since"] {
+            for state in ["applied", "undone", "tag-mismatch", "changed-since"] {
                 for scheme in [ColorScheme.light, .dark] {
-                    MacWindowPreviews.capture(thread(state: state), size: NSSize(width: 480, height: 360),
+                    MacWindowPreviews.capture(thread(state: state), size: NSSize(width: 480, height: 440),
                         scheme: scheme, settleNativeLayout: true,
                         to: directory.appendingPathComponent(
                             "mac-meeting-chat-edit-\(state)-\(language == .korean ? "ko" : "en")-\(scheme == .light ? "light" : "dark").png"))
@@ -27,7 +28,10 @@ enum MacMeetingNoteEditPreviews {
     private static func thread(state: String) -> some View {
         let changes = MeetingNoteEdit.Changes(lines: [
             .init(section: .summary, before: "Fictional Yunseong sends the recap.", after: "Fictional Taeyang sends the recap."),
+            .init(section: .summary, before: nil, after: L("- 예산은 다음 주에 정해요", "- The budget is set next week.")),
+            .init(section: .summary, before: L("- Fictional Yunseong 님이 날짜를 정해요", "- Fictional Yunseong picks the date."), after: nil),
             .init(section: .decisions, before: "Fictional Yunseong owns the date.", after: "Fictional Taeyang owns the date."),
+            .init(section: .actionItems, before: "Ask Fictional Yunseong for the deck", after: "Ask Fictional Taeyang for the deck"),
         ])
         let note = MeetingNoteSnapshot(summaryMarkdown: "Fictional summary.", decisionsJSON: nil, actionItemsJSON: nil)
         let receipt: MeetingNoteEditReceipt
@@ -36,17 +40,17 @@ enum MacMeetingNoteEditPreviews {
         switch state {
         case "undone":
             receipt = MeetingNoteEditReceipt(state: .undone(changes))
-            reply = L("요약과 결정에서 이름을 Fictional Taeyang 님으로 고쳤어요.",
-                      "Changed the name to Fictional Taeyang in the summary and a decision.")
-        case "not-found":
+            reply = L("이름을 Fictional Taeyang 님으로 고치고, 예산 줄을 넣고, 날짜 줄을 지웠어요.",
+                      "Changed the name to Fictional Taeyang, added the budget line and removed the date line.")
+        case "tag-mismatch":
             receipt = MeetingNoteEditReceipt(state: .refused(.tagMismatch(message: "")))
-            reply = L("노트가 그사이 바뀌어서 아무것도 바꾸지 않았어요.",
-                      "The note changed in the meantime, so nothing changed.")
+            reply = L("노트가 그사이 바뀌어서 아무것도 바꾸지 않았어요. 다시 말씀해 주시면 지금 노트에 맞춰 고칠게요.",
+                      "The note changed in the meantime, so nothing changed. Ask again and I'll fix the current note.")
         default:
             receipt = MeetingNoteEditReceipt(state: .applied(changes), before: note, after: note)
             canUndo = state == "applied"
-            reply = L("요약과 결정에서 이름을 Fictional Taeyang 님으로 고쳤어요.",
-                      "Changed the name to Fictional Taeyang in the summary and a decision.")
+            reply = L("이름을 Fictional Taeyang 님으로 고치고, 예산 줄을 넣고, 날짜 줄을 지웠어요.",
+                      "Changed the name to Fictional Taeyang, added the budget line and removed the date line.")
         }
         let user = ChatMessage(role: .user, parts: [.text(L("Fictional Yunseong 아니고 Fictional Taeyang 맞아요",
                                                            "It is not Fictional Yunseong, it is Fictional Taeyang"))])
@@ -54,7 +58,7 @@ enum MacMeetingNoteEditPreviews {
         if case .refused(let refusal) = receipt.state {
             pill = .tool(MeetingNoteEditTool.name, summary: MeetingNoteEditTool.refusalSummary(refusal), status: .failed)
         } else {
-            pill = .tool(MeetingNoteEditTool.name, summary: L("노트 2줄을 고쳤어요", "Changed 2 lines in the note"), status: .done)
+            pill = .tool(MeetingNoteEditTool.name, summary: L("노트 5줄을 고쳤어요", "Changed 5 lines in the note"), status: .done)
         }
         let assistant = ChatMessage(role: .assistant, parts: [pill, .text(reply)])
         var rows: [ChatMessage] = [user, assistant]
