@@ -116,6 +116,9 @@ struct ChatBubbleView: View {
                         .foregroundStyle(ArcaTheme.o1)
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .padding(.leading, 2)
             }
         }
@@ -183,6 +186,9 @@ struct ThoughtCloud: View {
                 }
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
 
             if expanded && !live {
                 MarkdownText(trimmed, font: ArcaFont.font(13), tint: ArcaTheme.link, secondaryColor: ArcaTheme.mute)

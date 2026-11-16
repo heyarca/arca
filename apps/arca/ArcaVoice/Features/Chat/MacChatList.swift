@@ -98,6 +98,7 @@ struct MacChatList: View {
                         .frame(width: 36, height: 36).arcaGlass(radius: 18, desktop: true)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .accessibilityLabel(L("새 채팅", "New chat"))
                 .help(L("새 채팅", "New chat"))
                 .contextMenu {
