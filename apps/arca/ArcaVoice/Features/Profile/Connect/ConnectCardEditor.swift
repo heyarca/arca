@@ -16,7 +16,7 @@ extension ConnectEditorModel {
             return L("\(limit)자까지 쓸 수 있어요.", "Up to \(limit) characters.")
         }
         if field == .name, attempted, problems.contains(.nameMissing) {
-            return L("이름을 넣어주세요.", "Enter your name.")
+            return L("이름을 입력해주세요.", "Enter your name.")
         }
         return nil
     }
@@ -26,7 +26,7 @@ extension ConnectEditorModel {
         guard let position = compact.firstIndex(of: index) else { return nil }
         for problem in problems {
             switch problem {
-            case .linkNotHTTPS(position): return L("https:// 로 시작해야 해요.", "Must start with https://.")
+            case .linkNotHTTPS(position): return L("https://로 시작해야 해요.", "Must start with https://.")
             case .linkTooLong(position): return L("200자까지 쓸 수 있어요.", "Up to 200 characters.")
             case .linkInvalid(position): return L("웹 주소 형식이 아니에요.", "This isn't a web address.")
             default: continue
@@ -83,6 +83,12 @@ struct ConnectRenameConfirmation: View {
 struct ConnectEditorStatus: View {
     let editor: ConnectEditorModel
     var body: some View {
+        if editor.keyLost {
+            Text(L("이 기기에 명함 열쇠를 저장하지 못했어요. 핸들은 나중에 바꿀 수 없고, 이 명함으로 보낸 연락처는 ARCA Connect에서 읽을 수 없어요.",
+                   "This device couldn't keep the card's key. You can't change the handle later, and ARCA Connect can't read contact details sent to this card."))
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if let error = editor.error {
             Text(error.message).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
                 .fixedSize(horizontal: false, vertical: true)
@@ -129,6 +135,9 @@ struct ConnectCardEditor: View {
     @State private var editor: ConnectEditorModel
     @State private var pickedItem: PhotosPickerItem?
     @State private var copied = false
+    /// Bumped after Done so the page scrolls to the first thing to fix.
+    @State private var scrollRequest = 0
+    @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
     init(model: ConnectCardModel?, editor: ConnectEditorModel) {
@@ -145,7 +154,8 @@ struct ConnectCardEditor: View {
             } trailing: {
                 if editor.stage == .ready {
                     ArcaHeaderCapsuleButton(title: editor.saving ? "…" : L("완료", "Done")) { save() }
-                        .disabled(editor.saving)
+                        .disabled(!editor.canSubmit)
+                        .accessibilityLabel(editor.saving ? L("저장하는 중", "Saving") : L("완료", "Done"))
                 }
             }
         } content: {
@@ -166,7 +176,7 @@ struct ConnectCardEditor: View {
                         }
                         if editor.hasPhoto {
                             Button { editor.removePhoto() } label: {
-                                Text(L("사진 빼기", "Remove photo")).foregroundStyle(ArcaTheme.link).frame(minHeight: 44).contentShape(Rectangle())
+                                Text(L("사진 삭제", "Remove photo")).foregroundStyle(ArcaTheme.link).frame(minHeight: 44).contentShape(Rectangle())
                             }
                         }
                     }
@@ -177,6 +187,7 @@ struct ConnectCardEditor: View {
                 }
                 ArcaInfoCard {
                     ProfileCardTitle(title: L("나에 대해", "About you"), symbol: "person")
+                        .id("about")
                     ArcaInfoFields {
                         field(L("이름", "Your name"), text: editor.binding(\.name), message: editor.message(for: .name))
                             .textContentType(.name)
@@ -200,6 +211,7 @@ struct ConnectCardEditor: View {
                 }
                 ArcaInfoCard {
                     ProfileCardTitle(title: L("반지 링크", "Your ring link"), symbol: "at")
+                        .id("ring")
                     if editor.handleEditable {
                         field(L("핸들", "Handle"), text: editor.handleBinding, message: editor.handleMessage, prompt: L("영문 소문자와 숫자", "lowercase letters and numbers"))
                             .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable)
@@ -216,14 +228,26 @@ struct ConnectCardEditor: View {
                         ConnectPill(title: copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) {
                             UIPasteboard.general.url = url
                             copied = true
+                            UIAccessibility.post(notification: .announcement, argument: L("복사했어요", "Copied"))
                         }
                     }
                 }
                 if editor.confirmingRename {
-                    ArcaInfoCard { ConnectRenameConfirmation(editor: editor) { save() } }
+                    ArcaInfoCard { ConnectRenameConfirmation(editor: editor) { confirmRename() } }
+                        .id("confirm")
                 }
-                ConnectEditorStatus(editor: editor).padding(.horizontal, 18)
-                Color.clear.frame(height: 1).id("ring")
+                ConnectEditorStatus(editor: editor).padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 1, alignment: .leading)
+                    .id("status")
+               }
+               .onChange(of: editor.confirmingRename) { _, open in
+                   guard open else { return }
+                   focused = false
+                   withAnimation { proxy.scrollTo("confirm", anchor: .center) }
+               }
+               .onChange(of: scrollRequest) { _, _ in
+                   guard let target = editor.problemAnchor else { return }
+                   focused = false
+                   withAnimation { proxy.scrollTo(target, anchor: target == "status" ? .bottom : .top) }
                }
                #if DEBUG
                .task {
@@ -231,7 +255,7 @@ struct ConnectCardEditor: View {
                    guard let scene = UserDefaults.standard.string(forKey: "arcaConnectScene"),
                          let target = ConnectFixtures.scrollTarget(String(scene.dropFirst("editor-".count))) else { return }
                    try? await Task.sleep(for: .milliseconds(600))
-                   withAnimation(nil) { proxy.scrollTo(target, anchor: target == "ring" ? .bottom : .top) }
+                   withAnimation(nil) { proxy.scrollTo(target, anchor: target == "links" ? .top : target == "confirm" ? .center : .bottom) }
                }
                #endif
               }
@@ -239,8 +263,14 @@ struct ConnectCardEditor: View {
         }
         .task { await editor.start() }
         .onChange(of: pickedItem) { _, item in
+            guard let item else { return }
             Task {
-                guard let data = try? await item?.loadTransferable(type: Data.self) else { return }
+                // Cleared so picking the same photo again (after "Remove photo") still arrives.
+                pickedItem = nil
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    editor.error = .badPhoto
+                    return
+                }
                 editor.pick(data)
             }
         }
@@ -258,6 +288,7 @@ struct ConnectCardEditor: View {
             TextField(label, text: text, prompt: Text(prompt ?? label).foregroundStyle(ArcaTheme.placeholder), axis: axis)
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).foregroundStyle(ArcaTheme.ink)
                 .frame(minHeight: 28)
+                .focused($focused)
             if let message {
                 Text(message).arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.o1)
             }
@@ -266,9 +297,18 @@ struct ConnectCardEditor: View {
     }
 
     private func save() {
-        guard editor.requestSave() else { return }
+        let start = editor.requestSave()
+        scrollRequest += 1
+        guard start else { return }
+        focused = false
         Task {
-            if await editor.save(into: model) { dismiss() }
+            if await editor.save(into: model) { dismiss() } else { scrollRequest += 1 }
+        }
+    }
+
+    private func confirmRename() {
+        Task {
+            if await editor.save(into: model, confirmedRename: true) { dismiss() } else { scrollRequest += 1 }
         }
     }
 }
@@ -299,8 +339,14 @@ struct ConnectCardEditor: View {
         .navigationTitle(editor.isNew ? L("명함 만들기", "Create card") : L("명함 편집", "Edit card"))
         .task { await editor.start() }
         .onChange(of: pickedItem) { _, item in
+            guard let item else { return }
             Task {
-                guard let data = try? await item?.loadTransferable(type: Data.self) else { return }
+                // Cleared so picking the same photo again (after "Remove photo") still arrives.
+                pickedItem = nil
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    editor.error = .badPhoto
+                    return
+                }
                 editor.pick(data)
             }
         }
@@ -316,7 +362,7 @@ struct ConnectCardEditor: View {
                     PhotosPicker(selection: $pickedItem, matching: .images) { Text(pickTitle) }
                     .pointerStyle(.link)
                     if editor.hasPhoto {
-                        Button(L("사진 빼기", "Remove photo")) { editor.removePhoto() }
+                        Button(L("사진 삭제", "Remove photo")) { editor.removePhoto() }
                     }
                 }
             } header: {
@@ -340,7 +386,7 @@ struct ConnectCardEditor: View {
             } header: {
                 Text(L("링크", "Links"))
             } footer: {
-                Text(L("https:// 로 시작하는 주소를 3개까지 넣을 수 있어요.", "Up to 3 addresses that start with https://."))
+                Text(L("https://로 시작하는 주소를 3개까지 넣을 수 있어요.", "Up to 3 addresses that start with https://."))
             }
             Section {
                 if editor.handleEditable {
@@ -352,7 +398,7 @@ struct ConnectCardEditor: View {
                     LabeledContent(L("반지가 여는 주소", "What the ring opens"), value: ConnectCopy.ringLink(editor.handle))
                 }
                 if editor.confirmingRename {
-                    ConnectRenameConfirmation(editor: editor) { save() }
+                    ConnectRenameConfirmation(editor: editor) { Task { _ = await editor.save(into: model, confirmedRename: true) } }
                 }
                 if editor.isNew {
                     Text(ConnectCopy.macCreateNote)
@@ -366,7 +412,8 @@ struct ConnectCardEditor: View {
                             .overlay { if editor.saving { ProgressView().controlSize(.small) } }
                     }
                     .fixedSize()
-                    .disabled(editor.saving)
+                    .disabled(!editor.canSubmit)
+                    .accessibilityLabel(editor.saving ? L("저장하는 중", "Saving") : (editor.isNew ? L("명함 만들기", "Create card") : L("저장", "Save")))
                     ConnectEditorStatus(editor: editor)
                 }
             } header: {

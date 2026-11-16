@@ -55,47 +55,85 @@ final class ConnectCardModel {
         return []
     }
 
-    /// Pairings shown with main's actions: only while the relay lists no card.
-    var shownPairings: [ConnectHandle] { cards.isEmpty ? pairings : [] }
+    /// Pairings shown with main's actions: every pairing that is not one of the relay's cards.
+    var shownPairings: [ConnectHandle] { pairings.filter { pairing in !cards.contains { $0.ownerId == pairing.relayOwnerId } } }
+
+    /// Counts saves, so a load that started before a save never replaces its result.
+    private var generation = 0
+    private var syncedOwners: Set<String> = []
 
     func load() async {
         #if DEBUG
         if fixed { return }
         #endif
         let client = client
+        let started = generation
         async let loadedPairings = try? client.pairings()
         if cards.isEmpty { phase = .loading }
+        var found: [ConnectOwnerCard]?
         do {
-            let found = try await client.mine()
+            found = try await client.mine()
+        } catch ConnectError.signInRequired {
+            if generation == started { phase = .notSignedIn }
+        } catch {
+            // A cancelled load (the view went away) says nothing about the service.
+            if Task.isCancelled || error is CancellationError {
+                if cards.isEmpty { phase = .loading }
+            } else if generation == started {
+                // Cards already on screen stay; the line under them says the refresh failed.
+                if cards.isEmpty { phase = .unreachable } else { refreshFailed = true }
+            }
+        }
+        if let found, generation == started {
             phase = found.isEmpty ? .noCard : .cards(found)
             refreshFailed = false
-        } catch ConnectError.signInRequired {
-            phase = .notSignedIn
-        } catch {
-            // Cards already on screen stay; the line under them says the refresh failed.
-            if cards.isEmpty { phase = .unreachable } else { refreshFailed = true }
+            // The relay's copy is loaded now; a photo uploaded in this session gives way to it.
+            uploadedPhotos = uploadedPhotos.filter { id, _ in found.contains { $0.ownerId == id && $0.photoUrl == nil } }
         }
         if let loaded = await loadedPairings {
             pairings = loaded.sorted {
                 let order = $0.handle.localizedStandardCompare($1.handle)
                 return order == .orderedSame ? $0.relayOwnerId < $1.relayOwnerId : order == .orderedAscending
             }
+            // A relay card ARCA does not list yet: ask the server to record it, once per card.
+            let missing = (found ?? []).filter { card in !loaded.contains { $0.relayOwnerId == card.ownerId } && !syncedOwners.contains(card.ownerId) }
+            if !missing.isEmpty {
+                syncedOwners.formUnion(missing.map(\.ownerId))
+                if let synced = try? await client.sync() { pairings = synced }
+            }
         }
+    }
+
+    /// The account behind this install changed: forget the proof and reload.
+    func accountChanged() async {
+        await client.resetProof()
+        syncedOwners = []
+        await load()
     }
 
     /// Shows a saved card at once; the next load reads it back from the relay.
     func adopt(_ saved: ConnectOwnerCard, photo: Data?) {
+        generation += 1
         if let photo { uploadedPhotos[saved.ownerId] = photo } else if saved.photoUrl == nil { uploadedPhotos[saved.ownerId] = nil }
         var current = cards
         if let index = current.firstIndex(where: { $0.ownerId == saved.ownerId }) { current[index] = saved } else { current.append(saved) }
         phase = .cards(current)
     }
 
-    func editorModel(for request: ConnectEditorRequest) -> ConnectEditorModel {
+    /// A new card's form starts with the ARCA profile the "My card" preview shows.
+    func editorModel(for request: ConnectEditorRequest, profile: ArcaProfileClient.Profile? = nil) -> ConnectEditorModel {
         #if DEBUG
         if let fixtureEditor, fixtureEditor.0 == request { return fixtureEditor.1 }
         #endif
-        return ConnectEditorModel(client: client, ownerId: request.ownerId)
+        // The same name the Profile header shows, without its "Me" placeholder.
+        let name = [profile?.displayName, AccountDefaults.string("cloudAccountName"), UserDefaults.standard.string(forKey: "ownerName")]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
+        let prefill = request.ownerId == nil
+            ? ConnectCard(name: String(name.prefix(ConnectCard.nameLimit)),
+                          company: String((profile?.company ?? "").prefix(ConnectCard.companyLimit)),
+                          bio: String((profile?.headline ?? "").prefix(ConnectCard.bioLimit)))
+            : nil
+        return ConnectEditorModel(client: client, ownerId: request.ownerId, prefill: prefill)
     }
 
     #if DEBUG
@@ -117,8 +155,9 @@ final class ConnectEditorModel {
     enum Stage: Equatable { case loading, ready, failed }
 
     let client: ConnectCardClient
-    let ownerId: String?
     var stage: Stage
+    /// The card as the relay has it. Set as soon as a create or rename succeeds,
+    /// so a retry continues instead of starting over.
     var existing: ConnectOwnerCard?
     var handle = ""
     var card = ConnectCard()
@@ -132,21 +171,29 @@ final class ConnectEditorModel {
     var error: ConnectError?
     /// Shown after the first save attempt so an untouched new card isn't red.
     var attempted = false
+    /// The rename confirmation is open; only "Change handle" renames.
     var confirmingRename = false
     var saved = false
+    /// A card was created here but the Keychain refused its owner token.
+    var keyLost = false
+    /// The card text the relay already has, so a retry does not resend it.
+    private var savedCard: ConnectCard?
     #if DEBUG
     /// A fixture keeps its stage; `start()` does not load.
     var fixed = false
     #endif
 
-    init(client: ConnectCardClient, ownerId: String?) {
+    init(client: ConnectCardClient, ownerId: String?, prefill: ConnectCard? = nil) {
         self.client = client
-        self.ownerId = ownerId
         stage = ownerId == nil ? .ready : .loading
+        if let ownerId { existing = ConnectOwnerCard(ownerId: ownerId, handle: "") }
+        if let prefill { card = prefill }
     }
 
-    var isNew: Bool { ownerId == nil }
-    var handleChanged: Bool { existing.map { $0.handle != handle } ?? false }
+    var ownerId: String? { existing?.ownerId }
+    /// No card exists on the relay yet: the editor creates one.
+    var isNew: Bool { existing == nil }
+    var handleChanged: Bool { existing.map { $0.handle != ConnectRules.normalizedHandle(handle) } ?? false }
     var handleEditable: Bool { isNew || canRename }
     var composed: ConnectCard {
         var out = card
@@ -154,7 +201,7 @@ final class ConnectEditorModel {
         return out.normalized
     }
     var problems: [ConnectCardProblem] { composed.problems }
-    var handleValid: Bool { ConnectRules.isValidHandle(handle) }
+    var handleValid: Bool { ConnectRules.isValidHandle(ConnectRules.normalizedHandle(handle)) }
     var photoURL: String? {
         if case .remove = photo { return nil }
         return existing?.photoUrl
@@ -163,6 +210,8 @@ final class ConnectEditorModel {
         if case .remove = photo { return false }
         return pickedPhoto != nil || existing?.photoUrl != nil
     }
+    /// Done / Save do nothing while saving or while the rename confirmation is open.
+    var canSubmit: Bool { !saving && !confirmingRename }
 
     /// Reads the card from the relay before anything can be edited.
     func start() async {
@@ -179,10 +228,14 @@ final class ConnectEditorModel {
             }
             fill(found, canRename: await client.canRename(ownerId: ownerId))
             stage = .ready
+        } catch is CancellationError {
+            stage = .loading
         } catch let failure as ConnectError {
+            if Task.isCancelled { return }
             error = failure
             stage = .failed
         } catch {
+            if Task.isCancelled { return }
             self.error = .network
             stage = .failed
         }
@@ -192,6 +245,7 @@ final class ConnectEditorModel {
         existing = found
         handle = found.handle
         card = found.card ?? ConnectCard()
+        savedCard = found.card?.normalized
         links = Array((card.links + ["", "", ""]).prefix(max(3, card.links.count)))
         self.canRename = canRename
     }
@@ -204,19 +258,23 @@ final class ConnectEditorModel {
         error = nil
         pickedPhoto = jpeg
         photo = .replace(jpeg)
+        saved = false
     }
 
     func removePhoto() {
         pickedPhoto = nil
         photo = existing?.photoUrl == nil ? .keep : .remove
+        saved = false
     }
 
-    /// First step of saving: validates, and asks to confirm a handle change.
+    /// Done / Save: validates, and opens the rename confirmation instead of
+    /// saving when the handle changed. True when the save may start now.
     func requestSave() -> Bool {
+        guard canSubmit else { return false }
         attempted = true
         saved = false
         guard problems.isEmpty, handleValid else { return false }
-        if handleChanged && !confirmingRename {
+        if handleChanged {
             confirmingRename = true
             return false
         }
@@ -228,24 +286,63 @@ final class ConnectEditorModel {
         if let existing { handle = existing.handle }
     }
 
-    func save(into model: ConnectCardModel?) async -> Bool {
+    /// Runs one save; a second call while one runs does nothing. "Change handle"
+    /// passes `confirmedRename`; every other caller is refused while the
+    /// confirmation is open.
+    func save(into model: ConnectCardModel?, confirmedRename: Bool = false) async -> Bool {
+        guard !saving, !confirmingRename || confirmedRename else { return false }
+        guard !handleChanged || confirmedRename else {
+            confirmingRename = true
+            return false
+        }
         saving = true
         error = nil
         defer { saving = false }
+        let text = composed
+        let sendCard: ConnectCard? = savedCard == text ? nil : text
         do {
-            let result = try await client.save(existing: existing, handle: handle, card: composed, photo: photo)
-            model?.adopt(result, photo: pickedPhoto)
-            existing = result
-            handle = result.handle
-            photo = .keep
+            let outcome = try await client.save(existing: existing, handle: handle, card: sendCard, photo: photo)
+            finish(outcome.card, cardSent: true, photoSent: true, keyKept: outcome.keyKept, model: model)
             confirmingRename = false
             saved = true
             return true
-        } catch let failure as ConnectError {
-            error = failure
         } catch {
-            self.error = .network
+            if let card = error.card {
+                finish(card, cardSent: error.cardSaved, photoSent: error.photoSaved, keyKept: error.keyKept, model: model)
+                confirmingRename = false
+            }
+            self.error = error.error
+            return false
         }
-        return false
+    }
+
+    /// Where the iPhone editor scrolls after Done: the first field the user must fix.
+    var problemAnchor: String? {
+        switch error {
+        case .handleTaken?, .badHandle?, .tooManyCards?, .renameNeedsOwnerToken?: return "ring"
+        case .badLinks?: return "links"
+        case .badCard?: return "about"
+        case .some: return "status"
+        case nil: break
+        }
+        guard attempted else { return keyLost ? "status" : nil }
+        if problems.contains(where: { if case .nameMissing = $0 { true } else if case .tooLong = $0 { true } else { false } }) { return "about" }
+        if !problems.isEmpty { return "links" }
+        if !handleValid { return "ring" }
+        return keyLost ? "status" : nil
+    }
+
+    /// Remembers what reached the relay.
+    private func finish(_ result: ConnectOwnerCard, cardSent: Bool, photoSent: Bool, keyKept: Bool, model: ConnectCardModel?) {
+        // A card created here can be renamed here, as long as its key was kept.
+        if existing == nil { canRename = keyKept }
+        var result = result
+        if !cardSent { result.card = existing?.card }
+        existing = result
+        handle = result.handle
+        if cardSent { savedCard = composed }
+        if photoSent { photo = .keep }
+        if !keyKept { keyLost = true }
+        model?.adopt(result, photo: photoSent ? pickedPhoto : nil)
     }
 }
