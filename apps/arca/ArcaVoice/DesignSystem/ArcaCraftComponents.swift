@@ -236,6 +236,9 @@ struct ArcaActionCard<Action: View>: View {
     var caption: String
     var symbol: String
     var symbolAsset: String? = nil
+    #if os(macOS)
+    var symbolSize: CGFloat = 18
+    #endif
     var captionLineLimit: Int? = nil
     var captionInsets = EdgeInsets()
     var selected = false
@@ -259,7 +262,11 @@ struct ArcaActionCard<Action: View>: View {
                             if let symbolAsset {
                                 Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
                             } else {
+                                #if os(macOS)
+                                Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
+                                #else
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                                #endif
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 captionText
@@ -275,7 +282,12 @@ struct ArcaActionCard<Action: View>: View {
                             if let symbolAsset {
                                 Image(symbolAsset).resizable().renderingMode(.template).frame(width: 18, height: 18)
                             } else {
+                                #if os(macOS)
+                                Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
+                                    .frame(width: symbolSize == 18 ? nil : 18)
+                                #else
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                                #endif
                             }
                             captionText.arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                 .lineLimit(captionLineLimit ?? (trailingLabel == nil ? nil : 1))
