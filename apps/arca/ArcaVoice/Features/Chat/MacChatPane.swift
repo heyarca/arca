@@ -185,6 +185,7 @@ struct CompanionChatInput: View {
                 Button { choosingImage = true } label: {
                     Image(systemName: "plus").font(.system(size: 20))
                         .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).arcaInteractiveCursor().accessibilityLabel(L("사진 첨부", "Attach photo"))
             }
