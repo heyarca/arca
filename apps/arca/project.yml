@@ -51,6 +51,21 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         CODE_SIGN_ENTITLEMENTS: ArcaVoice/Support/ArcaVoice-macOS.entitlements
 
+  MarkdownTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MarkdownTests
+      - path: ArcaVoice/Features/Shared/MarkdownParsing.swift
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - MarkdownTests
+
   ARCA:
     type: application
     supportedDestinations: [iOS, macOS]

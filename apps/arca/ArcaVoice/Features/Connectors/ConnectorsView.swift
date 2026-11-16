@@ -52,6 +52,29 @@ struct ConnectorsView: View {
     }
 
     private var content: some View {
+        #if os(macOS)
+        macContent
+            .navigationTitle(L("커넥터", "Connectors"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .refreshable { await refreshAndPrune() }
+            .task {
+                loadScopedSettings()
+                setDefaultObsidianVaultIfNeeded()
+                await refreshAndPrune()
+            }
+            .fileImporter(isPresented: $showingVaultPicker, allowedContentTypes: [.folder]) { result in
+                switch result {
+                case .success(let url):
+                    obsidianVaultPath = url.path
+                    AccountDefaults.set(url.path, for: "obsidianVaultPath")
+                    obsidianExportResult = nil
+                case .failure(let error):
+                    obsidianExportResult = error.localizedDescription
+                }
+            }
+        #else
             List {
                 Section {
                     headerCard
@@ -111,7 +134,7 @@ struct ConnectorsView: View {
                                             : L("가져오기", "Import"),
                                           systemImage: "arrow.down.circle")
                                 }
-                                .tint(ConnectorPalette.ember)
+                                .tint(ConnectorStyle.accent)
                             }
                         }
                     }
@@ -163,8 +186,8 @@ struct ConnectorsView: View {
                 Section {
                     Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 ARCA 기억으로 가져올 수 있어요.",
                            "Connect services through your Composio account. ARCA can bring what's in them into its memory."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(ConnectorStyle.captionFont)
+                        .foregroundStyle(ConnectorStyle.secondaryText)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
@@ -172,12 +195,17 @@ struct ConnectorsView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(ArcaTheme.bg.ignoresSafeArea())
+            #if !os(macOS)
             .arcaLegacyDark()
+            #endif
             #if os(macOS)
             // NavigationLink destinations don't inherit SettingsView's own
             // .frame — without this, the List reports no intrinsic size and
             // the whole sheet collapses to just the nav bar on push.
             .frame(minWidth: 440, minHeight: 500)
+            .font(ArcaFont.font(13))
+            .foregroundStyle(ArcaTheme.ink)
+            .tint(ArcaTheme.o1)
             #endif
             .navigationTitle(L("커넥터", "Connectors"))
             #if os(iOS)
@@ -199,14 +227,70 @@ struct ConnectorsView: View {
                     obsidianExportResult = error.localizedDescription
                 }
             }
+        #endif
     }
 
+    #if os(macOS)
+    private var macContent: some View {
+        MacConnectorsPage {
+            Section {
+                MacConnectorsSummary(isSyncing: isSyncing, connectedCount: hub.accounts.count,
+                    summary: hub.lastPullSummary, error: connectError ?? hub.lastError, onSync: syncAll)
+            }
+            Section(L("캘린더", "Calendar")) { CalendarConnectorRow() }
+            Section(L("몸", "Body")) { AppleHealthConnectorRow() }
+            Section(L("Composio 커넥터", "Composio connectors")) {
+                MacConnectorBatchHeader(allSelected: allDisconnectedSelected,
+                    selectedCount: selectedDisconnectedSlugs.count, isBusy: isBatchConnecting,
+                    isEmpty: disconnectedConnectors.isEmpty,
+                    onSelectAll: toggleAllDisconnected, onConnect: connectSelected)
+                ForEach(ConnectorHub.catalog) { connector in
+                    ConnectorRow(connector: connector, accountId: hub.accounts[connector.slug],
+                        identity: hub.identities[connector.slug],
+                        isSelected: selectedSlugs.contains(connector.slug),
+                        isPending: pendingConnectionSlugs.contains(connector.slug) && hub.accounts[connector.slug] == nil,
+                        isConnecting: connectingSlug == connector.slug, isPulling: pullingSlug == connector.slug,
+                        onSelect: { toggleSelection(connector) }, onConnect: { connect(connector) },
+                        onPull: { pullOne(connector) })
+                        .swipeActions(edge: .trailing) {
+                            if hub.accounts[connector.slug] != nil {
+                                Button(action: { pullOne(connector) }) {
+                                    Label(connector.slug == "SLACK"
+                                            ? L("Slack 대화 가져오기", "Import Slack threads")
+                                            : L("가져오기", "Import"), systemImage: "arrow.down.circle")
+                                }
+                                .buttonStyle(.automatic)
+                                .tint(ConnectorStyle.accent)
+                            }
+                        }
+                }
+            }
+            Section {
+                ObsidianConnectorRow(vaultPath: obsidianVaultPath, isExporting: isExportingObsidian,
+                    isImporting: isImportingObsidian, resultText: obsidianExportResult,
+                    onChooseFolder: { showingVaultPicker = true }, onExport: exportToObsidian, onImport: importFromObsidian)
+                MembaseConnectorRow(isImporting: isImportingMembase, resultText: membaseResult, onImport: importFromMembase)
+                NotionDBConnectorRow(databaseRef: $notionDatabaseRef, autoSync: $notionAutoSync,
+                    isChecking: isCheckingNotion, resultText: notionResult,
+                    onCommitReference: saveNotionDatabaseRef, onToggleAutoSync: saveNotionAutoSync, onCheck: checkNotionDatabase)
+            } header: {
+                Text(L("기타 커넥터", "Other connectors"))
+            } footer: {
+                Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 ARCA 기억으로 가져올 수 있어요.",
+                       "Connect services through your Composio account. ARCA can bring what's in them into its memory."))
+            }
+        }
+        .frame(minWidth: 440, minHeight: 500)
+    }
+    #endif
+
+    #if !os(macOS)
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("ARCA가 미리 알아야 할 서비스를 연결해요.",
                    "Connect the services ARCA should know about."))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .font(ConnectorStyle.titleFont)
+                .foregroundStyle(ConnectorStyle.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
             Button(action: syncAll) {
@@ -218,32 +302,36 @@ struct ConnectorsView: View {
                     }
                     Text(isSyncing ? L("동기화하는 중이에요", "Syncing") : L("지금 동기화하기", "Sync now"))
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black)
+                .font(ConnectorStyle.titleFont)
+                .foregroundStyle(ConnectorStyle.buttonInk)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(ConnectorPalette.ember, in: Capsule())
+                .background(ConnectorStyle.buttonFill, in: Capsule())
             }
             .buttonStyle(.arcaPress)
             .disabled(isSyncing)
 
             if !hub.lastPullSummary.isEmpty {
                 Text(hub.lastPullSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(ConnectorStyle.captionFont)
+                    .foregroundStyle(ConnectorStyle.secondaryText)
             }
             Text(L("\(hub.accounts.count)개 연결했어요. 가져온 내용은 기억에 저장돼요.",
                    "\(hub.accounts.count) connected. What comes in is saved to memory."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(ConnectorStyle.captionFont)
+                .foregroundStyle(ConnectorStyle.secondaryText)
             if let error = connectError ?? hub.lastError {
                 Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(ConnectorStyle.captionFont)
+                    .foregroundStyle(ConnectorStyle.warning)
             }
         }
         .padding(16)
+        #if os(macOS)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        #else
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        #endif
     }
 
     private var batchConnectHeader: some View {
@@ -251,11 +339,11 @@ struct ConnectorsView: View {
             Button(action: toggleAllDisconnected) {
                 HStack(spacing: 8) {
                     Image(systemName: allDisconnectedSelected ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(allDisconnectedSelected ? ConnectorPalette.green : .secondary)
+                        .foregroundStyle(allDisconnectedSelected ? ConnectorStyle.connected : ConnectorStyle.secondary)
                     Text(L("모두 선택", "Select all"))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ConnectorStyle.ink)
                 }
-                .font(.subheadline.weight(.semibold))
+                .font(ConnectorStyle.titleFont)
             }
             .buttonStyle(.arcaPress)
             .disabled(disconnectedConnectors.isEmpty)
@@ -272,17 +360,19 @@ struct ConnectorsView: View {
                     Text(L("선택한 \(selectedDisconnectedSlugs.count)개 연결하기",
                            "Connect selected (\(selectedDisconnectedSlugs.count))"))
                 }
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.black)
+                .font(ConnectorStyle.actionFont)
+                .foregroundStyle(ConnectorStyle.buttonInk)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(ConnectorPalette.ember, in: Capsule())
+                .background(ConnectorStyle.buttonFill, in: Capsule())
             }
             .buttonStyle(.arcaPress)
             .disabled(selectedDisconnectedSlugs.isEmpty || isBatchConnecting)
         }
         .padding(.horizontal, 2)
     }
+
+    #endif
 
     private var allDisconnectedSelected: Bool {
         let slugs = Set(disconnectedConnectors.map(\.slug))
@@ -542,6 +632,38 @@ enum ConnectorPalette {
     static let green = Color(red: 0.32, green: 0.86, blue: 0.45)
 }
 
+private enum ConnectorStyle {
+    #if os(macOS)
+    static let ink = ArcaTheme.ink
+    static let secondary = ArcaTheme.dim
+    static let secondaryText = ArcaTheme.dim
+    static let accent = ArcaTheme.o1
+    static let connected = SettingsStatusColor.success
+    static let connectedInk = ArcaTheme.bg
+    static let buttonFill = ArcaTheme.primaryButton
+    static let buttonInk = ArcaTheme.primaryGlyph
+    static let warning = ArcaTheme.o1
+    static let titleFont = ArcaFont.font(15, weight: .semibold)
+    static let headlineFont = ArcaFont.font(16, weight: .semibold)
+    static let captionFont = ArcaFont.font(13)
+    static let actionFont = ArcaFont.font(13, weight: .bold)
+    #else
+    static let ink = Color.white
+    static let secondary = Color.secondary
+    static let secondaryText = HierarchicalShapeStyle.secondary
+    static let accent = ConnectorPalette.ember
+    static let connected = ConnectorPalette.green
+    static let connectedInk = Color.black
+    static let buttonFill = ConnectorPalette.ember
+    static let buttonInk = Color.black
+    static let warning = Color.orange
+    static let titleFont = Font.subheadline.weight(.semibold)
+    static let headlineFont = Font.headline
+    static let captionFont = Font.caption
+    static let actionFont = Font.caption.weight(.bold)
+    #endif
+}
+
 private struct ConnectorRow: View {
     let connector: ConnectorInfo
     let accountId: String?
@@ -558,17 +680,25 @@ private struct ConnectorRow: View {
     private var isConnected: Bool { accountId != nil }
 
     var body: some View {
+        #if os(macOS)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { macIdentity; Spacer(minLength: 12); macActions }
+            VStack(alignment: .leading, spacing: 12) { macIdentity; macActions }
+        }
+        .padding(.vertical, 4)
+        .buttonStyle(MacSettingsButtonStyle())
+        #else
         HStack(spacing: 12) {
             if isConnected {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(ConnectorPalette.green)
+                    .foregroundStyle(ConnectorStyle.connected)
                     .frame(width: 24)
             } else {
                 Button(action: onSelect) {
                     Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                         .font(.system(size: 18))
-                        .foregroundStyle(isSelected ? ConnectorPalette.green : .secondary)
+                        .foregroundStyle(isSelected ? ConnectorStyle.connected : ConnectorStyle.secondary)
                         .frame(width: 24)
                 }
                 .buttonStyle(.arcaPress)
@@ -580,11 +710,11 @@ private struct ConnectorRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(connector.displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(ConnectorStyle.titleFont)
+                    .foregroundStyle(ConnectorStyle.ink)
                 Text(statusText)
-                    .font(.caption)
-                    .foregroundStyle(isConnected ? ConnectorPalette.green : .secondary)
+                    .font(ConnectorStyle.captionFont)
+                    .foregroundStyle(isConnected ? ConnectorStyle.connected : ConnectorStyle.secondary)
                     .lineLimit(1)
             }
 
@@ -602,8 +732,8 @@ private struct ConnectorRow: View {
                              ? L("Slack 대화 가져오기", "Import Slack threads")
                              : L("가져오기", "Import"))
                     }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .font(ConnectorStyle.actionFont)
+                    .foregroundStyle(ConnectorStyle.secondaryText)
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(isPulling)
@@ -626,20 +756,86 @@ private struct ConnectorRow: View {
             }
         }
         .padding(14)
+        #if os(macOS)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        #else
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        #endif
+        #endif
     }
+
+    #if os(macOS)
+    private var macIdentity: some View {
+        HStack(spacing: 12) {
+            if isConnected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 18)).foregroundStyle(SettingsStatusColor.success)
+                    .frame(width: 44, height: 44)
+            } else {
+                Button(action: onSelect) {
+                    Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 18))
+                }
+                .accessibilityLabel(L("선택", "Select") + " " + connector.displayName)
+                .accessibilityValue(isSelected ? L("선택됨", "Selected") : L("선택 안 됨", "Not selected"))
+                .disabled(isPending)
+            }
+            BrandMark(slug: connector.toolkitSlug, tile: connector.brandColor)
+                .opacity(isConnected ? 1 : 0.55)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(connector.displayName).arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                Text(statusText).arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(isConnected ? SettingsStatusColor.success : ArcaTheme.dim)
+            }
+        }
+    }
+
+    @ViewBuilder private var macActions: some View {
+        if isConnected {
+            HStack(spacing: 12) { macConnectedActions }
+        } else if isPending {
+            ProgressView().controlSize(.small)
+        } else {
+            Button(action: onConnect) {
+                HStack(spacing: 8) {
+                    if isConnecting { ProgressView().controlSize(.small) }
+                    Text(L("연결", "Connect"))
+                }
+            }
+            .disabled(isConnecting)
+        }
+    }
+
+    @ViewBuilder private var macConnectedActions: some View {
+        Button(action: onPull) {
+            HStack(spacing: 8) {
+                if isPulling { ProgressView().controlSize(.small) }
+                else { Image(systemName: "arrow.down.circle") }
+                Text(connector.slug == "SLACK" ? L("Slack 대화 가져오기", "Import Slack threads") : L("가져오기", "Import"))
+            }
+        }
+        .disabled(isPulling)
+        Text(L("연결됨", "Connected"))
+            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            .foregroundStyle(SettingsStatusColor.success)
+    }
+    #endif
 
     private func pill(text: String, filled: Bool) -> some View {
         Text(text)
-            .font(.caption.weight(.bold))
-            .foregroundStyle(filled ? Color.black : ConnectorPalette.ember)
+            #if os(macOS)
+            .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+            #else
+            .font(ConnectorStyle.actionFont)
+            #endif
+            .foregroundStyle(filled ? ConnectorStyle.connectedInk : ConnectorStyle.accent)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background {
                 if filled {
-                    Capsule().fill(ConnectorPalette.green)
+                    Capsule().fill(ConnectorStyle.connected)
                 } else {
-                    Capsule().strokeBorder(ConnectorPalette.ember, lineWidth: 1.5)
+                    Capsule().strokeBorder(ConnectorStyle.accent, lineWidth: 1.5)
                 }
             }
     }
@@ -683,22 +879,48 @@ private struct CalendarConnectorRow: View {
     var body: some View {
         NavigationLink {
             CalendarConnectView()
+                    #if os(macOS)
+                    .macProfileDestination()
+                    #endif
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "calendar.badge.checkmark")
                     .font(.title3)
-                    .foregroundStyle(ConnectorPalette.ember)
+                    .foregroundStyle(ConnectorStyle.accent)
                     .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("캘린더 연결", "Calendar")).font(.headline)
-                    Text(status).font(.caption)
-                        .foregroundStyle(connection.isConnected ? ConnectorPalette.green : .secondary)
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("캘린더 연결", "Calendar"))
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                    Text(status).arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(connection.isConnected ? ConnectorStyle.connected : ConnectorStyle.secondary)
                 }
+                #else
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("캘린더 연결", "Calendar")).font(ConnectorStyle.headlineFont)
+                    Text(status).font(ConnectorStyle.captionFont)
+                        .foregroundStyle(connection.isConnected ? ConnectorStyle.connected : ConnectorStyle.secondary)
+                }
+                #endif
                 Spacer()
+                #if os(macOS)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ArcaTheme.dim).accessibilityHidden(true)
+                #endif
             }
+            #if os(macOS)
+            .foregroundStyle(ArcaTheme.ink)
+            .contentShape(Rectangle())
+            #else
             .padding(14)
             .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+            #endif
         }
+        #if os(macOS)
+        .buttonStyle(.plain)
+        .arcaInteractiveCursor()
+        #endif
         .task { await connection.refresh() }
     }
 }
@@ -738,9 +960,9 @@ private struct AppleHealthConnectorRow: View {
 
     private var statusColor: Color {
         switch vitals.healthLink {
-        case .measuring, .relayed: return ConnectorPalette.green
-        case .askedNoData: return ConnectorPalette.ember
-        case .notAsked, .awaitingPhone, .unavailableHere: return .secondary
+        case .measuring, .relayed: return ConnectorStyle.connected
+        case .askedNoData: return ConnectorStyle.accent
+        case .notAsked, .awaitingPhone, .unavailableHere: return ConnectorStyle.secondary
         }
     }
 
@@ -748,13 +970,25 @@ private struct AppleHealthConnectorRow: View {
         VStack(alignment: .leading, spacing: 2) {
             if let summary = vitals.healthDataSummary {
                 Text(summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    .foregroundStyle(ConnectorStyle.secondaryText)
             } else {
                 Text(L("수면 · HRV · 안정심박 · 활동",
                        "Sleep · HRV · resting heart rate · activity"))
-                    .font(.caption)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.mute)
+                    #else
                     .foregroundStyle(.secondary.opacity(0.7))
+                    #endif
             }
 
             switch vitals.healthLink {
@@ -765,32 +999,68 @@ private struct AppleHealthConnectorRow: View {
                 (ArcaLanguage.isKorean
                     ? Text("\(at, style: .relative) 전에 이 기기에서 읽었어요")
                     : Text("Read on this device \(at, style: .relative) ago"))
-                    .font(.caption)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.mute)
+                    #else
                     .foregroundStyle(.secondary.opacity(0.8))
+                    #endif
             case .relayed(_, let at):
                 (ArcaLanguage.isKorean
                     ? Text("\(at, style: .relative) 전에 아이폰에서 받았어요. 맥은 아이폰이 측정한 값을 받아요.")
                     : Text("Received from your iPhone \(at, style: .relative) ago. Your Mac gets what your iPhone measures."))
-                    .font(.caption)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.mute)
+                    #else
                     .foregroundStyle(.secondary.opacity(0.8))
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
             case .awaitingPhone:
                 Text(L("아이폰 ARCA에서 Apple 건강을 연결하면 이 맥에서도 볼 수 있어요.",
                        "Connect Apple Health in ARCA on your iPhone to see it on this Mac too."))
-                    .font(.caption)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.mute)
+                    #else
                     .foregroundStyle(.secondary.opacity(0.8))
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
             case .notAsked:
                 Text(L("연결하면 몰입 준비도, 수면, 스트레스를 볼 수 있어요. 애플워치가 기록한 값만 읽어서 배터리를 쓰지 않아요.",
                        "Connect it to see your readiness, sleep and stress. It only reads what your Apple Watch already recorded, so it uses no battery."))
-                    .font(.caption)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.mute)
+                    #else
                     .foregroundStyle(.secondary.opacity(0.8))
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
             case .askedNoData:
                 Text(L("아직 읽은 값이 없어요. 건강 앱 > 공유 > 앱에서 ARCA를 켜주세요.",
                        "Nothing has come in yet. Turn on ARCA in Health > Sharing > Apps."))
-                    .font(.caption)
-                    .foregroundStyle(.orange.opacity(0.9))
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    .foregroundStyle(ConnectorStyle.warning.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
             case .unavailableHere:
                 EmptyView()
@@ -820,7 +1090,11 @@ private struct AppleHealthConnectorRow: View {
                             .background(Capsule().strokeBorder(ConnectorPalette.ember, lineWidth: 1.5))
                     }
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
+                #endif
                 .disabled(isWorking)
             } else {
                 Button {
@@ -841,7 +1115,11 @@ private struct AppleHealthConnectorRow: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
+                #endif
                 .disabled(isWorking || vitals.isRefreshing)
             }
             #else
@@ -861,10 +1139,18 @@ private struct AppleHealthConnectorRow: View {
                     }
                     Text(L("지금 동기화", "Sync now"))
                 }
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
+                #if os(macOS)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                #else
+                .font(ConnectorStyle.actionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.secondaryText)
             }
+            #if os(macOS)
+            .buttonStyle(MacSettingsButtonStyle())
+            #else
             .buttonStyle(.arcaPress)
+            #endif
             .disabled(isWorking)
             #endif
         }
@@ -891,7 +1177,7 @@ private struct ObsidianConnectorRow: View {
             symbol: "shippingbox.fill",
             title: "Obsidian",
             status: isConnected ? L("연결됨", "Connected") : L("미연결", "Not connected"),
-            statusColor: isConnected ? ConnectorPalette.green : .secondary,
+            statusColor: isConnected ? ConnectorStyle.connected : ConnectorStyle.secondary,
             resultText: resultText
         ) {
             VStack(alignment: .trailing, spacing: 8) {
@@ -899,9 +1185,20 @@ private struct ObsidianConnectorRow: View {
                     Label(isConnected ? L("볼트 바꾸기", "Change vault") : L("볼트 고르기", "Choose vault"),
                           systemImage: "folder")
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(ConnectorPalette.ember)
+                #endif
+                #if os(macOS)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                #else
+                .font(ConnectorStyle.actionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.accent)
+                #if os(macOS)
+                .alignmentGuide(.trailing) { $0[.leading] }
+                #endif
 
                 Button(action: onExport) {
                     HStack(spacing: 6) {
@@ -913,11 +1210,22 @@ private struct ObsidianConnectorRow: View {
                         Text(L("기억 내보내기", "Export memory"))
                     }
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
+                #endif
+                #if os(macOS)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                #else
+                .font(ConnectorStyle.actionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.secondaryText)
                 .opacity(isConnected ? 1 : 0.5)
                 .disabled(!isConnected || isExporting)
+                #if os(macOS)
+                .alignmentGuide(.trailing) { $0[.leading] }
+                #endif
 
                 Button(action: onImport) {
                     HStack(spacing: 6) {
@@ -929,17 +1237,32 @@ private struct ObsidianConnectorRow: View {
                         Text(L("가져오기", "Import"))
                     }
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
+                #endif
+                #if os(macOS)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                #else
+                .font(ConnectorStyle.actionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.secondaryText)
                 .opacity(isConnected ? 1 : 0.5)
                 .disabled(!isConnected || isImporting)
+                #if os(macOS)
+                .alignmentGuide(.trailing) { $0[.leading] }
+                #endif
             }
         } detail: {
             if isConnected {
                 Text(vaultPath)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                    #else
+                    .font(ConnectorStyle.captionFont)
+                    #endif
+                    .foregroundStyle(ConnectorStyle.secondaryText)
                     .lineLimit(1)
             }
         }
@@ -958,7 +1281,7 @@ private struct MembaseConnectorRow: View {
             symbol: "brain.head.profile",
             title: "membase",
             status: L("읽기 전용", "Read-only"),
-            statusColor: .secondary,
+            statusColor: ConnectorStyle.secondary,
             resultText: resultText
         ) {
             Button(action: onImport) {
@@ -970,10 +1293,18 @@ private struct MembaseConnectorRow: View {
                     }
                     Text(L("기억 가져오기", "Import memory"))
                 }
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
+                #if os(macOS)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                #else
+                .font(ConnectorStyle.actionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.secondaryText)
             }
+            #if os(macOS)
+            .buttonStyle(MacSettingsButtonStyle())
+            #else
             .buttonStyle(.arcaPress)
+            #endif
             .disabled(isImporting)
         } detail: {
             EmptyView()
@@ -1007,16 +1338,23 @@ private struct NotionDBConnectorRow: View {
             symbol: "tablecells.fill",
             title: "Notion DB",
             status: isConfigured ? (autoSync ? "자동 업데이트 켜짐" : "연결됨 · 자동 업데이트 꺼짐") : "연결 전",
-            statusColor: isConfigured ? (autoSync ? ConnectorPalette.green : .secondary) : .secondary,
+            statusColor: isConfigured ? (autoSync ? ConnectorStyle.connected : ConnectorStyle.secondary) : ConnectorStyle.secondary,
             resultText: resultText
         ) {
             VStack(alignment: .trailing, spacing: 8) {
                 Toggle("회의 후 자동 업데이트", isOn: $autoSync)
                     .toggleStyle(.switch)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                    #else
+                    .font(ConnectorStyle.actionFont)
+                    #endif
+                    .foregroundStyle(ConnectorStyle.secondaryText)
                     .disabled(!isConfigured)
                     .onChange(of: autoSync) { _, _ in onToggleAutoSync() }
+                    #if os(macOS)
+                    .alignmentGuide(.trailing) { $0[.leading] }
+                    #endif
 
                 Button(action: onCheck) {
                     HStack(spacing: 6) {
@@ -1028,22 +1366,37 @@ private struct NotionDBConnectorRow: View {
                         Text("연결 확인하기")
                     }
                 }
+                #if os(macOS)
+                .buttonStyle(MacSettingsButtonStyle())
+                #else
                 .buttonStyle(.arcaPress)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(ConnectorPalette.ember)
+                #endif
+                #if os(macOS)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                #else
+                .font(ConnectorStyle.actionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.accent)
                 .opacity(isConfigured ? 1 : 0.5)
                 .disabled(!isConfigured || isChecking)
+                #if os(macOS)
+                .alignmentGuide(.trailing) { $0[.leading] }
+                #endif
             }
         } detail: {
             // Saved on every edit, not just on Enter — a pasted URL the user
             // clicks away from must not be lost.
             TextField(L("Notion 데이터베이스 주소를 붙여넣어 주세요", "Paste a Notion database URL"), text: $databaseRef)
-                .textFieldStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .macSettingsField(L("Notion 데이터베이스 주소를 붙여넣어 주세요", "Paste a Notion database URL"))
+                #if os(macOS)
+                .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
+                #else
+                .font(ConnectorStyle.captionFont)
+                #endif
+                .foregroundStyle(ConnectorStyle.secondaryText)
                 .onSubmit(onCommitReference)
                 .onChange(of: databaseRef) { _, _ in onCommitReference() }
-                .frame(maxWidth: 260)
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -1059,6 +1412,23 @@ private struct LocalConnectorCard<Actions: View, Detail: View>: View {
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 12) { identity; Spacer(minLength: 12); actions() }
+                VStack(alignment: .leading, spacing: 12) { identity; actions() }
+            }
+            detail().padding(.leading, 38)
+            if let resultText {
+                Text(resultText).arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(resultText.contains("필요") || resultText.contains("실패") ? ConnectorStyle.warning : ConnectorStyle.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 38)
+            }
+        }
+        .padding(.vertical, 6)
+        .buttonStyle(MacSettingsButtonStyle())
+        #else
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 17))
@@ -1067,16 +1437,16 @@ private struct LocalConnectorCard<Actions: View, Detail: View>: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(ConnectorStyle.titleFont)
+                    .foregroundStyle(ConnectorStyle.ink)
                 Text(status)
-                    .font(.caption)
+                    .font(ConnectorStyle.captionFont)
                     .foregroundStyle(statusColor)
                 detail()
                 if let resultText {
                     Text(resultText)
-                        .font(.caption)
-                        .foregroundStyle(resultText.contains("필요") || resultText.contains("실패") ? .orange : .secondary)
+                        .font(ConnectorStyle.captionFont)
+                        .foregroundStyle(resultText.contains("필요") || resultText.contains("실패") ? ConnectorStyle.warning : ConnectorStyle.secondary)
                         .lineLimit(2)
                 }
             }
@@ -1085,9 +1455,206 @@ private struct LocalConnectorCard<Actions: View, Detail: View>: View {
             actions()
         }
         .padding(14)
+        #if os(macOS)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        #else
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        #endif
+        #endif
+    }
+
+    #if os(macOS)
+    private var identity: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 20))
+                .foregroundStyle(statusColor).frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                Text(status).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(statusColor)
+            }
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+private struct MacConnectorsPage<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        List {
+            ForEach(sections: content()) { section in
+                Section {
+                    ForEach(section.content) { row in
+                        let isFirst = row.id == section.content.first?.id
+                        let isLast = row.id == section.content.last?.id
+                        card(section, row: row, isFirst: isFirst, isLast: isLast)
+                            .frame(maxWidth: 760)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: isFirst ? 9 : 0, leading: 18,
+                                bottom: isLast ? 9 : 0, trailing: 18))
+                    }
+                }
+                .listSectionSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(ArcaTheme.bg)
+        .foregroundStyle(ArcaTheme.ink)
+        .tint(ArcaTheme.ember)
+        .font(ArcaFont.font(15))
+        .buttonStyle(MacSettingsButtonStyle())
+        .toggleStyle(.switch)
+    }
+
+    private func card(_ section: SectionConfiguration, row: Subview, isFirst: Bool, isLast: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if isFirst, !section.header.isEmpty {
+                section.header
+                    .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if !isFirst {
+                Rectangle().fill(ArcaTheme.line).frame(height: 1).accessibilityHidden(true)
+            }
+            MacSettingsRow { row }
+            if isLast, !section.footer.isEmpty {
+                section.footer
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, isFirst ? 18 : 0)
+        .padding(.bottom, isLast ? 18 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ArcaTheme.surface, in: UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? 26 : 0, bottomLeadingRadius: isLast ? 26 : 0,
+            bottomTrailingRadius: isLast ? 26 : 0, topTrailingRadius: isFirst ? 26 : 0, style: .continuous))
     }
 }
+
+private struct MacConnectorsSummary: View {
+    let isSyncing: Bool
+    let connectedCount: Int
+    let summary: String
+    let error: String?
+    let onSync: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { title; Spacer(minLength: 12); syncButton }
+                VStack(alignment: .leading, spacing: 12) { title; syncButton }
+            }
+            if !summary.isEmpty {
+                Text(summary).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            }
+            Text(L("\(connectedCount)개 연결했어요. 가져온 내용은 기억에 저장돼요.",
+                   "\(connectedCount) connected. What comes in is saved to memory."))
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+            if let error {
+                Text(error).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .buttonStyle(MacSettingsButtonStyle())
+    }
+
+    private var title: some View {
+        Text(L("ARCA가 미리 알아야 할 서비스를 연결해요.", "Connect the services ARCA should know about."))
+            .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var syncButton: some View {
+        Button(action: onSync) {
+            HStack(spacing: 8) {
+                if isSyncing { ProgressView().controlSize(.small) }
+                else { Image(systemName: "arrow.triangle.2.circlepath") }
+                Text(isSyncing ? L("동기화하는 중이에요", "Syncing") : L("지금 동기화하기", "Sync now"))
+            }
+        }
+        .disabled(isSyncing)
+    }
+}
+
+private struct MacConnectorBatchHeader: View {
+    let allSelected: Bool
+    let selectedCount: Int
+    let isBusy: Bool
+    let isEmpty: Bool
+    let onSelectAll: () -> Void
+    let onConnect: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { actions }
+            VStack(alignment: .leading, spacing: 12) { actions }
+        }
+        .buttonStyle(MacSettingsButtonStyle())
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button(action: onSelectAll) {
+            Label(L("모두 선택", "Select all"), systemImage: allSelected ? "checkmark.square.fill" : "square")
+        }
+        .disabled(isEmpty)
+        Button(action: onConnect) {
+            HStack(spacing: 8) {
+                if isBusy { ProgressView().controlSize(.small) }
+                else { Image(systemName: "link.badge.plus") }
+                Text(L("선택한 \(selectedCount)개 연결하기", "Connect selected (\(selectedCount))"))
+            }
+        }
+        .disabled(selectedCount == 0 || isBusy)
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+extension ConnectorsView {
+    @MainActor static func presentationFixture(_ state: String) -> some View {
+        MacConnectorsPage {
+            Section {
+                MacConnectorsSummary(isSyncing: state == "busy", connectedCount: state == "empty" ? 0 : 2,
+                    summary: state == "long" ? "A synthetic workspace with a long connection summary that wraps across multiple lines." : "",
+                    error: state == "error" ? "Synthetic connection failed. Please try again after checking the service." : nil,
+                    onSync: {})
+            }
+            if state == "local" || state == "korean" {
+                Section(L("기타 커넥터", "Other connectors")) {
+                    ObsidianConnectorRow(vaultPath: "", isExporting: false, isImporting: false,
+                        resultText: nil, onChooseFolder: {}, onExport: {}, onImport: {})
+                    MembaseConnectorRow(isImporting: true, resultText: nil, onImport: {})
+                    NotionDBConnectorRow(databaseRef: .constant("https://example.invalid/synthetic-database"),
+                        autoSync: .constant(true), isChecking: false,
+                        resultText: "연결 실패: 예시 데이터베이스에 접근할 수 없어요. 공유 설정을 확인해 주세요.",
+                        onCommitReference: {}, onToggleAutoSync: {}, onCheck: {})
+                }
+            } else {
+                Section(L("Composio 커넥터", "Composio connectors")) {
+                    MacConnectorBatchHeader(allSelected: state == "busy", selectedCount: state == "empty" ? 0 : 2,
+                        isBusy: state == "busy", isEmpty: false, onSelectAll: {}, onConnect: {})
+                    ForEach(Array(ConnectorHub.catalog.prefix(3).enumerated()), id: \.offset) { index, connector in
+                        ConnectorRow(connector: state == "long" && index == 1
+                            ? ConnectorInfo(slug: "SYNTHETIC", displayName: "A synthetic connector with a very long workspace and service name",
+                                shortName: "Synthetic", symbol: "link", toolkitSlug: "slack", brandColor: ArcaTheme.surface2)
+                            : connector, accountId: state == "empty" ? nil : (index == 0 ? "synthetic-00000000" : nil),
+                            identity: nil, isSelected: index == 1, isPending: state == "busy" && index == 2,
+                            isConnecting: state == "busy" && index == 1, isPulling: state == "busy" && index == 0,
+                            onSelect: {}, onConnect: {}, onPull: {})
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
 
 #Preview {
     ConnectorsView()

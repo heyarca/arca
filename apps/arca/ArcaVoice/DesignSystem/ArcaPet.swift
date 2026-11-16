@@ -740,6 +740,9 @@ private struct PetGestures: ViewModifier {
                                          y: max(-1, min(1, (v.location.y - size / 2) / (size / 2))))
                     }
                     .onEnded { _ in finger = nil })
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
         } else {
             content
         }

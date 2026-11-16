@@ -6,13 +6,14 @@ import AppKit
 #endif
 
 /// One message in any ARCA chat surface, drawn with the shared Crafted
-/// components: user and assistant text as 22 pt bubbles, assistant replies
-/// with markdown, and task cards as action cards. Works on both schemes —
-/// the Mac chat window resolves the same tokens dark.
+/// components: user and assistant Markdown text as 22 pt bubbles,
+/// and task cards as action cards. Supports light and dark
+/// appearance on iPhone and Mac.
 struct ChatBubbleView: View {
     let message: ChatMessage
     var compact = false
     var showFace = true
+    var showsMacPlan = false
     var onSaveNote: ((String) -> Void)? = nil
 
     @State private var thoughtsExpanded = false
@@ -54,7 +55,7 @@ struct ChatBubbleView: View {
                 if !isUser { Spacer(minLength: 6) }
             }
             if !taskIDs.isEmpty {
-                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4) {
+                ChatLinkedCards(taskIDs: taskIDs, isUser: isUser, topPadding: texts.isEmpty ? 0 : 4, showsMacPlan: showsMacPlan) {
                     cardDestination = $0
                 }
             }
@@ -104,11 +105,7 @@ struct ChatBubbleView: View {
     private func textBubble(_ text: String, joinsPrevious: Bool, joinsNext: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ArcaTextBubble(isUser: isUser, joinsPrevious: joinsPrevious, joinsNext: joinsNext) {
-                if isUser {
-                    Text(text).textSelection(.enabled)
-                } else {
-                    replyText(text)
-                }
+                replyText(text)
             }
             if !isUser, !message.isPending, let onSaveNote, text.count > 120 {
                 Button {
@@ -117,38 +114,31 @@ struct ChatBubbleView: View {
                     Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
                         .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                         .foregroundStyle(ArcaTheme.o1)
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .padding(.leading, 2)
             }
         }
     }
 
-    /// A plain reply is one natural-width Text with inline markdown; a
-    /// block-markdown reply (bullets, headings, code) goes through the full
-    /// block renderer inside the bubble.
+    /// Single paragraphs keep their authored newlines and natural bubble width.
     @ViewBuilder private func replyText(_ text: String) -> some View {
         let blocks = MarkdownBlockParser.parse(text)
-        if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
-            Text(ChatBubbleView.inlineMarkdown(paragraph))
+        let tint = isUser ? ArcaTheme.userInk : ArcaTheme.link
+        if blocks.count == 1, case .paragraph = blocks[0] {
+            Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: tint))
                 .textSelection(.enabled)
         } else {
-            MarkdownText(text, font: ArcaFont.font(16), tint: ArcaTheme.link)
+            MarkdownText(text, font: ArcaFont.font(16), tint: tint,
+                         secondaryColor: isUser ? ArcaTheme.userInk : nil)
                 .textSelection(.enabled)
         }
-    }
-
-    private static func inlineMarkdown(_ text: String) -> AttributedString {
-        var attributed = (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace,
-                           failurePolicy: .returnPartiallyParsedIfPossible)
-        )) ?? AttributedString(text)
-        for run in attributed.runs where run.link != nil {
-            attributed[run.range].foregroundColor = ArcaTheme.link
-            attributed[run.range].underlineStyle = .single
-        }
-        return attributed
     }
 
     @ViewBuilder
@@ -171,7 +161,7 @@ struct ChatBubbleView: View {
 
 /// ARCA's thinking, drawn as a thought cloud. Streams while live, then folds
 /// into a one-line summary you can expand.
-private struct ThoughtCloud: View {
+struct ThoughtCloud: View {
     let text: String
     let live: Bool
     @Binding var expanded: Bool
@@ -197,11 +187,17 @@ private struct ThoughtCloud: View {
                             .font(.system(size: 10, weight: .bold)).foregroundStyle(ArcaTheme.mute)
                     }
                 }
+                #if os(macOS)
+                .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
 
             if expanded && !live {
-                Text(trimmed)
+                MarkdownText(trimmed, font: ArcaFont.font(13), tint: ArcaTheme.link, secondaryColor: ArcaTheme.mute)
                     .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
                     .textSelection(.enabled)
@@ -274,12 +270,14 @@ private struct ChatLinkedCards: View {
     let taskIDs: [UUID]
     let isUser: Bool
     let topPadding: CGFloat
+    let showsMacPlan: Bool
     let onOpen: (ChatCardDestination) -> Void
 
-    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, onOpen: @escaping (ChatCardDestination) -> Void) {
+    init(taskIDs: [UUID], isUser: Bool, topPadding: CGFloat, showsMacPlan: Bool = false, onOpen: @escaping (ChatCardDestination) -> Void) {
         self.taskIDs = taskIDs
         self.isUser = isUser
         self.topPadding = topPadding
+        self.showsMacPlan = showsMacPlan
         self.onOpen = onOpen
         _tasks = Query(filter: #Predicate<TodoTask> { taskIDs.contains($0.uid) })
     }
@@ -314,7 +312,16 @@ private struct ChatLinkedCards: View {
                 }
                 #endif
                 ForEach(taskIDs.filter { id in tasks.contains { $0.uid == id } }, id: \.self) { id in
+                    #if os(macOS)
+                    if showsMacPlan, let task = tasks.first(where: { $0.uid == id }), task.state == .running,
+                       !ActionPlan.decode(task.planJSON).isEmpty {
+                        MacChatPlanCard(task: task, steps: ActionPlan.ordered(ActionPlan.decode(task.planJSON))) { onOpen(.task(id, .detail)) }
+                    } else {
+                        ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                    }
+                    #else
                     ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
+                    #endif
                 }
             }
             .padding(.top, topPadding)
@@ -353,7 +360,7 @@ private struct ChatRecordingCard: View {
                             .foregroundStyle(ArcaTheme.dim)
                     }
                     ArcaInfoFields {
-                        ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision)
+                        ArcaInfoField(label: L("결정한 내용", "Decided"), value: decision, valueIsMarkdown: true)
                         if let nextStep {
                             ArcaInfoField(label: L("다음 할 일", "Your next step"), value: nextStep)
                         }

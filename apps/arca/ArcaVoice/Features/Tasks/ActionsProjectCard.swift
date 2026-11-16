@@ -8,9 +8,17 @@ import UIKit
 /// Timeline stroke/cell colors that the frozen palette doesn't carry.
 enum ActionsTimelineColors {
     /// Empty progress cells and rail connectors (#DADCE2 in the light pass).
+    #if os(macOS)
+    static let empty = ArcaTheme.progressTrack
+    #else
     static let empty = Color.adaptive(light: 0xDADCE2, dark: 0x3A3B40)
+    #endif
     /// The hollow "next" circle on the rail (#B4B8C1).
+    #if os(macOS)
+    static let rail = Color(hex: 0xB4B8C1)
+    #else
     static let rail = Color.adaptive(light: 0xB4B8C1, dark: 0x5E5E60)
+    #endif
 }
 
 /// A meeting and its follow-up timeline: title, progress, the five steps
@@ -55,7 +63,12 @@ struct ActionsProjectCard: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Image(systemName: "folder")
+                    #if os(macOS)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 20, height: 20)
+                    #else
                     .font(.system(size: 20, weight: .medium))
+                    #endif
                     .foregroundStyle(ArcaTheme.ink)
                 Text(project.session.title)
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
@@ -119,16 +132,26 @@ struct ActionsProjectCard: View {
         let row = HStack(alignment: .top, spacing: 12) {
             rail(step, showsConnector: showsConnector)
             VStack(alignment: .leading, spacing: 1.5) {
-                Text(step.title)
+                (step.id == "feedback"
+                 ? Text(MarkdownInlineText.attributed(step.title, tint: ArcaTheme.link, allowsLinks: false))
+                 : Text(step.title))
                     .arcaTypography(size: 15, lineHeight: 20,
                                     weight: step.state == .now ? .medium : .regular, tracking: -0.15)
                     .foregroundStyle(step.state == .next ? ArcaTheme.dim : ArcaTheme.ink)
                     .lineLimit(1)
-                Text(step.detail)
+                    #if os(macOS)
+                    .frame(minHeight: 20)
+                    #endif
+                (step.id == "decisions"
+                 ? Text(MarkdownInlineText.attributed(step.detail, tint: ArcaTheme.link, allowsLinks: false))
+                 : Text(step.detail))
                     .arcaTypography(size: 13, lineHeight: 16,
                                     weight: step.accentDetail ? .medium : .regular)
                     .foregroundStyle(step.accentDetail ? ArcaTheme.o1 : ArcaTheme.dim)
                     .lineLimit(1)
+                    #if os(macOS)
+                    .frame(minHeight: 16)
+                    #endif
             }
             .padding(.bottom, showsConnector ? 12 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,6 +159,11 @@ struct ActionsProjectCard: View {
         .fixedSize(horizontal: false, vertical: true)
         let stateLabel = step.state == .done ? L("완료", "Done")
             : step.state == .now ? L("진행 중", "Current") : L("다음", "Next")
+        let spokenTitle = step.id == "feedback"
+            ? String(MarkdownInlineParser.compact(step.title).characters) : step.title
+        let spokenDetail = step.id == "decisions"
+            ? String(MarkdownInlineParser.compact(step.detail).characters) : step.detail
+        let spokenLabel = "\(stateLabel), \(spokenTitle), \(spokenDetail)"
         if let directory = step.recordingDirectory {
             Button {
                 onEvent(.recording(directory))
@@ -143,21 +171,30 @@ struct ActionsProjectCard: View {
                 row.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
+            .accessibilityLabel(spokenLabel)
             .accessibilityHint(L("녹음을 열어요", "Opens the recording"))
         } else if let task = step.reviewTask {
             Button { onEvent(.reviewTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
+                .accessibilityLabel(spokenLabel)
                 .accessibilityHint(L("초안을 검토해요", "Opens the draft review"))
         } else if let task = step.receiptTask {
             Button { onEvent(.receiptTask(task)) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
+                .accessibilityLabel(spokenLabel)
                 .accessibilityHint(L("결과를 확인해요", "Opens the result"))
         } else {
             row.accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(stateLabel), \(step.title), \(step.detail)")
+                .accessibilityLabel(spokenLabel)
         }
     }
 
@@ -194,16 +231,18 @@ struct ActionsProjectCard: View {
     // MARK: "Next" one-liner (no step is in flight)
 
     private var nextRow: some View {
-        let text = timeline.nextStep.flatMap { step in
-            step.id == "draft" && !step.detail.isEmpty ? step.detail : nil
-        } ?? timeline.nextStep?.title
-        ?? project.openTasks.first?.title
-        ?? ""
+        let step = timeline.nextStep
+        let text = step.flatMap { $0.id == "draft" && !$0.detail.isEmpty ? $0.detail : nil }
+            ?? step?.title
+            ?? project.openTasks.first?.title
+            ?? ""
+        let generated = step?.id == "feedback"
         return HStack(spacing: 8) {
             Text(L("다음", "Next"))
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                 .foregroundStyle(ArcaTheme.dim)
-            Text(text)
+            (generated ? Text(MarkdownInlineText.attributed(text, tint: ArcaTheme.link, allowsLinks: false))
+                       : Text(text))
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.ink)
                 .lineLimit(1)
@@ -243,6 +282,9 @@ struct ActionsProjectTaskRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
                 .accessibilityLabel(L("완료", "Complete"))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.title)
@@ -269,6 +311,9 @@ struct ActionsProjectTaskRow: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         .onTapGesture { onEvent(.openTask(task)) }
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
         .contextMenu { ActionsTaskMenu(task: task, onEvent: onEvent) }
         .onAppear { if isAsking { ActionsAskRow.markAsked(task) } }
         .onChange(of: isAsking) { _, asking in if asking { ActionsAskRow.markAsked(task) } }

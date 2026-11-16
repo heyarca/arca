@@ -35,6 +35,15 @@ final class RecordingCoordinator {
         ]
         phase = .recording
     }
+
+    func resetInertRecordingPreview() {
+        guard isInertPreview else { return }
+        isInertPreview = false
+        startedAt = nil
+        micLevel = 0
+        finalizedSegments = []
+        phase = .idle
+    }
     #endif
     /// True while `start()` awaits the microphone. `phase` is still `.idle`
     /// then, so without this every tap in that window opened its own capture

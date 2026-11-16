@@ -14,7 +14,6 @@ struct SessionDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var speakerRecords: [SpeakerRecord]
-    #if os(iOS)
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
     private struct DraftReference: Identifiable {
@@ -23,7 +22,6 @@ struct SessionDetailView: View {
     @State private var draftToReview: DraftReference?
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewDraftPresented = false
-    #endif
     #endif
     @State private var participantOnlyAttendees: [CalendarAttendeeInfo] = []
     @State private var showingEmailSheet = false
@@ -34,6 +32,28 @@ struct SessionDetailView: View {
     @State private var resummarizeError: String?
     #if os(macOS)
     @State private var isSyncingNotion = false
+    @State private var showingParticipants = false
+    #endif
+
+    #if DEBUG && os(macOS)
+    static func previewMarkdown(session: RecordingSession) -> some View {
+        let view = SessionDetailView(session: session)
+        return VStack(alignment: .leading, spacing: 12) {
+            view.macSummary
+            view.decisionsCard(onReadTranscript: {})
+            if let note = session.note { ActionItemsCard(note: note, session: session) }
+            view.macAdditionalNotes
+            if let segment = session.segments.first {
+                TranscriptRow(segment: segment, color: ArcaTheme.link, email: nil,
+                              speakerNames: [segment.speakerKey ?? "Fictional speaker"],
+                              onSaveSpeaker: { _, _, _ in })
+            }
+        }
+    }
+
+    static func previewMarkdownNote(_ source: String) -> some View {
+        NoteCard(title: "Fictional streaming note", icon: "note.text", markdown: source)
+    }
     #endif
 
     enum QuickSendState: Equatable { case idle, sending, sent, failed(String) }
@@ -145,95 +165,149 @@ struct SessionDetailView: View {
     #if os(macOS)
     @ViewBuilder private var macBody: some View {
         let model = makeTranscriptModel()
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                // The page names itself. The title used to appear only in the
-                // window bar and the list row, so a note opened with the list
-                // narrow or hidden had no name at all.
-                Text(displayTitle)
-                    .arcaText(.title2)
-                    .foregroundStyle(ArcaTheme.pInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
-                macHeader
-
-                // Core loop status first: where this recording is right now.
-                if let phase = FinalPassStatus.shared.phase(session.directoryName), !session.segments.isEmpty,
-                   !FinalPassRunner.isStalled(session.directoryName) {
-                    ShimmerText(text: FinalPassStatus.line(for: phase), base: ArcaTheme.pMute, highlight: ArcaTheme.pInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                } else if session.state == .processing || session.state == .recording {
-                    // Paper colors: the defaults (mute → ink) are for the night
-                    // and sweep a near-white band across near-white paper.
-                    ShimmerText(text: processingLine, base: ArcaTheme.pMute, highlight: ArcaTheme.pInk)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                macPageHeader
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(displayTitle).arcaText(.title1)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                                Text(macDateLine(speakerNames: model.speakerNames))
+                                    .arcaTypography(size: 13, lineHeight: 16)
+                                    .foregroundStyle(ArcaTheme.mute)
+                            }
+                            if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
+                                SessionAudioBar(session: session)
+                            }
+                            if let phase = FinalPassStatus.shared.phase(session.directoryName), !session.segments.isEmpty, !FinalPassRunner.isStalled(session.directoryName) {
+                                ShimmerText(text: FinalPassStatus.line(for: phase), font: ArcaFont.font(15, weight: .medium), base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                                    .padding(.vertical, 24)
+                            } else if session.state == .processing || session.state == .recording {
+                                ShimmerText(text: processingLine, font: ArcaFont.font(15, weight: .medium),
+                                            base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                                    .padding(.vertical, 24)
+                            }
+                            if let error = session.processingError, FinalPassStatus.shared.phase(session.directoryName) == nil || FinalPassRunner.isStalled(session.directoryName) {
+                                ArcaInfoCard {
+                                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                                        .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
+                                }
+                            }
+                            if isResummarizing {
+                                HStack {
+                                    ProgressView().controlSize(.small)
+                                    Text(L("다시 요약하는 중이에요", "Summarizing again")).arcaText(.caption)
+                                }.foregroundStyle(ArcaTheme.mute)
+                            }
+                            macSendFeedback
+                            let layout = geometry.size.width >= 848
+                                ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                                : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                            layout {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    macSummary
+                                    decisionsCard {
+                                        withAnimation { proxy.scrollTo("transcript", anchor: .top) }
+                                    }
+                                }.frame(maxWidth: 394, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    if let note = session.note, let data = note.actionItemsJSON,
+                                       let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
+                                       !items.isEmpty {
+                                        ActionItemsCard(note: note, session: session)
+                                    }
+                                    VStack(alignment: .leading, spacing: 4) { pendingDraftCards }
+                                }.frame(maxWidth: 394, alignment: .leading)
+                            }
+                            .analyticsPrivate()
+                            macAdditionalNotes
+                            if !model.segments.isEmpty || session.state == .ready {
+                                ArcaInfoCard(maxWidth: 800) {
+                                    transcriptSection(model: model)
+                                }
+                                .id("transcript").analyticsPrivate()
+                            }
+                        }
+                        .frame(maxWidth: geometry.size.width >= 848 ? 800 : 394, alignment: .leading)
+                        .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 16)
+                        .frame(maxWidth: .infinity, alignment: .top)
+                    }
                 }
-
-                // Hidden while a pass is running: what's on the row is the
-                // previous attempt's outcome, and the status line says more.
-                if let error = session.processingError,
-                   FinalPassStatus.shared.phase(session.directoryName) == nil
-                    || FinalPassRunner.isStalled(session.directoryName) {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(ArcaTheme.pAccent)
-                        .padding(12)
-                        .background(ArcaTheme.pAccentBg, in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                // Scannable order: summary → decisions → to-dos → discussion,
-                // then the tools, the people, the audio, and the raw transcript.
-                macNotesSection.analyticsPrivate()
-
-                actionRow
-
+            }
+        }
+        .background(ArcaTheme.bg).foregroundStyle(ArcaTheme.ink)
+        .navigationTitle(displayTitle)
+        .sheet(item: $draftToReview) { reference in
+            SessionDraftReview(taskID: reference.id) { draftToReview = nil }
+                .frame(minWidth: 480, minHeight: 560)
+        }
+        .sheet(isPresented: $showingParticipants) {
+            MacParticipantsSheet(done: { showingParticipants = false }) {
                 ParticipantsCard(
                     participants: participants(names: model.speakerNames, emails: model.emailsByName),
                     speakerNames: model.speakerNames,
                     sessionStart: session.createdAt,
                     sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
                     onSaveSpeaker: saveSpeaker(oldName:newName:email:),
-                    onAddParticipantOnly: addParticipantOnly(name:email:)
-                )
-
-                if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
-                    SessionAudioBar(session: session)
-                }
-
-                transcriptSection(model: model).analyticsPrivate()
+                    onAddParticipantOnly: addParticipantOnly(name:email:))
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 24)
-            .padding(.bottom, 40)
-            // v5: the note is a document — one paper sheet over the grained night.
-            .arcaPaperSheet()
-            .padding(.top, 8)
         }
-        .scrollContentBackground(.hidden)
-        .background { ArcaBackground() }
-        .navigationTitle(displayTitle)
-        .toolbar {
+        .sheet(isPresented: $showingMeetingChat) {
+            MeetingChatSheet(session: session)
+        }
+        .alert(L("다시 요약하지 못했어요", "Couldn’t summarize again"), isPresented: Binding(
+            get: { resummarizeError != nil },
+            set: { if !$0 { resummarizeError = nil } }
+        )) {
+            Button(L("확인", "OK")) { resummarizeError = nil }
+        } message: {
+            Text(resummarizeError ?? "")
+        }
+        .sheet(isPresented: $showingEmailSheet) {
+            if let notes = meetingNotes {
+                // Recomputed here on purpose: the sheet opens rarely and the
+                // model built in `body` isn't in scope inside the closure.
+                let sheetModel = makeTranscriptModel()
+                EmailMinutesSheet(
+                    session: session,
+                    notes: notes,
+                    participants: participants(names: sheetModel.speakerNames,
+                                               emails: sheetModel.emailsByName),
+                    fallbackRecipient: AccountDefaults.string("summaryEmailRecipient") ?? ""
+                )
+            }
+        }
+    }
+
+    private var macNoteMenu: some View {
+        ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions")) {
+            Button(L("회의록 복사", "Copy notes")) {
+                ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
+            }
+            Button(action: sendNow) {
+                Label(quickSendLabel, systemImage: "paperplane")
+            }
+            .disabled(meetingNotes == nil || quickSend == .sending)
+            .help(L("요약, 결정, 할 일을 내 메일로 바로 보내요", "Email the summary, decisions, and to-dos to yourself"))
+            Button(L("받는 사람 고르기", "Choose recipients")) { showingEmailSheet = true }
+                .disabled(meetingNotes == nil)
+            Button(L("참석자", "Participants")) { showingParticipants = true }
+            Divider()
             // Re-runs only the summarizer over the transcript already on disk —
             // no re-upload, no re-transcription. The escape hatch for a meeting
             // whose notes were written by an older, shallower prompt.
-            ToolbarItem {
                 Button {
                     resummarize()
                 } label: {
-                    if isResummarizing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
-                    }
+                    Label(isResummarizing ? L("다시 요약하는 중이에요", "Summarizing again") : L("다시 요약하기", "Summarize again"),
+                          systemImage: "arrow.clockwise.circle")
                 }
                 .disabled(isResummarizing || session.segments.isEmpty)
                 .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
                         "Rebuild the summary, decisions, and to-dos from the saved transcript"))
-            }
-            ToolbarItem {
                 Menu {
                     Button {
                         copyTranscript()
@@ -256,11 +330,9 @@ struct SessionDetailView: View {
                 .disabled(session.segments.isEmpty)
                 .help(L("받아쓰기를 복사하거나 파일로 내보내요",
                         "Copy the transcript or export it as a file"))
-            }
             // Also runs automatically after the quality pass when 커넥터's
             // auto-update is on; this is the backfill path for meetings recorded
             // before the database was linked.
-            ToolbarItem {
                 Button {
                     guard !isSyncingNotion else { return }
                     isSyncingNotion = true
@@ -275,86 +347,106 @@ struct SessionDetailView: View {
                           || NotionDBAutoSync.databaseReference == nil)
                 .help(L("연결된 노션 데이터베이스에 이 회의 내용을 넣어요",
                         "Add this meeting to its row in your linked Notion database"))
+        }
+    }
+
+    private var macPageHeader: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Color.clear.frame(width: 150, height: 43)
+            Spacer(minLength: 0)
+            ArcaHeaderTitlePill(title: displayTitle, desktop: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true) {
+                    showingMeetingChat = true
+                }
+                ShareLink(item: SessionClipboardText.markdown(for: session)) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 16.5, weight: .medium))
+                        .offset(y: -0.5)
+                        .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: true)
+                }.buttonStyle(.plain).arcaInteractiveCursor().help(L("공유하기", "Share"))
+                macNoteMenu
+            }.frame(width: 150, height: 43, alignment: .trailing)
+        }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+    }
+
+    private func macDateLine(speakerNames: [String]) -> String {
+        let source = session.meetingApp ?? {
+            switch session.source {
+            case .voiceMemo: L("음성 메모", "Voice memo")
+            case .macMeeting: L("Mac 회의", "Mac meeting")
+            case .watchMemo: "Apple Watch"
+            case .dayLog: L("하루 기록", "Day log")
+            case .screenshot: L("스크린샷", "Screenshot")
+            case .shared: L("공유됨", "Shared")
+            case .imported: L("가져옴", "Imported")
             }
+        }()
+        let names = participants(names: speakerNames, emails: [:]).map(\.name).joined(separator: ", ")
+        return [recordingDateLine, source, names].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func macCardHeading(_ title: String, symbol: String, symbolSize: CGFloat = 20) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: symbolSize, weight: .medium))
+                .frame(width: 20, height: 20)
+            Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
         }
-        .sheet(isPresented: $showingMeetingChat) {
-            MeetingChatSheet(session: session)
-        }
-        .alert("다시 요약하지 못했어요", isPresented: Binding(
-            get: { resummarizeError != nil },
-            set: { if !$0 { resummarizeError = nil } }
-        )) {
-            Button("확인") { resummarizeError = nil }
-        } message: {
-            Text(resummarizeError ?? "")
-        }
-        .sheet(isPresented: $showingEmailSheet) {
-            if let notes = meetingNotes {
-                // Recomputed here on purpose: the sheet opens rarely and the
-                // model built in `body` isn't in scope inside the closure.
-                let sheetModel = makeTranscriptModel()
-                EmailMinutesSheet(
-                    session: session,
-                    notes: notes,
-                    participants: participants(names: sheetModel.speakerNames,
-                                               emails: sheetModel.emailsByName),
-                    fallbackRecipient: AccountDefaults.string("summaryEmailRecipient") ?? ""
-                )
+    }
+
+    @ViewBuilder private var macSummary: some View {
+        if let summary = session.note?.summaryMarkdown, let lead = Self.splitLead(summary).lead, !lead.isEmpty {
+            ArcaInfoCard {
+                macCardHeading(L("요약", "Summary"), symbol: "doc.text")
+                MarkdownText(lead, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+            }
+        } else if session.note == nil && session.state == .ready {
+            ArcaInfoCard {
+                Text(L("회의록이 아직 없어요. 받아쓰기가 있으면 다시 요약할 수 있어요.",
+                       "No notes yet. If a transcript is available, you can summarize it again."))
+                    .arcaText(.sub)
             }
         }
     }
 
-    private var macHeader: some View {
-        HStack(spacing: 12) {
-            Text(session.createdAt, format: .dateTime.month().day().hour().minute())
-            Text("·")
-            Text(Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
-                .monospacedDigit()
-            if session.source == .macMeeting {
-                Label(session.meetingApp.map { L("영상 통화 · \($0)", "Video call · \($0)") }
-                        ?? L("영상 통화", "Video call"),
-                      systemImage: "video.fill")
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(ArcaFace.ember.opacity(0.12), in: Capsule())
-                    .foregroundStyle(ArcaFace.ember)
+    @ViewBuilder private var macSendFeedback: some View {
+        switch quickSend {
+        case .idle:
+            EmptyView()
+        case .sending:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L("회의록을 보내는 중이에요", "Sending meeting notes"))
             }
-            Spacer()
+            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+        case .sent:
+            Label(L("회의록을 보냈어요", "Meeting notes sent"), systemImage: "checkmark.circle.fill")
+                .arcaText(.caption).foregroundStyle(ArcaTheme.ink)
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                Button(L("다시 보내기", "Try again"), action: sendNow).buttonStyle(.plain)
+                    .arcaInteractiveCursor()
+            }
+            .arcaText(.caption).foregroundStyle(ArcaTheme.o1)
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
     }
 
-    @ViewBuilder
-    private var macNotesSection: some View {
-        if let note = session.note {
+    @ViewBuilder private var macAdditionalNotes: some View {
+        if let note = session.note,
+           !(note.summaryMarkdown.map { Self.splitLead($0).rest.isEmpty } ?? true)
+                || !(note.enhancedMarkdown?.isEmpty ?? true) || !note.roughMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                // v5: the summary reads as a wiki page — TL;DR block first,
-                // then what was decided and who does what, then the discussion.
-                let parts = note.summaryMarkdown.flatMap { $0.isEmpty ? nil : Self.splitLead($0) }
-                if let lead = parts?.lead { TLDRBlock(text: lead) }
-                if let data = note.decisionsJSON,
-                   let decisions = try? JSONDecoder().decode([String].self, from: data),
-                   !decisions.isEmpty {
-                    WikiRule(title: L("결정", "Decisions"))
-                    NumberedList(items: decisions)
-                }
-                if let data = note.actionItemsJSON,
-                   let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
-                   !items.isEmpty {
-                    ActionItemsCard(note: note, session: session)
-                }
-                if let rest = parts?.rest, !rest.isEmpty {
-                    WikiRule(title: L("논의", "Discussion"))
-                    WikiDocument(markdown: rest)
+                if let summary = note.summaryMarkdown, !Self.splitLead(summary).rest.isEmpty {
+                    NoteCard(title: L("논의", "Discussion"), icon: "text.alignleft", markdown: Self.splitLead(summary).rest)
                 }
                 if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
-                    MacNoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"),
-                             icon: "sparkles", markdown: enhanced)
+                    NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"), icon: "sparkles", markdown: enhanced)
                 } else if !note.roughMarkdown.isEmpty {
-                    MacNoteCard(title: L("내 노트", "My notes"),
-                             icon: "square.and.pencil", markdown: note.roughMarkdown)
+                    NoteCard(title: L("내 노트", "My notes"), icon: "square.and.pencil", markdown: note.roughMarkdown)
                 }
             }
         }
@@ -532,6 +624,8 @@ struct SessionDetailView: View {
         }
     }
 
+    #endif
+
     private func draftSource(for task: TodoTask) -> String? {
         guard let data = session.note?.actionItemsJSON,
               let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
@@ -558,6 +652,7 @@ struct SessionDetailView: View {
         return "\(date) \(time) · \(length)"
     }
 
+    #if os(iOS)
     private var header: some View {
         VStack(spacing: 4) {
             Text(displayTitle)
@@ -582,25 +677,13 @@ struct SessionDetailView: View {
 
     #endif
 
-    /// Everything you do with a finished note, inside the note — copy it, copy
-    /// the words, send it in one tap, share it anywhere, or talk about it.
-    /// These used to sit in the window toolbar, where they read as global
-    /// controls and vanished whenever the note wasn't showing.
-    /// Five chips don't fit an iPhone's width — squeezed, their labels broke
-    /// one letter per line. On the phone they scroll sideways at full size.
+    #if os(iOS)
     @ViewBuilder private var actionRow: some View {
-        #if os(iOS)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) { actionChips }.fixedSize()
         }
-        #else
-        // Six pills don't fit the note column next to the sidebar and the
-        // list. An HStack squeezed them until each label vanished and the
-        // send pill grew into a tall blob; they wrap onto a second line.
-        ChipFlow(spacing: 8) { macActionChips }
-            .animation(.spring(duration: 0.3), value: quickSend)
-        #endif
     }
+    #endif
 
     #if os(iOS)
     @ViewBuilder private var actionChips: some View {
@@ -622,82 +705,12 @@ struct SessionDetailView: View {
 
     #endif
 
-    #if os(macOS)
-    @ViewBuilder private var macActionChips: some View {
-            CopyButton(text: { SessionClipboardText.markdown(for: session) },
-                       title: L("회의록 복사", "Copy notes"))
-                .actionChip()
-            CopyButton(text: { SessionClipboardText.transcript(for: session) },
-                       title: L("받아쓰기 복사", "Copy transcript"), symbolName: "text.alignleft")
-                .actionChip()
-                .disabled(session.segments.isEmpty)
-
-            Button(action: sendNow) {
-                HStack(spacing: 6) {
-                    switch quickSend {
-                    case .sending: ProgressView().controlSize(.mini)
-                    case .sent: Image(systemName: "checkmark")
-                    case .failed: Image(systemName: "exclamationmark.triangle")
-                    case .idle: Image(systemName: "paperplane.fill")
-                    }
-                    Text(quickSendLabel)
-                }
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .foregroundStyle(quickSendInk)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(quickSendTint, in: Capsule())
-                .fixedSize()
-            }
-            .buttonStyle(.arcaPress)
-            .disabled(meetingNotes == nil || quickSend == .sending)
-            .help(L("요약, 결정, 할 일을 내 메일로 바로 보내요", "Email the summary, decisions, and to-dos to yourself"))
-
-            Button { showingEmailSheet = true } label: {
-                Label(L("받는 사람 고르기", "Choose recipients"), systemImage: "envelope")
-            }
-            .actionChip()
-            .disabled(meetingNotes == nil)
-
-            ShareChip(text: { SessionClipboardText.markdown(for: session) })
-
-            Button { showingMeetingChat = true } label: {
-                Label(L("이 회의로 대화하기", "Chat about this"), systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(ArcaTheme.pAccentBg, in: Capsule())
-                    .foregroundStyle(ArcaTheme.pAccent)
-                    .fixedSize()
-            }
-            .buttonStyle(.arcaPress)
-    }
-
-    #endif
-
     private var quickSendLabel: String {
         switch quickSend {
         case .idle: return L("바로 보내기", "Send now")
         case .sending: return L("보내는 중", "Sending")
         case .sent: return L("보냈어요", "Sent")
         case .failed: return L("다시 보내기", "Try again")
-        }
-    }
-
-    private var quickSendInk: Color {
-        switch quickSend {
-        case .sent, .failed: return ArcaTheme.pInk
-        default: return meetingNotes == nil ? ArcaTheme.pInk : .white
-        }
-    }
-
-    private var quickSendTint: Color {
-        switch quickSend {
-        case .sent: return .green
-        case .failed: return .orange
-        // Disabled until notes exist; a full-strength ember pill read as the
-        // primary action of an empty page.
-        default: return meetingNotes == nil ? ArcaTheme.pMute.opacity(0.55) : ArcaTheme.pAccent
         }
     }
 
@@ -728,59 +741,19 @@ struct SessionDetailView: View {
         }
     }
 
-    /// TL;DR = the first paragraph, when it's a plain paragraph (not a section header).
+    /// Only a complete initial paragraph can move into the summary card.
     static func splitLead(_ markdown: String) -> (lead: String?, rest: String) {
-        guard let range = markdown.range(of: "\n\n") else {
-            return markdown.hasPrefix("**") ? (nil, markdown) : (markdown, "")
-        }
-        let first = String(markdown[..<range.lowerBound])
-        guard !first.hasPrefix("**"), !first.hasPrefix("#"), !first.hasPrefix("- ") else { return (nil, markdown) }
-        return (first, String(markdown[range.upperBound...]))
+        guard case .paragraph(let first) = MarkdownBlockParser.parse(markdown).first,
+              markdown.hasPrefix(first) else { return (nil, markdown) }
+        return (first, String(markdown.dropFirst(first.count).drop(while: { $0.isNewline })))
     }
 
     #if os(iOS)
     @ViewBuilder
     private func notesSection(onReadTranscript: @escaping () -> Void) -> some View {
         if let note = session.note {
-            if let data = note.decisionsJSON,
-               let decisions = try? JSONDecoder().decode([String].self, from: data),
-               !decisions.isEmpty {
-                ArcaInfoCard {
-                    Label(L("결정", "What you agreed"), systemImage: "checklist")
-                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-                    Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
-                        .arcaTypography(size: 13, lineHeight: 16)
-                        .foregroundStyle(ArcaTheme.dim)
-                    ArcaInfoFields {
-                        ForEach(Array(decisions.enumerated()), id: \.offset) { index, decision in
-                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision)
-                        }
-                    }
-                    Button(action: onReadTranscript) {
-                        Text(L("원문 받아쓰기", "Read the transcript"))
-                            .underline()
-                            .arcaTypography(size: 15, lineHeight: 20)
-                            .foregroundStyle(ArcaTheme.link)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            ForEach(LibraryPendingDrafts.tasks(for: session, from: pendingTasks)) { task in
-                if let source = draftSource(for: task) {
-                    ArcaTextBubble(joinsNext: true) {
-                        Text(source)
-                    }
-                }
-                ArcaActionCard(caption: task.title, symbol: "doc.text") {
-                    Button { draftToReview = DraftReference(id: task.uid) } label: {
-                        (Text(L("초안 · ", "Draft · ")).foregroundStyle(ArcaTheme.mute)
-                            + Text(L("검토하기", "Review")).fontWeight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            decisionsCard(onReadTranscript: onReadTranscript)
+            pendingDraftCards
             if let summary = note.summaryMarkdown, !summary.isEmpty {
                 let parts = Self.splitLead(summary)
                 if let lead = parts.lead {
@@ -817,6 +790,68 @@ struct SessionDetailView: View {
 
     #endif
 
+    @ViewBuilder private func decisionsCard(onReadTranscript: @escaping () -> Void) -> some View {
+        if let note = session.note {
+            if let data = note.decisionsJSON,
+               let decisions = try? JSONDecoder().decode([String].self, from: data),
+               !decisions.isEmpty {
+                ArcaInfoCard {
+                    #if os(macOS)
+                    VStack(alignment: .leading, spacing: 4.67) {
+                        macCardHeading(L("결정", "What you agreed"), symbol: "checklist", symbolSize: 15)
+                        Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
+                            .arcaTypography(size: 13, lineHeight: 16)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                    #else
+                    Label(L("결정", "What you agreed"), systemImage: "checklist")
+                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    Text(L("결정 \(decisions.count)개", decisions.count == 1 ? "1 decision" : "\(decisions.count) decisions"))
+                        .arcaTypography(size: 13, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.dim)
+                    #endif
+                    ArcaInfoFields {
+                        ForEach(Array(decisions.enumerated()), id: \.offset) { index, decision in
+                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision, valueIsMarkdown: true)
+                        }
+                    }
+                    Button(action: onReadTranscript) {
+                        Text(L("원문 받아쓰기", "Read the transcript"))
+                            .underline()
+                            .arcaTypography(size: 15, lineHeight: 20)
+                            .foregroundStyle(ArcaTheme.link)
+                    }
+                    .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var pendingDraftCards: some View {
+            ForEach(LibraryPendingDrafts.tasks(for: session, from: pendingTasks)) { task in
+                if let source = draftSource(for: task) {
+                    ArcaTextBubble(joinsNext: true) {
+                        Text(source)
+                    }
+                }
+                ArcaActionCard(caption: task.title, symbol: "doc.text") {
+                    Button { draftToReview = DraftReference(id: task.uid) } label: {
+                        (Text(L("초안 · ", "Draft · ")).foregroundStyle(ArcaTheme.mute)
+                            + Text(L("검토하기", "Review")).fontWeight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
+                }
+            }
+    }
+
     /// "받아쓰는 중" until words exist, then "정리하는 중" while the notes are written.
     private var processingLine: String {
         if session.state == .recording {
@@ -832,7 +867,7 @@ struct SessionDetailView: View {
     private func transcriptSection(model: TranscriptModel) -> some View {
         if !model.segments.isEmpty {
             #if os(macOS)
-            LazyVStack(alignment: .leading, spacing: 14) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 transcriptRows(model: model)
             }
             #else
@@ -843,6 +878,7 @@ struct SessionDetailView: View {
             // deserves to know which one they're looking at: the recording had
             // nothing in it, or the pass still owes it a transcript. The second
             // one is recoverable, so it gets a button instead of a shrug.
+            #if os(macOS)
             if let phase = FinalPassStatus.shared.phase(session.directoryName),
                !FinalPassRunner.isStalled(session.directoryName) {
                 // The pass is running right now. Saying "no transcript yet,
@@ -868,6 +904,50 @@ struct SessionDetailView: View {
                     }
                 }
             } else if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+                MacTranscriptMissingState(
+                    title: L("받아쓰기가 아직 없어요", "No transcript yet"),
+                    symbol: "arrow.trianglehead.2.clockwise",
+                    message: L("오디오는 이 기기에 있어요. 인터넷이 연결되면 다시 시도해요. 지금 바로 시작해도 돼요.",
+                               "The audio is still on this device. It retries once you're online, or you can start now."),
+                    costHint: recoveryCostHint,
+                    actionTitle: L("지금 다시 시도하기", "Try again now")) {
+                    FinalPassRunner.retry(
+                        record: session,
+                        ownerName: AppServices.shared.ownerName,
+                        languageHints: TranscriptionPrefs.languageHints,
+                        userInitiated: true)
+                }
+            } else {
+                MacTranscriptMissingState(title: L("받아 적은 말이 없어요", "Nothing was transcribed"),
+                                          symbol: "waveform.slash")
+            }
+            #else
+            if let phase = FinalPassStatus.shared.phase(session.directoryName),
+               !FinalPassRunner.isStalled(session.directoryName) {
+                // The pass is running right now. Saying "no transcript yet,
+                // retry" over a live upload is what made the button look dead.
+                ContentUnavailableView {
+                    Label(L("받아 적는 중이에요", "Transcribing"), systemImage: "waveform")
+                } description: {
+                    Text(FinalPassStatus.line(for: phase))
+                } actions: {
+                    if phase == .queued {
+                        // Other owed recordings are ahead in the line; the one
+                        // the user is looking at is the one they want.
+                        Button(L("이 녹음 먼저 받아쓰기", "Do this one first")) {
+                            FinalPassRunner.retry(
+                                record: session,
+                                ownerName: AppServices.shared.ownerName,
+                                languageHints: TranscriptionPrefs.languageHints,
+                                userInitiated: true)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            } else if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+
                 ContentUnavailableView {
                     Label(L("받아쓰기가 아직 없어요", "No transcript yet"),
                           systemImage: "arrow.trianglehead.2.clockwise")
@@ -890,17 +970,24 @@ struct SessionDetailView: View {
                 ContentUnavailableView(L("받아 적은 말이 없어요", "Nothing was transcribed"),
                                        systemImage: "waveform.slash")
             }
+            #endif
         }
     }
 
     @ViewBuilder
     private func transcriptRows(model: TranscriptModel) -> some View {
+        #if os(macOS)
+        HStack(spacing: 8) {
+            macCardHeading(L("원문 받아쓰기", "Transcript"), symbol: "text.rectangle", symbolSize: 15)
+            Spacer()
+            Text(L("화자 \(model.speakerNames.count)명", model.speakerNames.count == 1 ? "1 speaker" : "\(model.speakerNames.count) speakers"))
+                .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.dim)
+        }
+        #else
         Label(L("원문 받아쓰기", "Transcript"), systemImage: "waveform")
-            #if os(macOS)
-            .font(.headline)
-            #else
             .arcaText(.headline)
-            #endif
+        #endif
 
         ForEach(model.segments, id: \.persistentModelID) { segment in
             TranscriptRow(
@@ -1061,47 +1148,6 @@ private final class TranscriptExportCache {
     }
 }
 
-#if os(macOS)
-private struct MacNoteCard: View {
-    let title: String
-    let icon: String
-    let markdown: String
-    /// Frontload, then load more: the summary's opening paragraph (the TL;DR)
-    /// shows first; the topic sections wait behind 자세히 보기.
-    var collapsible = false
-    @State private var expanded = false
-
-    private var lead: String? {
-        guard collapsible,
-              let range = markdown.range(of: "\n\n") else { return nil }
-        let first = String(markdown[..<range.lowerBound])
-        return first.count < markdown.count - 40 ? first : nil
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.headline)
-            if let lead, !expanded {
-                MarkdownText(lead)
-                Button(L("자세히 보기", "Show details")) {
-                    withAnimation(.spring(duration: 0.3)) { expanded = true }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(ArcaFace.ember)
-                .buttonStyle(.plain)
-            } else {
-                MarkdownText(markdown)
-            }
-        }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-#endif
-
-#if os(iOS)
 private struct NoteCard: View {
     let title: String
     let icon: String
@@ -1117,8 +1163,58 @@ private struct NoteCard: View {
     }
 }
 
-#endif
+#if os(macOS)
+struct MacParticipantsSheet<Content: View>: View {
+    let done: () -> Void
+    @ViewBuilder var content: () -> Content
 
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 16) {
+            ArcaHeaderCapsuleButton(title: L("닫기", "Done"), desktop: true, action: done)
+                .keyboardShortcut(.cancelAction)
+            content()
+        }
+        .padding(24).frame(minWidth: 480).background(ArcaTheme.bg)
+    }
+}
+
+struct MacTranscriptMissingState: View {
+    let title: String
+    let symbol: String
+    var message: String? = nil
+    var costHint: String = ""
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(ArcaTheme.mute)
+                .accessibilityHidden(true)
+            Text(title)
+                .arcaTypography(size: 20, lineHeight: 26, weight: .semibold, tracking: -0.32)
+                .multilineTextAlignment(.center)
+            if let message {
+                Text(costHint.isEmpty ? message : message + "\n" + costHint)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+}
+
+#endif
 private struct TranscriptRow: View {
     let segment: StoredSegment
     let color: Color
@@ -1133,11 +1229,31 @@ private struct TranscriptRow: View {
         segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
     }
 
+    private var transcriptSpacing: CGFloat {
+        #if os(macOS)
+        5
+        #else
+        2
+        #endif
+    }
+
+    private var speakerSpacing: CGFloat {
+        #if os(macOS)
+        7
+        #else
+        6
+        #endif
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: transcriptSpacing) {
+                HStack(spacing: speakerSpacing) {
+                    #if os(macOS)
+                    SessionSpeakerAvatar(name: speakerName)
+                    #else
                     Circle().fill(color).frame(width: 8, height: 8)
+                    #endif
                     Button {
                         editRequest = SpeakerEditRequest(
                             mode: .existing(oldName: speakerName),
@@ -1147,8 +1263,13 @@ private struct TranscriptRow: View {
                         )
                     } label: {
                         Text(speakerName)
+                            #if os(macOS)
+                            .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.ink)
+                            #else
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(color)
+                            #endif
                             .underline(hoveringSpeaker, color: color)
                     }
                     .buttonStyle(.arcaPress)
@@ -1171,19 +1292,33 @@ private struct TranscriptRow: View {
                         .presentationCompactAdaptation(.sheet)
                     }
                     Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
+                        #if os(macOS)
+                        .arcaTypography(size: 12, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.mute)
+                        #else
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.tertiary)
+                        #endif
                     if !segment.isFinal {
+                        #if os(macOS)
+                        Text(L("실시간", "Live"))
+                            .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                            .foregroundStyle(ArcaTheme.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(ArcaTheme.surface3, in: Capsule())
+                        #else
                         Text(L("실시간", "Live"))
                             .font(.caption)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(.quaternary, in: Capsule())
+                        #endif
                     }
                 }
                 Text(segment.text)
                     #if os(macOS)
-                    .font(.body)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     #else
                     .arcaText(.document)
                     #endif
@@ -1231,6 +1366,122 @@ private struct EmailMinutesSheet: View {
         _selected = State(initialValue: Set(options.map(\.email)))
     }
 
+    #if os(macOS)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Label(L("회의록 보내기", "Email the notes"), systemImage: "envelope.fill")
+                    .arcaTypography(size: 20, lineHeight: 26, weight: .semibold, tracking: -0.32)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button(L("닫기", "Close")) { dismiss() }
+                    .buttonStyle(MacActionDialogButtonStyle())
+            }
+
+            ArcaInfoCard(maxWidth: .infinity) {
+                if options.isEmpty {
+                    Text(L("메일 주소가 있는 참가자가 없어요. 아래에 직접 넣을 수 있어요.",
+                           "No participants have an email. Add one below."))
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(options) { option in
+                            if option.id != options.first?.id {
+                                Rectangle().fill(ArcaTheme.line).frame(height: 1).accessibilityHidden(true)
+                            }
+                            Toggle(isOn: Binding(
+                                get: { selected.contains(option.email) },
+                                set: { isOn in
+                                    if isOn { selected.insert(option.email) }
+                                    else { selected.remove(option.email) }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(option.name)
+                                            .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                        if option.isFallback {
+                                            Text(L("기본", "Default"))
+                                                .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                                                .foregroundStyle(ArcaTheme.dim)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(ArcaTheme.surface3, in: Capsule())
+                                        }
+                                    }
+                                    Text(option.email)
+                                        .arcaTypography(size: 13, lineHeight: 18)
+                                        .foregroundStyle(ArcaTheme.dim)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .toggleStyle(.switch)
+                            .tint(ArcaTheme.ember)
+                            .frame(minHeight: 44)
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
+                TextField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"),
+                          text: $extraEmails)
+                    .macSettingsField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"))
+            }
+
+            if !results.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(results) { result in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: result.success ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(result.success ? SettingsStatusColor.success : ArcaTheme.o1)
+                            Text(result.recipient)
+                                .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                            if let error = result.errorDescription, !result.success {
+                                Text(error)
+                                    .arcaTypography(size: 13, lineHeight: 18)
+                                    .foregroundStyle(ArcaTheme.dim)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button(L("취소", "Cancel")) { dismiss() }
+                    .buttonStyle(MacActionDialogButtonStyle())
+                    .disabled(isSending)
+                Button {
+                    send()
+                } label: {
+                    if isSending {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Text(L("보내기", "Send"))
+                    }
+                }
+                .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(isSending || recipients.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(minWidth: 420)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -1322,6 +1573,7 @@ private struct EmailMinutesSheet: View {
         .padding()
         .frame(minWidth: 420)
     }
+    #endif
 
     private var recipients: [String] {
         let extra = extraEmails
@@ -1355,27 +1607,45 @@ private struct EmailRecipientOption: Identifiable {
     var isFallback: Bool
 }
 
+#if DEBUG && os(macOS)
+@MainActor
+enum MacEmailMinutesPreview {
+    /// Synthetic recipients sheet: preset state only, so nothing is sent.
+    static func sheet(session: RecordingSession, participants: [SessionParticipant], fallbackRecipient: String,
+                      results: [EmailSendResult] = [], errorMessage: String? = nil,
+                      isSending: Bool = false) -> some View {
+        EmailMinutesSheet.preview(session: session, participants: participants, fallbackRecipient: fallbackRecipient,
+                                  results: results, errorMessage: errorMessage, isSending: isSending)
+    }
+}
 
+private extension EmailMinutesSheet {
+    static func preview(session: RecordingSession, participants: [SessionParticipant], fallbackRecipient: String,
+                        results: [EmailSendResult], errorMessage: String?, isSending: Bool) -> Self {
+        var sheet = Self(
+            session: session,
+            notes: MeetingNotes(title: session.title, summaryMarkdown: "Fictional summary."),
+            participants: participants, fallbackRecipient: fallbackRecipient)
+        sheet._results = State(initialValue: results)
+        sheet._errorMessage = State(initialValue: errorMessage)
+        sheet._isSending = State(initialValue: isSending)
+        return sheet
+    }
+}
+
+#endif
+
+#if os(iOS)
 /// Keeps note actions at their natural width inside the horizontal action row.
 private struct ActionChipModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            #if os(macOS)
-            .font(.callout.weight(.semibold))
-            #else
             .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-            #endif
             .lineLimit(1)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            #if os(macOS)
-            .background(ArcaTheme.pTint, in: Capsule())
-            .overlay(Capsule().strokeBorder(ArcaTheme.pLine, lineWidth: 1))
-            .foregroundStyle(ArcaTheme.pInk)
-            #else
             .background(ArcaTheme.surface2, in: Capsule())
             .overlay(Capsule().strokeBorder(ArcaTheme.line, lineWidth: 1))
             .foregroundStyle(ArcaTheme.ink)
-            #endif
             .buttonStyle(.arcaPress)
             .fixedSize()
     }
@@ -1385,73 +1655,6 @@ private extension View {
     func actionChip() -> some View { modifier(ActionChipModifier()) }
 }
 
-#if os(macOS)
-/// The system share sheet (Messages, Mail, Notes, Slack if installed…) fed
-/// with the note's markdown — the "send this anywhere" button.
-private struct ShareChip: View {
-    let text: () -> String
-
-    var body: some View {
-        Button {
-            share()
-        } label: {
-            Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
-        }
-        .actionChip()
-    }
-
-    private func share() {
-        let content = text()
-        guard !content.isEmpty, let window = NSApp.keyWindow, let view = window.contentView else { return }
-        let picker = NSSharingServicePicker(items: [content])
-        // Anchor near the pointer so the menu opens where the click happened.
-        let location = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let rect = NSRect(x: location.x, y: location.y, width: 1, height: 1)
-        picker.show(relativeTo: rect, of: view, preferredEdge: .minY)
-    }
-}
-#endif
-
-
-#if os(macOS)
-/// Wraps chips onto as many lines as they need, left-aligned. Same idea as
-/// ParticipantPrep's FlowRow; kept local so the note page owns its layout.
-private struct ChipFlow: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth {
-                widest = max(widest, x - spacing)
-                x = 0
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
-        }
-        widest = max(widest, x - spacing)
-        return CGSize(width: maxWidth == .infinity ? widest : maxWidth, height: y + lineHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
-        }
-    }
-}
 #endif
 
 #if DEBUG
@@ -1555,16 +1758,21 @@ enum LibraryCraftPreviews {
     #endif
 
     #if os(macOS)
+    // SwiftUI query observers can outlive the offscreen renderer that installed them.
+    private static let renderContainer: ModelContainer = {
+        let schema = Schema([
+            RecordingSession.self, AudioAsset.self, StoredSegment.self,
+            SpeakerRecord.self, SessionNote.self, TodoTask.self
+        ])
+        return try! ModelContainer(
+            for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+    }()
+
     static func renderAll(into directory: URL) {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let schema = Schema([
-                RecordingSession.self, AudioAsset.self, StoredSegment.self,
-                SpeakerRecord.self, SessionNote.self, TodoTask.self
-            ])
-            let container = try ModelContainer(
-                for: schema,
-                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            let container = renderContainer
             let session = seed(in: container.mainContext)
             let coordinator = RecordingCoordinator()
             let scenes: [(String, AnyView)] = [
@@ -1584,6 +1792,7 @@ enum LibraryCraftPreviews {
             for scheme in [ColorScheme.light, .dark] {
                 for (name, scene) in scenes {
                     let renderer = ImageRenderer(content: scene
+                        .environment(coordinator)
                         .modelContainer(container)
                         .environment(\.colorScheme, scheme)
                         .frame(width: 440, height: 956))
@@ -1610,6 +1819,7 @@ enum LibraryCraftPreviews {
 @MainActor
 enum MacRegressionPreviews {
     static func render(to directory: URL) {
+        MacWindowPreviews.render(to: directory)
         let markdown = """
         # Meeting notes
         The team reviewed the draft and agreed on the next step.
@@ -1631,7 +1841,7 @@ enum MacRegressionPreviews {
         todo.finish(ref: "preview-note")
         let steps = [calendar, todo, PlanStep(kind: .reply)]
         let scenes: [(String, AnyView)] = [
-            ("mac-note-card", AnyView(MacNoteCard(title: "My notes", icon: "note.text", markdown: markdown))),
+            ("mac-note-card", AnyView(NoteCard(title: "My notes", icon: "note.text", markdown: markdown))),
             ("mac-plan-steps", AnyView(VStack(alignment: .leading, spacing: 8) {
                 Text("Task plan").font(.headline)
                 PlanStepList(steps: steps) {}
@@ -1655,7 +1865,6 @@ enum MacRegressionPreviews {
 }
 #endif
 
-#if os(iOS)
 private struct SessionDraftReview: View {
     @Query private var tasks: [TodoTask]
     let onSent: () -> Void
@@ -1686,4 +1895,3 @@ private struct SessionDraftReview: View {
         #endif
     }
 }
-#endif

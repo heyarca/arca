@@ -334,7 +334,7 @@ final class AppServices {
 
     private func presentZoneReport() {
         if zoneReportWindow == nil {
-            let hosting = NSHostingController(rootView: ZoneReportView(zone: zone).tint(ArcaFace.ember))
+            let hosting = NSHostingController(rootView: ZoneReportView(zone: zone))
             let window = NSWindow(contentViewController: hosting)
             window.title = "ZONE Report"
             window.styleMask = [.titled, .closable, .fullSizeContentView]

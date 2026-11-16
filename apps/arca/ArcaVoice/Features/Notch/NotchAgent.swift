@@ -38,6 +38,34 @@ final class NotchAgent {
     @ObservationIgnored var onModeChange: ((Mode) -> Void)?
     @ObservationIgnored private var pendingPlanSession: RecordingSession?
     @ObservationIgnored private var autoDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var dashboardPresentations: Set<UUID> = []
+    @ObservationIgnored var isPointerInDashboard: () -> Bool = { false }
+
+    func dashboardPresentationChanged(id: UUID, presented: Bool) {
+        guard mode == .dashboard else { return }
+        if presented {
+            dashboardPresentations.insert(id)
+            autoDismissTask?.cancel()
+        } else {
+            guard dashboardPresentations.remove(id) != nil,
+                  dashboardPresentations.isEmpty else { return }
+            if isPointerInDashboard() {
+                hoverStay()
+            } else {
+                hoverClose()
+            }
+        }
+    }
+
+    func dashboardSourceDisappeared() {
+        dashboardPresentations.removeAll()
+        guard mode == .dashboard else { return }
+        if isPointerInDashboard() {
+            hoverStay()
+        } else {
+            hoverClose()
+        }
+    }
 
     // MARK: - Offers (called by watchers)
 
@@ -220,7 +248,8 @@ final class NotchAgent {
     /// Mouse entered the notch — open the dashboard (unless mid-interaction).
     func hoverOpen() {
         switch mode {
-        case .idle, .menu: set(.dashboard)
+        case .idle, .menu:
+            set(.dashboard)
         default: break
         }
     }
@@ -229,10 +258,12 @@ final class NotchAgent {
     /// excursions (crossing the menu bar, overshooting an edge) don't slam it.
     func hoverClose() {
         guard mode == .dashboard else { return }
+        guard dashboardPresentations.isEmpty else { return }
         autoDismissTask?.cancel()
         autoDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, self?.mode == .dashboard else { return }
+            guard !Task.isCancelled, self?.mode == .dashboard,
+                  self?.dashboardPresentations.isEmpty == true else { return }
             self?.set(.idle)
         }
     }
@@ -254,6 +285,7 @@ final class NotchAgent {
 
     private func set(_ newMode: Mode, autoDismissAfter seconds: TimeInterval? = nil) {
         autoDismissTask?.cancel()
+        if newMode != .dashboard { dashboardPresentations.removeAll() }
         // This mode switch fires many times a session (idle ↔ chat ↔
         // dashboard) — kept under the 300ms UI ceiling so it stays snappy.
         withAnimation(.spring(duration: 0.3, bounce: 0.25)) {

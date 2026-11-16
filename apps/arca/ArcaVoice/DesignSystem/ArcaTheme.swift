@@ -1,4 +1,5 @@
 import SwiftUI
+import ArcaVoiceKit
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -11,7 +12,11 @@ enum ArcaTheme {
     static let surface = Color.adaptive(light: 0xF1F2F5, dark: 0x25272D)
     static let surface2 = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1D21)
     static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
+    #if os(macOS)
+    static let line = Color.adaptive(light: 0x101113, dark: 0xF4F5F7).opacity(0.07)
+    #else
     static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
+    #endif
     static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
     static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
     static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
@@ -31,6 +36,10 @@ enum ArcaTheme {
     static let ember = Color.adaptive(light: 0xE8590C, dark: 0xFF7A2E)
     static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
     static let rec = Color(hex: 0xFF4A1C)
+    static let live = Color.adaptive(light: 0x23A55A, dark: 0x4CD98A)
+    #if os(macOS)
+    static let progressTrack = Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45)
+    #endif
 
     // Paper — the clean reading surface
     static let paper     = Color(hex: 0xFDFAF6)
@@ -40,7 +49,6 @@ enum ArcaTheme {
     static let pLine     = Color(hex: 0xEBE4DD)
     static let pTint     = Color(hex: 0xF5EEE7)
     static let pAccent   = Color(hex: 0xD9480F)   // darker ember: AA on paper
-    static let pAccentBg = Color(hex: 0xFFE6D5)
 
     static let recording = rec
     static let idle = ember
@@ -230,6 +238,9 @@ struct ArcaPrimaryButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 
@@ -243,6 +254,9 @@ struct ArcaSecondaryButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous).strokeBorder(ArcaTheme.line2))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 
@@ -309,7 +323,13 @@ struct ArcaHeadline: View {
 
 /// Section rule: "결정 ────────". Small accent caps + hairline.
 struct WikiRule: View {
-    let title: String
+    let title: AttributedString
+
+    init(title: String) { self.title = AttributedString(title) }
+    init(markdown: String) {
+        self.title = MarkdownInlineText.attributed(markdown, tint: ArcaTheme.pAccent)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Text(title).font(.system(size: 12.5, weight: .bold)).tracking(0.75).foregroundStyle(ArcaTheme.pAccent)
@@ -329,21 +349,6 @@ struct SourceTag: View {
             .foregroundStyle(ArcaTheme.pMute)
             .padding(.horizontal, 7).padding(.vertical, 1)
             .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-}
-
-struct TLDRBlock: View {
-    let text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("TL;DR").font(.system(size: 12, weight: .heavy)).tracking(1.1).foregroundStyle(ArcaTheme.pAccent)
-            Text(LocalizedStringKey(text))
-                .font(.system(size: 15.5, weight: .medium)).tracking(-0.35).lineSpacing(6)
-                .foregroundStyle(ArcaTheme.pInk)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous))
     }
 }
 
@@ -373,7 +378,7 @@ struct WikiDocument: View {
             ForEach(Array(MarkdownBlockParser.parse(markdown).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .heading(let level, let text) where level <= 2:
-                    WikiRule(title: text)
+                    WikiRule(markdown: text)
                 case .heading(_, let text):
                     Text(inline(text)).font(.system(size: 17, weight: .bold)).tracking(-0.45)
                         .foregroundStyle(ArcaTheme.pInk).padding(.top, 14)
@@ -383,13 +388,21 @@ struct WikiDocument: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Circle().fill(Color(hex: 0xCBBFB5)).frame(width: 5, height: 5).offset(y: -3)
-                                Text(inline(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                                if let task = MarkdownInlineParser.taskListItem(item) {
+                                    Image(systemName: task.checked ? "checkmark.square" : "square")
+                                        .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+                                    Text(inline(task.text)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                                } else {
+                                    Circle().fill(Color(hex: 0xCBBFB5)).frame(width: 5, height: 5).offset(y: -3)
+                                    Text(inline(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                                }
                             }
                         }
                     }
-                case .numbered(let items):
-                    NumberedList(items: items)
+                case .numbered(let start, let items):
+                    NumberedList(items: items, start: start)
+                case .literal(let text):
+                    Text(text).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                 case .quote(let text):
                     Text(inline(text)).arcaText(.document).foregroundStyle(ArcaTheme.pInk)
                         .padding(.leading, 12)
@@ -409,9 +422,7 @@ struct WikiDocument: View {
 
     /// Bold runs go full ink so they read as emphasis on the dimmer body color.
     private func inline(_ text: String) -> AttributedString {
-        var s = (try? AttributedString(markdown: text, options: .init(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace,
-            failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(text)
+        var s = MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: ArcaTheme.pAccent)
         let bold = s.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }.map(\.range)
         for range in bold { s[range].foregroundColor = ArcaTheme.pInk }
         return s
@@ -421,14 +432,15 @@ struct WikiDocument: View {
 /// Decisions: dark numbered squares.
 struct NumberedList: View {
     let items: [String]
+    var start: Int = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("\(i + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    Text("\(start + i)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 18, height: 18)
                         .background(ArcaTheme.pInk, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    Text(LocalizedStringKey(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                    MarkdownInlineText(item, tint: ArcaTheme.pAccent).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                 }
             }
         }
@@ -572,6 +584,9 @@ struct ArcaPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 

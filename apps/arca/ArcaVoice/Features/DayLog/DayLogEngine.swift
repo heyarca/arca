@@ -31,12 +31,6 @@ final class DayLogEngine {
 
     private let defaults = UserDefaults.standard
 
-    var statusText: String {
-        if screenCaptureNeedsPermission { return "화면 기록을 허용해주세요" }
-        if isEnabled { return "기록 중" }
-        return "꺼져 있어요"
-    }
-
     func configure(container: ModelContainer) {
         self.container = container
         refreshSettings()
@@ -75,6 +69,14 @@ final class DayLogEngine {
                 self.lastTimelineEntry = entries.last
             }
         }
+    }
+
+    nonisolated static func contents(for date: Date) -> (summaries: [DayLogAppSummary], snapshots: [URL]) {
+        let directory = dayDirectory(for: date)
+        let entries = readTimelineEntries(from: directory.appendingPathComponent("timeline.jsonl"))
+        let endOfDay = Calendar.current.date(byAdding: .day, value: 1,
+            to: Calendar.current.startOfDay(for: date)) ?? date
+        return (DayLogTimeline.summaries(from: entries, until: min(.now, endOfDay)), snapshotFiles(in: directory))
     }
 
     func generateTodayDigest(context: ModelContext) async -> RecordingSession? {

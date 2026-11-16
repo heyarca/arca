@@ -16,19 +16,13 @@ struct WikiChapter: Identifiable, Hashable {
     let body: String
     var id: Int { number }
 
-    /// First sentence-ish line of the chapter, for the index row.
-    var excerpt: String {
-        let line = body.split(separator: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-        return line.replacingOccurrences(of: "**", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-•* ").union(.whitespaces))
-    }
+    /// The row's compact renderer keeps block context and applies its line cap.
+    var excerpt: String { body }
 
-    /// `###` / bold-only lines inside the chapter — the tree's children.
+    /// Level-3 and bold-only headings from the chapter's block grammar.
     var sections: [String] {
-        body.split(separator: "\n").compactMap { raw in
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("### ") { return String(line.dropFirst(4)) }
-            if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4 { return line.replacingOccurrences(of: "**", with: "") }
+        MarkdownBlockParser.parse(body).compactMap { block in
+            if case .heading(3, let text) = block { return text }
             return nil
         }
     }
@@ -56,6 +50,90 @@ struct WikiChapter: Identifiable, Hashable {
         return out
     }
 }
+
+#if os(macOS)
+struct MacWikiChapterList: View {
+    @Binding var selection: Int?
+    var searchText: String
+    @State private var markdown = ""
+
+    private var chapters: [WikiChapter] { WikiChapter.split(markdown) }
+    private var filteredChapters: [WikiChapter] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return chapters.filter {
+            query.isEmpty || $0.title.localizedStandardContains(query) || $0.body.localizedStandardContains(query)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(spacing: 2) {
+                    Button { selection = nil } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("전체 위키", "All wiki"))
+                                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                                .foregroundStyle(ArcaTheme.ink)
+                            Text(WikiTitle.display(AppServices.shared.ownerDisplayName))
+                                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                                .lineLimit(1)
+                        }
+                        .modifier(MacLibraryRowSurface(selected: selection == nil))
+                    }
+                    .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
+                }
+                .padding(6)
+                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                if !filteredChapters.isEmpty {
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text(L("목차", "Chapters"))
+                            Spacer()
+                            Text("\(filteredChapters.count)")
+                        }
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .foregroundStyle(ArcaTheme.mute).padding(.horizontal, 8)
+                        .accessibilityAddTraits(.isHeader)
+                        VStack(spacing: 2) {
+                            ForEach(filteredChapters) { chapter in
+                                Button { selection = chapter.number } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        MarkdownInlineText(chapter.title, allowsLinks: false)
+                                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                                            .foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                                        MarkdownInlineText(chapter.excerpt, allowsLinks: false)
+                                            .arcaTypography(size: 13, lineHeight: 18)
+                                            .foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                                    }
+                                    .modifier(MacLibraryRowSurface(selected: selection == chapter.number))
+                                }
+                                .buttonStyle(.plain)
+                                .arcaInteractiveCursor()
+                            }
+                        }
+                        .padding(6)
+                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }
+                } else if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(L("검색 결과가 없어요", "No matching chapters"))
+                        .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.mute).padding(12)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .onAppear(perform: load)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in load() }
+    }
+
+    private func load() {
+        markdown = AccountDefaults.string("userWikiMarkdown") ?? ""
+        if let selection, !chapters.contains(where: { $0.number == selection }) {
+            self.selection = nil
+        }
+    }
+}
+#endif
 
 struct WikiIndexView: View {
     @Query private var facts: [MemoryFact]
@@ -138,7 +216,7 @@ struct WikiIndexView: View {
             } children: {
                 ForEach(chapter.sections, id: \.self) { section in
                     NavigationLink { WikiChapterPage(chapter: chapter, meta: meta) } label: {
-                        Text(section).arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                        MarkdownInlineText(section, allowsLinks: false).arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(1)
                             .padding(.leading, 54).padding(.trailing, 16).padding(.vertical, 9)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
@@ -157,8 +235,8 @@ struct WikiIndexView: View {
                 .foregroundStyle(ArcaTheme.ember)
                 .frame(width: 24, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(chapter.title).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
-                Text(chapter.excerpt).arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
+                MarkdownInlineText(chapter.title, allowsLinks: false).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
+                MarkdownInlineText(chapter.excerpt, allowsLinks: false).arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -183,7 +261,7 @@ struct WikiChapterPage: View {
                 Text(L("\(WikiTitle.display(AppServices.shared.ownerDisplayName, korean: true)) · \(String(format: "%02d", chapter.number))",
                        "\(WikiTitle.display(AppServices.shared.ownerDisplayName, korean: false)) · \(String(format: "%02d", chapter.number))"))
                     .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(ArcaTheme.pMute)
-                Text(chapter.title)
+                MarkdownInlineText(chapter.title, tint: ArcaTheme.pInk)
                     .font(.system(size: 27, weight: .bold)).tracking(-1.2)
                     .foregroundStyle(ArcaTheme.pInk).padding(.top, 6)
                 Text(meta).font(.system(size: 13, weight: .medium)).monospacedDigit()
@@ -207,6 +285,12 @@ struct WikiChapterPage: View {
 
 private func todaysSessions(_ sessions: [RecordingSession]) -> [RecordingSession] {
     sessions.filter { Calendar.current.isDateInToday($0.createdAt) }.sorted { $0.createdAt < $1.createdAt }
+}
+
+private func digestSummary(_ session: RecordingSession) -> String {
+    if let source = session.note?.summaryMarkdown,
+       !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return source }
+    return L("정리하는 중이에요", "Still writing it up")
 }
 
 /// The wiki's first card: today's meetings, decisions, tasks and people.
@@ -245,14 +329,14 @@ struct TodayDigestCard: View {
                     }
                     Text(stats(d)).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(d.meetings.prefix(3).enumerated()), id: \.offset) { _, m in
+                        ForEach(Array(todaysSessions(sessions).prefix(3).enumerated()), id: \.offset) { _, session in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(m.at.formatted(.dateTime.hour().minute()))
+                                Text(session.createdAt.formatted(.dateTime.hour().minute()))
                                     .arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
                                     .frame(width: 58, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(m.title).arcaText(.sub).foregroundStyle(ArcaTheme.ink).lineLimit(1)
-                                    Text(m.line ?? L("정리하는 중이에요", "Still writing it up"))
+                                    Text(session.title).arcaText(.sub).foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                                    MarkdownInlineText(digestSummary(session), allowsLinks: false)
                                         .arcaText(.caption).foregroundStyle(ArcaTheme.dim).lineLimit(1)
                                 }
                             }
@@ -299,7 +383,7 @@ struct TodayDigestPage: View {
                                     .frame(width: 58, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(session.title).arcaText(.headline).foregroundStyle(ArcaTheme.ink).lineLimit(1)
-                                    Text(TodayDigest.firstLine(session.note?.summaryMarkdown) ?? L("정리하는 중이에요", "Still writing it up"))
+                                    MarkdownInlineText(digestSummary(session), allowsLinks: false)
                                         .arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(2)
                                 }
                                 Spacer(minLength: 4)
@@ -339,7 +423,7 @@ struct TodayDigestPage: View {
         ForEach(items, id: \.self) { item in
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: symbol).font(.caption).foregroundStyle(ArcaTheme.ember)
-                Text(item).arcaText(.body).foregroundStyle(ArcaTheme.ink)
+                MarkdownInlineText(item).arcaText(.body).foregroundStyle(ArcaTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 7)

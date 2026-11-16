@@ -710,7 +710,11 @@ private struct TapIfInteractive: ViewModifier {
     let enabled: Bool
     let action: () -> Void
     func body(content: Content) -> some View {
+        #if os(macOS)
+        if enabled { content.onTapGesture(perform: action).arcaInteractiveCursor() } else { content }
+        #else
         if enabled { content.onTapGesture(perform: action) } else { content }
+        #endif
     }
 }
 

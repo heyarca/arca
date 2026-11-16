@@ -1,9 +1,7 @@
 import SwiftUI
 import AVFoundation
 import ArcaVoiceKit
-#if os(iOS)
 import Accelerate
-#endif
 
 /// Playback + cross-device transfer for a session's recording. Channel-split
 /// sessions (mic + system audio) play both files in lockstep so the meeting
@@ -14,7 +12,6 @@ struct SessionAudioBar: View {
     @State private var playback = SessionPlayback()
     @State private var relay = AudioRelay.shared
 
-    #if os(iOS)
     @State private var hasCheckedLocalFiles = false
     @State private var waveformPeaks: [Float]?
     @State private var waveformSourceFiles: [SessionWaveformFile] = []
@@ -30,90 +27,48 @@ struct SessionAudioBar: View {
             activity: relay.state(for: session.directoryName)
         )
     }
-    #endif
 
     private var localFiles: [URL] {
-        #if os(iOS)
         waveformSourceFiles.map(\.url)
-        #else
-        session.audioAssets
-            .map { SessionPaths.resolve(relativePath: $0.relativePath) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-        #endif
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        craftedBody
     }
 
-    #if os(macOS)
-    private var macBody: some View {
+    private var craftedBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if session.audioAssets.isEmpty, session.duration > 0 {
-                purgedRow
-            } else if localFiles.isEmpty {
-                downloadRow
-            } else {
-                macPlayerRow
-                sendRow
-            }
-            statusRow
-        }
-        .padding(14)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-        .onDisappear { playback.stop() }
-    }
-
-    private var macPlayerRow: some View {
-        HStack(spacing: 12) {
-            Button {
-                playback.toggle(files: localFiles)
-            } label: {
-                Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.tint)
-            }
-            .buttonStyle(.arcaPress)
-
-            VStack(spacing: 3) {
-                Slider(
-                    value: Binding(
-                        get: { playback.progress },
-                        set: { playback.seek(to: $0, files: localFiles) }),
-                    in: 0...1)
-                HStack {
-                    Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond)))
-                    Spacer()
-                    Text(Duration.seconds(playback.duration).formatted(.time(pattern: .minuteSecond)))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    #endif
-
-    #if os(iOS)
-    private var iosBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+            #if os(macOS)
             playerRow
+                .contextMenu {
+                    if !localFiles.isEmpty { sendRow }
+                }
+            #else
+            playerRow
+            #endif
             if hasCheckedLocalFiles {
                 if session.audioAssets.isEmpty, session.duration > 0 {
                     ArcaInfoCard { purgedRow }
                 } else if localFiles.isEmpty {
                     ArcaInfoCard { downloadRow }
                 } else {
+                    #if os(iOS)
                     sendRow.padding(.horizontal, 8)
+                    #endif
                 }
             }
             statusRow.padding(.horizontal, 8)
         }
         .task(id: waveformRequest) {
+            #if DEBUG && os(macOS)
+            if let preview = SessionAudioPreview.waveforms[session.directoryName] {
+                waveformSourceFiles = [SessionWaveformFile(URL(fileURLWithPath: "/dev/null"))]
+                hasCheckedLocalFiles = true
+                waveformPeaks = preview.peaks
+                playback.preparePreview(currentTime: preview.currentTime, duration: session.duration)
+                return
+            }
+            #endif
             waveformPeaks = nil
             let files = await SessionWaveformCache.shared.localFiles(at: waveformRequest.urls)
             guard !Task.isCancelled else { return }
@@ -127,8 +82,16 @@ struct SessionAudioBar: View {
         .onDisappear { playback.stop() }
     }
 
+    private var playerSpacing: CGFloat {
+        #if os(macOS)
+        14
+        #else
+        12
+        #endif
+    }
+
     private var playerRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: playerSpacing) {
             ArcaPrimaryRoundButton(
                 symbol: playback.isPlaying ? "pause.fill" : "play.fill",
                 label: playback.isPlaying ? L("일시 정지", "Pause") : L("재생", "Play")
@@ -162,13 +125,19 @@ struct SessionAudioBar: View {
                 .fixedSize()
         }
         .padding(.leading, 8)
+        #if os(macOS)
+        .padding(.trailing, 18)
+        #else
         .padding(.trailing, 16)
+        #endif
         .frame(height: 52)
+        #if os(macOS)
+        .arcaGlass(radius: 26, desktop: true)
+        #else
         .arcaGlass(radius: 26)
+        #endif
         .disabled(localFiles.isEmpty)
     }
-
-    #endif
 
     private var sendRow: some View {
         Button {
@@ -179,9 +148,63 @@ struct SessionAudioBar: View {
                 .font(.caption)
         }
         .buttonStyle(.borderless)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
         .disabled(isWorking)
     }
 
+    #if os(macOS)
+    /// The janitor removed this recording's audio after its retention period.
+    private var purgedRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "internaldrive").foregroundStyle(ArcaTheme.dim)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("보관 기간이 지나서 오디오를 지웠어요", "Audio was deleted after the retention period"))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                Text(L("받아쓰기와 회의록은 남아 있어요. 보관 기간은 설정 › 저장 공간에서 바꿀 수 있어요.",
+                       "The transcript and notes are still here. You can change the retention period in Settings › Storage."))
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var downloadRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "waveform.slash")
+                .foregroundStyle(ArcaTheme.dim)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("녹음이 다른 기기에 있어요", "This recording is on another device"))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                Text(L("가져오면 여기서 다시 들을 수 있어요.",
+                       "Download it to listen here."))
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button {
+                Task { await relay.download(session: session) }
+            } label: {
+                if isWorking {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(L("가져오기", "Download"))
+                }
+            }
+            .buttonStyle(MacActionDialogButtonStyle())
+            .fixedSize()
+            .disabled(isWorking)
+        }
+    }
+
+    private var statusRow: some View {
+        MacAudioRelayStatus(activity: relay.state(for: session.directoryName))
+    }
+    #else
     /// The janitor removed this recording's audio after its retention period.
     private var purgedRow: some View {
         HStack(spacing: 10) {
@@ -240,6 +263,7 @@ struct SessionAudioBar: View {
                 .font(.caption).foregroundStyle(.orange)
         }
     }
+    #endif
 
     private var isWorking: Bool {
         if case .working = relay.state(for: session.directoryName) { return true }
@@ -247,7 +271,41 @@ struct SessionAudioBar: View {
     }
 }
 
-#if os(iOS)
+#if DEBUG && os(macOS)
+/// Screenshot-only waveform state keyed by session directory; no audio is read or played.
+@MainActor
+enum SessionAudioPreview {
+    struct Waveform {
+        var peaks: [Float]
+        var currentTime: Double
+    }
+
+    static var waveforms: [String: Waveform] = [:]
+}
+
+#endif
+#if os(macOS)
+struct MacAudioRelayStatus: View {
+    let activity: AudioRelay.Activity
+
+    var body: some View {
+        switch activity {
+        case .idle:
+            EmptyView()
+        case .working(let message):
+            Label(message, systemImage: "arrow.triangle.2.circlepath")
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+        case .done(let message):
+            Label(message, systemImage: "checkmark.circle.fill")
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(SettingsStatusColor.success)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+        }
+    }
+}
+
+#endif
 private struct SessionWaveformSeekBar: View {
     let peaks: [Float]
     let progress: Double
@@ -260,7 +318,15 @@ private struct SessionWaveformSeekBar: View {
         GeometryReader { geometry in
             Canvas { context, size in
                 let barWidth: CGFloat = 3
+                #if os(macOS)
+                let gap: CGFloat = 3.4
+                let radius: CGFloat = 1.5
+                let unplayed = Color.adaptive(light: 0xC3C6CE, dark: 0x4A4D55)
+                #else
                 let gap: CGFloat = 2.5
+                let radius: CGFloat = 1
+                let unplayed = ArcaTheme.mute.opacity(0.4)
+                #endif
                 let count = min(peaks.count, max(1, Int((size.width + gap) / (barWidth + gap))))
                 let totalWidth = CGFloat(count) * barWidth + CGFloat(count - 1) * gap
                 let leading = (size.width - totalWidth) / 2
@@ -276,9 +342,9 @@ private struct SessionWaveformSeekBar: View {
                         height: height
                     )
                     context.fill(
-                        Path(roundedRect: rect, cornerRadius: 1),
+                        Path(roundedRect: rect, cornerRadius: radius),
                         with: .color(Double(index) / Double(count) < progress
-                            ? ArcaTheme.ink : ArcaTheme.mute.opacity(0.4))
+                            ? ArcaTheme.ink : unplayed)
                     )
                 }
             }
@@ -408,7 +474,7 @@ private actor SessionWaveformCache {
     }
 }
 
-#if DEBUG
+#if os(iOS) && DEBUG
 /// Synthetic PCM for DEBUG screenshots; no player, microphone or audio session.
 enum SessionAudioWaveformFixture {
     enum Failure: Error {
@@ -434,7 +500,6 @@ enum SessionAudioWaveformFixture {
     }
 }
 #endif
-#endif
 
 /// Plays 1..n audio files of one session in sync (mic + system channels).
 @MainActor
@@ -449,6 +514,13 @@ final class SessionPlayback: NSObject, AVAudioPlayerDelegate {
 
     var progress: Double { duration > 0 ? min(1, currentTime / duration) : 0 }
     var isLoaded: Bool { !players.isEmpty }
+    #if DEBUG && os(macOS)
+
+    func preparePreview(currentTime: Double, duration: Double) {
+        self.currentTime = currentTime
+        self.duration = duration
+    }
+    #endif
 
     func toggle(files: [URL]) {
         if players.isEmpty {

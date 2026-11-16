@@ -13,28 +13,43 @@ struct MarkdownText: View {
     let markdown: String
     var font: Font
     var tint: Color
-    private let usesLegacyNoteStyle: Bool
+    private let secondaryColor: Color
+    private let usesDefaultMacTypography: Bool
 
-    /// Unstyled Mac notes retain their original typography and ember accents.
+    /// Default body typography follows each platform's app hierarchy.
     init(_ markdown: String) {
         #if os(macOS)
         self.markdown = markdown
-        self.font = .system(.body, design: .rounded)
-        self.tint = ArcaFace.ember
-        self.usesLegacyNoteStyle = true
+        self.font = ArcaFont.font(15)
+        self.tint = ArcaTheme.link
+        self.secondaryColor = ArcaTheme.dim
+        self.usesDefaultMacTypography = true
         #else
         self.init(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
         #endif
     }
 
-    init(_ markdown: String, font: Font, tint: Color) {
+    init(_ markdown: String, font: Font, tint: Color, secondaryColor: Color? = nil) {
         self.markdown = markdown
         self.font = font
         self.tint = tint
-        self.usesLegacyNoteStyle = false
+        #if os(macOS)
+        self.secondaryColor = secondaryColor ?? ArcaTheme.dim
+        #else
+        self.secondaryColor = secondaryColor ?? .secondary
+        #endif
+        self.usesDefaultMacTypography = false
     }
 
     var body: some View {
+        if usesDefaultMacTypography {
+            blocks.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+        } else {
+            blocks
+        }
+    }
+
+    @ViewBuilder private var blocks: some View {
         let blocks = MarkdownBlockParser.parse(markdown)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
@@ -50,51 +65,44 @@ struct MarkdownText: View {
     private func render(_ block: MarkdownBlockParser.Block, isFirst: Bool) -> some View {
         switch block {
         case .heading(let level, let text):
-            Group {
-                if usesLegacyNoteStyle {
-                    inline(text)
-                        .font(level <= 1 ? .system(.title3, design: .rounded, weight: .bold)
-                              : level == 2 ? .system(.headline, design: .rounded, weight: .bold)
-                              : .system(.subheadline, design: .rounded, weight: .semibold))
-                } else {
-                    inline(text)
-                        .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
-                                        lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
-                                        weight: level <= 1 ? .bold : .semibold)
-                }
-            }
-            .padding(.top, isFirst ? 0 : 6)
+            inline(text)
+                #if os(macOS)
+                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 17 : 16,
+                                lineHeight: level <= 1 ? 26 : level == 2 ? 22 : 20,
+                                weight: level <= 1 ? .bold : .semibold)
+                #else
+                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
+                                lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
+                                weight: level <= 1 ? .bold : .semibold)
+                #endif
+                .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
+        case .literal(let text):
+            Text(text)
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    let task = MarkdownInlineParser.taskListItem(item)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if usesLegacyNoteStyle {
-                            Circle().fill(tint.opacity(0.85)).frame(width: 5, height: 5).offset(y: -2)
+                        if let task {
+                            Image(systemName: task.checked ? "checkmark.square" : "square")
+                                .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
                         } else {
-                            Circle().fill(.secondary).frame(width: 5, height: 5).offset(y: -2)
+                            Circle().fill(secondaryColor).frame(width: 5, height: 5).offset(y: -2)
                         }
-                        inline(item)
+                        inline(task?.text ?? item)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-        case .numbered(let items):
+        case .numbered(let start, let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Group {
-                            if usesLegacyNoteStyle {
-                                Text("\(index + 1).")
-                                    .font(.system(.callout, design: .rounded, weight: .semibold))
-                                    .foregroundStyle(tint)
-                            } else {
-                                Text("\(index + 1).")
-                                    .font(font.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        Text("\(start + index).")
+                            .font(font.weight(.semibold))
+                            .foregroundStyle(secondaryColor)
                         .frame(minWidth: 18, alignment: .trailing)
                         inline(item)
                             .fixedSize(horizontal: false, vertical: true)
@@ -102,14 +110,13 @@ struct MarkdownText: View {
                 }
             }
         case .quote(let text):
-            HStack(alignment: .top, spacing: 10) {
-                if usesLegacyNoteStyle {
-                    RoundedRectangle(cornerRadius: 2).fill(tint.opacity(0.6)).frame(width: 3)
-                } else {
-                    RoundedRectangle(cornerRadius: 2).fill(.secondary).frame(width: 3)
+            inline(text)
+                .foregroundStyle(secondaryColor)
+                .padding(.leading, 13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(secondaryColor).frame(width: 3)
                 }
-                inline(text).foregroundStyle(.secondary)
-            }
         case .code(let language, let code):
             CodeBlock(language: language, code: code)
         case .divider:
@@ -118,18 +125,35 @@ struct MarkdownText: View {
     }
 
     private func inline(_ text: String) -> Text {
-        if var attributed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        ) {
-            // Links use the caller's tint and stay underlined.
-            for run in attributed.runs where run.link != nil {
-                attributed[run.range].foregroundColor = tint
-                attributed[run.range].underlineStyle = .single
-            }
-            return Text(attributed)
+        Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: tint))
+    }
+}
+
+/// Inline-only Markdown for compact summaries. Block layout belongs to MarkdownText.
+struct MarkdownInlineText: View {
+    let markdown: String
+    var tint: Color
+    var allowsLinks: Bool
+
+    init(_ markdown: String, tint: Color = ArcaTheme.link, allowsLinks: Bool = true) {
+        self.markdown = markdown
+        self.tint = tint
+        self.allowsLinks = allowsLinks
+    }
+
+    var body: some View { Text(Self.attributed(markdown, tint: tint, allowsLinks: allowsLinks)) }
+
+    static func attributed(_ markdown: String, tint: Color, allowsLinks: Bool = true) -> AttributedString {
+        styled(MarkdownInlineParser.compact(markdown, allowsLinks: allowsLinks), tint: tint)
+    }
+
+    static func styled(_ value: AttributedString, tint: Color) -> AttributedString {
+        var attributed = value
+        for run in Array(attributed.runs) where run.link != nil {
+            attributed[run.range].foregroundColor = tint
+            attributed[run.range].underlineStyle = .single
         }
-        return Text(text)
+        return attributed
     }
 }
 
@@ -144,7 +168,7 @@ private struct CodeBlock: View {
             HStack {
                 Text((language ?? "code").lowercased())
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ArcaTheme.dim)
                 Spacer()
                 Button {
                     if ArcaClipboard.copy(code) {
@@ -157,16 +181,29 @@ private struct CodeBlock: View {
                 } label: {
                     Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
+                        #if os(macOS)
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        #else
                         .font(.system(size: 12, weight: .semibold))
+                        #endif
                         .labelStyle(.titleAndIcon)
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(copied ? .green : .secondary)
+                #if os(macOS)
+                .foregroundStyle(copied ? SettingsStatusColor.success : ArcaTheme.dim)
+                .arcaInteractiveCursor()
+                #else
+                .foregroundStyle(ArcaTheme.dim)
+                #endif
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(ArcaTheme.surface)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
+                    .foregroundStyle(ArcaTheme.ink)
                     .font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled)
                     .padding(10)
@@ -174,97 +211,5 @@ private struct CodeBlock: View {
         }
         .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ArcaTheme.line))
-    }
-}
-
-/// Line-oriented block parser. Deliberately small: the model's output is
-/// CommonMark-ish prose, not documentation with nested structures.
-enum MarkdownBlockParser {
-    enum Block: Equatable {
-        case heading(Int, String)
-        case paragraph(String)
-        case bullets([String])
-        case numbered([String])
-        case quote(String)
-        case code(language: String?, code: String)
-        case divider
-    }
-
-    static func parse(_ markdown: String) -> [Block] {
-        var blocks: [Block] = []
-        var paragraph: [String] = []
-        var bullets: [String] = []
-        var numbered: [String] = []
-        var quote: [String] = []
-        var codeLines: [String]?
-        var codeLanguage: String?
-
-        func flushParagraph() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))); paragraph = [] }
-        }
-        func flushLists() {
-            if !bullets.isEmpty { blocks.append(.bullets(bullets)); bullets = [] }
-            if !numbered.isEmpty { blocks.append(.numbered(numbered)); numbered = [] }
-            if !quote.isEmpty { blocks.append(.quote(quote.joined(separator: " "))); quote = [] }
-        }
-        func flushAll() { flushParagraph(); flushLists() }
-
-        for rawLine in markdown.components(separatedBy: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-
-            if var lines = codeLines {
-                if line.hasPrefix("```") {
-                    blocks.append(.code(language: codeLanguage, code: lines.joined(separator: "\n")))
-                    codeLines = nil; codeLanguage = nil
-                } else {
-                    lines.append(rawLine); codeLines = lines
-                }
-                continue
-            }
-            if line.hasPrefix("```") {
-                flushAll()
-                let lang = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                codeLanguage = lang.isEmpty ? nil : lang
-                codeLines = []
-                continue
-            }
-            if line.isEmpty { flushAll(); continue }
-            if line == "---" || line == "***" || line == "___" { flushAll(); blocks.append(.divider); continue }
-
-            if line.hasPrefix("#") {
-                let level = line.prefix { $0 == "#" }.count
-                let text = line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
-                if !text.isEmpty { flushAll(); blocks.append(.heading(min(level, 3), text)); continue }
-            }
-            // A line that is nothing but a bold span reads as a header.
-            if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4,
-               !line.dropFirst(2).dropLast(2).contains("**") {
-                flushAll(); blocks.append(.heading(3, String(line.dropFirst(2).dropLast(2)))); continue
-            }
-            if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
-                flushParagraph()
-                if !numbered.isEmpty { blocks.append(.numbered(numbered)); numbered = [] }
-                bullets.append(String(line.dropFirst(2)))
-                continue
-            }
-            if let dot = line.firstIndex(of: "."), line[line.startIndex..<dot].allSatisfy(\.isNumber),
-               !line[line.startIndex..<dot].isEmpty, line.index(after: dot) < line.endIndex,
-               line[line.index(after: dot)] == " " {
-                flushParagraph()
-                if !bullets.isEmpty { blocks.append(.bullets(bullets)); bullets = [] }
-                numbered.append(String(line[line.index(dot, offsetBy: 2)...]))
-                continue
-            }
-            if line.hasPrefix("> ") {
-                flushParagraph()
-                quote.append(String(line.dropFirst(2)))
-                continue
-            }
-            flushLists()
-            paragraph.append(line)
-        }
-        if let lines = codeLines { blocks.append(.code(language: codeLanguage, code: lines.joined(separator: "\n"))) }
-        flushAll()
-        return blocks
     }
 }

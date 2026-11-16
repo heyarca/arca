@@ -107,13 +107,13 @@ struct ActionsNeedsYouCard: View {
             if p.stateRaw == "failed" {
                 pill(muted: nil, emphasis: L("다시 보내기", "Send again")) { onEvent(.reviewProposal(p)) }
             } else {
-                pill(muted: L("초안 · ", "Draft · "),
-                     emphasis: p.sourceRaw == "gmail" ? L("메일 검토", "Review email")
-                        : L("검토하기", "Review")) { onEvent(.reviewProposal(p)) }
+                pill(muted: ChatDraftLabels.status + " · ",
+                     emphasis: p.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail
+                        : ChatDraftLabels.review) { onEvent(.reviewProposal(p)) }
             }
         case .draftTask(let t):
-            pill(muted: L("초안 · ", "Draft · "),
-                 emphasis: L("검토하기", "Review")) { onEvent(.reviewTask(t)) }
+            pill(muted: ChatDraftLabels.status + " · ",
+                 emphasis: ChatDraftLabels.review) { onEvent(.reviewTask(t)) }
         case .failedTask(let t):
             pill(muted: nil, emphasis: L("다시 시도", "Try again")) { retry(t) }
         case .manualTask(let t):
@@ -390,6 +390,9 @@ struct ActionsAskRow: View {
                     .background(ArcaTheme.surface2, in: Capsule())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
             Button {
                 #if os(iOS)
                 arcaImpact(.medium)
@@ -405,6 +408,9 @@ struct ActionsAskRow: View {
                     .background(ArcaTheme.primaryButton, in: Capsule())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
         }
         .padding(.top, 2)
     }
@@ -485,6 +491,59 @@ enum ActionsTaskInfo {
         return hasDraftStep
     }
 
+    /// The one display rule for `resultMarkdown`: true only when existing
+    /// state shows the text is model-written. Diagnostics, progress lines,
+    /// Codex logs and app notices stay literal.
+    @MainActor
+    static func resultIsMarkdown(_ task: TodoTask) -> Bool {
+        guard let result = task.resultMarkdown, !result.isEmpty else { return false }
+        let steps = currentSteps(task)
+        let external = task.actionKind == .send || task.actionKind == .broad
+        switch task.state {
+        case .needsUser:
+            return steps.last?.kind == .draft || (steps.isEmpty && external)
+        case .failed:
+            return lastWriterIsGenerated(loggedSteps(task))
+        case .done:
+            if steps.isEmpty { return !external }
+            return steps.last?.kind == .done && !steps.contains { $0.kind == .draft }
+        case .open, .running, .tossed, .trashed:
+            return false
+        }
+    }
+
+    /// A failed task keeps whatever the last writing step left, possibly from
+    /// an earlier run. In TaskDesk a `.draft` writes a draft and a run's `.done`
+    /// a report; a run's `.failed` writes a diagnostic. An approval (a run that
+    /// already holds a `.draft`) writes nothing when it fails and appends send
+    /// evidence when it succeeds. Plan and step lines never write.
+    ///
+    /// A quick run (`TaskEngine.toss`) writes the result but logs nothing, so a
+    /// stop or relaunch can land on a run the log never opened. A desk run is
+    /// stopped or interrupted only while open: after its `.plan` or a `.step`,
+    /// or, for a cancel, while its `.draft` waits for approval. Anything else
+    /// means the stopped run was a quick run, and its text is not the old writer's.
+    /// Steps with equal timestamps keep fetch order; TaskStep has no other key.
+    @MainActor
+    private static func lastWriterIsGenerated(_ steps: [TaskStep]) -> Bool {
+        for index in steps.indices.reversed() {
+            let runStart = steps[...index].lastIndex { $0.kind == .plan } ?? steps.startIndex
+            let approval = steps[runStart..<index].contains { $0.kind == .draft }
+            let previous = index > steps.startIndex ? steps[index - 1].kind : nil
+            switch steps[index].kind {
+            case .draft: return true
+            case .done: return !approval
+            case .failed where approval: continue
+            case .failed: return false
+            case .interrupted where previous == .plan || previous == .step: continue
+            case .cancelled where previous == .plan || previous == .step || previous == .draft: continue
+            case .interrupted, .cancelled: return false
+            case .plan, .step: continue
+            }
+        }
+        return false
+    }
+
     /// One plain line on what "네" will do — not the classifier's reasoning.
     static func planLine(_ task: TodoTask) -> String? {
         guard task.state == .open else { return nil }
@@ -498,11 +557,4 @@ enum ActionsTaskInfo {
         }
     }
 
-    /// Result text for a two-line preview: markdown marks and links stripped.
-    static func plainPreview(_ markdown: String) -> String {
-        var out = markdown.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
-        out = out.replacingOccurrences(of: #"(\*\*|__|`|^#+\s*)"#, with: "", options: [.regularExpression])
-        out = out.replacingOccurrences(of: #"(?m)^#+\s*"#, with: "", options: .regularExpression)
-        return out.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
-    }
 }

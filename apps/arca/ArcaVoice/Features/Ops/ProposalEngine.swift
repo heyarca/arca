@@ -84,7 +84,7 @@ final class ProposalEngine {
                 try? context.save()
                 #if os(macOS)
                 AppServices.shared.notch.showNotice(
-                    L("확인할 제안이 \(created)개 있어요. 오른쪽 위 알림에서 답해주세요.", "\(created) proposals to review. Answer them from the bell at top right."),
+                    L("확인할 제안이 \(created)개 있어요. 액션이나 '확인이 필요해요'에서 검토해주세요.", "\(created) proposals to review. Open Actions or Needs you to review them."),
                     seconds: 8)
                 #endif
             }

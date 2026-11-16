@@ -32,6 +32,13 @@ struct ArcaCloudSection: View {
     @State private var copied = false
 
     var body: some View {
+        Group {
+        #if os(macOS)
+        MacSettingsCloudSection(isFreeTier: ArcaCloud.isFreeTier, code: code,
+            status: status, loading: loading, copied: copied,
+            plan: status?.plan.map(planLabel), footer: footer,
+            onCopy: copy, onOpen: { openExternal(ArcaCloudAccount.onboardingURL) })
+        #else
         Section {
             if ArcaCloud.isFreeTier {
                 Label(L("무료 크레딧으로 쓰고 있어요 (THE ZONE 제공, Claude Sonnet)", "Using free credits (from THE ZONE, Claude Sonnet)"),
@@ -62,12 +69,15 @@ struct ArcaCloudSection: View {
         } footer: {
             Text(footer)
         }
+        #endif
+        }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
             Task { await load() }
         }
     }
 
+    #if !os(macOS)
     @ViewBuilder
     private var statusRow: some View {
         if loading {
@@ -126,6 +136,7 @@ struct ArcaCloudSection: View {
         }
     }
 
+    #endif
     private var footer: String {
         if let status, status.linked {
             return "이 기기는 ARCA Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
@@ -178,3 +189,81 @@ struct ArcaCloudSection: View {
         #endif
     }
 }
+#if os(macOS)
+/// Service-free presentation; account loading and copy/open actions stay with the caller.
+struct MacSettingsCloudSection: View {
+    let isFreeTier: Bool
+    let code: String?
+    let status: ArcaCloudAccount.LinkStatus?
+    let loading: Bool
+    let copied: Bool
+    let plan: String?
+    let footer: String
+    let onCopy: (String) -> Void
+    let onOpen: () -> Void
+
+    var body: some View {
+        Section {
+            if isFreeTier {
+                Label(L("무료 크레딧으로 쓰고 있어요 (THE ZONE 제공, Claude Sonnet)", "Using free credits (from THE ZONE, Claude Sonnet)"),
+                      systemImage: "gift.fill")
+                    .foregroundStyle(ArcaTheme.o1)
+            }
+            statusRow
+            if let code {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("기기 연결 코드")
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                    Text(code)
+                        .font(.system(size: 13, design: .monospaced))
+                        .textSelection(.enabled)
+                        .lineLimit(2).truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { onCopy(code) } label: {
+                        Label(copied ? "복사했어요" : "복사하기", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .labelStyle(.titleAndIcon)
+                    }
+                }
+                Button(action: onOpen) { Label("온보딩 열기", systemImage: "safari") }
+            }
+            if let status, status.linked {
+                if let sessions = status.sessionCount {
+                    LabeledContent("기록한 회의", value: "\(sessions)회")
+                }
+                if let hours = status.audioHours {
+                    LabeledContent("전사한 시간", value: String(format: "%.1f시간", hours))
+                }
+            }
+        } header: {
+            Text("ARCA Cloud")
+        } footer: {
+            Text(footer)
+        }
+    }
+
+    @ViewBuilder private var statusRow: some View {
+        if loading {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("확인하는 중이에요").foregroundStyle(ArcaTheme.dim)
+            }
+        } else if let status, status.linked {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("연결됨", systemImage: "checkmark.seal.fill").foregroundStyle(SettingsStatusColor.success)
+                if let email = status.email {
+                    Text(email).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                }
+                if let plan {
+                    Text(plan).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(ArcaTheme.surface2, in: Capsule())
+                }
+            }
+        } else if status != nil {
+            Label("연결 안 됨", systemImage: "circle.dashed").foregroundStyle(ArcaTheme.dim)
+        } else {
+            Label("연결할 수 없어요", systemImage: "wifi.slash").foregroundStyle(ArcaTheme.dim)
+        }
+    }
+}
+#endif

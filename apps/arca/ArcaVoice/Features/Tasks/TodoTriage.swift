@@ -48,6 +48,34 @@ enum TodoTriage {
         }
     }
 
+    #if os(macOS)
+    enum NeedsYouItem: Identifiable {
+        case task(TodoTask), reply(ReplyProposal), proposal(ActionProposal)
+
+        var id: UUID {
+            switch self {
+            case .task(let task): return task.uid
+            case .reply(let reply): return reply.uid
+            case .proposal(let proposal): return proposal.uid
+            }
+        }
+    }
+
+    @MainActor
+    static func needsYou(tasks: [TodoTask], replies: [ReplyProposal],
+                         proposals: [ActionProposal], level: AutonomyLevel) -> [NeedsYouItem] {
+        let replies = replies.filter { $0.stateRaw == "proposed" || $0.stateRaw == "failed" }
+            .sorted { $0.createdAt > $1.createdAt }
+        let proposals = proposals.filter { $0.stateRaw == "proposed" || $0.stateRaw == "failed" }
+            .sorted { $0.createdAt > $1.createdAt }
+        let tasks = tasks.filter {
+            $0.state == .needsUser || $0.state == .failed
+                || ($0.state == .open && (needsHuman($0) || !$0.isTossable(at: level)))
+        }.sorted(by: humanOrder)
+        return replies.map(NeedsYouItem.reply) + proposals.map(NeedsYouItem.proposal)
+            + tasks.map(NeedsYouItem.task)
+    }
+    #endif
     // MARK: - Sweep
 
     /// How long an untouched AI suggestion stays before it's auto-retired.

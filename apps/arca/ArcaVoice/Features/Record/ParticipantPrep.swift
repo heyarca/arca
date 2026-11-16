@@ -27,6 +27,14 @@ final class ParticipantPrep {
     /// reappear on the next tap.
     @ObservationIgnored private var offeredEventIDs: Set<String> = []
 
+    #if DEBUG && os(macOS)
+    func prepareMacPreview(status: String?, eventTitle: String?, isPulling: Bool) {
+        self.status = status
+        calendarEventTitle = eventTitle
+        self.isPulling = isPulling
+    }
+    
+#endif
     #if DEBUG && os(iOS)
     func prepareInertPreview() {
         lastDetection = .now
@@ -183,16 +191,31 @@ struct ParticipantPrepView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(meetingLabel.map { L("\($0) 회의에 누가 있나요?", "Who's in this \($0) meeting?") }
                      ?? L("누가 있나요?", "Who's here?"))
+                    #if os(macOS)
+                    .arcaTypography(size: 20, lineHeight: 26, weight: .semibold, tracking: -0.32)
+                    .fixedSize(horizontal: false, vertical: true)
+                    #else
                     .font(.system(.title3, design: .rounded, weight: .bold))
+                    #endif
                 Text(L("이름을 넣으면 받아쓰기에 정확히 적혀요. 회의록에 참석자로 남고, 회의록도 바로 보낼 수 있어요.",
                        "Names you add are spelled right in the transcript. They show up as attendees, and you can send them the notes."))
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.dim)
+                    #else
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
                 if let title = prep.calendarEventTitle {
                     Label(title, systemImage: "calendar")
+                        #if os(macOS)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        #endif
                 }
             }
 
@@ -200,6 +223,39 @@ struct ParticipantPrepView: View {
                 ParticipantChips(participants: prep.participants) { prep.remove($0) }
             }
 
+            #if os(macOS)
+            TextField("", text: $prep.draft)
+                .textFieldStyle(.plain)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .arcaPlaceholder(L("이름을 쓰고 return (여러 명은 쉼표로)",
+                                   "Type a name and press return (commas for several)"),
+                                 isEmpty: prep.draft.isEmpty, size: 15, lineHeight: 20, tracking: -0.15)
+                .accessibilityLabel(L("이름을 쓰고 return (여러 명은 쉼표로)",
+                                      "Type a name and press return (commas for several)"))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ArcaTheme.line))
+                .onSubmit { prep.commitDraft() }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await prep.pullFromCalendar(ownerName: ownerName) }
+                } label: {
+                    Label(L("캘린더에서 불러오기", "From calendar"), systemImage: "calendar.badge.plus")
+                }
+                .arcaInteractiveCursor()
+                Button {
+                    Task { await prep.pullFromScreen(ownerName: ownerName) }
+                } label: {
+                    Label(L("회의 화면에서 불러오기", "From meeting screen"), systemImage: "person.2.badge.gearshape")
+                }
+                .arcaInteractiveCursor()
+                if prep.isPulling { ProgressView().controlSize(.small) }
+            }
+            .disabled(prep.isPulling)
+            .buttonStyle(MacActionDialogButtonStyle())
+            #else
             TextField(L("이름을 쓰고 return (여러 명은 쉼표로)",
                         "Type a name and press return (commas for several)"),
                       text: $prep.draft)
@@ -212,25 +268,45 @@ struct ParticipantPrepView: View {
                 } label: {
                     Label(L("캘린더에서 불러오기", "From calendar"), systemImage: "calendar.badge.plus")
                 }
-                #if os(macOS)
-                Button {
-                    Task { await prep.pullFromScreen(ownerName: ownerName) }
-                } label: {
-                    Label(L("회의 화면에서 불러오기", "From meeting screen"), systemImage: "person.2.badge.gearshape")
-                }
-                #endif
                 if prep.isPulling { ProgressView().controlSize(.small) }
             }
             .disabled(prep.isPulling)
             .buttonStyle(.bordered)
+            #endif
 
             if let status = prep.status {
                 Text(status)
+                    #if os(macOS)
+                    .arcaTypography(size: 13, lineHeight: 18)
+                    .foregroundStyle(ArcaTheme.o1)
+                    #else
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            #if os(macOS)
+            HStack(spacing: 10) {
+                // Skipping must stay one click away: a meeting that already
+                // started is worth more recorded-and-unlabelled than missed
+                // while someone types names.
+                Button(L("건너뛰고 녹음하기", "Skip and record")) {
+                    prep.commitDraft()
+                    onStart()
+                }
+                .buttonStyle(MacActionDialogButtonStyle())
+                Spacer(minLength: 8)
+                Button(L("취소", "Cancel"), role: .cancel, action: onCancel)
+                    .buttonStyle(MacActionDialogButtonStyle())
+                Button(L("녹음하기", "Record")) {
+                    prep.commitDraft()
+                    onStart()
+                }
+                .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+            }
+            #else
             HStack {
                 // Skipping must stay one click away: a meeting that already
                 // started is worth more recorded-and-unlabelled than missed
@@ -248,10 +324,16 @@ struct ParticipantPrepView: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
+            #endif
         }
-        .padding(20)
         #if os(macOS)
-        .frame(minWidth: 420)
+        .padding(24)
+        .frame(minWidth: 560)
+        .foregroundStyle(ArcaTheme.ink)
+        .tint(ArcaTheme.o1)
+        .background(ArcaTheme.bg)
+        #else
+        .padding(20)
         #endif
     }
 }
@@ -266,22 +348,45 @@ private struct ParticipantChips: View {
             ForEach(participants) { participant in
                 HStack(spacing: 5) {
                     Image(systemName: icon(for: participant.origin))
+                        #if os(macOS)
+                        .font(ArcaFont.font(9, weight: .bold))
+                        .foregroundStyle(ArcaTheme.dim)
+                        #else
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.secondary)
+                        #endif
                     Text(participant.name)
+                        #if os(macOS)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                        #else
                         .font(.system(.callout, design: .rounded, weight: .medium))
+                        #endif
                     Button {
                         onRemove(participant.id)
                     } label: {
                         Image(systemName: "xmark")
+                            #if os(macOS)
+                            .font(ArcaFont.font(8, weight: .bold))
+                            #else
                             .font(.system(size: 8, weight: .bold))
+                            #endif
                     }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .arcaInteractiveCursor()
+                    .accessibilityLabel(L("\(participant.name) 빼기", "Remove \(participant.name)"))
+                    #else
                     .foregroundStyle(.secondary)
+                    #endif
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
+                #if os(macOS)
+                .background(ArcaTheme.surface, in: Capsule())
+                #else
                 .background(.secondary.opacity(0.14), in: Capsule())
+                #endif
                 .help(participant.email ?? participant.name)
             }
         }
