@@ -27,8 +27,19 @@ import Testing
         var failNext: ((URLRequest) -> (Int, String)?)?
         var now = Date(timeIntervalSince1970: 2_000_000_000)
 
+        /// Handles owned by other accounts: taken, and never listed by `mine`.
+        var takenElsewhere: Set<String> = []
+        /// The request reaches the model, then the answer is lost once (a time-out).
+        var loseAnswer: ((URLRequest) -> Bool)?
+
         func handle(_ request: URLRequest) throws -> (Data, Int) {
             lock.lock(); defer { lock.unlock() }
+            let answer = try answer(request)
+            if let lose = loseAnswer, lose(request) { loseAnswer = nil; throw URLError(.timedOut) }
+            return answer
+        }
+
+        private func answer(_ request: URLRequest) throws -> (Data, Int) {
             requests.append(request)
             bodies.append(request.httpBody ?? Data())
             if failNetwork { throw URLError(.notConnectedToInternet) }
@@ -78,7 +89,7 @@ import Testing
                 let handle = (try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: String])["handle"]!
                 // Contract §8: card scope never renames.
                 if owner != nil { return (json(["error": "rename_needs_owner_token"]), 403) }
-                if owners.contains(where: { $0.handle == handle }) { return (json(["error": "handle_taken"]), 409) }
+                if owners.contains(where: { $0.handle == handle }) || takenElsewhere.contains(handle) { return (json(["error": "handle_taken"]), 409) }
                 if owners.count >= 3 { return (json(["error": "too_many_cards"]), 409) }
                 let id = "owner-\(owners.count + 1)"
                 owners.append(ConnectOwnerCard(ownerId: id, handle: handle))
@@ -487,6 +498,27 @@ import Testing
         let sent = fake.paths().dropFirst(before).filter { $0 != "POST /api/brain/connect/proof" }
         #expect(Array(sent) == ["PUT /photo", "POST /api/brain/connect/sync"])
         #expect(retried.photoUrl != nil && fake.owners.count == 1)
+    }
+
+    /// p6r: the relay stores the owner but the answer to create is lost. The retry's
+    /// `handle_taken` is the account's own card: the save continues with it, without a key.
+    @Test func aLostCreateAnswerContinuesWithTheAccountsCard() async throws {
+        let fake = Fake(), keep = Keep()
+        let c = client(fake, keep: keep)
+        // The relay creates the owner, then the answer never arrives.
+        fake.loseAnswer = { $0.httpMethod == "POST" && $0.url!.path == "/owners" }
+        var failure: ConnectSaveFailure?
+        do { _ = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep) }
+        catch { failure = error }
+        #expect(failure?.error == .network && failure?.card == nil && fake.owners.count == 1)
+        let outcome = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Min"), photo: .keep)
+        #expect(outcome.card.ownerId == "owner-1" && outcome.card.card?.name == "Min" && !outcome.keyKept)
+        #expect(fake.owners.count == 1 && fake.paths().filter { $0 == "POST /owners" }.count == 2)
+        // Someone else's card with that handle is still "taken".
+        fake.takenElsewhere = ["theirs"]
+        await #expect(throws: ConnectSaveFailure(error: .handleTaken, card: nil, cardSaved: false, photoSaved: false, keyKept: true)) {
+            _ = try await c.save(existing: nil, handle: "theirs", card: ConnectCard(name: "Min"), photo: .keep)
+        }
     }
 
     /// p6: rename succeeds, the card save fails. The failure carries the new

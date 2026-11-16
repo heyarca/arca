@@ -277,9 +277,18 @@ public actor ConnectCardClient {
                     changed = true
                 }
             } else {
-                let created = try await create(handle: handle)
-                result = created.card
-                keyKept = created.keyKept
+                do {
+                    let created = try await create(handle: handle)
+                    result = created.card
+                    keyKept = created.keyKept
+                } catch ConnectError.handleTaken {
+                    // The answer to an earlier create may have been lost: if this account
+                    // already owns a card with this handle, continue with it. Its owner
+                    // token never arrived, so this device holds no key for it.
+                    guard let own = try await mine().first(where: { $0.handle == handle }) else { throw ConnectError.handleTaken }
+                    result = own
+                    keyKept = storedOwner(own.ownerId) != nil
+                }
                 changed = true
             }
             guard let ownerId = result?.ownerId else { throw ConnectError.unexpected(status: 0, code: nil) }
