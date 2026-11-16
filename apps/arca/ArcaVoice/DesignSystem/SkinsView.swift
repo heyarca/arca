@@ -201,10 +201,10 @@ struct MacSkinCard: View {
                     .frame(height: 84).opacity(isOwned ? 1 : 0.45)
                 Text(name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                     .foregroundStyle(ArcaTheme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
                 Text(flavor).arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
                 Text(isWorn ? L("쓰는 중", "Wearing") : L("쓰기", "Wear"))
                     .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                     .padding(.horizontal, 10).padding(.vertical, 6)
@@ -213,11 +213,12 @@ struct MacSkinCard: View {
             }
             .multilineTextAlignment(.center)
             .padding(14)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .top)
             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay {
                 if isWorn {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(ArcaTheme.line2)
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(ArcaTheme.ink.opacity(0.25))
                 }
             }
         }
