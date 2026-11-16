@@ -59,8 +59,9 @@ enum ConnectFixtures {
 
     /// Profile card states. `pairing-*`: ARCA lists a pairing made by ARCA Connect,
     /// and the relay lists no card (main's link and actions stay on screen).
+    /// `loading` and `unreachable` have no card and no pairing (the website link shows).
     static let profilePhases = ["loading", "signed-out", "create", "older", "card", "cards", "unreachable",
-                                "pairing-signed-out", "pairing-unreachable"]
+                                "pairing-signed-out", "pairing-unreachable", "refresh-failed"]
 
     static let pairing = ConnectHandle(handle: "mira-old", relayOwnerId: "fixture-old", linkedAt: .now)
     static let secondCard = ConnectOwnerCard(ownerId: "fixture-owner-2", handle: "mira-events",
@@ -74,6 +75,7 @@ enum ConnectFixtures {
         case "card", "card-korean", "card-long": .cards([owner(name == "card-korean" ? koreanCard : name == "card-long" ? longCard : card,
                                                               handle: name == "card-long" ? "alexandria-rowan-juniper-lead" : "mira")])
         case "cards": .cards([owner(), secondCard])
+        case "refresh-failed": .cards([owner()])
         case "unreachable", "pairing-unreachable": .unreachable
         default: .noCard
         }
@@ -87,7 +89,8 @@ enum ConnectFixtures {
     static func profileModel(_ name: String) -> ConnectCardModel {
         let phase = phase(name)
         let owners: [ConnectOwnerCard] = if case .cards(let cards) = phase { cards } else { [] }
-        return .fixture(phase, pairings: pairings(name), client: client(owners: owners, pairings: pairings(name)))
+        return .fixture(phase, pairings: pairings(name), refreshFailed: name == "refresh-failed",
+                        client: client(owners: owners, pairings: pairings(name)))
     }
 
     /// `prefilled` is a new card opened from Profile: it starts from the ARCA profile.
