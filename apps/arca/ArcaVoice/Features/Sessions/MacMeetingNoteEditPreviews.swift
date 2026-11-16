@@ -50,10 +50,13 @@ enum MacMeetingNoteEditPreviews {
         }
         let user = ChatMessage(role: .user, parts: [.text(L("Fictional Yunseong 아니고 Fictional Taeyang 맞아요",
                                                            "It is not Fictional Yunseong, it is Fictional Taeyang"))])
-        let assistant = ChatMessage(role: .assistant, parts: [
-            .tool(MeetingNoteEditTool.name, summary: L("노트 3곳을 고쳤어요", "Changed 3 places in the note"), status: .done),
-            .text(reply),
-        ])
+        let pill: ChatMessage.Part
+        if case .refused(let refusal) = receipt.state {
+            pill = .tool(MeetingNoteEditTool.name, summary: MeetingNoteEditTool.refusalSummary(refusal), status: .failed)
+        } else {
+            pill = .tool(MeetingNoteEditTool.name, summary: L("노트 3곳을 고쳤어요", "Changed 3 places in the note"), status: .done)
+        }
+        let assistant = ChatMessage(role: .assistant, parts: [pill, .text(reply)])
         var rows: [ChatMessage] = [user, assistant]
         if state == "undone" {
             rows.append(ChatMessage(role: .assistant, parts: [.text(L(
