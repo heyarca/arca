@@ -510,18 +510,29 @@ enum ActionsTaskInfo {
     /// an earlier run. In TaskDesk a `.draft` writes a draft and a run's `.done`
     /// a report; a run's `.failed` writes a diagnostic. An approval (a run that
     /// already holds a `.draft`) writes nothing when it fails and appends send
-    /// evidence when it succeeds. Cancel, interrupt, plan and step lines never write.
+    /// evidence when it succeeds. Plan and step lines never write.
+    ///
+    /// A quick run (`TaskEngine.toss`) writes the result but logs nothing, so a
+    /// stop or relaunch can land on a run the log never opened. A desk run is
+    /// stopped or interrupted only while open: after its `.plan` or a `.step`,
+    /// or, for a cancel, while its `.draft` waits for approval. Anything else
+    /// means the stopped run was a quick run, and its text is not the old writer's.
+    /// Steps with equal timestamps keep fetch order; TaskStep has no other key.
     @MainActor
     private static func lastWriterIsGenerated(_ steps: [TaskStep]) -> Bool {
         for index in steps.indices.reversed() {
             let runStart = steps[...index].lastIndex { $0.kind == .plan } ?? steps.startIndex
             let approval = steps[runStart..<index].contains { $0.kind == .draft }
+            let previous = index > steps.startIndex ? steps[index - 1].kind : nil
             switch steps[index].kind {
             case .draft: return true
             case .done: return !approval
             case .failed where approval: continue
             case .failed: return false
-            case .plan, .step, .cancelled, .interrupted: continue
+            case .interrupted where previous == .plan || previous == .step: continue
+            case .cancelled where previous == .plan || previous == .step || previous == .draft: continue
+            case .interrupted, .cancelled: return false
+            case .plan, .step: continue
             }
         }
         return false
