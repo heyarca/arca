@@ -253,11 +253,19 @@ struct MeetingNoteEditRow: View {
                 Text(title)
                     .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
                     .foregroundStyle(ArcaTheme.ink)
-                if let detail {
-                    Text(detail)
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        .foregroundStyle(ArcaTheme.dim)
-                        .textSelection(.enabled)
+                if let changes {
+                    let (rows, more) = changes.receiptRows()
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        Text(row)
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.dim)
+                            .lineLimit(1)
+                    }
+                    if more > 0 {
+                        Text(L("외 \(more)줄", "and \(more) more"))
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.mute)
+                    }
                 }
                 if changedSince {
                     Text(L("그 뒤로 노트가 바뀌어서 지금은 되돌릴 수 없어요", "The note changed after this, so Undo isn't available now"))
@@ -311,17 +319,25 @@ struct MeetingNoteEditRow: View {
                      "Updated the note · \(MeetingNoteEditTool.lineCounts(changes))")
         case .undone:
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
+        case .refused(.tagMismatch):
+            return L("가리킨 줄이 지금 노트와 달라서 바꾸지 않았어요", "A line tag didn't match the note, so nothing changed")
+        case .refused(.outOfRange):
+            return L("노트에 없는 줄이라 바꾸지 않았어요", "That line isn't in the note, so nothing changed")
+        case .refused(.invalidEdit):
+            return L("고칠 위치가 맞지 않아서 바꾸지 않았어요", "The edit didn't fit the note, so nothing changed")
+        case .refused(.notAllowed):
+            return L("결정과 할 일은 한 줄씩 고치기만 할 수 있어요", "Decisions and action items can only be changed line by line")
+        case .refused(.turnLimit):
+            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
         case .refused(let refusal):
             return MeetingNoteEditTool.refusalSummary(refusal)
         }
     }
 
-    private var detail: String? {
+    private var changes: MeetingNoteEdit.Changes? {
         switch receipt.state {
-        case .applied(let changes), .undone(let changes):
-            return changes.lines.map { "\($0.before ?? "") → \($0.after ?? "")" }.joined(separator: "\n")
-        case .refused:
-            return nil
+        case .applied(let changes), .undone(let changes): return changes
+        case .refused: return nil
         }
     }
 }

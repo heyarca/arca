@@ -113,6 +113,24 @@ public enum MeetingNoteEdit {
         public var sections: [MeetingNoteSection] {
             MeetingNoteSection.allCases.filter { count(in: $0) > 0 }
         }
+
+        /// The receipt's rows: "before → after", "+ inserted", "− deleted",
+        /// each side cut to `maxLength` characters; `more` counts the rest.
+        public func receiptRows(maxRows: Int = 4, maxLength: Int = 40) -> (rows: [String], more: Int) {
+            func cut(_ text: String) -> String {
+                let trimmed = Hashline.trim(text)
+                return trimmed.count > maxLength ? String(trimmed.prefix(maxLength - 1)) + "…" : trimmed
+            }
+            let rows = lines.prefix(maxRows).map { change -> String in
+                switch (change.before, change.after) {
+                case (let before?, let after?): return "\(cut(before)) → \(cut(after))"
+                case (nil, let after?): return "+ \(cut(after))"
+                case (let before?, nil): return "− \(cut(before))"
+                case (nil, nil): return ""
+                }
+            }
+            return (rows, max(0, lines.count - maxRows))
+        }
     }
 
     public enum Refusal: Error, Equatable, Sendable {

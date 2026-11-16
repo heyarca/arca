@@ -200,6 +200,24 @@ import Testing
                 == [.init(section: .summary, before: "a", after: nil)])
     }
 
+    @Test func receiptRowsAreCutAndBounded() {
+        let long = String(repeating: "가", count: 50)
+        let changes = MeetingNoteEdit.Changes(lines: [
+            .init(section: .summary, before: "Yunseong sends it.", after: "Taeyang sends it."),
+            .init(section: .summary, before: nil, after: "  - Added line"),
+            .init(section: .summary, before: "Removed line", after: nil),
+            .init(section: .decisions, before: long, after: "Short"),
+            .init(section: .actionItems, before: "a", after: "b"),
+            .init(section: .actionItems, before: "c", after: "d"),
+        ])
+        let (rows, more) = changes.receiptRows()
+        #expect(rows == ["Yunseong sends it. → Taeyang sends it.", "+ - Added line", "− Removed line",
+                         String(repeating: "가", count: 39) + "… → Short"])
+        #expect(more == 2)
+        #expect(MeetingNoteEditTool.lineCounts(changes) == L("요약 3줄, 결정 1줄, 할 일 2줄",
+            "3 lines in the summary, 1 line in decisions, 2 lines in action items"))
+    }
+
     // MARK: - Tool entry
 
     @MainActor final class FakeStore: MeetingNoteStore {
