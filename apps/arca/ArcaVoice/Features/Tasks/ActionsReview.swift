@@ -945,7 +945,7 @@ private extension ActionsReviewBody {
                         if reviewFocused, !showDirection, canSend, !sending, !revising {
                             Text("⌘↩").arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(ArcaTheme.primaryGlyph.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                                .background(.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
                         }
                     }
                     .foregroundStyle(ArcaTheme.primaryGlyph).frame(width: 230, height: 52)

@@ -139,6 +139,9 @@ struct ActionsProjectCard: View {
                                     weight: step.state == .now ? .medium : .regular, tracking: -0.15)
                     .foregroundStyle(step.state == .next ? ArcaTheme.dim : ArcaTheme.ink)
                     .lineLimit(1)
+                    #if os(macOS)
+                    .frame(minHeight: 20)
+                    #endif
                 (step.id == "decisions"
                  ? Text(MarkdownInlineText.attributed(step.detail, tint: ArcaTheme.link, allowsLinks: false))
                  : Text(step.detail))
@@ -146,6 +149,9 @@ struct ActionsProjectCard: View {
                                     weight: step.accentDetail ? .medium : .regular)
                     .foregroundStyle(step.accentDetail ? ArcaTheme.o1 : ArcaTheme.dim)
                     .lineLimit(1)
+                    #if os(macOS)
+                    .frame(minHeight: 16)
+                    #endif
             }
             .padding(.bottom, showsConnector ? 12 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)

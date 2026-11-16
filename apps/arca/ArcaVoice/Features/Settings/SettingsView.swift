@@ -117,7 +117,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
                         Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                            .foregroundStyle(granted ? ArcaTheme.live : ArcaTheme.o1)
+                            .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(permission.title)
                             Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
@@ -307,7 +307,7 @@ struct SettingsView: View {
                         .frame(width: 20)
                         #if os(macOS)
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                         ? ArcaTheme.live : ArcaTheme.dim)
+                                         ? SettingsStatusColor.success : ArcaTheme.dim)
                         #else
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                          ? SettingsStatusColor.success : .secondary)
@@ -349,7 +349,7 @@ struct SettingsView: View {
                     } else {
                         Image(systemName: "checkmark.circle.fill")
                             #if os(macOS)
-                            .foregroundStyle(ArcaTheme.live)
+                            .foregroundStyle(SettingsStatusColor.success)
                             #else
                             .foregroundStyle(SettingsStatusColor.success)
                             #endif

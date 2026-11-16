@@ -129,9 +129,11 @@ struct ActionItemsCard: View {
                         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink)
                         .textSelection(.enabled)
+                        .frame(minHeight: 20)
                     Text(item.due.map { name + " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? name)
                         .arcaTypography(size: 13, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.dim)
+                        .frame(minHeight: 16)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if item.todoTaskUID != nil {

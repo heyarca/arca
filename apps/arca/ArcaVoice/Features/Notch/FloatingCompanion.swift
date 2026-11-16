@@ -321,6 +321,7 @@ struct FloatingTourBubble: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 22, alignment: .bottom)
             Text(step.body)
+                .lineSpacing(1)
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.dim)
                 .fixedSize(horizontal: false, vertical: true)
@@ -364,7 +365,8 @@ struct FloatingTourBubble: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 15)
         .frame(width: 420, alignment: .leading)
         .background {
             let shape = UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 6,
