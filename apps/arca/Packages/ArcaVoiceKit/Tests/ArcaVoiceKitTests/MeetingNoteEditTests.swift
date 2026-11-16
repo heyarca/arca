@@ -1,0 +1,208 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import ArcaVoiceKit
+@testable import Intelligence
+
+@Suite @MainActor struct MeetingNoteEditTests {
+    private func encode<T: Encodable>(_ value: T) -> Data { try! JSONEncoder().encode(value) }
+
+    private func note(summary: String? = "Yunseong will send the recap. Rowan thanked Yunseong.",
+                      decisions: [String] = ["Yunseong owns the launch date."],
+                      items: [MeetingNotes.ActionItem] = []) -> MeetingNoteSnapshot {
+        MeetingNoteSnapshot(summaryMarkdown: summary, decisionsJSON: encode(decisions),
+                            actionItemsJSON: encode(items))
+    }
+
+    private func decoded(_ data: Data?) -> [String] { try! JSONDecoder().decode([String].self, from: data!) }
+    private func items(_ data: Data?) -> [MeetingNotes.ActionItem] {
+        try! JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data!)
+    }
+
+    @Test func nameCorrectionReplacesEveryOccurrence() throws {
+        let item = MeetingNotes.ActionItem(id: UUID(), text: "Ask Yunseong for the deck", assigneeName: "Rowan",
+                                           due: Date(timeIntervalSince1970: 1_800_000_000), dueText: "Fri",
+                                           todoTaskUID: "task-1", calendarEventID: "event-1")
+        let before = note(items: [item])
+        let (after, counts) = try MeetingNoteEdit.apply(
+            [.init(find: "Yunseong", replace: "Taeyang", all: true)], to: before).get()
+        #expect(after.summaryMarkdown == "Taeyang will send the recap. Rowan thanked Taeyang.")
+        #expect(decoded(after.decisionsJSON) == ["Taeyang owns the launch date."])
+        let edited = items(after.actionItemsJSON)[0]
+        #expect(edited.text == "Ask Taeyang for the deck")
+        #expect(edited.id == item.id && edited.assigneeName == "Rowan" && edited.due == item.due
+                && edited.dueText == "Fri" && edited.todoTaskUID == "task-1" && edited.calendarEventID == "event-1")
+        #expect(counts == .init(summary: 2, decisions: 1, actionItems: 1))
+        #expect(counts.total == 4)
+    }
+
+    @Test func singleMatchNeedsNoAllFlag() throws {
+        let (after, counts) = try MeetingNoteEdit.apply(
+            [.init(find: "send the recap", replace: "send the recap on Monday")], to: note()).get()
+        #expect(after.summaryMarkdown == "Yunseong will send the recap on Monday. Rowan thanked Yunseong.")
+        #expect(counts.total == 1)
+    }
+
+    @Test func untouchedFieldsKeepTheirExactBytes() throws {
+        let decisionsBytes = Data(#"["Keep   this  spacing"]"#.utf8)
+        let itemsBytes = Data(#"[{"text":"Untouched","assigneeName":"Rowan"}]"#.utf8)
+        let before = MeetingNoteSnapshot(summaryMarkdown: "윤성님이 요약을 보내요.",
+                                         decisionsJSON: decisionsBytes, actionItemsJSON: itemsBytes)
+        let (after, _) = try MeetingNoteEdit.apply([.init(find: "윤성", replace: "태양")], to: before).get()
+        #expect(after.summaryMarkdown == "태양님이 요약을 보내요.")
+        #expect(after.decisionsJSON == decisionsBytes)
+        #expect(after.actionItemsJSON == itemsBytes)
+    }
+
+    @Test func ambiguousWithoutAllChangesNothing() {
+        let result = MeetingNoteEdit.apply([.init(find: "Yunseong", replace: "Taeyang")], to: note())
+        #expect(throws: MeetingNoteEdit.Refusal.ambiguous(find: "Yunseong", count: 3)) { try result.get() }
+    }
+
+    @Test func notFoundChangesNothingAndNamesAssigneeMatches() {
+        let item = MeetingNotes.ActionItem(text: "Send the deck", assigneeName: "Minji")
+        let result = MeetingNoteEdit.apply([.init(find: "Minji", replace: "Mina", all: true)],
+                                           to: note(items: [item]))
+        #expect(throws: MeetingNoteEdit.Refusal.notFound(find: "Minji", assigneeMatches: 1)) { try result.get() }
+        let empty = MeetingNoteEdit.apply([.init(find: "", replace: "x")], to: note())
+        #expect(throws: MeetingNoteEdit.Refusal.emptyFind) { try empty.get() }
+    }
+
+    @Test func severalReplacementsAreAllOrNothing() throws {
+        let failing = MeetingNoteEdit.apply([.init(find: "Rowan", replace: "Robin"),
+                                             .init(find: "Nobody", replace: "x")], to: note())
+        #expect(throws: MeetingNoteEdit.Refusal.self) { try failing.get() }
+        let (after, counts) = try MeetingNoteEdit.apply([.init(find: "Rowan", replace: "Robin"),
+                                                         .init(find: "launch date", replace: "launch week")],
+                                                        to: note()).get()
+        #expect(after.summaryMarkdown == "Yunseong will send the recap. Robin thanked Yunseong.")
+        #expect(decoded(after.decisionsJSON) == ["Yunseong owns the launch week."])
+        #expect(counts == .init(summary: 1, decisions: 1, actionItems: 0))
+    }
+
+    @Test func replacementContainingTheFoundTextDoesNotLoop() throws {
+        let (after, counts) = try MeetingNoteEdit.apply(
+            [.init(find: "Yunseong", replace: "Yunseong Kim", all: true)], to: note(decisions: [])).get()
+        #expect(after.summaryMarkdown == "Yunseong Kim will send the recap. Rowan thanked Yunseong Kim.")
+        #expect(counts.total == 2)
+    }
+
+    // MARK: - Tool entry
+
+    @MainActor final class FakeStore: MeetingNoteStore {
+        var note: MeetingNoteSnapshot?
+        var saves = 0
+        var failNextSave = false
+        init(_ note: MeetingNoteSnapshot?) { self.note = note }
+        func load() -> MeetingNoteSnapshot? { note }
+        func save(_ note: MeetingNoteSnapshot) throws {
+            if failNextSave { failNextSave = false; throw CocoaError(.fileWriteUnknown) }
+            saves += 1
+            self.note = note
+        }
+    }
+
+    private let rename = #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true}]}"#
+
+    @Test func toolAppliesSavesOnceAndUndoRestoresExactly() throws {
+        let original = note()
+        let store = FakeStore(original)
+        let outcome = MeetingNoteEditTool.run(inputJSON: rename, store: store)
+        #expect(outcome.ok)
+        #expect(store.saves == 1)
+        #expect(store.note?.summaryMarkdown == "Taeyang will send the recap. Rowan thanked Taeyang.")
+        #expect(outcome.result.contains("summary 2, decisions 1, action items 0"))
+        var receipt = try #require(outcome.receipt)
+        #expect(receipt.state == .applied(.init(summary: 2, decisions: 1)))
+        #expect(receipt.canUndo)
+        #expect(MeetingNoteEditTool.undo(&receipt, store: store))
+        #expect(store.note == original)
+        #expect(receipt.state == .undone(.init(summary: 2, decisions: 1)))
+        #expect(!receipt.canUndo)
+    }
+
+    @Test func refusalsNeverSave() throws {
+        let store = FakeStore(note())
+        let missing = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Minji","replace":"Mina"}]}"#, store: store)
+        #expect(!missing.ok)
+        #expect(missing.result.hasPrefix("Nothing changed"))
+        #expect(missing.result.contains("transcript is the verbatim record"))
+        #expect(try #require(missing.receipt).state == .refused(.notFound(find: "Minji", assigneeMatches: 0)))
+        let ambiguous = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang"}]}"#, store: store)
+        #expect(!ambiguous.ok && ambiguous.result.contains("appears 3 times"))
+        let malformed = MeetingNoteEditTool.run(inputJSON: #"{"find":"Yunseong"}"#, store: store)
+        #expect(!malformed.ok && malformed.receipt == nil)
+        let noNote = MeetingNoteEditTool.run(inputJSON: rename, store: FakeStore(nil))
+        #expect(!noNote.ok && noNote.receipt == nil)
+        store.failNextSave = true
+        let failedSave = MeetingNoteEditTool.run(inputJSON: rename, store: store)
+        #expect(!failedSave.ok && failedSave.receipt == nil)
+        #expect(store.saves == 0)
+        #expect(store.note == note())
+    }
+
+    @Test func undoRefusesOnceTheNoteChangedAgain() throws {
+        let store = FakeStore(note())
+        var first = try #require(MeetingNoteEditTool.run(inputJSON: rename, store: store).receipt)
+        let reverse = #"{"replacements":[{"find":"Taeyang","replace":"Yunseong","all":true}]}"#
+        let back = MeetingNoteEditTool.run(inputJSON: reverse, store: store)
+        #expect(back.ok)
+        #expect(store.note == note())
+        #expect(!MeetingNoteEditTool.undo(&first, store: store))
+        #expect(first.undoBlocked)
+        #expect(store.note == note())
+        #expect(store.saves == 2)
+    }
+
+    @Test func recordingStoreWritesTheSessionNoteOnly() throws {
+        let schema = Schema([RecordingSession.self, AudioAsset.self, StoredSegment.self,
+                             SpeakerRecord.self, SessionNote.self])
+        let container = try ModelContainer(for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let record = RecordingSession(title: "Fictional review", source: .voiceMemo, directoryName: "fixture")
+        let stored = SessionNote(roughMarkdown: "Ask Yunseong")
+        stored.summaryMarkdown = "Yunseong will send the recap."
+        record.note = stored
+        record.segments = [StoredSegment(text: "Yunseong speaking.", start: 0, end: 1, channel: .microphone,
+                                         speakerKey: "Yunseong", isFinal: true)]
+        context.insert(record)
+        try context.save()
+        record.updatedAt = Date(timeIntervalSince1970: 0)
+
+        let store = RecordingNoteStore(record: record)
+        let outcome = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true}]}"#, store: store)
+        #expect(outcome.ok)
+        #expect(record.note?.summaryMarkdown == "Taeyang will send the recap.")
+        #expect(record.note?.roughMarkdown == "Ask Yunseong")
+        #expect(record.segments[0].text == "Yunseong speaking.")
+        #expect(record.segments[0].speakerKey == "Yunseong")
+        #expect(record.updatedAt > Date(timeIntervalSince1970: 0))
+        #expect(!context.hasChanges)
+
+        var receipt = try #require(outcome.receipt)
+        #expect(MeetingNoteEditTool.undo(&receipt, store: store))
+        #expect(record.note?.summaryMarkdown == "Yunseong will send the recap.")
+        #expect(record.note?.decisionsJSON == nil && record.note?.actionItemsJSON == nil)
+    }
+
+    @Test func routerKeepsNoteEditsInTheChatOnlyWhenAsked() async throws {
+        let probe = RouterText()
+        let router = ChatRouter(transport: { body in
+            await probe.set((body["messages"] as? [[String: Any]])?.first?["content"] as? String ?? "")
+            return Data(#"{"content":[{"type":"tool_use","input":{"mode":"answer"}}]}"#.utf8)
+        })
+        _ = try await router.route("It is not Yunseong, it is Taeyang", running: [], editsNote: true)
+        #expect(await probe.text.contains("edit the note"))
+        _ = try await router.route("Draft the recap", running: [])
+        #expect(await !probe.text.contains("edit the note"))
+    }
+}
+
+private actor RouterText {
+    var text = ""
+    func set(_ value: String) { text = value }
+}
