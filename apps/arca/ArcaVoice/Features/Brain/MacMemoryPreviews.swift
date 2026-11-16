@@ -31,8 +31,6 @@ enum MacMemoryFixtures {
         switch state {
         case "-markdown":
             return """
-            # 가상 워크숍 기록
-
             미나는 도서관 워크숍의 초안을 정리했어요. **확인한 내용.**은 팀 문서에 남기고, **"검토 필요"**는 다음 회의에서 확인하기로 했어요.
 
             ## 준비한 자료
