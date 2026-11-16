@@ -253,6 +253,7 @@ private struct FloatingOrbView: View {
                 .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .help(L("눌러서 대화하고, 끌어서 옮겨요", "Click to talk, drag to move"))
         .contextMenu {
             Button(L("채팅 열기", "Open chat")) { NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil) }
@@ -281,6 +282,7 @@ struct FloatingHoverPill: View {
                     .foregroundStyle(isRecording ? ArcaTheme.recording : ArcaTheme.ink)
                     .contentShape(Circle())
             }
+            .arcaInteractiveCursor()
             .help(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
             .accessibilityLabel(isRecording ? L("녹음 멈추기", "Stop recording") : L("녹음하기", "Record"))
             Button(action: onChat) {
@@ -290,6 +292,7 @@ struct FloatingHoverPill: View {
                     .foregroundStyle(ArcaTheme.ink)
                     .contentShape(Circle())
             }
+            .arcaInteractiveCursor()
             .help(L("채팅 열기", "Open chat"))
             .accessibilityLabel(L("채팅 열기", "Open chat"))
         }
@@ -318,8 +321,7 @@ struct FloatingTourBubble: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 22, alignment: .bottom)
             Text(step.body)
-                .font(ArcaFont.font(15)).tracking(-0.15)
-                .lineSpacing(1.5)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.dim)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
@@ -335,6 +337,7 @@ struct FloatingTourBubble: View {
                 Spacer(minLength: 0)
                 Button(L("건너뛰기", "Skip"), action: onSkip)
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                     .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                     .foregroundStyle(ArcaTheme.mute)
                 if let cta = step.cta {
