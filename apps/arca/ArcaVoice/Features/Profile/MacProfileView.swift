@@ -76,11 +76,16 @@ struct MacProfileView: View {
             .navigationDestination(isPresented: $skills) { SkillsView(onTry: onTry).macProfileDestination() }
             .navigationDestination(isPresented: $shop) { ShopView().macProfileDestination() }
             .navigationDestination(item: $connectEditor) { request in
-                ConnectCardEditor(model: connect, editor: connect.editorModel(for: request)).macProfileDestination()
+                ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile)).macProfileDestination()
                     .onDisappear { Task { await connect.load() } }
             }
             .task(id: refreshGeneration) { await refresh() }
-            .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in reload() }
+            // The relay calls never hold up the rest of Profile.
+            .task(id: refreshGeneration) { await connect.load() }
+            .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
+                Task { await connect.accountChanged() }
+                reload()
+            }
         }
         .onAppear { openDestination() }
         .onChange(of: destination) { _, _ in openDestination() }
@@ -155,10 +160,6 @@ struct MacProfileView: View {
             }
             ConnectCardStateContent(model: connect, onEdit: { connectEditor = $0 }) {
                 ConnectAccountPage().macProfileDestination()
-            }
-            if loading {
-                ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link"))
-                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
             }
             if failed {
                 Text(L("새로 불러오지 못했어요. 다시 시도해주세요.", "Couldn't refresh your profile. Try again."))
@@ -285,10 +286,8 @@ struct MacProfileView: View {
             StorageJanitor.shared.measure(context: modelContext)
         }
         photo = ProfilePhotoStore.load()
-        async let connectLoaded: Void = connect.load()
         let updatedProfile = await ArcaProfileClient.fetch()
         let people = await PeopleClient.page()
-        await connectLoaded
         guard !Task.isCancelled else { return }
         if let updatedProfile { profile = updatedProfile }
         if let people { recentPeople = people.people; peopleCount = people.nextOffset == nil ? people.people.count : nil }

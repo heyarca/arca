@@ -133,7 +133,7 @@ struct ProfileTabView: View {
             .navigationDestination(isPresented: $editing) { ProfileView() }
             .navigationDestination(isPresented: $settings) { SettingsView() }
             .navigationDestination(item: $connectEditor) { request in
-                ConnectCardEditor(model: connect, editor: connect.editorModel(for: request))
+                ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile))
                     .onDisappear { Task { await connect.load() } }
             }
             .task {
@@ -173,7 +173,7 @@ struct ProfileTabView: View {
             }
             #endif
             .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-                Task { await refreshIdentity(); await connect.load(); await refreshConnectionsAndPeople() }
+                Task { await refreshIdentity(); await connect.accountChanged(); await refreshConnectionsAndPeople() }
             }
         }
     }
