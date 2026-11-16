@@ -421,9 +421,13 @@ struct RecordingCaptureHero: View {
                     level: heroMicLevel)
                 .frame(width: 240, height: 196)
                 .background {
+                    #if os(macOS)
+                    ArcaCompanionGlow()
+                    #else
                     Circle().fill(heroGlow.opacity(0.22))
                         .frame(width: 180, height: 180).blur(radius: 44)
                         .accessibilityHidden(true)
+                    #endif
                 }
             if let startedAt = startedAt {
                 Group {

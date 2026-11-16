@@ -343,6 +343,25 @@ struct ArcaListRow<Content: View>: View {
     }
 }
 
+#if os(macOS)
+/// The warm light behind the companion on new chat and in the recorder, drawn as a
+/// radial falloff because layer blur on this shape does not reach the Mac window.
+struct ArcaCompanionGlow: View {
+    private static let stops: [(location: CGFloat, opacity: Double)] = [
+        (0, 0.22), (0.38, 0.215), (0.46, 0.204), (0.54, 0.181), (0.62, 0.145),
+        (0.69, 0.101), (0.77, 0.058), (0.85, 0.028), (0.92, 0.01), (1, 0),
+    ]
+
+    var body: some View {
+        RadialGradient(stops: Self.stops.map { Gradient.Stop(color: Color(hex: 0xFF8A3D).opacity($0.opacity), location: $0.location) },
+                       center: .center, startRadius: 0, endRadius: 130)
+            .frame(width: 260, height: 260)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+#endif
 struct ArcaComposerShell<Content: View>: View {
     var desktop = false
     @ViewBuilder var content: () -> Content
