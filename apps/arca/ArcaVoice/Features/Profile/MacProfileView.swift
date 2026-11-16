@@ -135,11 +135,9 @@ struct MacProfileView: View {
         ArcaInfoCard {
             HStack(spacing: 8) {
                 ProfileCardTitle(title: L("내 명함", "My card"), symbol: "person.text.rectangle")
-                if let card = connect.card { ConnectHandleLink(card: card) }
+                if let card = connect.cards.first { ConnectHandleLink(card: card) }
             }
-            if let card = connect.card {
-                ConnectCardPreview(card: card, photo: connect.uploadedPhotos[card.ownerId])
-            } else {
+            if connect.cards.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
                         ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 48)

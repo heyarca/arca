@@ -1,12 +1,12 @@
 import SwiftUI
 import ArcaVoiceKit
 
-/// What the Profile "ARCA Connect" card shows (contract §4).
+/// What the relay said about the account's cards (contract §4).
 enum ConnectPhase: Equatable {
     case loading
     case notSignedIn
-    case create
-    case olderPairing([ConnectHandle])
+    /// Signed in, and the relay lists no card for the account.
+    case noCard
     case cards([ConnectOwnerCard])
     case unreachable
 }
@@ -17,11 +17,16 @@ struct ConnectEditorRequest: Identifiable, Hashable {
     var id: String { ownerId ?? "new" }
 }
 
-/// The Profile card's state. The relay is the source of truth: every load asks
-/// it again (`ConnectCardClient.overview`), and nothing is cached on disk.
+/// The Profile card's state. The relay is the source of truth for cards:
+/// every load asks it again, and nothing is cached on disk. Pairings that ARCA
+/// already lists (`GET people/connect-handle`) load on their own, so a user
+/// keeps their link and its actions while the relay cannot answer (contract §10).
 @MainActor @Observable
 final class ConnectCardModel {
     var phase: ConnectPhase = .loading
+    var pairings: [ConnectHandle] = []
+    /// The last refresh failed while cards were on screen; they stay.
+    var refreshFailed = false
     /// A photo uploaded in this session, shown until the relay's copy loads.
     var uploadedPhotos: [String: Data] = [:]
     let client: ConnectCardClient
@@ -45,35 +50,45 @@ final class ConnectCardModel {
         return ConnectCardModel(client: .live())
     }
 
-    var card: ConnectOwnerCard? {
-        if case .cards(let cards) = phase { return cards.first }
-        return nil
+    var cards: [ConnectOwnerCard] {
+        if case .cards(let cards) = phase { return cards }
+        return []
     }
+
+    /// Pairings shown with main's actions: only while the relay lists no card.
+    var shownPairings: [ConnectHandle] { cards.isEmpty ? pairings : [] }
 
     func load() async {
         #if DEBUG
         if fixed { return }
         #endif
-        // A card already on screen stays while it refreshes.
-        if card == nil { phase = .loading }
+        let client = client
+        async let loadedPairings = try? client.pairings()
+        if cards.isEmpty { phase = .loading }
         do {
-            phase = switch try await client.overview() {
-            case .notSignedIn: .notSignedIn
-            case .create: .create
-            case .olderPairing(let handles): .olderPairing(handles)
-            case .cards(let cards): .cards(cards)
-            }
+            let found = try await client.mine()
+            phase = found.isEmpty ? .noCard : .cards(found)
+            refreshFailed = false
+        } catch ConnectError.signInRequired {
+            phase = .notSignedIn
         } catch {
-            phase = .unreachable
+            // Cards already on screen stay; the line under them says the refresh failed.
+            if cards.isEmpty { phase = .unreachable } else { refreshFailed = true }
+        }
+        if let loaded = await loadedPairings {
+            pairings = loaded.sorted {
+                let order = $0.handle.localizedStandardCompare($1.handle)
+                return order == .orderedSame ? $0.relayOwnerId < $1.relayOwnerId : order == .orderedAscending
+            }
         }
     }
 
     /// Shows a saved card at once; the next load reads it back from the relay.
     func adopt(_ saved: ConnectOwnerCard, photo: Data?) {
         if let photo { uploadedPhotos[saved.ownerId] = photo } else if saved.photoUrl == nil { uploadedPhotos[saved.ownerId] = nil }
-        var cards: [ConnectOwnerCard] = if case .cards(let current) = phase { current } else { [] }
-        if let index = cards.firstIndex(where: { $0.ownerId == saved.ownerId }) { cards[index] = saved } else { cards.insert(saved, at: 0) }
-        phase = .cards(cards)
+        var current = cards
+        if let index = current.firstIndex(where: { $0.ownerId == saved.ownerId }) { current[index] = saved } else { current.append(saved) }
+        phase = .cards(current)
     }
 
     func editorModel(for request: ConnectEditorRequest) -> ConnectEditorModel {
@@ -84,9 +99,12 @@ final class ConnectCardModel {
     }
 
     #if DEBUG
-    static func fixture(_ phase: ConnectPhase, client: ConnectCardClient) -> ConnectCardModel {
+    static func fixture(_ phase: ConnectPhase, pairings: [ConnectHandle] = [], refreshFailed: Bool = false,
+                        client: ConnectCardClient) -> ConnectCardModel {
         let model = ConnectCardModel(client: client)
         model.phase = phase
+        model.pairings = pairings
+        model.refreshFailed = refreshFailed
         model.fixed = true
         return model
     }
