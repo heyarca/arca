@@ -91,7 +91,10 @@ struct NotchDashboardHeader: View {
             focusPill
             Spacer()
             Button(action: onRecord) {
-                Label(L("녹음", "Record"), systemImage: "mic")
+                HStack(spacing: 6) {
+                    Image(systemName: "mic").accessibilityHidden(true)
+                    Text(L("녹음", "Record"))
+                }
                     .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
                     .padding(.leading, 11).padding(.trailing, 13).frame(height: 30)
                     .background(ArcaTheme.ember, in: Capsule())
