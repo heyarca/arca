@@ -239,7 +239,7 @@ struct MacMemoryPane: View {
                 Text(rememberedLabel(node.createdAt))
                     .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
             }
-            ArcaInfoFields {
+            VStack(alignment: .leading, spacing: 11) {
                 ArcaInfoField(label: L("종류", "Kind"), value: node.kind.label)
                 if !node.source.isEmpty {
                     ArcaInfoField(label: L("출처", "From"), value: sourceLabel(node.source))
@@ -285,6 +285,7 @@ struct MacMemoryPane: View {
             if index > 0 { names += AttributedString(", ") }
             var name = AttributedString(node.label)
             name.link = URL(string: "arca-memory://linked/\(index)")
+            name.underlineStyle = .single
             names += name
         }
         return VStack(alignment: .leading, spacing: 1) {
@@ -292,7 +293,7 @@ struct MacMemoryPane: View {
                 .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
             Text(names)
                 .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                .tint(ArcaTheme.link)
+                .tint(ArcaTheme.ink)
                 .environment(\.openURL, OpenURLAction { url in
                     guard url.scheme == "arca-memory", url.host == "linked",
                           let index = Int(url.lastPathComponent), nodes.indices.contains(index) else { return .discarded }
