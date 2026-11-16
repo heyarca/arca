@@ -172,8 +172,8 @@ struct RecoveredTimeCard: View {
         VStack(alignment: .leading, spacing: ArcaSpacing.md) {
             Label(L("이번 주 ARCA가 한 일", "What ARCA did this week"), systemImage: "shield.lefthalf.filled")
                 #if os(macOS)
-                .font(ArcaFont.font(13, weight: .bold))
-                .foregroundStyle(ArcaTheme.dim)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                .foregroundStyle(ArcaTheme.ink)
                 #else
                 .font(.system(.caption, design: .rounded, weight: .bold))
                 .foregroundStyle(.white.opacity(0.65))
@@ -191,7 +191,7 @@ struct RecoveredTimeCard: View {
                         #endif
                     Text(L("이번 주 몰입", "in the ZONE this week"))
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .regular))
+                        .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(.caption, design: .rounded))
@@ -228,7 +228,7 @@ struct RecoveredTimeCard: View {
                     Text(L("들어온 것 중 \(Int(rate * 100))%를 ARCA가 대신 처리했어요.",
                            "ARCA handled \(Int(rate * 100))% of what came in."))
                         #if os(macOS)
-                        .font(ArcaFont.font(13, weight: .regular))
+                        .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim)
                         #else
                         .font(.system(.caption, design: .rounded))
@@ -241,7 +241,7 @@ struct RecoveredTimeCard: View {
                     Text(L("가장 깊었던 날 \(best.day) · \(VitalsFormat.hoursMinutes(best.minutes))",
                            "Deepest day \(best.day) · \(VitalsFormat.hoursMinutes(best.minutes))"))
                         #if os(macOS)
-                        .font(ArcaFont.font(12, weight: .regular))
+                        .arcaTypography(size: 12, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.mute)
                         #else
                         .font(.system(size: 12, design: .rounded))
@@ -275,7 +275,7 @@ struct RecoveredTimeCard: View {
             Text(percent.map { "\(abs($0))%" }
                  ?? VitalsFormat.hoursMinutes(abs(trend.minutesDelta)))
                 #if os(macOS)
-                .font(ArcaFont.font(12, weight: .bold))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 #else
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 #endif
@@ -306,7 +306,7 @@ struct RecoveredTimeCard: View {
                 .foregroundStyle(tint)
             Text(title)
                 #if os(macOS)
-                .font(ArcaFont.font(12, weight: .semibold))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 .foregroundStyle(ArcaTheme.dim)
                 #else
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
