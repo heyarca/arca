@@ -13,6 +13,94 @@ enum ArcaCraftPreviews {
             let representation = NSBitmapImageRep(cgImage: image)
             try? representation.representation(using: .png, properties: [:])?
                 .write(to: directory.appendingPathComponent("foundation-\(scheme == .light ? "light" : "dark").png"))
+
+            let adapterRenderer = ImageRenderer(content: MarkdownAdapterSheet()
+                .environment(\.colorScheme, scheme).frame(width: 800, height: 900))
+            adapterRenderer.scale = 2
+            if let image = adapterRenderer.cgImage {
+                let representation = NSBitmapImageRep(cgImage: image)
+                try? representation.representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent("foundation-markdown-adapters-\(scheme == .light ? "light" : "dark").png"))
+            }
+
+            MacWindowPreviews.capture(MixedMarkdownSheet(), size: NSSize(width: 600, height: 900),
+                scheme: scheme, settleNativeLayout: true,
+                to: directory.appendingPathComponent("foundation-markdown-mixed-surfaces-\(scheme == .light ? "light" : "dark").png"))
+        }
+    }
+
+    private struct MixedMarkdownSheet: View {
+        private let source = """
+        > A fictional quoted note.
+
+        A **bold \\(a_b\\) span** and [formula $x$](https://example.test/math).
+
+        - First item
+        - **Second item**
+
+        [Source](https://example.test/notes)
+
+        ```swift
+        let label = "**literal.**은"
+        print(label)
+        ```
+        """
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Mixed surface Markdown").arcaTypography(size: 20, lineHeight: 26, weight: .semibold)
+                Text("Fixed peach user bubble").arcaTypography(size: 13, lineHeight: 18)
+                ArcaTextBubble(isUser: true) {
+                    MarkdownText(source, font: ArcaFont.font(15), tint: ArcaTheme.userInk,
+                                 secondaryColor: ArcaTheme.userInk)
+                }
+                Text("Adaptive assistant bubble").arcaTypography(size: 13, lineHeight: 18)
+                ArcaTextBubble {
+                    MarkdownText(source, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .foregroundStyle(ArcaTheme.ink)
+            .background(ArcaTheme.bg)
+        }
+    }
+
+    private struct MarkdownAdapterSheet: View {
+        private let identity = "mina_*studio*__team"
+        private let summary = "**Ready.**은 `draft_v2`에 있어요."
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("Literal defaults and explicit Markdown").arcaTypography(size: 20, lineHeight: 26, weight: .semibold)
+                HStack(alignment: .top, spacing: 24) {
+                    ArcaInfoCard {
+                        ArcaInfoField(label: "Literal identity", value: identity)
+                    }
+                    ArcaInfoCard {
+                        ArcaInfoField(label: "Generated value", value: summary, valueIsMarkdown: true)
+                    }
+                }
+                Text("Standard caption branch").arcaTypography(size: 13, lineHeight: 18)
+                captionPair
+                Text("Accessibility caption branch").arcaTypography(size: 13, lineHeight: 18)
+                captionPair.environment(\.dynamicTypeSize, .accessibility1)
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .foregroundStyle(ArcaTheme.ink)
+            .background(ArcaTheme.bg)
+        }
+
+        private var captionPair: some View {
+            HStack(alignment: .top, spacing: 24) {
+                ArcaActionCard(caption: identity, symbol: "person", trailingLabel: "Identity") {
+                    Text("Literal source")
+                }
+                ArcaActionCard(caption: summary, symbol: "text.alignleft", trailingLabel: "Summary", captionIsMarkdown: true) {
+                    Text("Markdown source")
+                }
+            }
         }
     }
 

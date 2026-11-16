@@ -1,4 +1,5 @@
 import SwiftUI
+import ArcaVoiceKit
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -222,6 +223,9 @@ struct ArcaPrimaryButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 
@@ -235,6 +239,9 @@ struct ArcaSecondaryButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous).strokeBorder(ArcaTheme.line2))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 
@@ -301,7 +308,13 @@ struct ArcaHeadline: View {
 
 /// Section rule: "결정 ────────". Small accent caps + hairline.
 struct WikiRule: View {
-    let title: String
+    let title: AttributedString
+
+    init(title: String) { self.title = AttributedString(title) }
+    init(markdown: String) {
+        self.title = MarkdownInlineText.attributed(markdown, tint: ArcaTheme.pAccent)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Text(title).font(.system(size: 12.5, weight: .bold)).tracking(0.75).foregroundStyle(ArcaTheme.pAccent)
@@ -350,7 +363,7 @@ struct WikiDocument: View {
             ForEach(Array(MarkdownBlockParser.parse(markdown).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .heading(let level, let text) where level <= 2:
-                    WikiRule(title: text)
+                    WikiRule(markdown: text)
                 case .heading(_, let text):
                     Text(inline(text)).font(.system(size: 17, weight: .bold)).tracking(-0.45)
                         .foregroundStyle(ArcaTheme.pInk).padding(.top, 14)
@@ -360,13 +373,21 @@ struct WikiDocument: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Circle().fill(Color(hex: 0xCBBFB5)).frame(width: 5, height: 5).offset(y: -3)
-                                Text(inline(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                                if let task = MarkdownInlineParser.taskListItem(item) {
+                                    Image(systemName: task.checked ? "checkmark.square" : "square")
+                                        .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+                                    Text(inline(task.text)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                                } else {
+                                    Circle().fill(Color(hex: 0xCBBFB5)).frame(width: 5, height: 5).offset(y: -3)
+                                    Text(inline(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                                }
                             }
                         }
                     }
-                case .numbered(let items):
-                    NumberedList(items: items)
+                case .numbered(let start, let items):
+                    NumberedList(items: items, start: start)
+                case .literal(let text):
+                    Text(text).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                 case .quote(let text):
                     Text(inline(text)).arcaText(.document).foregroundStyle(ArcaTheme.pInk)
                         .padding(.leading, 12)
@@ -386,9 +407,7 @@ struct WikiDocument: View {
 
     /// Bold runs go full ink so they read as emphasis on the dimmer body color.
     private func inline(_ text: String) -> AttributedString {
-        var s = (try? AttributedString(markdown: text, options: .init(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace,
-            failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(text)
+        var s = MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: ArcaTheme.pAccent)
         let bold = s.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }.map(\.range)
         for range in bold { s[range].foregroundColor = ArcaTheme.pInk }
         return s
@@ -398,14 +417,15 @@ struct WikiDocument: View {
 /// Decisions: dark numbered squares.
 struct NumberedList: View {
     let items: [String]
+    var start: Int = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("\(i + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    Text("\(start + i)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 18, height: 18)
                         .background(ArcaTheme.pInk, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    Text(LocalizedStringKey(item)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                    MarkdownInlineText(item, tint: ArcaTheme.pAccent).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                 }
             }
         }
@@ -549,6 +569,9 @@ struct ArcaPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
     }
 }
 

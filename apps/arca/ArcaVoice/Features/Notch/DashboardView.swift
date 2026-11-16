@@ -237,15 +237,44 @@ struct NotchBriefingCard: View {
     }
 
     private func section(_ title: String, items: [String], tint: Color, full: Bool = false) -> some View {
+        NotchBriefingSection(title: title, items: items, tint: tint, full: full)
+    }
+}
+
+struct NotchBriefingSection: View {
+    let title: String
+    let items: [String]
+    let tint: Color
+    var full = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(tint)
                 .frame(height: full ? nil : 16, alignment: .leading)
             ForEach(Array((full ? items : Array(items.prefix(2))).enumerated()), id: \.offset) { _, item in
-                Text("•  \(item)").arcaTypography(size: 13, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.dim).lineLimit(full ? nil : 1)
-                    .frame(height: full ? nil : 18, alignment: .leading).help(item)
+                Group {
+                    if full {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if needsBullet(item) { Text("•") }
+                            MarkdownText(item, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                        }
+                    } else {
+                        (Text(needsBullet(item) ? "•  " : "")
+                         + Text(MarkdownInlineText.attributed(item, tint: ArcaTheme.link))).lineLimit(1)
+                    }
+                }
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.dim)
+                .frame(height: full ? nil : 18, alignment: .leading).help(item)
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func needsBullet(_ item: String) -> Bool {
+        switch MarkdownBlockParser.parse(item).first {
+        case .bullets, .numbered: false
+        default: true
+        }
     }
 }
 
@@ -506,7 +535,8 @@ private struct ChatLogColumn: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(log.suffix(40)) { entry in
-                            NotchLogRow(text: entry.text, isUser: entry.roleRaw == "user")
+                            NotchLogRow(text: entry.text, isUser: entry.roleRaw == "user",
+                                        rendersMarkdown: entry.isSentChatTurn)
                                 .id(entry.persistentModelID)
                         }
                     }.frame(maxWidth: .infinity)
@@ -529,15 +559,39 @@ private struct ChatLogColumn: View {
     }
 }
 
+extension ChatLogEntry {
+    /// Share sheets log the shared evidence and analysis diagnostics, watch talk logs spoken
+    /// turns, and legacy rows have no known origin; those stay literal.
+    var isSentChatTurn: Bool {
+        !conversationId.hasPrefix("share-") && !conversationId.hasPrefix("watch-") && conversationId != "legacy"
+    }
+}
+
 struct NotchLogRow: View {
     let text: String
     let isUser: Bool
+    var rendersMarkdown = true
+
+    @ViewBuilder private var messageBody: some View {
+        if rendersMarkdown { markdownBody } else { Text(text) }
+    }
+
+    @ViewBuilder private var markdownBody: some View {
+        let blocks = MarkdownBlockParser.parse(text)
+        let tint = isUser ? ArcaTheme.userInk : ArcaTheme.link
+        if blocks.count == 1, case .paragraph(let paragraph) = blocks[0] {
+            Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(paragraph), tint: tint))
+        } else {
+            MarkdownText(text, font: ArcaFont.font(16), tint: tint,
+                         secondaryColor: isUser ? ArcaTheme.userInk : ArcaTheme.dim)
+        }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if isUser { Spacer(minLength: 30) }
             ArcaTextBubble(isUser: isUser) {
-                Text(text).fixedSize(horizontal: false, vertical: true)
+                messageBody.fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: isUser ? 272 : 312, alignment: isUser ? .trailing : .leading)
             if !isUser { Spacer(minLength: 30) }

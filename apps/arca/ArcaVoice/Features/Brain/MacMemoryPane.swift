@@ -218,8 +218,8 @@ struct MacMemoryPane: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 20, weight: .medium)).frame(width: 20, height: 20)
-                    Text(text)
-                        .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
+                    MarkdownText(text, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
@@ -235,7 +235,13 @@ struct MacMemoryPane: View {
                     linkedMemories(linkedNodes)
                 }
                 if !insightLines.isEmpty {
-                    ArcaInfoField(label: L("이어진 인사이트", "Linked insights"), value: insightLines.joined(separator: "\n"))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("이어진 인사이트", "Linked insights"))
+                            .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+                        MarkdownText(insightLines.joined(separator: "\n\n"), font: ArcaFont.font(15), tint: ArcaTheme.link)
+                            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }

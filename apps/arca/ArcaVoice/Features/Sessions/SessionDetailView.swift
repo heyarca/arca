@@ -35,6 +35,27 @@ struct SessionDetailView: View {
     @State private var showingParticipants = false
     #endif
 
+    #if DEBUG && os(macOS)
+    static func previewMarkdown(session: RecordingSession) -> some View {
+        let view = SessionDetailView(session: session)
+        return VStack(alignment: .leading, spacing: 12) {
+            view.macSummary
+            view.decisionsCard(onReadTranscript: {})
+            if let note = session.note { ActionItemsCard(note: note, session: session) }
+            view.macAdditionalNotes
+            if let segment = session.segments.first {
+                TranscriptRow(segment: segment, color: ArcaTheme.link, email: nil,
+                              speakerNames: [segment.speakerKey ?? "Fictional speaker"],
+                              onSaveSpeaker: { _, _, _ in })
+            }
+        }
+    }
+
+    static func previewMarkdownNote(_ source: String) -> some View {
+        NoteCard(title: "Fictional streaming note", icon: "note.text", markdown: source)
+    }
+    #endif
+
     enum QuickSendState: Equatable { case idle, sending, sent, failed(String) }
 
     /// Everything the screen derives from the segment list, computed in ONE
@@ -716,14 +737,11 @@ struct SessionDetailView: View {
         }
     }
 
-    /// TL;DR = the first paragraph, when it's a plain paragraph (not a section header).
+    /// Only a complete initial paragraph can move into the summary card.
     static func splitLead(_ markdown: String) -> (lead: String?, rest: String) {
-        guard let range = markdown.range(of: "\n\n") else {
-            return markdown.hasPrefix("**") ? (nil, markdown) : (markdown, "")
-        }
-        let first = String(markdown[..<range.lowerBound])
-        guard !first.hasPrefix("**"), !first.hasPrefix("#"), !first.hasPrefix("- ") else { return (nil, markdown) }
-        return (first, String(markdown[range.upperBound...]))
+        guard case .paragraph(let first) = MarkdownBlockParser.parse(markdown).first,
+              markdown.hasPrefix(first) else { return (nil, markdown) }
+        return (first, String(markdown.dropFirst(first.count).drop(while: { $0.isNewline })))
     }
 
     #if os(iOS)
@@ -790,7 +808,7 @@ struct SessionDetailView: View {
                     #endif
                     ArcaInfoFields {
                         ForEach(Array(decisions.enumerated()), id: \.offset) { index, decision in
-                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision)
+                            ArcaInfoField(label: L("결정 \(index + 1)", "Decision \(index + 1)"), value: decision, valueIsMarkdown: true)
                         }
                     }
                     Button(action: onReadTranscript) {
