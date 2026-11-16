@@ -919,6 +919,7 @@ private struct CalendarConnectorRow: View {
         }
         #if os(macOS)
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         #endif
         .task { await connection.refresh() }
     }

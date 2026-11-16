@@ -202,6 +202,7 @@ struct NotchView: View {
                             desktopCompanion: true)
                         .contentShape(Circle())
                         .onTapGesture { agent.hoverOpen() }
+                        .arcaInteractiveCursor()
                         .padding(.trailing, 6)
                 }
             }
@@ -212,6 +213,7 @@ struct NotchView: View {
                 .frame(width: geometry.notchWidth)
                 .contentShape(Rectangle())
                 .onTapGesture { agent.hoverOpen() }
+                .arcaInteractiveCursor()
 
             // Right flank: live details in a legible pill.
             HStack {
@@ -283,6 +285,7 @@ struct NotchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .contentShape(Rectangle())
                 .onTapGesture { agent.hoverOpen() }
+                .arcaInteractiveCursor()
 
         case .menu:
             HStack(spacing: 10) {

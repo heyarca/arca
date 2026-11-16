@@ -390,6 +390,9 @@ struct ActionsAskRow: View {
                     .background(ArcaTheme.surface2, in: Capsule())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
             Button {
                 #if os(iOS)
                 arcaImpact(.medium)
@@ -405,6 +408,9 @@ struct ActionsAskRow: View {
                     .background(ArcaTheme.primaryButton, in: Capsule())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
         }
         .padding(.top, 2)
     }

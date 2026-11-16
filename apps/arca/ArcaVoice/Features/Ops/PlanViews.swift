@@ -81,6 +81,9 @@ struct PlanStepList: View {
             if canAct {
                 Button { tap(step) } label: { label }
                     .buttonStyle(.plain)
+                    #if os(macOS)
+                    .arcaInteractiveCursor()
+                    #endif
                     .accessibilityLabel(spokenLabel(step, korean: korean))
             } else {
                 label

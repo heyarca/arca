@@ -98,6 +98,7 @@ struct AccountChip: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .menuIndicator(.hidden)
         .help(compact ? RelaySync.shared.lastError.map {
             L("기기끼리 동기화하지 못하고 있어요. (\($0))", "Devices aren't syncing. (\($0))")

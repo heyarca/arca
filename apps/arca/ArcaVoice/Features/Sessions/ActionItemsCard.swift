@@ -144,6 +144,7 @@ struct ActionItemsCard: View {
                         .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                         .foregroundStyle(ArcaTheme.o1)
                         .buttonStyle(.plain)
+                        .arcaInteractiveCursor()
                         .fixedSize()
                         .disabled(linkingIndices.contains(entry.index))
                 }

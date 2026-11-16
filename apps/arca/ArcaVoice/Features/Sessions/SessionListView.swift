@@ -210,6 +210,7 @@ struct SessionListView: View {
                                 ArcaInsetPill { Text(L("녹음하기", "Record")) }
                             }
                             .buttonStyle(.plain)
+                            .arcaInteractiveCursor()
                             .accessibilityLabel(L("녹음하기", "Record"))
                         }
                     } else if macSessions.isEmpty && !hasLiveRecording {
@@ -314,6 +315,7 @@ struct SessionListView: View {
             .modifier(MacLibraryRowSurface(selected: showRecorder || selection == nil))
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
     }
 
     private func macRow(_ session: RecordingSession) -> some View {
@@ -349,6 +351,7 @@ struct SessionListView: View {
             .modifier(MacLibraryRowSurface(selected: !showRecorder && selection?.id == session.id))
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .contextMenu {
             Button {
                 ArcaClipboard.copy(SessionClipboardText.markdown(for: session))

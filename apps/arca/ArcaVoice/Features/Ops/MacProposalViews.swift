@@ -62,6 +62,7 @@ struct MacPasteMessageContent: View {
                         .arcaTypography(size: 13, lineHeight: 18)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .foregroundStyle(ArcaTheme.dim)
                 Spacer(minLength: 12)
                 Button(L("읽고 제안하기", "Read and propose"), action: propose)

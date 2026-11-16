@@ -81,6 +81,7 @@ struct MacWikiChapterList: View {
                         .modifier(MacLibraryRowSurface(selected: selection == nil))
                     }
                     .buttonStyle(.plain)
+                    .arcaInteractiveCursor()
                 }
                 .padding(6)
                 .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -108,6 +109,7 @@ struct MacWikiChapterList: View {
                                     .modifier(MacLibraryRowSurface(selected: selection == chapter.number))
                                 }
                                 .buttonStyle(.plain)
+                                .arcaInteractiveCursor()
                             }
                         }
                         .padding(6)

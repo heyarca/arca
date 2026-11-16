@@ -148,6 +148,9 @@ struct SessionAudioBar: View {
                 .font(.caption)
         }
         .buttonStyle(.borderless)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
         .disabled(isWorking)
     }
 

@@ -189,6 +189,7 @@ struct HatchOnboardingView: View {
                         .foregroundStyle(ArcaTheme.dim)
                 }
                 .menuStyle(.borderlessButton)
+                .arcaInteractiveCursor()
                 .fixedSize()
             }
             Spacer()

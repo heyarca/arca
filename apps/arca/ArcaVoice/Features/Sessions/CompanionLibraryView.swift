@@ -78,6 +78,7 @@ struct CompanionLibraryView: View {
                     .arcaGlass(radius: 18, desktop: true)
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
             .accessibilityLabel(isSearching ? L("검색 닫기", "Close search") : L("검색", "Search"))
             .help(isSearching ? L("검색 닫기", "Close search") : L("검색", "Search"))
         }
@@ -107,6 +108,7 @@ struct CompanionLibraryView: View {
                 .background(showingWiki == wiki ? ArcaTheme.surface3 : .clear, in: Capsule())
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .accessibilityAddTraits(showingWiki == wiki ? .isSelected : [])
     }
 

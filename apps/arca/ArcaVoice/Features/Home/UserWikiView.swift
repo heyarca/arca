@@ -180,7 +180,7 @@ struct UserWikiView: View {
                                     .padding(.horizontal, 20).padding(.vertical, 12)
                                     .background(ArcaTheme.primaryButton, in: Capsule())
                             }
-                            .buttonStyle(.plain).disabled(isGenerating)
+                            .buttonStyle(.plain).arcaInteractiveCursor().disabled(isGenerating)
                         }
                         .padding(24).frame(maxWidth: .infinity)
                         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
