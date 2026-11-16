@@ -25,7 +25,7 @@ struct MacConversationSummary: Identifiable {
     private static func previewLine(_ entry: ChatLogEntry) -> String {
         let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            let plain = (try? AttributedString(markdown: text)).map { String($0.characters) } ?? text
+            let plain = String(MarkdownInlineParser.compact(text, allowsLinks: false).characters)
             return plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         if entry.imageData != nil { return L("사진", "Photo") }

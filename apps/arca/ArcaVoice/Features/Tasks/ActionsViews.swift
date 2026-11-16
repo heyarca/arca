@@ -485,6 +485,27 @@ enum ActionsTaskInfo {
         return hasDraftStep
     }
 
+    /// The one display rule for `resultMarkdown`: true only when existing
+    /// state shows the text is model-written. Diagnostics, progress lines,
+    /// Codex logs and app notices stay literal.
+    @MainActor
+    static func resultIsMarkdown(_ task: TodoTask) -> Bool {
+        guard let result = task.resultMarkdown, !result.isEmpty else { return false }
+        let steps = currentSteps(task)
+        let external = task.actionKind == .send || task.actionKind == .broad
+        switch task.state {
+        case .needsUser:
+            return steps.last?.kind == .draft || (steps.isEmpty && external)
+        case .failed:
+            return steps.last?.kind == .failed && steps.contains { $0.kind == .draft }
+        case .done:
+            if steps.isEmpty { return !external }
+            return steps.last?.kind == .done && !steps.contains { $0.kind == .draft }
+        case .open, .running, .tossed, .trashed:
+            return false
+        }
+    }
+
     /// One plain line on what "네" will do — not the classifier's reasoning.
     static func planLine(_ task: TodoTask) -> String? {
         guard task.state == .open else { return nil }
@@ -498,11 +519,4 @@ enum ActionsTaskInfo {
         }
     }
 
-    /// Result text for a two-line preview: markdown marks and links stripped.
-    static func plainPreview(_ markdown: String) -> String {
-        var out = markdown.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
-        out = out.replacingOccurrences(of: #"(\*\*|__|`|^#+\s*)"#, with: "", options: [.regularExpression])
-        out = out.replacingOccurrences(of: #"(?m)^#+\s*"#, with: "", options: .regularExpression)
-        return out.replacingOccurrences(of: #"\n{2,}"#, with: "\n", options: .regularExpression)
-    }
 }

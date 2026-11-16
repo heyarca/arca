@@ -12,6 +12,15 @@ struct VitalsView: View {
     @State private var measureSeconds = 180
 
     #if DEBUG && os(macOS)
+    private var previewCoach: VitalsCoachResult?
+    private var coach: VitalsCoachResult? { previewCoach ?? vitals.coach }
+
+    static func previewMarkdownCoach(_ coach: VitalsCoachResult) -> some View {
+        var view = VitalsView()
+        view.previewCoach = coach
+        return view.coachCard
+    }
+
     private var previewDay: DailyVitals?
     private var today: DailyVitals? { previewDay ?? vitals.today }
 
@@ -30,6 +39,7 @@ struct VitalsView: View {
     }
     #else
     private var today: DailyVitals? { vitals.today }
+    private var coach: VitalsCoachResult? { vitals.coach }
     #endif
     private var scores: VitalsScores { today?.scores ?? VitalsScores() }
 
@@ -663,8 +673,8 @@ struct VitalsView: View {
     private var coachCard: some View {
         card(L("ARCA의 조언", "ARCA’s advice"), systemImage: "sparkles") {
             VStack(alignment: .leading, spacing: ArcaSpacing.md) {
-                if let coach = vitals.coach {
-                    Text(coach.headline)
+                if let coach {
+                    MarkdownInlineText(coach.headline)
                         #if os(macOS)
                         .font(ArcaFont.font(15, weight: .bold))
                         #else
@@ -679,7 +689,7 @@ struct VitalsView: View {
                             #else
                             .font(.caption2).foregroundStyle(ArcaTheme.pixel)
                             #endif
-                        Text(coach.oneThing)
+                        MarkdownInlineText(coach.oneThing)
                             #if os(macOS)
                             .font(ArcaFont.font(13, weight: .semibold))
                             #else
@@ -764,7 +774,7 @@ struct VitalsView: View {
                         Circle().fill(.white.opacity(0.28))
                             .frame(width: 3, height: 3).padding(.top, 6)
                         #endif
-                        Text(item)
+                        MarkdownInlineText(item)
                             #if os(macOS)
                             .font(ArcaFont.font(13, weight: .regular))
                             .foregroundStyle(ArcaTheme.dim)

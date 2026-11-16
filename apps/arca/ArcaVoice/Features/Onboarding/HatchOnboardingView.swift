@@ -49,29 +49,27 @@ struct HatchOnboardingView: View {
         ZStack {
             NightStage(accent: scene == .arrival || scene == .interview ? ArcaFace.ember : skin.mid)
             switch scene {
-            case .arrival: arrival
+            case .arrival: arrival(accounts: AccountSwitcher.all.filter { $0.id != AccountSwitcher.current.id })
             case .interview: interview
             case .hatch: hatch
             case .reveal: reveal
             case .naming: naming
             case .powers: powers
             case .connect: connect
-            case .done: done
+            case .done: done(onStart: finish)
             }
             if let confettiStart {
                 ConfettiBurst(start: confettiStart, tint: skin.mid, secondary: rarityTint)
                     .allowsHitTesting(false)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(ArcaTheme.ink)
         .frame(minWidth: 900, minHeight: 640)
         .background(night.ignoresSafeArea())
         .overlay(alignment: .topTrailing) {
             if scene != .done {
                 Button(L("건너뛰기", "Skip")) { skipAll() }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.35))
+                    .buttonStyle(MacSettingsButtonStyle())
                     .padding(18)
             }
         }
@@ -151,20 +149,20 @@ struct HatchOnboardingView: View {
 
     // MARK: - Arrival
 
-    private var arrival: some View {
+    private func arrival(accounts: [ArcaAccount]) -> some View {
         VStack(spacing: 28) {
             Spacer()
             Text(L("배송 완료", "DELIVERED"))
-                .font(.caption.weight(.heavy))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 .tracking(3)
                 .foregroundStyle(ArcaFace.ember)
             Text(L("컴패니언이 도착했어요", "Your companion has arrived"))
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .arcaTypography(size: 26, lineHeight: 32, weight: .bold)
                 .multilineTextAlignment(.center)
             Text(L("아직 자고 있어요. 깨우기 전에 세 가지만 골라주세요.",
                    "It's still asleep. Pick three things before you wake it."))
-                .font(.title3)
-                .foregroundStyle(.white.opacity(0.65))
+                .arcaTypography(size: 15, lineHeight: 20)
+                .foregroundStyle(ArcaTheme.dim)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 520)
             CoreEggView(phase: nil, tint: ArcaFace.ember)
@@ -174,25 +172,21 @@ struct HatchOnboardingView: View {
                 scene = .interview
             } label: {
                 Text(L("상자 열기", "Open the box"))
-                    .font(.headline)
-                    .padding(.horizontal, 30).padding(.vertical, 13)
-                    .background(ArcaFace.ember, in: Capsule())
-                    .shadow(color: ArcaFace.ember.opacity(0.5), radius: 12)
+                    .padding(.horizontal, 14)
             }
-            .buttonStyle(.arcaPress)
+            .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .keyboardShortcut(.defaultAction)
 
             // Coming back after a logout: the other accounts are one pick away.
-            let others = AccountSwitcher.all.filter { $0.id != AccountSwitcher.current.id }
-            if !others.isEmpty {
+            if !accounts.isEmpty {
                 Menu {
-                    ForEach(others) { account in
+                    ForEach(accounts) { account in
                         Button(account.displayName) { AccountSwitcher.logIn(to: account) }
                     }
                 } label: {
                     Text(L("다른 계정으로 로그인하기", "Log in to another account"))
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.dim)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
@@ -248,7 +242,7 @@ struct HatchOnboardingView: View {
     private func questionBlock<Options: View>(_ title: String, @ViewBuilder options: () -> Options) -> some View {
         VStack(spacing: 20) {
             Text(title)
-                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .arcaTypography(size: 26, lineHeight: 32, weight: .bold)
                 .multilineTextAlignment(.center)
             VStack(spacing: 10) { options() }
                 .frame(maxWidth: 520)
@@ -292,8 +286,8 @@ struct HatchOnboardingView: View {
             Text(hatchPhase == .compress
                  ? L("상자가 움직여요", "The box is moving")
                  : L("깨어나고 있어요", "It's waking up"))
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.75))
+                .arcaTypography(size: 17, lineHeight: 22, weight: .medium)
+                .foregroundStyle(ArcaTheme.dim)
                 .contentTransition(.opacity)
             Spacer()
         }
@@ -317,13 +311,13 @@ struct HatchOnboardingView: View {
 
             RarityBanner(rarity: spec?.rarity ?? .common, tint: rarityTint)
             Text(spec?.archetype ?? "")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .arcaTypography(size: 26, lineHeight: 32, weight: .bold)
             HStack(spacing: 8) {
                 ForEach(spec?.traits ?? [], id: \.self) { TraitChip(text: $0, tint: skin.mid) }
             }
             Text("\(skin.name) · \(skin.flavor)")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.55))
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.dim)
 
             HStack(spacing: 12) {
                 Button {
@@ -334,10 +328,10 @@ struct HatchOnboardingView: View {
                     startHatch(fast: true)
                 } label: {
                     Label(L("다시 뽑기 \(rerollsLeft)/3", "Re-roll \(rerollsLeft)/3"), systemImage: "dice.fill")
-                        .font(.subheadline.weight(.semibold))
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
                         .padding(.horizontal, 18).padding(.vertical, 11)
-                        .background(.white.opacity(rerollsLeft > 0 ? 0.10 : 0.04), in: Capsule())
-                        .foregroundStyle(.white.opacity(rerollsLeft > 0 ? 1 : 0.4))
+                        .background(ArcaTheme.surface2, in: Capsule())
+                        .foregroundStyle(rerollsLeft > 0 ? ArcaTheme.ink : ArcaTheme.mute)
                 }
                 .buttonStyle(.arcaPress)
                 .disabled(rerollsLeft == 0)
@@ -347,12 +341,9 @@ struct HatchOnboardingView: View {
                     scene = .naming
                 } label: {
                     Text(L("이 아이로 할게요", "Pick this one"))
-                        .font(.headline)
-                        .padding(.horizontal, 26).padding(.vertical, 11)
-                        .background(skin.mid, in: Capsule())
-                        .shadow(color: skin.mid.opacity(0.5), radius: 10)
+                        .padding(.horizontal, 10)
                 }
-                .buttonStyle(.arcaPress)
+                .buttonStyle(MacActionDialogButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 6)
@@ -368,47 +359,41 @@ struct HatchOnboardingView: View {
             Spacer()
             ArcaFace(mood: companionName.isEmpty ? .idle : .happy, size: 120, skinOverride: skin)
             Text(L("이름을 지어주세요", "Give it a name"))
-                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .arcaTypography(size: 26, lineHeight: 32, weight: .bold)
             HStack(spacing: 8) {
                 ForEach(spec?.nameCandidates ?? [], id: \.self) { candidate in
                     Button {
                         withAnimation(.spring(duration: 0.3, bounce: 0.4)) { companionName = candidate }
                     } label: {
                         Text(candidate)
-                            .font(.subheadline.weight(.semibold))
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
                             .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(companionName == candidate ? AnyShapeStyle(skin.mid) : AnyShapeStyle(.white.opacity(0.08)),
+                            .background(companionName == candidate ? AnyShapeStyle(skin.mid) : AnyShapeStyle(ArcaTheme.surface2),
                                         in: Capsule())
                     }
                     .buttonStyle(.arcaPress)
                 }
             }
             TextField(L("직접 지어도 돼요", "Or type your own"), text: $companionName)
-                .textFieldStyle(.plain)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .macSettingsField(L("직접 지어도 돼요", "Or type your own"))
                 .multilineTextAlignment(.center)
-                .padding(.vertical, 10).padding(.horizontal, 16)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
                 .frame(maxWidth: 360)
 
             VStack(spacing: 6) {
                 Text(L("내 이름", "Your name"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.dim)
                 TextField(L("이름을 입력해주세요", "Enter your name"), text: $ownerName)
-                    .textFieldStyle(.plain)
-                    .font(.body)
+                    .macSettingsField(L("이름을 입력해주세요", "Enter your name"))
                     .multilineTextAlignment(.center)
-                    .padding(.vertical, 8).padding(.horizontal, 14)
-                    .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
                     .frame(maxWidth: 260)
             }
 
             if !companionName.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("“\(CompanionGenesis.greeting(tone: profile.tone, ownerName: ownerName, companionName: companionName.trimmingCharacters(in: .whitespaces)))”")
-                    .font(.callout)
+                    .arcaTypography(size: 15, lineHeight: 20)
                     .italic()
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(ArcaTheme.dim)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 520)
                     .transition(.opacity)
@@ -418,11 +403,9 @@ struct HatchOnboardingView: View {
                 scene = .powers
             } label: {
                 Text(L("이름 정하기", "Save name"))
-                    .font(.headline)
-                    .padding(.horizontal, 28).padding(.vertical, 12)
-                    .background(skin.mid, in: Capsule())
+                    .padding(.horizontal, 12)
             }
-            .buttonStyle(.arcaPress)
+            .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .disabled(companionName.trimmingCharacters(in: .whitespaces).isEmpty)
             .keyboardShortcut(.defaultAction)
             Spacer()
@@ -434,43 +417,13 @@ struct HatchOnboardingView: View {
     // MARK: - Powers
 
     private var powers: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 14) {
-                ArcaFace(mood: xp >= 4 ? .happy : .thinking, size: 64, halo: false, skinOverride: skin)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L("\(companionName)의 능력을 켜주세요", "Turn on \(companionName)'s abilities"))
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
-                    LevelBar(xp: xp, max: 4, tint: skin.mid)
-                }
-            }
-            .frame(maxWidth: 720, alignment: .leading)
-            .padding(.top, 28)
-
-            ScrollView {
-                VStack(spacing: 12) {
-                    PowerCard(power: .brain, tint: skin.mid, onUnlocked: gainXP)
-                    PowerCard(power: .ears, tint: skin.mid, onUnlocked: gainXP)
-                    PowerCard(power: .eyes, tint: skin.mid, onUnlocked: gainXP)
-                    PowerCard(power: .wiki, tint: skin.mid, onUnlocked: gainXP)
-                }
-                .frame(maxWidth: 720)
-                .padding(.vertical, 4)
-            }
-
-            Button {
-                scene = .connect
-            } label: {
-                Text(xp >= 4 ? L("다음", "Next") : L("나머지는 나중에", "The rest later"))
-                    .font(.headline)
-                    .padding(.horizontal, 28).padding(.vertical, 12)
-                    .background(skin.mid, in: Capsule())
-            }
-            .buttonStyle(.arcaPress)
-            .keyboardShortcut(.defaultAction)
-            .padding(.bottom, 24)
+        OnboardingPowersStage(companionName: companionName, skin: skin, xp: xp,
+                              onNext: { scene = .connect }) {
+            PowerCard(power: .brain, tint: skin.mid, onUnlocked: gainXP)
+            PowerCard(power: .ears, tint: skin.mid, onUnlocked: gainXP)
+            PowerCard(power: .eyes, tint: skin.mid, onUnlocked: gainXP)
+            PowerCard(power: .wiki, tint: skin.mid, onUnlocked: gainXP)
         }
-        .padding(.horizontal, 40)
-        .transition(.opacity)
     }
 
     private func gainXP() {
@@ -489,38 +442,33 @@ struct HatchOnboardingView: View {
 
     // MARK: - Done
 
-    private var done: some View {
+    private func done(onStart: @escaping () -> Void) -> some View {
         VStack(spacing: 20) {
             Spacer()
             ArcaFace(mood: .happy, size: 170, skinOverride: skin, interactive: true)
             Text(CompanionGenesis.greeting(tone: profile.tone, ownerName: ownerName,
                                            companionName: companionName.trimmingCharacters(in: .whitespaces)))
-                .font(.title2.weight(.semibold))
+                .arcaTypography(size: 22, lineHeight: 28, weight: .semibold)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 560)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("첫 퀘스트", "FIRST QUEST"))
-                    .font(.caption.weight(.heavy)).tracking(2)
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold).tracking(2)
                     .foregroundStyle(skin.mid)
                 Label(firstQuest, systemImage: profile.focus.symbol)
-                    .font(.headline)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
             }
             .padding(16)
             .frame(maxWidth: 420, alignment: .leading)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(skin.mid.opacity(0.4)))
+            .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 26))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(skin.mid.opacity(0.4)))
 
-            Button {
-                finish()
-            } label: {
+            Button(action: onStart) {
                 Text(L("\(companionName)과 시작하기", "Start with \(companionName)"))
-                    .font(.headline)
-                    .padding(.horizontal, 30).padding(.vertical, 13)
-                    .background(skin.mid, in: Capsule())
-                    .shadow(color: skin.mid.opacity(0.55), radius: 12)
+                    .padding(.horizontal, 14)
             }
-            .buttonStyle(.arcaPress)
+            .buttonStyle(MacActionDialogButtonStyle(prominent: true))
             .keyboardShortcut(.defaultAction)
             Spacer()
         }
@@ -595,8 +543,48 @@ enum CompanionPower: CaseIterable {
     }
 }
 
+struct OnboardingPowersStage<Cards: View>: View {
+    let companionName: String
+    let skin: ArcaSkin
+    let xp: Int
+    let onNext: () -> Void
+    @ViewBuilder let cards: () -> Cards
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: 14) {
+                ArcaFace(mood: xp >= 4 ? .happy : .thinking, size: 64, halo: false, skinOverride: skin)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("\(companionName)의 능력을 켜주세요", "Turn on \(companionName)'s abilities"))
+                        .arcaTypography(size: 22, lineHeight: 28, weight: .semibold)
+                    LevelBar(xp: xp, max: 4, tint: skin.mid)
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(.top, 28)
+
+            ScrollView {
+                VStack(spacing: 12, content: cards)
+                .frame(maxWidth: 720)
+                .padding(.vertical, 4)
+            }
+
+            Button(action: onNext) {
+                Text(xp >= 4 ? L("다음", "Next") : L("나머지는 나중에", "The rest later"))
+                    .padding(.horizontal, 12)
+            }
+            .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+            .keyboardShortcut(.defaultAction)
+            .padding(.bottom, 24)
+        }
+        .padding(.horizontal, 24)
+        .transition(.opacity)
+    }
+
+}
+
 private struct PowerCard: View {
-    enum Status: Equatable { case locked, waking, awake, needsSettings }
+    typealias Status = OnboardingPowerCard.Status
 
     let power: CompanionPower
     let tint: Color
@@ -608,94 +596,14 @@ private struct PowerCard: View {
     @State private var coach = MacPermissionCoach.shared
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                Circle().fill(status == .awake ? tint.opacity(0.25) : .white.opacity(0.06))
-                    .frame(width: 46, height: 46)
-                Image(systemName: status == .awake ? "checkmark" : power.symbol)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(status == .awake ? tint : .white.opacity(0.75))
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(power.title).font(.headline)
-                Text(power.blurb).font(.callout).foregroundStyle(.white.opacity(0.6))
-                    .fixedSize(horizontal: false, vertical: true)
-                extras
-            }
-            Spacer()
-            actionButton
-        }
-        .padding(16)
-        .background(.white.opacity(status == .awake ? 0.08 : 0.045), in: RoundedRectangle(cornerRadius: 18))
-        .overlay {
-            if status == .awake {
-                RoundedRectangle(cornerRadius: 18).strokeBorder(tint.opacity(0.6), lineWidth: 1.5)
-                    .shadow(color: tint.opacity(0.4), radius: 8)
-            }
-        }
-        .animation(.spring(duration: 0.4, bounce: 0.3), value: status)
+        OnboardingPowerCard(power: power, tint: tint, status: status,
+                            needsAnthropicKey: power == .brain && status != .awake && ArcaCloud.anthropicKey == nil,
+                            needsOpenAIKey: power == .ears && KeychainStore.get(.openAI) == nil,
+                            anthropicKey: $anthropicKey, openAIKey: $openAIKey,
+                            onTap: tap, onSaveOpenAI: saveOpenAI)
         .onAppear(perform: autoWake)
         .onChange(of: coach.grantedJustNow) { _, granted in
             if power == .eyes, granted == .screenRecording { wake() }
-        }
-    }
-
-    @ViewBuilder
-    private var extras: some View {
-        switch power {
-        case .brain where status != .awake && ArcaCloud.anthropicKey == nil:
-            VStack(alignment: .leading, spacing: 4) {
-                Text(status == .waking
-                     ? L("무료 크레딧으로 연결하는 중이에요", "Connecting with free credits")
-                     : L("키 없이 바로 쓸 수 있어요. 무료 크레딧으로 연결해요. 내 키나 초대 코드가 있으면 아래에 넣어주세요.",
-                         "Works without a key on free credits. Have your own key or an invite code? Enter it below."))
-                    .font(.caption).foregroundStyle(.white.opacity(0.6))
-                SecureField(L("Anthropic 키나 초대 코드 (선택)", "Anthropic key or invite code (optional)"), text: $anthropicKey)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 360)
-                if status == .needsSettings {
-                    Text(L("코드 형식이 맞지 않아요. 메일에 있는 코드를 그대로 붙여 넣어주세요.", "That code doesn't look right. Paste it exactly as it appears in the email."))
-                        .font(.caption).foregroundStyle(.orange)
-                }
-            }
-        case .ears where KeychainStore.get(.openAI) == nil:
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L("OpenAI 키를 넣으면 여러 사람 목소리를 나눠요 (선택)", "Add an OpenAI key to separate multiple speakers (optional)"))
-                    .font(.caption).foregroundStyle(.white.opacity(0.45))
-                SecureField("sk-…", text: $openAIKey)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 360)
-                    .onSubmit { saveOpenAI() }
-            }
-        case .eyes where status == .needsSettings:
-            Text(L("시스템 설정 › 화면 기록에서 ARCA를 켜면 바로 깨어나요.",
-                   "Turn on ARCA in System Settings › Screen Recording to wake it."))
-                .font(.caption).foregroundStyle(.orange)
-        default:
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder
-    private var actionButton: some View {
-        switch status {
-        case .awake:
-            Text(L("깨어남", "AWAKE"))
-                .font(.caption.weight(.heavy))
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(tint, in: Capsule())
-                .foregroundStyle(.black)
-        case .waking:
-            ProgressView().controlSize(.small)
-        case .locked, .needsSettings:
-            Button(action: tap) {
-                Text(status == .needsSettings && power != .brain ? L("설정 열기", "Open Settings") : L("깨우기", "Wake up"))
-                    .font(.subheadline.weight(.bold))
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.white.opacity(0.12), in: Capsule())
-            }
-            .buttonStyle(.arcaPress)
         }
     }
 
@@ -776,6 +684,106 @@ private struct PowerCard: View {
     }
 }
 
+struct OnboardingPowerCard: View {
+    enum Status: Equatable { case locked, waking, awake, needsSettings }
+
+    let power: CompanionPower
+    let tint: Color
+    let status: Status
+    let needsAnthropicKey: Bool
+    let needsOpenAIKey: Bool
+    @Binding var anthropicKey: String
+    @Binding var openAIKey: String
+    let onTap: () -> Void
+    let onSaveOpenAI: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                Circle().fill(status == .awake ? tint.opacity(0.25) : ArcaTheme.surface2)
+                    .frame(width: 46, height: 46)
+                Image(systemName: status == .awake ? "checkmark" : power.symbol)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(status == .awake ? tint : ArcaTheme.dim)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(power.title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                Text(power.blurb).arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                extras
+                actionButton.padding(.top, 6)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+        .overlay {
+            if status == .awake {
+                RoundedRectangle(cornerRadius: 26).strokeBorder(tint.opacity(0.6), lineWidth: 1.5)
+                    .shadow(color: tint.opacity(0.4), radius: 8)
+            }
+        }
+        .animation(.spring(duration: 0.4, bounce: 0.3), value: status)
+    }
+
+    @ViewBuilder
+    private var extras: some View {
+        switch power {
+        case .brain where status != .awake && needsAnthropicKey:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(status == .waking
+                     ? L("무료 크레딧으로 연결하는 중이에요", "Connecting with free credits")
+                     : L("키 없이 바로 쓸 수 있어요. 무료 크레딧으로 연결해요. 내 키나 초대 코드가 있으면 아래에 넣어주세요.",
+                         "Works without a key on free credits. Have your own key or an invite code? Enter it below."))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                SecureField(L("Anthropic 키나 초대 코드 (선택)", "Anthropic key or invite code (optional)"), text: $anthropicKey)
+                    .macSettingsField(L("Anthropic 키나 초대 코드 (선택)", "Anthropic key or invite code (optional)"))
+                    .frame(maxWidth: 360)
+                if status == .needsSettings {
+                    Text(L("코드 형식이 맞지 않아요. 메일에 있는 코드를 그대로 붙여 넣어주세요.", "That code doesn't look right. Paste it exactly as it appears in the email."))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+                }
+            }
+        case .ears where needsOpenAIKey:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("OpenAI 키를 넣으면 여러 사람 목소리를 나눠요 (선택)", "Add an OpenAI key to separate multiple speakers (optional)"))
+                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                SecureField("sk-…", text: $openAIKey)
+                    .macSettingsField("OpenAI")
+                    .frame(maxWidth: 360)
+                    .onSubmit { onSaveOpenAI() }
+            }
+        case .eyes where status == .needsSettings:
+            Text(L("시스템 설정 › 화면 기록에서 ARCA를 켜면 바로 깨어나요.",
+                   "Turn on ARCA in System Settings › Screen Recording to wake it."))
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        switch status {
+        case .awake:
+            Text(L("깨어남", "AWAKE"))
+                .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(tint, in: Capsule())
+                .foregroundStyle(.black)
+        case .waking:
+            ProgressView().controlSize(.small)
+        case .locked, .needsSettings:
+            Button(action: onTap) {
+                Text(status == .needsSettings && power != .brain ? L("설정 열기", "Open Settings") : L("깨우기", "Wake up"))
+            }
+            .buttonStyle(MacSettingsButtonStyle())
+        }
+    }
+
+}
+
 // MARK: - Connectors
 
 private struct ConnectorQuickConnect: View {
@@ -790,68 +798,15 @@ private struct ConnectorQuickConnect: View {
     @State private var error: String?
     @State private var obsidianPath = AccountDefaults.string("obsidianVaultPath") ?? ""
 
-    private let columns = [GridItem(.flexible()), GridItem(.flexible())]
-
     var body: some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 6) {
-                Text(L("\(companionName)이 볼 수 있는 세계", "The world \(companionName) can see"))
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text(L("고르고 한 번 누르면 연결 창이 차례로 열려요.",
-                       "Pick apps and tap once. Sign-in windows open one after another."))
-                    .font(.callout).foregroundStyle(.white.opacity(0.6))
-            }
-            .padding(.top, 28)
-
-            if !hub.isConfigured {
-                Text(L("Brain 단계에서 초대 코드를 넣으면 여기서 바로 연결할 수 있어요.",
-                       "Enter your invite code in the Brain step to connect apps here."))
-                    .font(.callout).foregroundStyle(.orange)
-                    .frame(maxWidth: 560)
-                    .multilineTextAlignment(.center)
-            }
-
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(ConnectorHub.catalog) { connector in
-                    ConnectorTile(connector: connector,
-                                  state: tileState(connector.slug),
-                                  tint: tint) {
-                        guard hub.accounts[connector.slug] == nil else { return }
-                        if selected.contains(connector.slug) { selected.remove(connector.slug) } else { selected.insert(connector.slug) }
-                    }
-                }
-                obsidianTile
-            }
-            .frame(maxWidth: 720)
-            .disabled(!hub.isConfigured)
-            .opacity(hub.isConfigured ? 1 : 0.5)
-
-            if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
-            }
-
-            HStack(spacing: 12) {
-                Button(action: connectSelected) {
-                    HStack(spacing: 8) {
-                        if isConnecting { ProgressView().controlSize(.small) } else { Image(systemName: "link.badge.plus") }
-                        Text(L("\(toConnect.count)개 연결하기", "Connect \(toConnect.count)"))
-                    }
-                    .font(.headline)
-                    .padding(.horizontal, 24).padding(.vertical, 12)
-                    .background(tint, in: Capsule())
-                }
-                .buttonStyle(.arcaPress)
-                .disabled(toConnect.isEmpty || isConnecting || !hub.isConfigured)
-
-                Button(pending.isEmpty && toConnect.isEmpty ? L("다음", "Next") : L("나중에 할게요", "Later")) { onNext() }
-                    .buttonStyle(.plain)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding(.horizontal, 12)
-            }
-            .padding(.bottom, 26)
-        }
-        .padding(.horizontal, 40)
+        OnboardingConnectStage(companionName: companionName, tint: tint,
+                               isConfigured: hub.isConfigured, toConnectCount: toConnect.count,
+                               pendingIsEmpty: pending.isEmpty, isConnecting: isConnecting,
+                               error: error, obsidianPath: obsidianPath, tileState: tileState,
+                               onSelect: { slug in
+                                   guard hub.accounts[slug] == nil else { return }
+                                   if selected.contains(slug) { selected.remove(slug) } else { selected.insert(slug) }
+                               }, onChooseVault: chooseVault, onConnect: connectSelected, onNext: onNext)
         .task {
             // A fresh account should be a fresh person to Composio — never inherit
             // the owner's connected accounts through a shared user id.
@@ -874,33 +829,15 @@ private struct ConnectorQuickConnect: View {
         return selected.contains(slug) ? .selected : .idle
     }
 
-    private var obsidianTile: some View {
-        Button {
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            panel.prompt = L("이 볼트 쓰기", "Use this vault")
-            if panel.runModal() == .OK, let url = panel.url {
-                obsidianPath = url.path
-                AccountDefaults.set(url.path, for: "obsidianVaultPath")
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: obsidianPath.isEmpty ? "folder" : "checkmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(obsidianPath.isEmpty ? .white.opacity(0.7) : tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Obsidian").font(.subheadline.weight(.semibold))
-                    Text(obsidianPath.isEmpty ? L("볼트 폴더 고르기", "Choose a vault folder") : (obsidianPath as NSString).lastPathComponent)
-                        .font(.caption).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
-                }
-                Spacer()
-            }
-            .padding(12)
-            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(obsidianPath.isEmpty ? .white.opacity(0.08) : tint.opacity(0.6)))
+    private func chooseVault() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = L("이 볼트 쓰기", "Use this vault")
+        if panel.runModal() == .OK, let url = panel.url {
+            obsidianPath = url.path
+            AccountDefaults.set(url.path, for: "obsidianVaultPath")
         }
-        .buttonStyle(.arcaPress)
     }
 
     private func connectSelected() {
@@ -936,7 +873,105 @@ private struct ConnectorQuickConnect: View {
     }
 }
 
-private struct ConnectorTile: View {
+struct OnboardingConnectStage: View {
+    let companionName: String
+    let tint: Color
+    let isConfigured: Bool
+    let toConnectCount: Int
+    let pendingIsEmpty: Bool
+    let isConnecting: Bool
+    let error: String?
+    let obsidianPath: String
+    let tileState: (String) -> ConnectorTile.State
+    let onSelect: (String) -> Void
+    let onChooseVault: () -> Void
+    let onConnect: () -> Void
+    let onNext: () -> Void
+
+    private let columns = [GridItem(.adaptive(minimum: 280), spacing: 12)]
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 6) {
+                Text(L("\(companionName)이 볼 수 있는 세계", "The world \(companionName) can see"))
+                    .arcaTypography(size: 26, lineHeight: 32, weight: .bold)
+                Text(L("고르고 한 번 누르면 연결 창이 차례로 열려요.",
+                       "Pick apps and tap once. Sign-in windows open one after another."))
+                    .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
+            }
+            .padding(.top, 28)
+
+            if !isConfigured {
+                Text(L("Brain 단계에서 초대 코드를 넣으면 여기서 바로 연결할 수 있어요.",
+                       "Enter your invite code in the Brain step to connect apps here."))
+                    .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.o1)
+                    .frame(maxWidth: 560)
+                    .multilineTextAlignment(.center)
+            }
+
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(ConnectorHub.catalog) { connector in
+                        ConnectorTile(connector: connector,
+                                      state: tileState(connector.slug),
+                                      tint: tint) {
+                            onSelect(connector.slug)
+                        }
+                    }
+                    obsidianTile
+                }
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            }
+            .disabled(!isConfigured)
+            .opacity(isConfigured ? 1 : 0.5)
+
+            if let error {
+                Text(error).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+            }
+
+            HStack(spacing: 12) {
+                Button(action: onConnect) {
+                    HStack(spacing: 8) {
+                        if isConnecting { ProgressView().controlSize(.small) } else { Image(systemName: "link.badge.plus") }
+                        Text(L("\(toConnectCount)개 연결하기", "Connect \(toConnectCount)"))
+                    }
+                    .padding(.horizontal, 8)
+                }
+                .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                .disabled(toConnectCount == 0 || isConnecting || !isConfigured)
+
+                Button(pendingIsEmpty && toConnectCount == 0 ? L("다음", "Next") : L("나중에 할게요", "Later")) { onNext() }
+                    .buttonStyle(MacSettingsButtonStyle())
+            }
+            .padding(.bottom, 26)
+        }
+        .padding(.horizontal, 24)
+    }
+
+    private var obsidianTile: some View {
+        Button(action: onChooseVault) {
+            HStack(spacing: 12) {
+                Image(systemName: obsidianPath.isEmpty ? "folder" : "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(obsidianPath.isEmpty ? ArcaTheme.dim : tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Obsidian").arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                    Text(obsidianPath.isEmpty ? L("볼트 폴더 고르기", "Choose a vault folder") : (obsidianPath as NSString).lastPathComponent)
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim).lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(12)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(obsidianPath.isEmpty ? ArcaTheme.line : tint.opacity(0.6)))
+        }
+        .buttonStyle(.arcaPress)
+    }
+
+}
+
+struct ConnectorTile: View {
     enum State { case idle, selected, pending, connected }
     let connector: ConnectorInfo
     let state: State
@@ -948,25 +983,26 @@ private struct ConnectorTile: View {
             HStack(spacing: 12) {
                 Group {
                     switch state {
-                    case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
+                    case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(SettingsStatusColor.success)
                     case .pending: ProgressView().controlSize(.small)
                     case .selected: Image(systemName: "checkmark.square.fill").foregroundStyle(tint)
-                    case .idle: Image(systemName: "square").foregroundStyle(.white.opacity(0.4))
+                    case .idle: Image(systemName: "square").foregroundStyle(ArcaTheme.dim)
                     }
                 }
                 .font(.title3)
                 .frame(width: 24)
-                Image(systemName: connector.symbol).foregroundStyle(.white.opacity(0.8))
+                Image(systemName: connector.symbol).foregroundStyle(ArcaTheme.dim)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(connector.displayName).font(.subheadline.weight(.semibold))
+                    Text(connector.displayName).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                     Text(state == .connected ? L("연결됨", "Connected") : state == .pending ? L("연결하는 중", "Connecting") : " ")
-                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                        .arcaTypography(size: 12, lineHeight: 16)
+                        .foregroundStyle(state == .connected ? SettingsStatusColor.success : ArcaTheme.dim)
                 }
                 Spacer()
             }
-            .padding(12)
-            .background(.white.opacity(state == .idle ? 0.04 : 0.07), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(state == .idle ? .white.opacity(0.08) : tint.opacity(0.6)))
+            .padding(18)
+            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(state == .idle ? ArcaTheme.line : tint.opacity(0.6)))
         }
         .buttonStyle(.arcaPress)
     }
@@ -1113,7 +1149,7 @@ private struct RarityBanner: View {
                     .foregroundStyle(i < rarity.stars ? tint : .white.opacity(0.2))
             }
             Text(rarity.label)
-                .font(.caption.weight(.heavy))
+                .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
                 .tracking(2.5)
                 .foregroundStyle(tint)
                 .padding(.leading, 4)
@@ -1144,7 +1180,7 @@ private struct TraitChip: View {
     let tint: Color
     var body: some View {
         Text(text)
-            .font(.subheadline.weight(.semibold))
+            .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(tint.opacity(0.18), in: Capsule())
             .overlay(Capsule().strokeBorder(tint.opacity(0.35)))
@@ -1164,21 +1200,21 @@ private struct ChoiceChip: View {
                 Image(systemName: symbol)
                     .font(.title3)
                     .frame(width: 28)
-                    .foregroundStyle(selected ? .black : .white.opacity(0.85))
+                    .foregroundStyle(selected ? .black : ArcaTheme.ink)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline)
+                    Text(title).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                     if let subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(selected ? .black.opacity(0.6) : .white.opacity(0.5))
+                        Text(subtitle).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(selected ? .black.opacity(0.6) : ArcaTheme.dim)
                     }
                 }
                 Spacer()
             }
-            .foregroundStyle(selected ? .black : .white)
+            .foregroundStyle(selected ? .black : ArcaTheme.ink)
             .padding(.horizontal, 18).padding(.vertical, 14)
             .frame(maxWidth: .infinity)
-            .background(selected ? AnyShapeStyle(ArcaFace.ember) : AnyShapeStyle(.white.opacity(0.06)),
-                        in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(selected ? 0 : 0.10)))
+            .background(selected ? AnyShapeStyle(ArcaFace.ember) : AnyShapeStyle(ArcaTheme.surface),
+                        in: RoundedRectangle(cornerRadius: 26))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(selected ? .clear : ArcaTheme.line))
         }
         .buttonStyle(.arcaPress)
     }
@@ -1191,7 +1227,7 @@ private struct StepDots: View {
         HStack(spacing: 8) {
             ForEach(0..<count, id: \.self) { i in
                 Capsule()
-                    .fill(i <= index ? ArcaFace.ember : .white.opacity(0.15))
+                    .fill(i <= index ? ArcaFace.ember : ArcaTheme.progressTrack)
                     .frame(width: i == index ? 26 : 8, height: 8)
             }
         }
@@ -1206,12 +1242,12 @@ private struct LevelBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(xp >= max ? "Lv.2" : "Lv.1")
-                .font(.caption.weight(.heavy))
+                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 .foregroundStyle(tint)
                 .contentTransition(.numericText())
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.10))
+                    Capsule().fill(ArcaTheme.progressTrack)
                     Capsule().fill(tint)
                         .frame(width: geo.size.width * CGFloat(xp) / CGFloat(Swift.max(max, 1)))
                         .shadow(color: tint.opacity(0.6), radius: 6)
@@ -1219,8 +1255,8 @@ private struct LevelBar: View {
             }
             .frame(height: 8)
             Text("\(xp)/\(max) XP")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.5))
+                .arcaTypography(size: 12, lineHeight: 16).monospacedDigit()
+                .foregroundStyle(ArcaTheme.dim)
         }
         .frame(maxWidth: 360)
     }
@@ -1258,5 +1294,41 @@ private struct ConfettiBurst: View {
         .ignoresSafeArea()
     }
 }
+
+
+#if DEBUG
+extension HatchOnboardingView {
+    @MainActor
+    static func fixture(_ scene: Scene, longName: Bool = false, empty: Bool = false) -> some View {
+        var view = HatchOnboardingView(onFinish: {})
+        let profile = CompanionGenesis.Profile(pace: .steady, tone: .warm, focus: .meetings)
+        view._spec = State(initialValue: CompanionGenesis.generate(profile: profile, salt: 0))
+        view._companionName = State(initialValue: empty ? "" : longName ? "별빛을 모으는 작은 친구" : "Momo")
+        view._ownerName = State(initialValue: empty ? "" : "Rowan")
+        return ZStack {
+            NightStage(accent: ArcaFace.ember)
+            view.fixtureContent(scene)
+                .padding(.horizontal, 24)
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.bg)
+        .arcaLegacyDark()
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func fixtureContent(_ scene: Scene) -> some View {
+        switch scene {
+        case .arrival: arrival(accounts: [])
+        case .interview: interview
+        case .hatch: hatch
+        case .reveal: reveal
+        case .naming: naming
+        case .done: done(onStart: {})
+        case .powers, .connect: EmptyView()
+        }
+    }
+}
+#endif
 
 #endif

@@ -129,7 +129,7 @@ struct ActionsTaskSheet: View {
                 .foregroundStyle(ArcaTheme.o1)
         case .failed:
             if let failure = ActionsTaskInfo.failureReason(task) {
-                Text(ActionsTaskInfo.plainPreview(failure))
+                Text(failure)
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.o1)
                     .lineLimit(3)
@@ -148,11 +148,20 @@ struct ActionsTaskSheet: View {
     @ViewBuilder
     private func resultBlock(_ result: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(ActionsTaskInfo.plainPreview(result))
-                .arcaTypography(size: 13, lineHeight: 18)
-                .foregroundStyle(ArcaTheme.mute)
-                .lineLimit(showingResult ? nil : 4)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if !ActionsTaskInfo.resultIsMarkdown(task) {
+                    Text(result)
+                        .lineLimit(showingResult ? nil : 4)
+                } else if showingResult {
+                    MarkdownText(result, font: ArcaFont.font(13), tint: ArcaTheme.link)
+                } else {
+                    MarkdownInlineText(result)
+                        .lineLimit(4)
+                }
+            }
+            .arcaTypography(size: 13, lineHeight: 18)
+            .foregroundStyle(ArcaTheme.mute)
+            .fixedSize(horizontal: false, vertical: true)
             Button {
                 withAnimation(.spring(duration: 0.22)) { showingResult.toggle() }
             } label: {
@@ -248,6 +257,16 @@ struct ActionsTaskSheet: View {
     }
 }
 
+#if DEBUG && os(macOS)
+extension ActionsTaskSheet {
+    static func preview(task: TodoTask, expanded: Bool) -> some View {
+        var view = ActionsTaskSheet(task: task, onReview: { _ in })
+        view._showingResult = State(initialValue: expanded)
+        return view.infoCard
+    }
+}
+#endif
+
 /// The full result of something ARCA did — read it, copy it, send it on.
 struct TaskResultSheet: View {
     let task: TodoTask
@@ -259,14 +278,26 @@ struct TaskResultSheet: View {
     var body: some View {
         ScrollView {
             #if os(macOS)
-            MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+            Group {
+                if ActionsTaskInfo.resultIsMarkdown(task) {
+                    MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
+                } else {
+                    Text(result).font(ArcaFont.font(15))
+                }
+            }
                 .foregroundStyle(ArcaTheme.ink)
                 .analyticsPrivate()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             #else
-            MarkdownText(result)
+            Group {
+                if ActionsTaskInfo.resultIsMarkdown(task) {
+                    MarkdownText(result)
+                } else {
+                    Text(result).font(ArcaFont.font(16))
+                }
+            }
                 .analyticsPrivate()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

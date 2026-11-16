@@ -86,6 +86,7 @@ struct MacSettingsButtonStyle: ButtonStyle {
             .background(ArcaTheme.surface2, in: Capsule())
             .overlay(Capsule().strokeBorder(ArcaTheme.line))
             .opacity(configuration.isPressed ? 0.75 : 1)
+            .arcaInteractiveCursor()
     }
 }
 

@@ -99,6 +99,9 @@ struct ArcaHeaderRoundButton: View {
             .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: desktop)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
     #if os(macOS)
 
@@ -127,6 +130,9 @@ struct ArcaHeaderCapsuleButton: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
 }
 
@@ -187,10 +193,17 @@ struct ArcaInfoCard<Content: View>: View {
 struct ArcaInfoField: View {
     var label: String
     var value: String
+    var valueIsMarkdown = false
+
+    private var valueText: Text {
+        if valueIsMarkdown { return Text(MarkdownInlineText.attributed(value, tint: ArcaTheme.link)) }
+        return Text(value)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label).arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
-            Text(value).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).foregroundStyle(ArcaTheme.ink)
+            valueText.arcaTypography(size: 15, lineHeight: 20, tracking: -0.15).foregroundStyle(ArcaTheme.ink)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -229,7 +242,14 @@ struct ArcaActionCard<Action: View>: View {
     var trailingLabel: String? = nil
     var captionNote: String? = nil
     var captionNoteAccent = false
+    var captionIsMarkdown = false
     @ViewBuilder var action: () -> Action
+
+    private var captionText: Text {
+        if captionIsMarkdown { return Text(MarkdownInlineText.attributed(caption, tint: ArcaTheme.link, allowsLinks: false)) }
+        return Text(caption)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 3) {
@@ -242,7 +262,7 @@ struct ArcaActionCard<Action: View>: View {
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                             }
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(caption)
+                                captionText
                                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Text(trailingLabel)
@@ -257,7 +277,7 @@ struct ArcaActionCard<Action: View>: View {
                             } else {
                                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                             }
-                            Text(caption).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                            captionText.arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                                 .lineLimit(captionLineLimit ?? (trailingLabel == nil ? nil : 1))
                                 .layoutPriority(trailingLabel == nil ? 0 : 1)
                             if let trailingLabel {
@@ -345,6 +365,9 @@ struct ArcaPrimaryRoundButton: View {
                 .frame(width: 36, height: 36).background(ArcaTheme.primaryButton, in: Circle())
         }
         .buttonStyle(.plain).accessibilityLabel(label)
+        #if os(macOS)
+        .arcaInteractiveCursor()
+        #endif
     }
 }
 
