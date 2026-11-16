@@ -266,6 +266,7 @@ private struct NotchBriefingMenuLabel: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
                 .frame(width: 18)
+                .accessibilityHidden(true)
             Text(title).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                 .lineLimit(1)
             Spacer(minLength: 0)
