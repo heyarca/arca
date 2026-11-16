@@ -48,7 +48,13 @@ private struct MacProfileDevicesContent<Details: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(L("기기", "Devices"), systemImage: "display")
+            Label {
+                Text(L("기기", "Devices"))
+            } icon: {
+                Image(systemName: "display")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(ArcaTheme.mute, .clear)
+            }
                 .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.mute)
             VStack(spacing: 0) {
