@@ -22,17 +22,41 @@ function b64url(s: string): Uint8Array<ArrayBuffer> {
 }
 
 describe("proofSubject", () => {
-  it("401 without an owner", () => {
-    assert.deepEqual(proofSubject(null), { ok: false, status: 401, error: "unauthorized" });
+  const ID = USER.slice(5);
+  const accounts = (emails: Record<string, string>) => async (id: string) => emails[id] ?? null;
+  const real = accounts({ [ID]: "me@thezonebio.com" });
+
+  it("401 without an owner, without looking anything up", async () => {
+    let looked = false;
+    const spy = async () => ((looked = true), "me@thezonebio.com");
+    assert.deepEqual(await proofSubject(null, spy), { ok: false, status: 401, error: "unauthorized" });
+    assert.equal(looked, false);
   });
-  it("403 sign_in_required for device and invite owners", () => {
-    for (const owner of ["device:abc", "email:me@x.com", "user:not-a-uuid"]) {
-      assert.deepEqual(proofSubject(owner), { ok: false, status: 403, error: "sign_in_required" });
+  it("403 sign_in_required for device and invite owners and malformed user owners", async () => {
+    for (const owner of ["device:abc", "email:me@x.com", "user:not-a-uuid", `USER:${ID}`, `${USER}\n`, `user: ${ID}`]) {
+      assert.deepEqual(await proofSubject(owner, real), { ok: false, status: 403, error: "sign_in_required" }, owner);
     }
   });
-  it("accepts user owners and lowercases the uuid", () => {
-    assert.deepEqual(proofSubject(USER), { ok: true, sub: USER });
-    assert.deepEqual(proofSubject(USER.toUpperCase().replace("USER:", "user:")), { ok: true, sub: USER });
+  it("403 sign_in_required for a synthetic device user (free-tier e-mail)", async () => {
+    for (const email of [`dev-abc@arca.device`, `DEV-ABC@ARCA.DEVICE`]) {
+      assert.deepEqual(await proofSubject(USER, accounts({ [ID]: email })), { ok: false, status: 403, error: "sign_in_required" });
+    }
+  });
+  it("403 sign_in_required when the account does not exist", async () => {
+    assert.deepEqual(await proofSubject(USER, accounts({})), { ok: false, status: 403, error: "sign_in_required" });
+  });
+  it("503 unavailable when the account cannot be checked", async () => {
+    const down = async () => {
+      throw new Error("no database");
+    };
+    assert.deepEqual(await proofSubject(USER, down), { ok: false, status: 503, error: "unavailable" });
+  });
+  it("accepts a real account, looked up by its lowercase id", async () => {
+    const seen: string[] = [];
+    const lookup = async (id: string) => (seen.push(id), "me@thezonebio.com");
+    assert.deepEqual(await proofSubject(USER, lookup), { ok: true, sub: USER });
+    assert.deepEqual(await proofSubject(`user:${ID.toUpperCase()}`, lookup), { ok: true, sub: USER });
+    assert.deepEqual(seen, [ID, ID]);
   });
 });
 
@@ -44,7 +68,8 @@ describe("parseProofKey", () => {
     const { privateKey: p384 } = await generateKeyPair("ES384", { extractable: true });
     const wrongCurve = JSON.stringify({ ...(await exportJWK(p384)), kid: "k" });
     const badD = JSON.stringify({ ...priv, d: "AAAA" });
-    for (const raw of [undefined, "", "  ", "not json", "[]", "null", p256Public, noKid, wrongCurve, badD]) {
+    const mismatched = JSON.stringify({ ...priv, d: (await testKeyPair()).priv.d });
+    for (const raw of [undefined, "", "  ", "not json", "[]", "null", p256Public, noKid, wrongCurve, badD, mismatched]) {
       assert.equal(await parseProofKey(raw), null, String(raw).slice(0, 20));
     }
   });

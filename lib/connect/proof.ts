@@ -10,6 +10,8 @@ import { randomUUID } from "node:crypto";
 
 import { importJWK, SignJWT, type CryptoKey } from "jose";
 
+import { isFreeTier } from "../cloud";
+
 export const PROOF_ISSUER = "arca";
 export const PROOF_AUDIENCE = "arca-connect-relay";
 export const PROOF_TTL_SECONDS = 300;
@@ -26,14 +28,36 @@ export interface Proof {
   expiresAt: string;
 }
 
-export type ProofSubject = { ok: true; sub: string } | { ok: false; status: 401 | 403; error: string };
+export type ProofSubject = { ok: true; sub: string } | { ok: false; status: 401 | 403 | 503; error: string };
 
-/** Only signed-in or linked accounts get a proof; device and invite owners
- *  must sign in first. `sub` is the owner string exactly, uuid lowercased. */
-export function proofSubject(owner: string | null): ProofSubject {
+/** The e-mail of an account by id, null when there is no such account.
+ *  Throws when the account cannot be checked (no database, query failure). */
+export type AccountEmailLookup = (userId: string) => Promise<string | null>;
+
+const SIGN_IN_REQUIRED: ProofSubject = { ok: false, status: 403, error: "sign_in_required" };
+
+/**
+ * Only a signed-in ARCA account gets a proof. A `user:` owner is not enough:
+ * `ensureDeviceUser` (lib/arca/identity.ts) gives every device-only install a
+ * synthetic `dev-<id>@arca.device` user, and a later real sign-in re-points
+ * the device to another user, which would leave relay cards bound to an
+ * account nobody can sign in to. So the account's e-mail must not be on the
+ * free-tier pseudo-domain. Device and invite owners must sign in first.
+ * `sub` is the owner string with the uuid lowercased.
+ */
+export async function proofSubject(owner: string | null, emailOf: AccountEmailLookup): Promise<ProofSubject> {
   if (!owner) return { ok: false, status: 401, error: "unauthorized" };
-  const sub = owner.toLowerCase();
-  if (!USER_OWNER_RE.test(sub)) return { ok: false, status: 403, error: "sign_in_required" };
+  if (!owner.startsWith("user:")) return SIGN_IN_REQUIRED;
+  const sub = `user:${owner.slice(5).toLowerCase()}`;
+  if (!USER_OWNER_RE.test(sub)) return SIGN_IN_REQUIRED;
+  let email: string | null;
+  try {
+    email = await emailOf(sub.slice(5));
+  } catch (err) {
+    console.error("arca.connect.account_lookup_failed", err instanceof Error ? err.message : "unknown");
+    return { ok: false, status: 503, error: "unavailable" };
+  }
+  if (!email || isFreeTier(email)) return SIGN_IN_REQUIRED;
   return { ok: true, sub };
 }
 

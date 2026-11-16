@@ -1,11 +1,23 @@
-/** `connect_handles` as the sync's PairingStore (lib/connect/sync.ts). */
+/** Database side of the Connect routes: the account check behind a proof
+ *  (lib/connect/proof.ts) and `connect_handles` as the sync's PairingStore. */
 
 import { asc, eq, sql } from "drizzle-orm";
 
-import { connectHandles } from "@/lib/db/schema";
+import { connectHandles, users } from "@/lib/db/schema";
 import type { Database } from "@/lib/people/store";
 
+import type { AccountEmailLookup } from "./proof";
 import type { PairingStore } from "./sync";
+
+/** One read of `users` by id. Without a database it throws, so the caller
+ *  answers 503 instead of guessing. */
+export function accountEmail(client: Database | null): AccountEmailLookup {
+  return async (userId) => {
+    if (!client) throw new Error("no database");
+    const [row] = await client.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+    return row?.email ?? null;
+  };
+}
 
 export function connectHandleStore(client: Database): PairingStore {
   return {
