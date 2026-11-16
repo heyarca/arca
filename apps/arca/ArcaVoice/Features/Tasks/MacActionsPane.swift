@@ -148,6 +148,7 @@ struct MacActionsContent: View {
                             .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                             .foregroundStyle(segment == item ? ArcaTheme.ink : ArcaTheme.mute)
                             .frame(maxWidth: .infinity).frame(height: 36)
+                            .contentShape(Capsule())
                             .background(segment == item ? ArcaTheme.surface3 : .clear, in: Capsule())
                     }
                     .buttonStyle(.plain)
