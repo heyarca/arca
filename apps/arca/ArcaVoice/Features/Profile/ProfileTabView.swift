@@ -30,11 +30,8 @@ struct ProfileTabView: View {
     @State private var refreshed = false
     @State private var recentPeople: [BrainPerson] = []
     @State private var peopleCount: Int?
-    #if os(iOS)
-    @State private var handles: [ConnectHandle] = []
-    @State private var handlesFailed = false
-    @State private var handlesLoading = false
-    #endif
+    @State private var connect = ConnectCardModel.app()
+    @State private var connectEditor: ConnectEditorRequest?
 
     private var name: String {
         [profile.displayName, AccountDefaults.string("cloudAccountName") ?? "", ownerName]
@@ -59,31 +56,9 @@ struct ProfileTabView: View {
                         .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                         .frame(maxWidth: .infinity)
                 }
-                #if os(iOS)
-                if handles.isEmpty {
-                    ArcaInfoCard { ProfileConnectLink() }
-                } else {
-                    ForEach(handles, id: \.relayOwnerId) { handle in
-                        ArcaInfoCard { ProfilePairedLink(handle: handle) }
-                    }
+                ArcaInfoCard {
+                    ConnectProfileCard(model: connect, onEdit: { connectEditor = $0 }) { ConnectAccountPage() }
                 }
-                if handlesLoading || handlesFailed {
-                    ArcaInfoCard {
-                        if handlesLoading { ProgressView(L("연결 정보를 불러오는 중", "Loading Connect link")) }
-                        if handlesFailed {
-                            Text(handles.isEmpty
-                                 ? L("Connect 연결 정보를 불러오지 못했어요.", "Couldn't load your Connect link.")
-                                 : L("새로 불러오지 못했어요. 이전에 불러온 링크를 표시해요.", "Couldn't refresh your Connect link. Showing the link loaded earlier."))
-                                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                            Button { Task { await refreshHandles() } } label: {
-                                Text(L("다시 시도", "Try again")).foregroundStyle(ArcaTheme.link).frame(minHeight: 44)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-                #else
-                ArcaInfoCard { ProfileConnectLink() }
-                #endif
                 ArcaActionCard(caption: L("만난 사람들", "People you met"), symbol: "person.2") {
                     NavigationLink { ProfilePeopleView() } label: {
                         HStack(spacing: 0) {
@@ -157,19 +132,19 @@ struct ProfileTabView: View {
             }
             .navigationDestination(isPresented: $editing) { ProfileView() }
             .navigationDestination(isPresented: $settings) { SettingsView() }
+            .navigationDestination(item: $connectEditor) { request in
+                ConnectCardEditor(model: connect, editor: connect.editorModel(for: request))
+                    .onDisappear { Task { await connect.load() } }
+            }
             .task {
                 #if DEBUG
                 if let scene = UserDefaults.standard.string(forKey: "arcaProfileScene"), scene != "unpaired", previewPath.isEmpty {
                     previewPath = [scene]
                 }
+                if let fixture = connect.fixtureEditor { connectEditor = fixture.0 }
                 if UserDefaults.standard.bool(forKey: "arcaProfileSeed") {
                     recentPeople = ProfileCraftFixtures.people
                     peopleCount = recentPeople.count
-                    #if os(iOS)
-                    if UserDefaults.standard.string(forKey: "arcaProfileScene") != "unpaired" {
-                        handles = [ProfileCraftFixtures.handle]
-                    }
-                    #endif
                     return
                 }
                 #endif
@@ -198,7 +173,7 @@ struct ProfileTabView: View {
             }
             #endif
             .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-                Task { await refreshIdentity(); await refreshConnectionsAndPeople() }
+                Task { await refreshIdentity(); await connect.load(); await refreshConnectionsAndPeople() }
             }
         }
     }
@@ -214,25 +189,7 @@ struct ProfileTabView: View {
         linkStatus = await ArcaCloudAccount.refreshLinkStatus()
     }
 
-    #if os(iOS)
-    private func refreshHandles() async {
-        handlesLoading = true
-        handlesFailed = false
-        if let result = await PeopleClient.connectHandles() {
-            handles = result.sorted {
-                let order = $0.handle.localizedStandardCompare($1.handle)
-                return order == .orderedSame ? $0.relayOwnerId < $1.relayOwnerId : order == .orderedAscending
-            }
-        }
-        else { handlesFailed = true }
-        handlesLoading = false
-    }
-    #endif
-
     private func refreshConnectionsAndPeople() async {
-        #if os(iOS)
-        await refreshHandles()
-        #endif
         await hub.refresh()
         if let page = await PeopleClient.page() {
             recentPeople = page.people
@@ -241,7 +198,7 @@ struct ProfileTabView: View {
     }
 }
 
-private struct ProfilePage<Header: View, Content: View>: View {
+struct ProfilePage<Header: View, Content: View>: View {
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
     #if DEBUG
@@ -405,23 +362,6 @@ struct ProfileIdentityAvatar: View {
         #else
         NSImage(data: data).map(Image.init(nsImage:))
         #endif
-    }
-}
-
-struct ProfileConnectLink: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ProfileCardTitle(title: "ARCA Connect", symbol: "person.crop.rectangle")
-            Text(L("명함과 반지는 ARCA Connect 앱에서 설정해요", "Set up your card and ring in the ARCA Connect app"))
-                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-            Link(destination: URL(string: "https://ring.heyarca.app")!) {
-                ArcaInsetPill { Label(L("웹사이트 열기", "Open website"), systemImage: "arrow.up.right") }
-            }
-            .buttonStyle(.plain)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
-        }
     }
 }
 
@@ -675,45 +615,6 @@ private struct ProfilePeopleGroups: View {
     }
 }
 
-
-#if os(iOS)
-private struct ProfilePairedLink: View {
-    let handle: ConnectHandle
-    @State private var copied = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ProfileCardTitle(title: "ARCA Connect", symbol: "person.crop.rectangle")
-            if let ringURL = handle.ringURL {
-                Text(ringURL.absoluteString.replacingOccurrences(of: "https://", with: ""))
-                    .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                    .textSelection(.enabled)
-            }
-            if let shareURL = handle.shareURL {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { actions(shareURL) }
-                    VStack(spacing: 10) { actions(shareURL) }
-                }
-            }
-        }
-        .task(id: copied) {
-            guard copied else { return }
-            do { try await Task.sleep(for: .seconds(2)) }
-            catch { return }
-            copied = false
-        }
-    }
-    @ViewBuilder private func actions(_ url: URL) -> some View {
-        ShareLink(item: url) { ArcaInsetPill { Text(L("링크 공유", "Share link")) } }
-            .buttonStyle(.plain)
-        Button {
-            UIPasteboard.general.url = url
-            copied = true
-            UIAccessibility.post(notification: .announcement, argument: L("복사했어요", "Copied"))
-        } label: { ArcaInsetPill { Text(copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) } }
-            .buttonStyle(.plain)
-    }
-}
-#endif
 
 private struct ProfileContactCard: Transferable {
     let person: BrainPerson
@@ -1401,7 +1302,6 @@ private extension EnvironmentValues {
 
 @MainActor
 enum ProfileCraftFixtures {
-    static let handle = ConnectHandle(handle: "mira-preview", relayOwnerId: "preview-owner", linkedAt: .now)
     static func detail(for person: BrainPerson) -> BrainPersonDetail {
         guard person.id == Self.person.id else { return BrainPersonDetail(person: person) }
         var contact = person

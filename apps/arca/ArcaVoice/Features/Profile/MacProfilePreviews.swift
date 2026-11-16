@@ -80,6 +80,7 @@ enum MacProfilePreviews {
         MacStoragePreviews.render(to: directory)
         MacPeopleGrowthPreviews.render(to: directory)
         MacConnectorsSkinsPreviews.render(to: directory)
+        MacConnectCardPreviews.render(to: directory)
     }
 }
 
