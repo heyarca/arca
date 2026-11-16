@@ -218,9 +218,9 @@ public struct MeetingNoteEditReceipt: Identifiable, Equatable, Sendable {
 /// the store, and reports back both to the model and to the chat.
 @MainActor
 public enum MeetingNoteEditTool {
-    public static let name = "edit_meeting_note"
+    nonisolated public static let name = "edit_meeting_note"
 
-    public static let spec = ClaudeToolSpec(
+    nonisolated public static let spec = ClaudeToolSpec(
         name: name,
         description: """
         Change the stored note of the meeting this chat is about: its summary (the Summary and \

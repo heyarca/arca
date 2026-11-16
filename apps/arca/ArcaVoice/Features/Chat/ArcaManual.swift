@@ -58,7 +58,10 @@ enum ArcaManual {
     - Voice chat in 채팅: tap the mic, speak, tap the arrow to send.
 
     In chat ARCA can add calendar events, send or draft email (depending on autonomy), log meals, \
-    create to-dos, search memory and past meetings, and search the web.
+    create to-dos, search memory and past meetings, and search the web. In a meeting's \
+    "이 회의에 대해 묻기" chat, ARCA corrects that meeting's note itself (summary, decisions, action \
+    item text) when the user asks, and the chat shows an Undo for each change. The transcript is \
+    never edited.
     </arca_manual>
     """
 

@@ -238,6 +238,7 @@ private struct ToolStepPill: View {
         case "open_url": return "safari"
         case "run_browser_task": return "globe"
         case "web_search": return "magnifyingglass"
+        case MeetingNoteEditTool.name: return "square.and.pencil"
         default: return "wrench"
         }
     }

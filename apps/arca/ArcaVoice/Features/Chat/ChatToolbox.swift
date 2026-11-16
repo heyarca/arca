@@ -54,6 +54,7 @@ enum ChatToolbox {
         case "open_url": return L("링크를 여는 중이에요", "Opening link")
         case "run_browser_task": return L("브라우저에서 작업하는 중이에요", "Working in the browser")
         case "web_search": return L("웹에서 찾는 중이에요", "Searching the web")
+        case MeetingNoteEditTool.name: return L("노트를 고치는 중이에요", "Updating the note")
         default: return name
         }
     }
