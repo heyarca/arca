@@ -99,7 +99,7 @@ struct SkillsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("스킬", "Skills"))
                     #if os(macOS)
-                    .font(ArcaFont.font(22, weight: .semibold))
+                    .arcaTypography(size: 22, lineHeight: 28, weight: .semibold)
                     .tracking(-0.352)
                     #else
                     .font(.system(.title2, design: .rounded, weight: .bold))
@@ -107,7 +107,7 @@ struct SkillsView: View {
                 Text(L("Lv.\(progress.level) · 쓸수록 자라요. 잠긴 스킬은 키를 넣거나 앱을 연결하면 열려요.",
                        "Lv.\(progress.level) · Grows as you use it. Add a key or connect an app to unlock skills."))
                     #if os(macOS)
-                    .font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
+                    .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
                     #else
                     .font(.callout).foregroundStyle(.white.opacity(0.6))
                     #endif
@@ -156,7 +156,7 @@ private struct SkillCard: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     #if os(macOS)
-                    Text(skill.name).font(ArcaFont.font(15, weight: .semibold))
+                    Text(skill.name).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                     #else
                     Text(skill.name).font(.system(.headline, design: .rounded))
                     #endif
@@ -172,7 +172,7 @@ private struct SkillCard: View {
                         }
                         if uses > 0 {
                             #if os(macOS)
-                            Text(L("\(uses)회", "\(uses)×")).font(ArcaFont.font(12)).foregroundStyle(ArcaTheme.mute)
+                            Text(L("\(uses)회", "\(uses)×")).arcaTypography(size: 12, lineHeight: 16).monospacedDigit().foregroundStyle(ArcaTheme.mute)
                             #else
                             Text(L("\(uses)회", "\(uses)×")).font(.caption).foregroundStyle(.white.opacity(0.4))
                             #endif
@@ -182,7 +182,7 @@ private struct SkillCard: View {
                 Spacer()
             }
             #if os(macOS)
-            Text(skill.blurb).font(ArcaFont.font(13)).foregroundStyle(ArcaTheme.dim)
+            Text(skill.blurb).arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
                 .fixedSize(horizontal: false, vertical: true)
             #else
             Text(skill.blurb).font(.callout).foregroundStyle(.white.opacity(0.65))
@@ -191,7 +191,7 @@ private struct SkillCard: View {
             HStack {
                 Text(statusText)
                     #if os(macOS)
-                    .font(ArcaFont.font(12, weight: .medium))
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                     .foregroundStyle(awake ? ArcaTheme.dim : ArcaTheme.o1)
                     #else
                     .font(.caption.weight(.semibold))
@@ -202,8 +202,8 @@ private struct SkillCard: View {
                     Button(action: onTry) {
                         Label(L("써보기", "Try it"), systemImage: "play.fill")
                             #if os(macOS)
-                            .font(ArcaFont.font(12, weight: .semibold))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                            .padding(.horizontal, 14).frame(minHeight: 44)
                             .background(ArcaTheme.surface2, in: Capsule())
                             .foregroundStyle(ArcaTheme.ink)
                             #else
@@ -268,7 +268,7 @@ struct LevelStrip: View {
     private var level: some View {
         Text("Lv.\(progress.level)")
             #if os(macOS)
-            .font(ArcaFont.font(12, weight: .semibold))
+            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
             .foregroundStyle(ArcaTheme.o1)
             #else
             .font(.system(.caption, design: .rounded, weight: .heavy))
@@ -279,7 +279,7 @@ struct LevelStrip: View {
     private var xp: some View {
         Text("\(progress.xpIntoLevel)/\(progress.xpPerLevel) XP")
             #if os(macOS)
-            .font(ArcaFont.font(12).monospacedDigit()).foregroundStyle(ArcaTheme.mute)
+            .arcaTypography(size: 12, lineHeight: 16).monospacedDigit().foregroundStyle(ArcaTheme.mute)
             #else
             .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
             #endif
@@ -288,7 +288,7 @@ struct LevelStrip: View {
     private var coins: some View {
         Label("\(progress.coins)", systemImage: "circle.hexagongrid.circle.fill")
             #if os(macOS)
-            .font(ArcaFont.font(12, weight: .semibold))
+            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
             .foregroundStyle(ArcaTheme.o1)
             #else
             .font(.system(.caption, design: .rounded, weight: .bold))
@@ -303,7 +303,7 @@ struct LevelStrip: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 #if os(macOS)
-                Capsule().fill(ArcaTheme.surface3)
+                Capsule().fill(ArcaTheme.progressTrack)
                 Capsule().fill(ArcaTheme.ember)
                     .frame(width: geo.size.width * CGFloat(progress.xpIntoLevel) / CGFloat(progress.xpPerLevel))
                 #else
@@ -316,3 +316,19 @@ struct LevelStrip: View {
         .frame(height: 8)
     }
 }
+#if DEBUG && os(macOS)
+
+extension SkillsView {
+    static func cardsFixture() -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)], spacing: 12) {
+            SkillCard(skill: catalog[0], awake: false, uses: 0, onTry: {})
+            SkillCard(skill: catalog[4], awake: true, uses: 128, onTry: {})
+            SkillCard(skill: Skill(id: "fictional-long", name: L("긴 이름의 연구 협력 문서 작성", "Long research collaboration document skill"),
+                                  blurb: L("긴 설명과 버튼이 겹치지 않는지 확인하는 가상의 스킬이에요.", "A fictional skill with a long description to check wrapping beside its status and action."),
+                                  symbol: "doc", tint: ArcaTheme.ember, event: nil, requirement: .connector("FICTIONAL CALENDAR"), tryPrompt: nil),
+                      awake: false, uses: 2, onTry: {})
+            SkillCard(skill: catalog[6], awake: true, uses: 0, onTry: {})
+        }.allowsHitTesting(false)
+    }
+}
+#endif
