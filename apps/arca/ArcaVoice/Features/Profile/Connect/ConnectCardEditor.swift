@@ -171,8 +171,7 @@ struct ConnectCardEditor: View {
                         }
                     }
                     .arcaTypography(size: 15, lineHeight: 20).buttonStyle(.plain)
-                    Text(L("여기 있는 내용은 모두 공개 명함에 보여요. 만난 사람은 한 번에 전부 받아요.",
-                           "Everything here is on your public card. One tap gives all of it to the person you meet."))
+                    Text(ConnectCopy.publicCardNote)
                         .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -323,8 +322,7 @@ struct ConnectCardEditor: View {
             } header: {
                 Text(L("공개 명함", "Public card"))
             } footer: {
-                Text(L("여기 있는 내용은 모두 공개 명함에 보여요. 사진은 150KB 이하 JPEG로 줄여서 올려요.",
-                       "Everything here is on your public card. The photo is shrunk to a JPEG of 150 KB or less before upload."))
+                Text(ConnectCopy.publicCardNote)
             }
             Section {
                 textField(L("이름", "Your name"), text: editor.binding(\.name), message: editor.message(for: .name))
@@ -355,6 +353,11 @@ struct ConnectCardEditor: View {
                 }
                 if editor.confirmingRename {
                     ConnectRenameConfirmation(editor: editor) { save() }
+                }
+                if editor.isNew {
+                    Text(ConnectCopy.macCreateNote)
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 12) {
                     Button(action: save) {
