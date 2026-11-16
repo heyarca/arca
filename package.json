@@ -14,6 +14,7 @@
     "test:moments": "node --experimental-strip-types --test lib/moments/first-contact.test.ts",
     "test:transcription": "node --experimental-strip-types --test lib/transcription/scribe-segments.test.ts",
     "test:people": "node --experimental-strip-types --test lib/people/logic.test.ts && node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/people/store.test.ts",
+    "test:connect": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/connect/proof.test.ts lib/connect/relay.test.ts lib/connect/sync.test.ts lib/connect/routes.test.ts",
     "check:people-bootstrap": "python3 scripts/people-bootstrap.py --check"
   },
   "dependencies": {
