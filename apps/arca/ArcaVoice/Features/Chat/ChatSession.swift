@@ -31,7 +31,8 @@ final class ChatSession {
     /// Extra grounding that rides every turn's system prompt — e.g. the full
     /// meeting record when this chat is scoped to one session. Built at the
     /// start of each turn, so a turn sees the record as it is now.
-    @ObservationIgnored private var contextBlock: (@MainActor () -> String)?
+    /// Its argument is true when this reply can call `edit_meeting_note`.
+    @ObservationIgnored private var contextBlock: (@MainActor (_ noteToolOffered: Bool) -> String)?
     /// The meeting note this chat may change through `edit_meeting_note`.
     @ObservationIgnored private var noteStore: (any MeetingNoteStore)?
     /// Note edits made during each assistant turn, by message id. Kept for the
@@ -65,7 +66,8 @@ final class ChatSession {
     /// Scopes this conversation to a specific record (a meeting, a day log…):
     /// the block is rebuilt and injected into the system prompt on every turn.
     /// With a note store, ARCA can also change that meeting's note.
-    func attachContext(_ block: @escaping @MainActor () -> String, noteStore: (any MeetingNoteStore)? = nil) {
+    func attachContext(_ block: @escaping @MainActor (_ noteToolOffered: Bool) -> String,
+                       noteStore: (any MeetingNoteStore)? = nil) {
         contextBlock = block
         self.noteStore = noteStore
     }
@@ -321,9 +323,11 @@ final class ChatSession {
         memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()
         // Built when each provider is asked, so a fallback that takes over
         // after a note edit in this turn reads the edited record.
+        // The Claude reply sees the note as tagged lines it can edit; the
+        // fallback, which has no tools, sees it as plain text.
         let baseSystem = memoryBlock
-        let system: @MainActor () -> String = { [contextBlock] in
-            (contextBlock.map { "\n\n" + $0() } ?? "") + baseSystem
+        let system: @MainActor (_ toolOffered: Bool) -> String = { [contextBlock, noteStore] toolOffered in
+            (contextBlock.map { "\n\n" + $0(toolOffered && noteStore != nil) } ?? "") + baseSystem
         }
 
         // The live assistant turn: thoughts, tool steps and text stream into
@@ -337,14 +341,14 @@ final class ChatSession {
                 if let apiKey = anthropicKey, !apiKey.isEmpty {
                     do {
                         raw = try await runClaudeAgent(apiKey: apiKey, model: model,
-                                                       system: system() + noteInstruction(toolOffered: true, liveID: liveID),
+                                                       system: system(true) + noteInstruction(toolOffered: true, liveID: liveID),
                                                        history: history, liveID: liveID)
                     } catch {
                         DebugTrace.log("chat: claude failed — \(error)")
                         guard let apiKey = openAIKey, !apiKey.isEmpty else { throw error }
                         do {
                             raw = try await OpenAIChat(apiKey: apiKey,
-                                                       extraSystem: system() + noteInstruction(toolOffered: false, liveID: liveID))
+                                                       extraSystem: system(false) + noteInstruction(toolOffered: false, liveID: liveID))
                                 .reply(to: history)
                         } catch let fallbackError {
                             // The user asked Claude; when the fallback also dies,
@@ -355,7 +359,7 @@ final class ChatSession {
                     }
                 } else if let apiKey = openAIKey, !apiKey.isEmpty {
                     raw = try await OpenAIChat(apiKey: apiKey,
-                                               extraSystem: system() + noteInstruction(toolOffered: false, liveID: liveID))
+                                               extraSystem: system(false) + noteInstruction(toolOffered: false, liveID: liveID))
                         .reply(to: history)
                 } else {
                     raw = L("설정에서 OpenAI나 Anthropic 키를 넣으면 대화할 수 있어요.", "Add an OpenAI or Anthropic key in Settings to chat.")

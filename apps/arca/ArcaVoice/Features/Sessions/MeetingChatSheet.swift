@@ -56,7 +56,7 @@ struct MeetingChatSheet: View {
             if !stored.isEmpty {
                 chat.restore(from: stored)
             }
-            chat.attachContext({ MeetingChatContext.block(for: session) },
+            chat.attachContext({ MeetingChatContext.block(for: session, tagged: $0) },
                                noteStore: RecordingNoteStore(record: session))
             inputFocused = true
         }
@@ -328,7 +328,9 @@ struct MeetingNoteEditRow: View {
 
 /// Builds the system-prompt grounding block for a meeting-scoped chat.
 enum MeetingChatContext {
-    static func block(for session: RecordingSession, transcriptCap: Int = 24_000) -> String {
+    /// `tagged`: the reply can call `edit_meeting_note`, so the note is shown
+    /// as tagged lines; otherwise as plain text.
+    static func block(for session: RecordingSession, tagged: Bool, transcriptCap: Int = 24_000) -> String {
         var lines: [String] = []
         lines.append("## The user is chatting about this meeting record")
         lines.append("Title: \(session.title)")
@@ -341,24 +343,22 @@ enum MeetingChatContext {
         }
 
         if let note = session.note {
-            if let summary = note.summaryMarkdown, !summary.isEmpty {
-                lines.append("\n### Summary\n\(summary)")
-            }
-            if let data = note.decisionsJSON,
-               let decisions = try? JSONDecoder().decode([String].self, from: data),
-               !decisions.isEmpty {
-                lines.append("\n### Decisions\n" + decisions.map { "- \($0)" }.joined(separator: "\n"))
-            }
-            if let data = note.actionItemsJSON,
-               let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
-               !items.isEmpty {
-                let rendered = items.map { item -> String in
-                    var line = "- \(item.text)"
-                    if let assignee = item.assigneeName { line += " (담당: \(assignee))" }
-                    if let due = item.due { line += " (마감: \(due.formatted(.dateTime.month().day())))" }
-                    return line
+            let snapshot = MeetingNoteSnapshot(summaryMarkdown: note.summaryMarkdown, decisionsJSON: note.decisionsJSON,
+                                               actionItemsJSON: note.actionItemsJSON)
+            let items = snapshot.actionItems
+            if tagged {
+                lines.append(contentsOf: taggedNote(snapshot))
+            } else {
+                if let summary = note.summaryMarkdown, !summary.isEmpty {
+                    lines.append("\n### Summary\n\(summary)")
                 }
-                lines.append("\n### Action Items\n" + rendered.joined(separator: "\n"))
+                let decisions = snapshot.lines(.decisions)
+                if !decisions.isEmpty {
+                    lines.append("\n### Decisions\n" + decisions.map { "- \($0)" }.joined(separator: "\n"))
+                }
+                if !items.isEmpty {
+                    lines.append("\n### Action Items\n" + items.map { "- \($0.text)" + details($0) }.joined(separator: "\n"))
+                }
             }
             if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
                 lines.append("\n### User's Notes\n\(enhanced)")
@@ -389,5 +389,38 @@ enum MeetingChatContext {
 
         lines.append("\nGround every answer in this record. Reply in the user's language.")
         return lines.joined(separator: "\n")
+    }
+
+    /// The note's three sections as `N#ID|text` lines, each numbered from 1,
+    /// for the reply that can call `edit_meeting_note`.
+    private static func taggedNote(_ note: MeetingNoteSnapshot) -> [String] {
+        var lines = ["\nThe note below is shown as tagged lines `N#ID|text`. The `N#ID` tags are references for "
+            + "\(MeetingNoteEditTool.name) only: never show them to the user, and quote the note without them."]
+        let summary = note.lines(.summary)
+        lines.append("\n### Summary (section \"summary\")\n" + (summary.isEmpty ? "(empty)" : Hashline.format(summary)))
+        let decisions = note.lines(.decisions)
+        if !decisions.isEmpty {
+            lines.append("\n### Decisions (section \"decisions\")\n" + Hashline.format(decisions))
+        }
+        let items = note.actionItems
+        if !items.isEmpty {
+            lines.append("\n### Action Items (section \"action_items\")\n" + note.taggedLines(.actionItems))
+            let details = items.enumerated().compactMap { index, item -> String? in
+                let text = Self.details(item)
+                return text.isEmpty ? nil : "\(index + 1):\(text)"
+            }
+            if !details.isEmpty {
+                lines.append("Assignees and due dates by action item line (not editable here):\n"
+                    + details.joined(separator: "\n"))
+            }
+        }
+        return lines
+    }
+
+    private static func details(_ item: MeetingNotes.ActionItem) -> String {
+        var text = ""
+        if let assignee = item.assigneeName { text += " (담당: \(assignee))" }
+        if let due = item.due { text += " (마감: \(due.formatted(.dateTime.month().day())))" }
+        return text
     }
 }
