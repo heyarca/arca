@@ -1102,12 +1102,22 @@ private struct NoteCard: View {
     let markdown: String
 
     var body: some View {
+        #if os(macOS)
+        // As wide as the transcript card.
+        ArcaInfoCard(maxWidth: 800) {
+            Label(title, systemImage: icon)
+                .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+            MarkdownText(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
+                .arcaText(.document)
+        }
+        #else
         ArcaInfoCard {
             Label(title, systemImage: icon)
                 .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
             MarkdownText(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
                 .arcaText(.document)
         }
+        #endif
     }
 }
 
