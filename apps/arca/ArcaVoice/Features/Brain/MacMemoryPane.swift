@@ -218,8 +218,8 @@ struct MacMemoryPane: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 20, weight: .medium)).frame(width: 20, height: 20)
+                    Image("MacSidebarMemory").resizable().renderingMode(.template)
+                        .frame(width: 20, height: 20)
                     let split = Self.titleSplit(text)
                     VStack(alignment: .leading, spacing: 8) {
                         if let title = split.title {
