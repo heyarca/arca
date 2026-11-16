@@ -375,6 +375,7 @@ private struct ParticipantChips: View {
                     #if os(macOS)
                     .foregroundStyle(ArcaTheme.dim)
                     .arcaInteractiveCursor()
+                    .accessibilityLabel(L("\(participant.name) 빼기", "Remove \(participant.name)"))
                     #else
                     .foregroundStyle(.secondary)
                     #endif
