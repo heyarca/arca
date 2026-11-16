@@ -63,7 +63,12 @@ struct ActionsProjectCard: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Image(systemName: "folder")
+                    #if os(macOS)
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 20, height: 20)
+                    #else
                     .font(.system(size: 20, weight: .medium))
+                    #endif
                     .foregroundStyle(ArcaTheme.ink)
                 Text(project.session.title)
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
