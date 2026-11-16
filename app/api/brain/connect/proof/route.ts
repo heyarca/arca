@@ -15,5 +15,5 @@ export async function POST(req: Request): Promise<Response> {
   if (!subject.ok) return subjectResponse(subject);
   const key = await proofKey();
   if (!key) return unconfiguredResponse();
-  return Response.json(await signProof(key, subject.sub));
+  return Response.json(await signProof(key, subject.sub), { headers: { "cache-control": "no-store" } });
 }

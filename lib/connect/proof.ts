@@ -97,7 +97,15 @@ let cached: { raw: string | undefined; key: Promise<ProofKey | null> } | null = 
 /** The configured signing key, parsed once per value of the variable. */
 export function proofKey(): Promise<ProofKey | null> {
   const raw = process.env.ARCA_CONNECT_PROOF_KEY;
-  if (!cached || cached.raw !== raw) cached = { raw, key: parseProofKey(raw) };
+  if (!cached || cached.raw !== raw) {
+    cached = {
+      raw,
+      key: parseProofKey(raw).then((key) => {
+        if (!key && raw?.trim()) console.error("arca.connect.proof_key_invalid");
+        return key;
+      }),
+    };
+  }
   return cached.key;
 }
 

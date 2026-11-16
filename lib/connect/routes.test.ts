@@ -126,9 +126,11 @@ describe("with Postgres", { skip: DB_URL ? false : "PEOPLE_TEST_DATABASE_URL not
   });
 
   describe("POST /api/brain/connect/proof", () => {
-    it("200 for a signed-in session of a real account", async () => {
+    it("200 for a signed-in session of a real account, not cached", async () => {
       const before = Math.floor(Date.now() / 1000);
-      const { status, body } = await json(await proofRoute.POST(await asUser()));
+      const res = await proofRoute.POST(await asUser());
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      const { status, body } = await json(res);
       assert.equal(status, 200);
       assert.deepEqual(Object.keys(body).sort(), ["expiresAt", "proof"]);
       const claims = decodeJwt(body.proof);
