@@ -92,11 +92,12 @@ struct RecordView: View {
                 Text(L("ARCA를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
                        "Tap ARCA to start listening. When you stop, you get the summary, decisions and to-dos."))
                     #if os(macOS)
-                    .font(.callout)
+                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.dim)
                     #else
                     .arcaText(.body)
-                    #endif
                     .foregroundStyle(.secondary)
+                    #endif
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
             }
@@ -237,12 +238,21 @@ struct RecordView: View {
         case .capturing:
             EmptyView()
         case .interrupted(let reason):
+            #if os(macOS)
+            healthNotice(reason, systemImage: "pause.circle.fill", tint: ArcaTheme.o1)
+            #else
             healthNotice(reason, systemImage: "pause.circle.fill", tint: .orange)
+            #endif
         case .stopped(let reason):
             healthNotice(reason, systemImage: "exclamationmark.triangle.fill", tint: .red)
         }
     }
 
+    #if os(macOS)
+    private func healthNotice(_ text: String, systemImage: String, tint: Color) -> some View {
+        MacCaptureHealthNotice(text: text, systemImage: systemImage, tint: tint)
+    }
+    #else
     private func healthNotice(_ text: String, systemImage: String, tint: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: systemImage)
@@ -255,6 +265,7 @@ struct RecordView: View {
         .padding(.horizontal)
         .padding(.bottom, 10)
     }
+    #endif
 
     #if os(macOS)
     private var macRecordingView: some View {
@@ -297,7 +308,7 @@ struct RecordView: View {
     private var macHeader: some View {
         ZStack {
             HStack(spacing: 8) {
-                Circle().fill(isAudioFlowing ? ArcaTheme.ember : Color.orange)
+                Circle().fill(isAudioFlowing ? ArcaTheme.ember : ArcaTheme.o1)
                     .frame(width: 8, height: 8)
                 Text(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
                     .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
@@ -393,7 +404,11 @@ struct RecordView: View {
                     .frame(width: 176, height: 176)
                 ArcaPet(size: 176, mood: .idle)
                 Label(L("녹음하기", "Record"), systemImage: "waveform")
+                    #if os(macOS)
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    #else
                     .font(.system(.caption, design: .rounded, weight: .bold))
+                    #endif
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(ArcaSkins.current.mid, in: Capsule())
                     .foregroundStyle(.black)
@@ -408,6 +423,28 @@ struct RecordView: View {
     }
 }
 
+#if os(macOS)
+struct MacCaptureHealthNotice: View {
+    let text: String
+    let systemImage: String
+    let tint: Color
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: systemImage)
+                .accessibilityHidden(true)
+            Text(text)
+                .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 10)
+    }
+}
+
+#endif
 struct RecordingCaptureHero: View {
     let isStopping: Bool
     let startedAt: Date?

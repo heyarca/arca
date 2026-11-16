@@ -188,7 +188,7 @@ struct SessionListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if !recoverable.isEmpty {
-                        recoveryBanner.padding(12)
+                        macRecoveryBanner.padding(12)
                             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24))
                     }
                     if !silent.isEmpty {
@@ -546,8 +546,87 @@ struct SessionListView: View {
         .padding(.vertical, 6)
         .selectionDisabled()
     }
+    #if os(macOS)
+
+    private var macRecoveryBanner: some View {
+        let records = recoverable
+        let engine = EngineFactory.transcriptionEngine
+        return MacRecoveryBanner(
+            count: records.count,
+            minutes: max(1, Int((FinalPassRunner.billableAudioSeconds(records) / 60).rounded())),
+            isLocalFree: engine == .localFree,
+            offersPaidRebuild: engine == .localFree && EngineFactory.hasFinalPassKey,
+            rebuildAll: {
+                FinalPassRunner.recoverAll(
+                    context: modelContext,
+                    ownerName: AppServices.shared.ownerName,
+                    languageHints: TranscriptionPrefs.languageHints)
+            },
+            rebuildWithSpeakers: {
+                FinalPassRunner.recoverAll(
+                    context: modelContext,
+                    ownerName: AppServices.shared.ownerName,
+                    languageHints: TranscriptionPrefs.languageHints,
+                    engine: .cloudDiarized)
+            })
+            .selectionDisabled()
+    }
+    #endif
 }
 
+#if os(macOS)
+/// Offers to rebuild missing transcripts; the caller owns both rebuild actions.
+struct MacRecoveryBanner: View {
+    let count: Int
+    let minutes: Int
+    let isLocalFree: Bool
+    let offersPaidRebuild: Bool
+    let rebuildAll: () -> Void
+    let rebuildWithSpeakers: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(L("받아쓰기가 빠진 녹음 \(count)개가 있어요. 오디오는 남아 있어요",
+                    count == 1 ? "1 recording has no transcript. The audio is still here" : "\(count) recordings have no transcript. The audio is still here"),
+                  systemImage: "arrow.trianglehead.2.clockwise")
+                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // The cost sentence changes with the engine, because "about 400
+            // minutes" means something very different when it's free.
+            Text(isLocalFree
+                 ? L("오디오 약 \(minutes)분을 이 기기에서 다시 받아써요. 무료이고 인터넷이 없어도 돼요. 시간이 조금 걸려요.",
+                     "About \(minutes) min of audio, transcribed again on this device. Free, works offline. It takes a while.")
+                 : L("오디오 약 \(minutes)분을 클라우드로 보내요. 채널을 합친 시간만큼 요금이 나가요.",
+                     "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined."))
+                .arcaTypography(size: 13, lineHeight: 18)
+                .foregroundStyle(ArcaTheme.mute)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { actions }
+                VStack(alignment: .leading, spacing: 8) { actions }
+            }
+        }
+        .foregroundStyle(ArcaTheme.ink)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button(isLocalFree ? L("무료로 모두 복구하기", "Rebuild all for free") : L("모두 복구하기", "Rebuild all"),
+               action: rebuildAll)
+            .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+            .arcaInteractiveCursor()
+            .fixedSize()
+        if offersPaidRebuild {
+            Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)"), action: rebuildWithSpeakers)
+                .buttonStyle(MacActionDialogButtonStyle())
+                .arcaInteractiveCursor()
+                .fixedSize()
+        }
+    }
+}
+
+#endif
 #if os(iOS) || os(macOS)
 @MainActor
 enum LibraryPendingDrafts {
