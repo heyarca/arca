@@ -125,6 +125,7 @@ struct MeetingChatSheet: View {
                             MeetingNoteEditRow(receipt: receipt, canUndo: chat.canUndoNoteEdit(receipt)) {
                                 chat.undoNoteEdit(receipt.id, in: message.id)
                             }
+                            .id(receipt.id)
                         }
                     }
                     if chat.isThinking {
@@ -138,11 +139,8 @@ struct MeetingChatSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .onChange(of: chat.messages.last?.parts.last?.text) {
-                if let id = chat.messages.last?.id {
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
-                }
-            }
+            .onChange(of: chat.messages.last?.parts.last?.text) { scrollToBottom(proxy) }
+            .onChange(of: bottomID) { scrollToBottom(proxy) }
             .overlay {
                 if chat.messages.isEmpty {
                     #if os(macOS)
@@ -161,6 +159,18 @@ struct MeetingChatSheet: View {
                 }
             }
         }
+    }
+
+    /// The last row of the thread: a note edit receipt under the last reply
+    /// when there is one, so its Undo is on screen.
+    private var bottomID: UUID? {
+        guard let last = chat.messages.last else { return nil }
+        return chat.noteEdits[last.id]?.last?.id ?? last.id
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        guard let id = bottomID else { return }
+        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
     }
 
     #if os(macOS)
