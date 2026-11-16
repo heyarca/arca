@@ -25,28 +25,28 @@ enum MacMeetingNoteEditPreviews {
     }
 
     private static func thread(state: String) -> some View {
-        let rename = [MeetingNoteEdit.Replacement(find: "Fictional Yunseong", replace: "Fictional Taeyang", all: true)]
+        let changes = MeetingNoteEdit.Changes(lines: [
+            .init(section: .summary, before: "Fictional Yunseong sends the recap.", after: "Fictional Taeyang sends the recap."),
+            .init(section: .decisions, before: "Fictional Yunseong owns the date.", after: "Fictional Taeyang owns the date."),
+        ])
         let note = MeetingNoteSnapshot(summaryMarkdown: "Fictional summary.", decisionsJSON: nil, actionItemsJSON: nil)
-        let counts = MeetingNoteEdit.Counts(summary: 2, decisions: 1)
         let receipt: MeetingNoteEditReceipt
         let reply: String
         var canUndo = false
         switch state {
         case "undone":
-            receipt = MeetingNoteEditReceipt(replacements: rename, state: .undone(counts))
-            reply = L("요약 2곳과 결정 1곳의 이름을 고쳤어요. 새 이름은 Fictional Taeyang 님이에요.",
-                      "Changed the name to Fictional Taeyang in 2 places in the summary and 1 decision.")
+            receipt = MeetingNoteEditReceipt(state: .undone(changes))
+            reply = L("요약과 결정에서 이름을 Fictional Taeyang 님으로 고쳤어요.",
+                      "Changed the name to Fictional Taeyang in the summary and a decision.")
         case "not-found":
-            let missing = [MeetingNoteEdit.Replacement(find: "Fictional Minji", replace: "Fictional Mina", all: true)]
-            receipt = MeetingNoteEditReceipt(replacements: missing,
-                                             state: .refused(.notFound(find: "Fictional Minji", assigneeMatches: 0)))
-            reply = L("노트에는 그 이름이 없어서 아무것도 바꾸지 않았어요. 받아쓰기는 들은 그대로 두어요.",
-                      "That name isn't in the note, so nothing changed. The transcript stays as recorded.")
+            receipt = MeetingNoteEditReceipt(state: .refused(.tagMismatch(message: "")))
+            reply = L("노트가 그사이 바뀌어서 아무것도 바꾸지 않았어요.",
+                      "The note changed in the meantime, so nothing changed.")
         default:
-            receipt = MeetingNoteEditReceipt(replacements: rename, state: .applied(counts), before: note, after: note)
+            receipt = MeetingNoteEditReceipt(state: .applied(changes), before: note, after: note)
             canUndo = state == "applied"
-            reply = L("요약 2곳과 결정 1곳의 이름을 고쳤어요. 새 이름은 Fictional Taeyang 님이에요.",
-                      "Changed the name to Fictional Taeyang in 2 places in the summary and 1 decision.")
+            reply = L("요약과 결정에서 이름을 Fictional Taeyang 님으로 고쳤어요.",
+                      "Changed the name to Fictional Taeyang in the summary and a decision.")
         }
         let user = ChatMessage(role: .user, parts: [.text(L("Fictional Yunseong 아니고 Fictional Taeyang 맞아요",
                                                            "It is not Fictional Yunseong, it is Fictional Taeyang"))])
@@ -54,14 +54,14 @@ enum MacMeetingNoteEditPreviews {
         if case .refused(let refusal) = receipt.state {
             pill = .tool(MeetingNoteEditTool.name, summary: MeetingNoteEditTool.refusalSummary(refusal), status: .failed)
         } else {
-            pill = .tool(MeetingNoteEditTool.name, summary: L("노트 3곳을 고쳤어요", "Changed 3 places in the note"), status: .done)
+            pill = .tool(MeetingNoteEditTool.name, summary: L("노트 2줄을 고쳤어요", "Changed 2 lines in the note"), status: .done)
         }
         let assistant = ChatMessage(role: .assistant, parts: [pill, .text(reply)])
         var rows: [ChatMessage] = [user, assistant]
         if state == "undone" {
             rows.append(ChatMessage(role: .assistant, parts: [.text(L(
-                "노트를 고치기 전으로 되돌렸어요. (Fictional Yunseong → Fictional Taeyang)",
-                "Put the note back as it was before that change. (Fictional Yunseong → Fictional Taeyang)"))]))
+                "노트를 고치기 전으로 되돌렸어요. (\(MeetingNoteEditTool.lineCounts(changes)))",
+                "Put the note back as it was before that change. (\(MeetingNoteEditTool.lineCounts(changes)))"))]))
         }
         return VStack(alignment: .leading, spacing: 10) {
             ChatBubbleView(message: rows[0], compact: true, showFace: false)

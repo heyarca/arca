@@ -77,9 +77,9 @@ final class ChatSession {
               let index = receipts.firstIndex(where: { $0.id == receiptID }) else { return }
         let undone = MeetingNoteEditTool.undo(&receipts[index], store: noteStore)
         noteEdits[messageID] = receipts
-        guard undone else { return }
-        let pairs = receipts[index].replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: ", ")
-        let text = L("노트를 고치기 전으로 되돌렸어요. (\(pairs))", "Put the note back as it was before that change. (\(pairs))")
+        guard undone, case .undone(let changes) = receipts[index].state else { return }
+        let counts = MeetingNoteEditTool.lineCounts(changes)
+        let text = L("노트를 고치기 전으로 되돌렸어요. (\(counts))", "Put the note back as it was before that change. (\(counts))")
         messages.append(ChatMessage(role: .assistant, parts: [.text(text)]))
         persist(role: "assistant", text: text)
     }

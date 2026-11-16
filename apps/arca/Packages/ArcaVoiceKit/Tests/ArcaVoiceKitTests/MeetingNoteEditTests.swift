@@ -7,10 +7,13 @@ import Testing
 @Suite @MainActor struct MeetingNoteEditTests {
     private func encode<T: Encodable>(_ value: T) -> Data { try! JSONEncoder().encode(value) }
 
-    private func note(summary: String? = "Yunseong will send the recap. Rowan thanked Yunseong.",
-                      decisions: [String] = ["Yunseong owns the launch date."],
-                      items: [MeetingNotes.ActionItem] = []) -> MeetingNoteSnapshot {
-        MeetingNoteSnapshot(summaryMarkdown: summary, decisionsJSON: encode(decisions),
+    private let summary = "## Recap\nYunseong will send the recap.\n- Rowan thanked Yunseong.\n\n- Budget next week."
+
+    private func note(summary: String? = nil,
+                      decisions: [String] = ["Yunseong owns the launch date.", "Ship in May."],
+                      items: [MeetingNotes.ActionItem] = [MeetingNotes.ActionItem(text: "Ask Yunseong for the deck")])
+        -> MeetingNoteSnapshot {
+        MeetingNoteSnapshot(summaryMarkdown: summary ?? self.summary, decisionsJSON: encode(decisions),
                             actionItemsJSON: encode(items))
     }
 
@@ -19,72 +22,182 @@ import Testing
         try! JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data!)
     }
 
-    @Test func nameCorrectionReplacesEveryOccurrence() throws {
+    /// The tag of line `number` of `section` in `snapshot`.
+    private func tag(_ snapshot: MeetingNoteSnapshot, _ section: MeetingNoteSection, _ number: Int) -> String {
+        Hashline.tag(number, snapshot.lines(section)[number - 1])
+    }
+
+    private func json(_ edits: [[String: Any]]) -> String {
+        String(decoding: try! JSONSerialization.data(withJSONObject: ["edits": edits]), as: UTF8.self)
+    }
+
+    // MARK: - Sections
+
+    @Test func sectionsAreNumberedSeparately() {
+        let snapshot = note()
+        #expect(snapshot.lines(.summary) == ["## Recap", "Yunseong will send the recap.", "- Rowan thanked Yunseong.", "",
+                                             "- Budget next week."])
+        #expect(snapshot.lines(.decisions) == ["Yunseong owns the launch date.", "Ship in May."])
+        #expect(snapshot.lines(.actionItems) == ["Ask Yunseong for the deck"])
+        #expect(snapshot.taggedLines(.decisions)
+                == "1#\(Hashline.lineHash(1, "Yunseong owns the launch date."))|Yunseong owns the launch date.\n"
+                + "2#\(Hashline.lineHash(2, "Ship in May."))|Ship in May.")
+        let empty = MeetingNoteSnapshot(summaryMarkdown: nil, decisionsJSON: nil, actionItemsJSON: nil)
+        #expect(empty.lines(.summary).isEmpty && empty.lines(.decisions).isEmpty && empty.lines(.actionItems).isEmpty)
+    }
+
+    @Test func aNameCorrectionAcrossSectionsKeepsItemFields() throws {
         let item = MeetingNotes.ActionItem(id: UUID(), text: "Ask Yunseong for the deck", assigneeName: "Rowan",
                                            due: Date(timeIntervalSince1970: 1_800_000_000), dueText: "Fri",
                                            todoTaskUID: "task-1", calendarEventID: "event-1")
-        let before = note(items: [item])
-        let (after, counts) = try MeetingNoteEdit.apply(
-            [.init(find: "Yunseong", replace: "Taeyang", all: true)], to: before).get()
-        #expect(after.summaryMarkdown == "Taeyang will send the recap. Rowan thanked Taeyang.")
-        #expect(decoded(after.decisionsJSON) == ["Taeyang owns the launch date."])
-        let edited = items(after.actionItemsJSON)[0]
-        #expect(edited.text == "Ask Taeyang for the deck")
-        #expect(edited.id == item.id && edited.assigneeName == "Rowan" && edited.due == item.due
-                && edited.dueText == "Fri" && edited.todoTaskUID == "task-1" && edited.calendarEventID == "event-1")
-        #expect(counts == .init(summary: 2, decisions: 1, actionItems: 1))
-        #expect(counts.total == 4)
+        let before = note(items: [item, MeetingNotes.ActionItem(text: "Book the room", assigneeName: "Yunseong")])
+        let edits: [MeetingNoteEdit.Edit] = [
+            .init(section: .summary, op: .replace, pos: tag(before, .summary, 2), end: tag(before, .summary, 3),
+                  lines: ["Taeyang will send the recap.", "- Rowan thanked Taeyang."]),
+            .init(section: .decisions, op: .replace, pos: tag(before, .decisions, 1), lines: ["Taeyang owns the launch date."]),
+            .init(section: .actionItems, op: .replace, pos: tag(before, .actionItems, 1), lines: ["Ask Taeyang for the deck"]),
+        ]
+        let (after, changes) = try MeetingNoteEdit.apply(edits, to: before).get()
+        #expect(after.summaryMarkdown == "## Recap\nTaeyang will send the recap.\n- Rowan thanked Taeyang.\n\n- Budget next week.")
+        #expect(decoded(after.decisionsJSON) == ["Taeyang owns the launch date.", "Ship in May."])
+        let edited = items(after.actionItemsJSON)
+        #expect(edited.count == 2)
+        #expect(edited[0].text == "Ask Taeyang for the deck")
+        #expect(edited[0].id == item.id && edited[0].assigneeName == "Rowan" && edited[0].due == item.due
+                && edited[0].dueText == "Fri" && edited[0].todoTaskUID == "task-1" && edited[0].calendarEventID == "event-1")
+        // An assignee is never changed, even when it is the corrected name.
+        #expect(edited[1].text == "Book the room" && edited[1].assigneeName == "Yunseong")
+        #expect(changes.count(in: .summary) == 2 && changes.count(in: .decisions) == 1 && changes.count(in: .actionItems) == 1)
+        #expect(changes.lines[0] == .init(section: .summary, before: "Yunseong will send the recap.",
+                                          after: "Taeyang will send the recap."))
     }
 
-    @Test func singleMatchNeedsNoAllFlag() throws {
-        let (after, counts) = try MeetingNoteEdit.apply(
-            [.init(find: "send the recap", replace: "send the recap on Monday")], to: note()).get()
-        #expect(after.summaryMarkdown == "Yunseong will send the recap on Monday. Rowan thanked Yunseong.")
-        #expect(counts.total == 1)
+    @Test func summaryTakesInsertsAndDeletes() throws {
+        let before = note()
+        let (after, changes) = try MeetingNoteEdit.apply([
+            .init(section: .summary, op: .append, pos: tag(before, .summary, 3), lines: ["- The launch moves to May."]),
+            .init(section: .summary, op: .replace, pos: tag(before, .summary, 5), lines: []),
+            .init(section: .summary, op: .prepend, lines: ["Fictional kickoff."]),
+        ], to: before).get()
+        #expect(after.summaryMarkdown
+                == "Fictional kickoff.\n## Recap\nYunseong will send the recap.\n- Rowan thanked Yunseong.\n- The launch moves to May.\n")
+        #expect(changes.lines == [
+            .init(section: .summary, before: nil, after: "Fictional kickoff."),
+            .init(section: .summary, before: nil, after: "- The launch moves to May."),
+            .init(section: .summary, before: "- Budget next week.", after: nil),
+        ])
+        let emptySummary = MeetingNoteSnapshot(summaryMarkdown: nil, decisionsJSON: nil, actionItemsJSON: nil)
+        let (first, _) = try MeetingNoteEdit.apply([.init(section: .summary, op: .append, lines: ["First line."])],
+                                                   to: emptySummary).get()
+        #expect(first.summaryMarkdown == "First line.")
     }
 
-    @Test func untouchedFieldsKeepTheirExactBytes() throws {
+    @Test func untouchedSectionsKeepTheirExactBytes() throws {
         let decisionsBytes = Data(#"["Keep   this  spacing"]"#.utf8)
         let itemsBytes = Data(#"[{"text":"Untouched","assigneeName":"Rowan"}]"#.utf8)
-        let before = MeetingNoteSnapshot(summaryMarkdown: "윤성님이 요약을 보내요.",
+        let before = MeetingNoteSnapshot(summaryMarkdown: "윤성님이 요약을 보내요.\n둘째 줄",
                                          decisionsJSON: decisionsBytes, actionItemsJSON: itemsBytes)
-        let (after, _) = try MeetingNoteEdit.apply([.init(find: "윤성", replace: "태양")], to: before).get()
-        #expect(after.summaryMarkdown == "태양님이 요약을 보내요.")
+        let (after, _) = try MeetingNoteEdit.apply(
+            [.init(section: .summary, op: .replace, pos: tag(before, .summary, 1), lines: ["태양님이 요약을 보내요."])],
+            to: before).get()
+        #expect(after.summaryMarkdown == "태양님이 요약을 보내요.\n둘째 줄")
         #expect(after.decisionsJSON == decisionsBytes)
         #expect(after.actionItemsJSON == itemsBytes)
+        // A decision edit leaves the summary string and the items bytes alone.
+        let (second, _) = try MeetingNoteEdit.apply(
+            [.init(section: .decisions, op: .replace, pos: tag(before, .decisions, 1), lines: ["Keep this spacing"])],
+            to: before).get()
+        #expect(second.summaryMarkdown == before.summaryMarkdown)
+        #expect(second.actionItemsJSON == itemsBytes)
     }
 
-    @Test func ambiguousWithoutAllChangesNothing() {
-        let result = MeetingNoteEdit.apply([.init(find: "Yunseong", replace: "Taeyang")], to: note())
-        #expect(throws: MeetingNoteEdit.Refusal.ambiguous(find: "Yunseong", count: 3)) { try result.get() }
+    @Test func decisionsAndItemsOnlyTakeAOneLineReplace() {
+        let before = note()
+        let d1 = tag(before, .decisions, 1), d2 = tag(before, .decisions, 2), a1 = tag(before, .actionItems, 1)
+        let refused: [MeetingNoteEdit.Edit] = [
+            .init(section: .decisions, op: .append, pos: d1, lines: ["New decision"]),
+            .init(section: .decisions, op: .prepend, lines: ["New decision"]),
+            .init(section: .decisions, op: .replace, pos: d1, lines: []),
+            .init(section: .decisions, op: .replace, pos: d1, end: d2, lines: ["Merged"]),
+            .init(section: .decisions, op: .replace, pos: d1, lines: ["Two", "lines"]),
+            .init(section: .decisions, op: .replace, pos: d1, lines: ["   "]),
+            .init(section: .actionItems, op: .append, lines: ["New item"]),
+            .init(section: .actionItems, op: .replace, pos: a1, lines: []),
+        ]
+        for edit in refused {
+            #expect(throws: MeetingNoteEdit.Refusal.notAllowed(section: edit.section, edit: 1), "\(edit)") {
+                try MeetingNoteEdit.apply([edit], to: before).get()
+            }
+        }
+        // `end` equal to `pos` and an echoed tag prefix are still one line.
+        #expect(throws: Never.self) {
+            try MeetingNoteEdit.apply([.init(section: .decisions, op: .replace, pos: d1, end: d1,
+                                             lines: ["1#ZZ|Taeyang owns the launch date."])], to: before).get()
+        }
     }
 
-    @Test func notFoundChangesNothingAndNamesAssigneeMatches() {
-        let item = MeetingNotes.ActionItem(text: "Send the deck", assigneeName: "Minji")
-        let result = MeetingNoteEdit.apply([.init(find: "Minji", replace: "Mina", all: true)],
-                                           to: note(items: [item]))
-        #expect(throws: MeetingNoteEdit.Refusal.notFound(find: "Minji", assigneeMatches: 1)) { try result.get() }
-        let empty = MeetingNoteEdit.apply([.init(find: "", replace: "x")], to: note())
-        #expect(throws: MeetingNoteEdit.Refusal.emptyFind) { try empty.get() }
+    @Test func oneBadEditRefusesTheWholeCall() {
+        let before = note()
+        let good = MeetingNoteEdit.Edit(section: .summary, op: .replace, pos: tag(before, .summary, 2), lines: ["Changed."])
+        let stale = MeetingNoteEdit.Edit(section: .decisions, op: .replace,
+                                         pos: "1#\(Hashline.lineHash(1, "Someone else owns it."))", lines: ["x"])
+        let result = MeetingNoteEdit.apply([good, stale], to: before)
+        guard case .failure(.tagMismatch(let message)) = result else {
+            Issue.record("\(result)")
+            return
+        }
+        #expect(message.hasPrefix(#"In section "decisions": 1 line has changed since last read."#))
+        #expect(message.contains(">>> \(tag(before, .decisions, 1))|Yunseong owns the launch date."))
+        let outside = MeetingNoteEdit.Edit(section: .actionItems, op: .replace, pos: "4#ZZ", lines: ["x"])
+        #expect(throws: MeetingNoteEdit.Refusal.outOfRange(
+            message: #"In section "action_items": Line number 4 out of bounds (there are 1 lines)"#)) {
+            try MeetingNoteEdit.apply([good, outside], to: before).get()
+        }
+        let backwards = MeetingNoteEdit.Edit(section: .summary, op: .replace, pos: tag(before, .summary, 3),
+                                             end: tag(before, .summary, 1), lines: ["x"])
+        #expect(throws: MeetingNoteEdit.Refusal.invalidEdit(
+            message: #"In section "summary": Invalid range: start line 3 cannot be greater than end line 1"#)) {
+            try MeetingNoteEdit.apply([backwards], to: before).get()
+        }
     }
 
-    @Test func severalReplacementsAreAllOrNothing() throws {
-        let failing = MeetingNoteEdit.apply([.init(find: "Rowan", replace: "Robin"),
-                                             .init(find: "Nobody", replace: "x")], to: note())
-        #expect(throws: MeetingNoteEdit.Refusal.self) { try failing.get() }
-        let (after, counts) = try MeetingNoteEdit.apply([.init(find: "Rowan", replace: "Robin"),
-                                                         .init(find: "launch date", replace: "launch week")],
-                                                        to: note()).get()
-        #expect(after.summaryMarkdown == "Yunseong will send the recap. Robin thanked Yunseong.")
-        #expect(decoded(after.decisionsJSON) == ["Yunseong owns the launch week."])
-        #expect(counts == .init(summary: 1, decisions: 1, actionItems: 0))
+    @Test func boundsAtTheLimits() throws {
+        let lines = (1...12).map { "Line \($0)" }
+        let base = MeetingNoteSnapshot(summaryMarkdown: lines.joined(separator: "\n"), decisionsJSON: nil, actionItemsJSON: nil)
+        let ten = (1...MeetingNoteEdit.maxEdits).map {
+            MeetingNoteEdit.Edit(section: .summary, op: .replace, pos: Hashline.tag($0, "Line \($0)"), lines: ["L\($0)"])
+        }
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply(ten, to: base).get() }
+        let eleven = ten + [.init(section: .summary, op: .replace, pos: Hashline.tag(11, "Line 11"), lines: ["L11"])]
+        #expect(throws: MeetingNoteEdit.Refusal.tooManyEdits(count: 11)) { try MeetingNoteEdit.apply(eleven, to: base).get() }
+        // 4,000 characters of new text across the call pass; 4,001 do not.
+        let halves = [String(repeating: "a", count: 1_999), String(repeating: "b", count: 2_000)]
+        let atLimit = MeetingNoteEdit.Edit(section: .summary, op: .replace, pos: Hashline.tag(1, "Line 1"), lines: halves)
+        #expect(halves.joined(separator: "\n").count == MeetingNoteEdit.maxNewText)
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply([atLimit], to: base).get() }
+        var over = atLimit
+        over.lines[0] += "a"
+        #expect(throws: MeetingNoteEdit.Refusal.tooLarge(characters: 4_001)) { try MeetingNoteEdit.apply([over], to: base).get() }
     }
 
-    @Test func replacementContainingTheFoundTextDoesNotLoop() throws {
-        let (after, counts) = try MeetingNoteEdit.apply(
-            [.init(find: "Yunseong", replace: "Yunseong Kim", all: true)], to: note(decisions: [])).get()
-        #expect(after.summaryMarkdown == "Yunseong Kim will send the recap. Rowan thanked Yunseong Kim.")
-        #expect(counts.total == 2)
+    @Test func anEditThatLeavesTheNoteAsItWasIsAlreadyTheSame() {
+        let before = note()
+        #expect(throws: MeetingNoteEdit.Refusal.noChange) {
+            try MeetingNoteEdit.apply([.init(section: .decisions, op: .replace, pos: tag(before, .decisions, 2),
+                                             lines: ["Ship in May."])], to: before).get()
+        }
+        #expect(throws: MeetingNoteEdit.Refusal.invalidEdit(message: "edits is empty.")) {
+            try MeetingNoteEdit.apply([], to: before).get()
+        }
+    }
+
+    @Test func lineChangesPairReplacementsAndKeepInsertsAndDeletes() {
+        let changes = MeetingNoteEdit.lineChanges(from: ["a", "b", "c", "d"], to: ["a", "B", "c", "new", "d", "e"], in: .summary)
+        #expect(changes == [.init(section: .summary, before: "b", after: "B"),
+                            .init(section: .summary, before: nil, after: "new"),
+                            .init(section: .summary, before: nil, after: "e")])
+        #expect(MeetingNoteEdit.lineChanges(from: ["a", "b"], to: ["b"], in: .summary)
+                == [.init(section: .summary, before: "a", after: nil)])
     }
 
     // MARK: - Tool entry
@@ -102,227 +215,159 @@ import Testing
         }
     }
 
-    private let rename = #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true}]}"#
+    private func rename(_ snapshot: MeetingNoteSnapshot) -> String {
+        json([["section": "summary", "op": "replace", "pos": tag(snapshot, .summary, 2),
+               "lines": ["Taeyang will send the recap."]],
+              ["section": "decisions", "op": "replace", "pos": tag(snapshot, .decisions, 1),
+               "lines": "Taeyang owns the launch date."]])
+    }
 
-    @Test func toolAppliesSavesOnceAndUndoRestoresExactly() throws {
+    @Test func toolAppliesReturnsFreshTagsAndUndoRestoresExactly() throws {
         let original = note()
         let store = FakeStore(original)
-        let outcome = MeetingNoteEditTool.run(inputJSON: rename, store: store)
+        let outcome = MeetingNoteEditTool.run(inputJSON: rename(original), store: store)
         #expect(outcome.ok)
         #expect(store.saves == 1)
-        #expect(store.note?.summaryMarkdown == "Taeyang will send the recap. Rowan thanked Taeyang.")
-        #expect(outcome.result.contains("summary 2, decisions 1, action items 0"))
+        let after = try #require(store.note)
+        #expect(after.lines(.summary)[1] == "Taeyang will send the recap.")
+        #expect(outcome.result.hasPrefix("Changed the note: summary 1 line, decisions 1 line."))
+        #expect(outcome.result.contains("[summary]\n" + after.taggedLines(.summary)))
+        #expect(outcome.result.contains("[decisions]\n" + after.taggedLines(.decisions)))
+        #expect(!outcome.result.contains("[action_items]"))
+        #expect(outcome.summary == L("노트 2줄을 고쳤어요", "Changed 2 lines in the note"))
         var receipt = try #require(outcome.receipt)
-        #expect(receipt.state == .applied(.init(summary: 2, decisions: 1)))
         #expect(receipt.canUndo(current: store.note))
         #expect(MeetingNoteEditTool.undo(&receipt, store: store))
         #expect(store.note == original)
-        #expect(receipt.state == .undone(.init(summary: 2, decisions: 1)))
+        guard case .undone(let changes) = receipt.state else { Issue.record("\(receipt.state)"); return }
+        #expect(changes.lines.count == 2)
         #expect(!receipt.canUndo(current: store.note))
+    }
+
+    /// The fresh tags of one call are what a second call in the same reply uses.
+    @Test func aSecondCallUsesTheFreshTags() throws {
+        let store = FakeStore(note())
+        #expect(MeetingNoteEditTool.run(inputJSON: json([["section": "summary", "op": "prepend",
+                                                          "lines": ["Fictional kickoff."]]]), store: store).ok)
+        let stale = MeetingNoteEditTool.run(inputJSON: rename(note()), store: store)
+        #expect(!stale.ok)
+        #expect(stale.result.contains("a tag did not match"))
+        #expect(stale.result.contains(">>> "))
+        guard case .refused(.tagMismatch) = try #require(stale.receipt).state else { Issue.record("not a mismatch"); return }
+        #expect(MeetingNoteEditTool.run(inputJSON: rename(try #require(store.note)), store: store).ok)
+        #expect(store.saves == 2)
     }
 
     @Test func refusalsNeverSave() throws {
         let store = FakeStore(note())
-        let missing = MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Minji","replace":"Mina"}]}"#, store: store)
-        #expect(!missing.ok)
-        #expect(missing.result.hasPrefix("Nothing changed"))
-        #expect(missing.result.contains("transcript is the verbatim record"))
-        #expect(try #require(missing.receipt).state == .refused(.notFound(find: "Minji", assigneeMatches: 0)))
-        let ambiguous = MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang"}]}"#, store: store)
-        #expect(!ambiguous.ok && ambiguous.result.contains("appears 3 times"))
-        let malformed = MeetingNoteEditTool.run(inputJSON: #"{"find":"Yunseong"}"#, store: store)
-        #expect(!malformed.ok && malformed.receipt == nil)
-        let noNote = MeetingNoteEditTool.run(inputJSON: rename, store: FakeStore(nil))
+        let notAllowed = MeetingNoteEditTool.run(
+            inputJSON: json([["section": "decisions", "op": "append", "lines": ["x"]]]), store: store)
+        #expect(!notAllowed.ok && notAllowed.result.contains("not allowed in section \"decisions\""))
+        #expect(try #require(notAllowed.receipt).state == .refused(.notAllowed(section: .decisions, edit: 1)))
+        let same = MeetingNoteEditTool.run(
+            inputJSON: json([["section": "decisions", "op": "replace", "pos": tag(note(), .decisions, 2),
+                              "lines": ["Ship in May."]]]), store: store)
+        #expect(!same.ok && same.result.contains("already the same"))
+        let noNote = MeetingNoteEditTool.run(inputJSON: rename(note()), store: FakeStore(nil))
         #expect(!noNote.ok && noNote.receipt == nil)
         store.failNextSave = true
-        let failedSave = MeetingNoteEditTool.run(inputJSON: rename, store: store)
+        let failedSave = MeetingNoteEditTool.run(inputJSON: rename(note()), store: store)
         #expect(!failedSave.ok && failedSave.receipt == nil)
         #expect(store.saves == 0)
         #expect(store.note == note())
     }
 
-    @Test func undoRefusesOnceTheNoteChangedAgain() throws {
+    @Test func oneMalformedEditRejectsTheWholeCall() {
         let store = FakeStore(note())
-        var first = try #require(MeetingNoteEditTool.run(inputJSON: rename, store: store).receipt)
-        let reverse = #"{"replacements":[{"find":"Taeyang","replace":"Yunseong","all":true}]}"#
-        let back = MeetingNoteEditTool.run(inputJSON: reverse, store: store)
-        #expect(back.ok)
+        let good = #"{"section":"summary","op":"replace","pos":"\#(tag(note(), .summary, 2))","lines":["x"]}"#
+        let cases: [(String, String)] = [
+            (#"{"edits":[\#(good),{"section":"summary","op":"replace","pos":"1#ZZ"}]}"#, "edit 2 has no lines"),
+            (#"{"edits":[\#(good),{"section":"notes","op":"replace","pos":"1#ZZ","lines":["x"]}]}"#, "edit 2 has no section"),
+            (#"{"edits":[\#(good),{"section":"summary","op":"insert","lines":["x"]}]}"#, "edit 2 has no op"),
+            (#"{"edits":[\#(good),{"section":"summary","op":"replace","pos":3,"lines":["x"]}]}"#, "pos that is not a string"),
+            (#"{"edits":[\#(good),{"section":"summary","op":"replace","pos":"1#ZZ","lines":[1]}]}"#, "not all strings"),
+            (#"{"edits":[\#(good),{"section":"summary","op":"replace","pos":"1#ZZ","lines":{"a":1}}]}"#, "not a list"),
+            (#"{"edits":[\#(good),"x"]}"#, "edit 2 is not an object"),
+            (#"{"edits":[]}"#, "edits is empty"),
+            (#"{"replacements":[{"find":"Yunseong","replace":"Taeyang"}]}"#, "edits is missing"),
+        ]
+        for (input, problem) in cases {
+            let outcome = MeetingNoteEditTool.run(inputJSON: input, store: store)
+            #expect(!outcome.ok, "\(input)")
+            #expect(outcome.receipt == nil)
+            #expect(outcome.result.hasPrefix("Nothing changed: "))
+            #expect(outcome.result.contains(problem), "\(outcome.result)")
+        }
+        #expect(store.saves == 0)
         #expect(store.note == note())
-        #expect(!MeetingNoteEditTool.undo(&first, store: store))
-        #expect(!first.canUndo(current: store.note))
-        #expect(store.note == note())
-        #expect(store.saves == 2)
     }
 
-    /// Reviewer's probe q3b: edit 1, edit 2, Undo on edit 1 is refused, Undo on
-    /// edit 2 works, and then edit 1 offers Undo again and it works.
-    @Test func olderUndoComesBackWhenALaterEditIsUndone() throws {
-        let original = MeetingNoteSnapshot(summaryMarkdown: "Yunseong met Rowan.", decisionsJSON: nil, actionItemsJSON: nil)
+    @Test func linesAcceptAStringAndNull() throws {
+        let store = FakeStore(note())
+        let outcome = MeetingNoteEditTool.run(inputJSON: json([
+            ["section": "summary", "op": "replace", "pos": tag(note(), .summary, 5), "lines": NSNull()],
+            ["section": "summary", "op": "append", "pos": tag(note(), .summary, 1), "lines": "First\nSecond"],
+        ]), store: store)
+        #expect(outcome.ok)
+        #expect(store.note?.summaryMarkdown
+                == "## Recap\nFirst\nSecond\nYunseong will send the recap.\n- Rowan thanked Yunseong.\n")
+    }
+
+    @Test func atMostThreeAppliedCallsPerReply() throws {
+        let store = FakeStore(MeetingNoteSnapshot(summaryMarkdown: "One\nTwo\nThree\nFour", decisionsJSON: nil, actionItemsJSON: nil))
+        var turn: [MeetingNoteEditReceipt] = []
+        func call(_ line: Int, _ text: String, _ new: String) -> MeetingNoteEditTool.Outcome {
+            let outcome = MeetingNoteEditTool.run(
+                inputJSON: json([["section": "summary", "op": "replace", "pos": Hashline.tag(line, text), "lines": [new]]]),
+                store: store, earlierThisTurn: turn)
+            if let receipt = outcome.receipt { turn.append(receipt) }
+            return outcome
+        }
+        #expect(call(1, "One", "1").ok)
+        // A refused call does not use up the reply's budget.
+        #expect(!call(9, "Nine", "9").ok)
+        #expect(call(2, "Two", "2").ok)
+        #expect(call(3, "Three", "3").ok)
+        let fourth = call(4, "Four", "4")
+        #expect(!fourth.ok)
+        #expect(fourth.result.contains("Stop changing the note now"))
+        #expect(fourth.result.contains("ask them before changing more"))
+        #expect(try #require(fourth.receipt).state == .refused(.turnLimit(applied: 3)))
+        #expect(store.note?.summaryMarkdown == "1\n2\n3\nFour")
+        #expect(store.saves == 3)
+        // The next reply starts with a fresh budget.
+        #expect(MeetingNoteEditTool.run(inputJSON: json([["section": "summary", "op": "replace",
+                                                          "pos": Hashline.tag(4, "Four"), "lines": ["4"]]]), store: store).ok)
+    }
+
+    @Test func undoRefusesOnceTheNoteChangedAgainAndComesBack() throws {
+        let original = MeetingNoteSnapshot(summaryMarkdown: "Yunseong met Rowan.\nBudget later.", decisionsJSON: nil, actionItemsJSON: nil)
         let store = FakeStore(original)
-        var first = try #require(MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang"}]}"#, store: store).receipt)
-        var second = try #require(MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Robin"}]}"#, store: store).receipt)
+        var first = try #require(MeetingNoteEditTool.run(inputJSON: json([[
+            "section": "summary", "op": "replace", "pos": Hashline.tag(1, "Yunseong met Rowan."), "lines": ["Taeyang met Rowan."]]]),
+            store: store).receipt)
+        var second = try #require(MeetingNoteEditTool.run(inputJSON: json([[
+            "section": "summary", "op": "replace", "pos": Hashline.tag(2, "Budget later."), "lines": ["Budget now."]]]),
+            store: store).receipt)
         #expect(!first.canUndo(current: store.note))
         #expect(!MeetingNoteEditTool.undo(&first, store: store))
-        #expect(store.note?.summaryMarkdown == "Taeyang met Robin.")
         #expect(MeetingNoteEditTool.undo(&second, store: store))
-        #expect(store.note?.summaryMarkdown == "Taeyang met Rowan.")
         #expect(first.canUndo(current: store.note))
         #expect(MeetingNoteEditTool.undo(&first, store: store))
         #expect(store.note == original)
     }
 
-    @Test func oneMalformedEntryRejectsTheWholeCall() {
-        let store = FakeStore(note())
-        for input in [#"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"launch"}]}"#,
-                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":7,"replace":"x"}]}"#,
-                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},"Rowan"]}"#,
-                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"","replace":"x"}]}"#,
-                      #"{"replacements":[{"find":"Rowan","replace":"Robin","all":1}]}"#,
-                      #"{"replacements":[]}"#,
-                      #"{"replacements":{"find":"Rowan","replace":"Robin"}}"#] {
-            let outcome = MeetingNoteEditTool.run(inputJSON: input, store: store)
-            #expect(!outcome.ok, "\(input)")
-            #expect(outcome.receipt == nil)
-            #expect(outcome.result.hasPrefix("Nothing changed: "))
-        }
-        let second = MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"launch"}]}"#, store: store)
-        #expect(second.result.contains("entry 2 has no string replace"))
-        #expect(store.saves == 0)
-        #expect(store.note == note())
-    }
-
-    @Test func limitsAtTheBoundaries() throws {
-        let long = String(repeating: "a", count: MeetingNoteEdit.maxFindLength)
-        let base = MeetingNoteSnapshot(summaryMarkdown: long + " Rowan", decisionsJSON: nil, actionItemsJSON: nil)
-        // Exactly at the limits: applied.
-        #expect(throws: Never.self) {
-            try MeetingNoteEdit.apply([.init(find: long, replace: String(repeating: "b", count: MeetingNoteEdit.maxReplaceLength))],
-                                      to: base).get()
-        }
-        let ten = (0..<MeetingNoteEdit.maxReplacements).map { _ in MeetingNoteEdit.Replacement(find: "Rowan", replace: "Rowan!") }
-        let (tenApplied, tenCounts) = try MeetingNoteEdit.apply(ten, to: base).get()
-        #expect(tenApplied.summaryMarkdown == long + " Rowan" + String(repeating: "!", count: 10))
-        #expect(tenCounts.total == 10)
-        // One past each limit: refused, nothing changes.
-        #expect(throws: MeetingNoteEdit.Refusal.tooManyReplacements(count: 11)) {
-            try MeetingNoteEdit.apply(ten + [.init(find: "Rowan", replace: "Robin")], to: base).get()
-        }
-        #expect(throws: MeetingNoteEdit.Refusal.findTooLong(find: long + "a")) {
-            try MeetingNoteEdit.apply([.init(find: long + "a", replace: "x")], to: base).get()
-        }
-        #expect(throws: MeetingNoteEdit.Refusal.replaceTooLong(find: "Rowan")) {
-            try MeetingNoteEdit.apply([.init(find: "Rowan",
-                                             replace: String(repeating: "b", count: MeetingNoteEdit.maxReplaceLength + 1))],
-                                      to: base).get()
-        }
-        // A limit anywhere in the batch refuses it before anything is applied.
-        #expect(throws: MeetingNoteEdit.Refusal.noChange(find: "Rowan")) {
-            try MeetingNoteEdit.apply([.init(find: long, replace: "x"), .init(find: "Rowan", replace: "Rowan")], to: base).get()
-        }
-    }
-
-    @Test func anEmptyListOfReplacementsIsRefused() {
-        #expect(throws: MeetingNoteEdit.Refusal.emptyFind) {
-            try MeetingNoteEdit.apply([], to: note()).get()
-        }
-    }
-
-    @Test func limitRefusalsTellTheModelToMakeItSmaller() throws {
-        let store = FakeStore(note())
-        let same = MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Rowan"}]}"#, store: store)
-        #expect(!same.ok && same.result.contains("nothing to change"))
-        #expect(try #require(same.receipt).state == .refused(.noChange(find: "Rowan")))
-        let entries = (0...MeetingNoteEdit.maxReplacements).map { _ in #"{"find":"Rowan","replace":"Robin"}"# }
-        let many = MeetingNoteEditTool.run(inputJSON: #"{"replacements":["# + entries.joined(separator: ",") + "]}",
-                                           store: store)
-        #expect(!many.ok && many.result.contains("Make the change smaller"))
-        #expect(store.saves == 0)
-        #expect(store.note == note())
-    }
-
-    @Test func aChainThatEndsWhereItStartedIsAlreadyTheSame() throws {
-        let store = FakeStore(note())
-        let swapBack = MeetingNoteEditTool.run(inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true},{"find":"Taeyang","replace":"Yunseong","all":true}]}"#, store: store)
-        #expect(!swapBack.ok)
-        #expect(swapBack.result.contains("nothing to change"))
-        #expect(try #require(swapBack.receipt).state == .refused(.noChange(find: "Yunseong")))
-        #expect(store.saves == 0)
-        #expect(store.note == note())
-        // A chain that does end somewhere else still applies.
-        let (after, _) = try MeetingNoteEdit.apply([.init(find: "Rowan", replace: "Robin"),
-                                                    .init(find: "Robin", replace: "Robin Lee")], to: note()).get()
-        #expect(after.summaryMarkdown == "Yunseong will send the recap. Robin Lee thanked Yunseong.")
-    }
-
-    @Test func findNeedsALetterOrDigit() throws {
-        let base = MeetingNoteSnapshot(summaryMarkdown: "Rowan met Yun.\n\n- a, b\n- 3 items", decisionsJSON: nil, actionItemsJSON: nil)
-        for find in ["\n", " ", ", ", "- ", "\n\n", "…", "·"] {
-            #expect(throws: MeetingNoteEdit.Refusal.findHasNoWords(find: find)) {
-                try MeetingNoteEdit.apply([.init(find: find, replace: "", all: true)], to: base).get()
-            }
-        }
-        // One letter or one digit is enough, in any script.
-        #expect(throws: Never.self) { try MeetingNoteEdit.apply([.init(find: "a,", replace: "c,")], to: base).get() }
-        #expect(throws: Never.self) { try MeetingNoteEdit.apply([.init(find: "3", replace: "4")], to: base).get() }
-        let korean = MeetingNoteSnapshot(summaryMarkdown: "윤성 님", decisionsJSON: nil, actionItemsJSON: nil)
-        #expect(throws: Never.self) { try MeetingNoteEdit.apply([.init(find: "윤성", replace: "태양")], to: korean).get() }
-    }
-
-    @Test func findTextsOfOneCallAreBoundedTogether() throws {
-        // Finds of 400, 400 and 200 characters: exactly 1,000 together. Each matches once.
-        let parts = ["a", "b", "c"].map { String(repeating: $0, count: 400) }
-        let summary = parts[0] + " " + parts[1] + " " + String(parts[2].prefix(201)) + "d"
-        let base = MeetingNoteSnapshot(summaryMarkdown: summary, decisionsJSON: nil, actionItemsJSON: nil)
-        let atLimit = [MeetingNoteEdit.Replacement(find: parts[0], replace: "A"),
-                       .init(find: parts[1], replace: "B"),
-                       .init(find: String(parts[2].prefix(199)) + "d", replace: "C")]
-        #expect(atLimit.reduce(0) { $0 + $1.find.count } == MeetingNoteEdit.maxTotalFindLength)
-        #expect(throws: Never.self) { try MeetingNoteEdit.apply(atLimit, to: base).get() }
-        let overLimit = atLimit.dropLast() + [.init(find: String(parts[2].prefix(200)) + "d", replace: "C")]
-        #expect(throws: MeetingNoteEdit.Refusal.findsTooLong(total: 1_001)) {
-            try MeetingNoteEdit.apply(Array(overLimit), to: base).get()
-        }
-    }
-
-    @Test func atMostThreeAppliedEditsPerReply() throws {
-        let store = FakeStore(MeetingNoteSnapshot(summaryMarkdown: "One two three four five.", decisionsJSON: nil, actionItemsJSON: nil))
-        var turn: [MeetingNoteEditReceipt] = []
-        func call(_ find: String, _ replace: String) -> MeetingNoteEditTool.Outcome {
-            let outcome = MeetingNoteEditTool.run(
-                inputJSON: #"{"replacements":[{"find":"\#(find)","replace":"\#(replace)"}]}"#, store: store,
-                earlierThisTurn: turn)
-            if let receipt = outcome.receipt { turn.append(receipt) }
-            return outcome
-        }
-        #expect(call("One", "1").ok)
-        // A refused attempt does not use up the reply's budget.
-        #expect(!call("Six", "6").ok)
-        #expect(call("two", "2").ok)
-        #expect(call("three", "3").ok)
-        let fourth = call("four", "4")
-        #expect(!fourth.ok)
-        #expect(fourth.result.contains("Stop changing the note now"))
-        #expect(fourth.result.contains("ask them before changing more"))
-        #expect(try #require(fourth.receipt).state == .refused(.turnLimit(applied: 3)))
-        #expect(store.note?.summaryMarkdown == "1 2 3 four five.")
-        #expect(store.saves == 3)
-        // The next reply starts with a fresh budget.
-        #expect(MeetingNoteEditTool.run(inputJSON: #"{"replacements":[{"find":"four","replace":"4"}]}"#, store: store).ok)
-    }
-
-    @Test func toolDescriptionStatesTheBounds() {
+    @Test func toolDescriptionFollowsTheReferenceAndStatesTheBounds() {
         let text = MeetingNoteEditTool.spec.description
-        for bound in ["at most 10 replacements", "up to 400 characters", "at least one letter or digit",
-                      "up to 1000 characters", "up to 800 characters", "At most 3 changes per reply",
-                      "stop and ask the user"] {
-            #expect(text.contains(bound), "\(bound)")
+        for part in ["`summary`", "`decisions`", "`action_items`", "op: \"replace\", pos:", "end:", "lines: null",
+                     "op: \"prepend\", pos:", "op: \"append\", pos:", "insert at the end", "insert at the start",
+                     "Tag mismatch (`>>>`)", "at most 10 edits per call", "at most 4000 characters",
+                     "At most 3 changes per reply", "stop and ask the user", "never show them to the user",
+                     "replace ONE line with exactly ONE non-empty line"] {
+            #expect(text.contains(part), "\(part)")
         }
+        #expect(!text.contains("find"))
+        #expect(MeetingNoteEditTool.spec.schemaJSON.contains(#""required":["section","op","lines"]"#))
     }
 
     @Test func instructionMatchesWhetherTheToolIsOffered() {
@@ -333,22 +378,23 @@ import Testing
         #expect(fallback.contains("Never say"))
     }
 
-    @Test func fallbackAfterAnEditInThisTurnReportsItInsteadOfDenyingIt() throws {
+    @Test func fallbackAfterAnEditInThisTurnListsTheChangedLines() throws {
         let store = FakeStore(note())
-        let applied = try #require(MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true}]}"#, store: store).receipt)
+        let applied = try #require(MeetingNoteEditTool.run(inputJSON: json([
+            ["section": "summary", "op": "replace", "pos": tag(note(), .summary, 2), "lines": ["Taeyang will send the recap."]],
+            ["section": "summary", "op": "append", "lines": ["- Follow-up on Friday."]],
+        ]), store: store).receipt)
         let refused = try #require(MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Minji","replace":"Mina"}]}"#, store: store).receipt)
+            inputJSON: json([["section": "decisions", "op": "append", "lines": ["Minji decides"]]]), store: store).receipt)
         let text = MeetingNoteEditTool.instruction(toolOffered: false, madeThisTurn: [refused, applied])
         #expect(text.contains("WAS changed"))
-        #expect(text.contains(#""Yunseong" -> "Taeyang""#))
+        #expect(text.contains(#"- summary: "Yunseong will send the recap." -> "Taeyang will send the recap.""#))
+        #expect(text.contains(#"- summary: added "- Follow-up on Friday.""#))
         #expect(!text.contains("Minji"))
         #expect(!text.contains("Never say"))
         #expect(!text.contains(MeetingNoteEditTool.name))
-        // Only refused attempts: nothing changed, so the plain fallback line.
         #expect(MeetingNoteEditTool.instruction(toolOffered: false, madeThisTurn: [refused])
                 == MeetingNoteEditTool.instruction(toolOffered: false))
-        // The Claude path is not affected by earlier edits.
         #expect(MeetingNoteEditTool.instruction(toolOffered: true, madeThisTurn: [applied])
                 == MeetingNoteEditTool.instruction(toolOffered: true))
     }
@@ -371,7 +417,8 @@ import Testing
 
         let store = RecordingNoteStore(record: record)
         let outcome = MeetingNoteEditTool.run(
-            inputJSON: #"{"replacements":[{"find":"Yunseong","replace":"Taeyang","all":true}]}"#, store: store)
+            inputJSON: #"{"edits":[{"section":"summary","op":"replace","pos":"\#(Hashline.tag(1, "Yunseong will send the recap."))","lines":["Taeyang will send the recap."]}]}"#,
+            store: store)
         #expect(outcome.ok)
         #expect(record.note?.summaryMarkdown == "Taeyang will send the recap.")
         #expect(record.note?.roughMarkdown == "Ask Yunseong")

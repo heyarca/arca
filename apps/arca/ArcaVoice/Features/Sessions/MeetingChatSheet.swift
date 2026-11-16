@@ -306,47 +306,23 @@ struct MeetingNoteEditRow: View {
 
     private var title: String {
         switch receipt.state {
-        case .applied(let counts):
-            return L("노트를 고쳤어요 · \(places(counts, korean: true))", "Updated the note · \(places(counts, korean: false))")
+        case .applied(let changes):
+            return L("노트를 고쳤어요 · \(MeetingNoteEditTool.lineCounts(changes))",
+                     "Updated the note · \(MeetingNoteEditTool.lineCounts(changes))")
         case .undone:
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
-        case .refused(.ambiguous(_, let count)):
-            return L("노트의 \(count)곳에 있어서 바꾸지 않았어요", "Found in \(count) places, so nothing changed")
-        case .refused(.tooManyReplacements), .refused(.findTooLong), .refused(.replaceTooLong), .refused(.findsTooLong):
-            return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
-        case .refused(.findHasNoWords):
-            return L("찾을 글자가 없어서 바꾸지 않았어요", "No letters to match, so nothing changed")
-        case .refused(.turnLimit):
-            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
-        case .refused(.noChange):
-            return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
-        case .refused(.emptyFind), .refused(.notFound):
-            return L("노트에서 찾지 못해서 바꾸지 않았어요", "Not found in the note, so nothing changed")
+        case .refused(let refusal):
+            return MeetingNoteEditTool.refusalSummary(refusal)
         }
     }
 
     private var detail: String? {
         switch receipt.state {
-        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)),
-             .refused(.noChange(let find)), .refused(.replaceTooLong(let find)):
-            return find
-        case .refused(.emptyFind), .refused(.tooManyReplacements), .refused(.findTooLong),
-             .refused(.findHasNoWords), .refused(.findsTooLong), .refused(.turnLimit):
+        case .applied(let changes), .undone(let changes):
+            return changes.lines.map { "\($0.before ?? "") → \($0.after ?? "")" }.joined(separator: "\n")
+        case .refused:
             return nil
-        case .applied, .undone:
-            return receipt.replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: "\n")
         }
-    }
-
-    private func places(_ counts: MeetingNoteEdit.Counts, korean: Bool) -> String {
-        let parts: [(Int, String, String)] = [
-            (counts.summary, "요약", "in the summary"),
-            (counts.decisions, "결정", "in decisions"),
-            (counts.actionItems, "할 일", "in action items"),
-        ]
-        return parts.filter { $0.0 > 0 }
-            .map { korean ? "\($0.1) \($0.0)곳" : "\($0.0) \($0.2)" }
-            .joined(separator: ", ")
     }
 }
 
