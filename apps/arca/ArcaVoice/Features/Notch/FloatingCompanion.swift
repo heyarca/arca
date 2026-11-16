@@ -297,9 +297,9 @@ struct FloatingHoverPill: View {
             .accessibilityLabel(L("채팅 열기", "Open chat"))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .arcaGlass(radius: 20, desktop: true)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .arcaGlass(radius: 21, desktop: true)
     }
 }
 
