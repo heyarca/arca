@@ -127,6 +127,48 @@ Rejected:
   magic-link module deferred it for those reasons. It stays the right follow-up
   for the App Store release and is listed in §8.
 
+### 3.1 Account proof and verified pairing sync (2026-11-16)
+
+The relay authenticates owners by their bearer token only, and that token
+lives on one iPhone. To let the ARCA app manage a card, the relay also
+records which ARCA account owns a card, and the ARCA server vouches for the
+account with a short-lived signed **account proof**.
+
+- **Account proof.** `POST /api/brain/connect/proof` returns
+  `{proof, expiresAt}`: a compact JWT, header
+  `{"alg":"ES256","typ":"JWT","kid":"<key id>"}`, claims `iss: "arca"`,
+  `aud: "arca-connect-relay"`, `sub: "user:<uuid>"` (the owner string from
+  `resolveOwner`), `iat`, `exp = iat + 300`, random `jti`. Only `user:`
+  owners (signed in, or a device linked to an account) get one. No owner ->
+  401 `unauthorized`; a `device:` or `email:` owner -> 403
+  `sign_in_required`. The signing key is `ARCA_CONNECT_PROOF_KEY`, a private
+  EC P-256 JWK with `kid`; missing or invalid -> 503
+  `connect_proof_unconfigured`. The relay holds only the public half
+  (`ARCA_PROOF_KEYS`, a JWK array so a key can be rotated), so it can check a
+  proof but cannot mint one. Sessions stay HS256 and their secret never
+  leaves this server. `node scripts/gen-connect-proof-key.mjs` prints a new
+  pair (stdout line 1: the private JWK; line 2: the public JWK array) and
+  writes nothing to disk. Code: `lib/connect/proof.ts`.
+- **Claim.** A card made in ARCA Connect is bound to the account once, by the
+  Connect iPhone app, which holds both the relay owner token and the ARCA
+  device token: it fetches a proof here and calls the relay's
+  `POST /owners/claim` with both. The relay refuses a card already bound to
+  another account (`claimed_by_other`). A card created from the ARCA app with
+  a proof is bound from the start.
+- **Sync.** `POST /api/brain/connect/sync` (same auth rules) signs a proof for
+  the caller, calls the relay `GET /owners/mine` (base
+  `ARCA_CONNECT_RELAY_URL`, default `https://arca-connect.arca-labs.workers.dev`,
+  8 s limit), and upserts one `connect_handles` row per returned card under
+  the caller (insert, or refresh `handle` after a rename). Entries with an
+  invalid owner id or handle are skipped. It never deletes: pairings
+  recorded by older Connect builds stay until that card is claimed. Relay
+  error, non-200 or timeout -> 502 `relay_unreachable`. The answer has the
+  shape of `GET /api/brain/people/connect-handle`. Code: `lib/connect/`.
+- **`PUT /api/brain/people/connect-handle` stays unverified** until the
+  updated Connect app is out, because older Connect builds still call it.
+  After that release, verify it against the relay or remove it; `sync` is
+  the verified path.
+
 ## 4. Target model (brain DB, Drizzle, owner-scoped like `memory_*`)
 
 ```
