@@ -145,7 +145,7 @@ struct ContextView: View {
                     .foregroundStyle(.white.opacity(0.7))
             }
         } else if !engine.summary.isEmpty {
-            Text(engine.summary)
+            MarkdownText(engine.summary, font: .subheadline, tint: Self.ember, secondaryColor: .white.opacity(0.85))
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
@@ -295,10 +295,11 @@ private struct SuggestionCard: View {
                     .foregroundStyle(result == nil ? ember : .green)
                     .frame(width: 26)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(suggestion.label)
+                    MarkdownInlineText(suggestion.label, tint: ember, allowsLinks: false)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                    Text(result ?? suggestion.detail)
+                    (result.map { Text($0) }
+                     ?? Text(MarkdownInlineText.attributed(suggestion.detail, tint: ember, allowsLinks: false)))
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
                         .lineLimit(3)

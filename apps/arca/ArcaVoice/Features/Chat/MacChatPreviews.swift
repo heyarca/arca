@@ -265,6 +265,78 @@ enum MacChatPreviews {
         renderSidebarRecordingStates(to: dir)
         renderRecordingErrorBanners(chat: chat, to: dir)
         MacOnboardingCoachPreviews.render(to: dir)
+        renderMarkdownCallers(to: dir)
+    }
+
+    private static func renderMarkdownCallers(to directory: URL) {
+        let mixed = #"""
+        ## **Shared** notes
+        The **"핵심"**은 [source](https://example.invalid) and `file_name`.
+        > Keep the **quote** readable.
+        - [x] Check the source
+        4. Preserve numbering
+        ```swift
+        let value = "**literal**"
+        // [source](https://example.invalid)
+        ```
+        """#
+        let plain = "A short **reply**.\nSecond authored line."
+        let streaming = "Checking **unfinished [source](https://example.invalid"
+        precondition(String(MarkdownInlineParser.parse(plain).characters) == "A short reply.\nSecond authored line.")
+        precondition(MarkdownBlockParser.parse(mixed).contains {
+            if case .code(_, let source) = $0 { return source == "let value = \"**literal**\"\n// [source](https://example.invalid)" }
+            return false
+        })
+        let chapter = WikiChapter(number: 1, title: "**Research** [notes](https://example.invalid)", body: mixed)
+        precondition(WikiChapter(number: 2, title: "Sections", body: "### Third\n#### Fourth\n**Bold only**").sections == ["Third", "Bold only"])
+        let task = TodoTask(title: "literal_task_*name*", source: "preview")
+        task.state = .done
+        container.mainContext.insert(task)
+        container.mainContext.insert(TaskStep(taskUID: task.uid, text: "Reading the ask: Review_*draft*.md", kind: .step))
+        container.mainContext.insert(TaskStep(taskUID: task.uid, text: "error_code_*literal*", kind: .failed))
+        let plan = [PlanStep(kind: .todo, title: "Meet *Design* about notes_v2_final.md", notes: "Keep [source](https://example.invalid) in context")]
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            MacWindowPreviews.capture(HStack(alignment: .top, spacing: 20) {
+                ForEach([360.0, 520.0], id: \.self) { width in
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Sent user / assistant · \(Int(width))pt").arcaTypography(size: 13, lineHeight: 18)
+                        ChatBubbleView(message: ChatMessage(role: .user, parts: [.text(mixed)]), compact: true, showFace: false)
+                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text(mixed)]), compact: true, showFace: false)
+                        Spacer(minLength: 0)
+                    }.frame(width: width)
+                }
+            }.padding(20).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 940, height: 1240), scheme: scheme,
+                to: directory.appendingPathComponent("mac-md-chat-mixed-\(suffix).png"))
+            MacWindowPreviews.capture(HStack(alignment: .top, spacing: 20) {
+                ForEach([360.0, 520.0], id: \.self) { width in
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Plain / streaming / thinking · \(Int(width))pt").arcaTypography(size: 13, lineHeight: 18)
+                        ChatBubbleView(message: ChatMessage(role: .user, parts: [.text("Short.")]), compact: true, showFace: false)
+                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text(plain)]), compact: true, showFace: false)
+                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text(streaming)], isPending: true), compact: true, showFace: false)
+                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.text("```swift\nlet marker = \"**raw**\"" )], isPending: true), compact: true, showFace: false)
+                        ChatBubbleView(message: ChatMessage(role: .assistant, parts: [.tool("web_search", summary: "Searched query_*raw* for Review_*draft*.md", status: .done)]), compact: true, showFace: false)
+                        ThoughtCloud(text: "Considering **the evidence**.\n\n> Keep [source](https://example.invalid).", live: false, expanded: .constant(true))
+                        Spacer(minLength: 0)
+                    }.frame(width: width)
+                }
+            }.padding(20).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 940, height: 950), scheme: scheme,
+                to: directory.appendingPathComponent("mac-md-chat-streaming-\(suffix).png"))
+            MacWindowPreviews.capture(HStack(alignment: .top, spacing: 20) {
+                WikiChapterPage(chapter: chapter, meta: "Synthetic chapter").frame(width: 400)
+                VStack(spacing: 20) {
+                    MacChatPlanCard(task: task, steps: plan, onOpen: {})
+                    TaskDetailView(taskID: task.uid, scrolls: false)
+                }.frame(width: 400)
+            }.padding(20).foregroundStyle(ArcaTheme.ink).background(ArcaTheme.bg).modelContainer(container),
+                size: NSSize(width: 860, height: 1120), scheme: scheme,
+                to: directory.appendingPathComponent("mac-md-wiki-plan-\(suffix).png"))
+        }
+        try? "PASS: actual chat paragraph newline preservation; fenced payload remains literal; sent-user/assistant mixed, plain, partial streaming, thought, tool, Wiki page and plan/timeline fixtures\n".write(
+            to: directory.appendingPathComponent("mac-md-chat-wiki-checks.txt"), atomically: true, encoding: .utf8)
     }
 
     private static func renderRecordingErrorBanners(chat: ChatSession, to directory: URL) {

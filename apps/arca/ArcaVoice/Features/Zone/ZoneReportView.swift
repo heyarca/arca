@@ -12,6 +12,29 @@ struct ZoneReportView: View {
     @State private var index = 0
     @State private var vitals = VitalsEngine.shared
 
+    init(zone: ZoneEngine) { self.zone = zone }
+
+    #if DEBUG
+    private var previewHandled: [ZoneEngine.HandledItem]?
+    private var previewAttentionCount: Int?
+    private var attentionCount: Int { previewAttentionCount ?? zone.attention.count }
+    private var handled: [ZoneEngine.HandledItem] { previewHandled ?? zone.handled }
+
+    static func previewMarkdown(handled: [ZoneEngine.HandledItem],
+                                attention: ZoneEngine.AttentionItem) -> some View {
+        var view = ZoneReportView(zone: ZoneEngine())
+        view.previewHandled = handled
+        view.previewAttentionCount = 1
+        return VStack(alignment: .leading, spacing: 12) {
+            view.handledSummary
+            view.questCard(attention)
+        }
+    }
+    #else
+    private var handled: [ZoneEngine.HandledItem] { zone.handled }
+    private var attentionCount: Int { zone.attention.count }
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             ScrollView {
@@ -101,19 +124,19 @@ struct ZoneReportView: View {
     // What ARCA handled — the "I took care of these" side.
     private var handledSummary: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(L("ARCA가 처리한 일 \(zone.handled.count)건", "ARCA handled \(zone.handled.count)"),
+            Label(L("ARCA가 처리한 일 \(handled.count)건", "ARCA handled \(handled.count)"),
                   systemImage: "checkmark.seal.fill")
                 .arcaText(.headline).foregroundStyle(ArcaTheme.link)
-            if zone.handled.isEmpty {
+            if handled.isEmpty {
                 Text(L("대신 처리할 일은 없었어요.", "Nothing needed handling."))
                     .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
             } else {
-                ForEach(zone.handled) { item in
+                ForEach(handled) { item in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "checkmark").arcaText(.caption).foregroundStyle(ArcaTheme.link)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.summary).arcaText(.sub)
-                            Text(item.action).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
+                            MarkdownInlineText(item.action).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
                         }
                     }
                 }
@@ -131,7 +154,7 @@ struct ZoneReportView: View {
                 Text(L("확인이 필요해요", "Needs your call"))
                     .arcaText(.headline).foregroundStyle(ArcaTheme.o1)
                 Spacer()
-                Text("\(index + 1) / \(zone.attention.count)")
+                Text("\(index + 1) / \(attentionCount)")
                     .arcaText(.caption).foregroundStyle(ArcaTheme.dim)
             }
             Text(item.title).arcaTypography(size: 20, lineHeight: 26, weight: .semibold).lineLimit(2)
@@ -151,7 +174,7 @@ struct ZoneReportView: View {
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text(choice.label).arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                                    MarkdownInlineText(choice.label, allowsLinks: false).arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
                                     if choice.isRecommended {
                                         Text(L("추천", "Recommended")).arcaTypography(size: 12, lineHeight: 16, weight: .bold)
                                             .padding(.horizontal, 6).padding(.vertical, 1)
@@ -159,7 +182,7 @@ struct ZoneReportView: View {
                                             .foregroundStyle(ArcaTheme.primaryGlyph)
                                     }
                                 }
-                                Text(choice.explanation).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
+                                MarkdownInlineText(choice.explanation, allowsLinks: false).arcaText(.caption).foregroundStyle(ArcaTheme.dim)
                             }
                             Spacer(minLength: 0)
                         }

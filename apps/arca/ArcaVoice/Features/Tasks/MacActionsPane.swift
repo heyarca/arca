@@ -220,7 +220,7 @@ struct MacActionsContent: View {
                                symbol: proposal.kindRaw == "calendar" ? "calendar" : "checklist",
                                symbolAsset: proposal.kindRaw == "calendar" ? "MacActionsCalendar" : "MacActionsChecklist", captionLineLimit: 1,
                                captionInsets: EdgeInsets(top: 0, leading: 2.67, bottom: 0, trailing: 2),
-                               selected: active?.id == item.id) {
+                               selected: active?.id == item.id, captionIsMarkdown: !proposal.summary.isEmpty) {
                     selectButton(item, title: L("제안 확인", "Review action"))
                 }
             case .task(let task):

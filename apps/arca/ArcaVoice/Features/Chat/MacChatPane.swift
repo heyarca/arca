@@ -335,7 +335,13 @@ struct MacChatPlanCard: View {
                                     .foregroundStyle(step.status == .planned ? ArcaTheme.dim : ArcaTheme.ink)
                                     .frame(minHeight: 20)
                                 if let detail = step.error ?? step.skipReason ?? step.notes ?? (step.status == .running ? L("진행 중이에요", "In progress") : nil), !detail.isEmpty {
-                                    Text(detail).arcaTypography(size: 13, lineHeight: 16,
+                                    Group {
+                                        if step.error != nil || (step.skipReason == nil && step.notes == nil) {
+                                            Text(detail)
+                                        } else {
+                                            MarkdownInlineText(detail, allowsLinks: false)
+                                        }
+                                    }.arcaTypography(size: 13, lineHeight: 16,
                                         weight: step.status == .running ? .medium : .regular)
                                         .foregroundStyle(step.status == .running ? ArcaTheme.o1 : ArcaTheme.dim)
                                         .frame(minHeight: 16)

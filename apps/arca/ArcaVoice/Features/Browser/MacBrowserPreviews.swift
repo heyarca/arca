@@ -21,6 +21,34 @@ enum MacBrowserPreviews {
                     to: directory.appendingPathComponent("mac-browser\(state)-\(scheme == .light ? "light" : "dark").png"))
             }
         }
+        renderMarkdownReports(to: directory)
+    }
+
+    private static func renderMarkdownReports(to directory: URL) {
+        let result = "## **Fictional result**\nA [source](https://example.invalid) and **“확인”**입니다.\n- [x] Reviewed\n> Nothing was sent."
+        let detail = "## **Step result**\n7. Read the [source](https://example.invalid).\n8. Keep `$5` literal.\n```swift\nlet raw = \"**literal**\"\n```"
+        let steps: [BrowserAgent.Step] = [
+            .init(kind: .thought, label: "## **Review** the [source](https://example.invalid)"),
+            .init(kind: .action, label: "Type: **literal_input**", detail: "Raw page: [not a link](file:///private)"),
+            .init(kind: .result, label: "Done", detail: detail)
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .light ? "light" : "dark"
+            MacWindowPreviews.capture(MacBrowserContent(
+                addressText: .constant("https://example.invalid"), taskText: .constant("raw_input **source**"),
+                currentURL: "https://example.invalid", currentTask: "raw_input **source**", status: "Done",
+                isRunning: false, isAvailable: true, canGoBack: false, canGoForward: false,
+                pendingKind: .approval, pendingText: "**Review** [draft](https://example.invalid) before continuing?",
+                steps: steps, lastResult: result,
+                goBack: {}, goForward: {}, reload: {}, navigate: {}, start: {}, stop: {}, resolvePending: { _ in }
+            ) {
+                MacBrowserFixturePage()
+            }, size: MacBrowserGeometry.windowSize, scheme: scheme,
+                to: directory.appendingPathComponent("mac-browser-markdown-reports-\(suffix).png"))
+            MacWindowPreviews.capture(MacBrowserStepDetail(step: steps[2]),
+                size: NSSize(width: 400, height: 220), scheme: scheme,
+                to: directory.appendingPathComponent("mac-browser-markdown-detail-\(suffix).png"))
+        }
     }
 }
 
