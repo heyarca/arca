@@ -255,11 +255,15 @@ public enum MeetingNoteEditTool {
     }
 
     public static func run(inputJSON: String, store: any MeetingNoteStore) -> Outcome {
-        let replacements = parse(inputJSON)
-        guard !replacements.isEmpty else {
+        let replacements: [MeetingNoteEdit.Replacement]
+        switch parse(inputJSON) {
+        case .failure(let problem):
             return Outcome(summary: L("고칠 내용을 알아보지 못했어요", "Couldn't read the change"),
-                           result: "No replacements given. Pass replacements: [{find, replace, all}].",
+                           result: "Nothing changed: \(problem.message) Pass replacements: [{find, replace, all}] "
+                               + "with a non-empty string find and a string replace in every entry.",
                            ok: false, receipt: nil)
+        case .success(let parsed):
+            replacements = parsed
         }
         guard let before = store.load() else {
             return Outcome(summary: L("아직 고칠 노트가 없어요", "There's no note to change yet"),
@@ -300,13 +304,40 @@ public enum MeetingNoteEditTool {
         return true
     }
 
-    static func parse(_ inputJSON: String) -> [MeetingNoteEdit.Replacement] {
+    struct ParseProblem: Error, Equatable {
+        let message: String
+    }
+
+    /// Every entry must be well formed; one bad entry rejects the whole call.
+    static func parse(_ inputJSON: String) -> Result<[MeetingNoteEdit.Replacement], ParseProblem> {
         guard let input = try? JSONSerialization.jsonObject(with: Data(inputJSON.utf8)) as? [String: Any],
-              let list = input["replacements"] as? [[String: Any]] else { return [] }
-        return list.compactMap { entry in
-            guard let find = entry["find"] as? String, let replace = entry["replace"] as? String else { return nil }
-            return MeetingNoteEdit.Replacement(find: find, replace: replace, all: entry["all"] as? Bool ?? false)
+              let list = input["replacements"] as? [Any] else {
+            return .failure(ParseProblem(message: "replacements is missing or not a list."))
         }
+        guard !list.isEmpty else { return .failure(ParseProblem(message: "replacements is empty.")) }
+        var replacements: [MeetingNoteEdit.Replacement] = []
+        for (index, raw) in list.enumerated() {
+            let number = index + 1
+            guard let entry = raw as? [String: Any] else {
+                return .failure(ParseProblem(message: "entry \(number) is not an object."))
+            }
+            guard let find = entry["find"] as? String, !find.isEmpty else {
+                return .failure(ParseProblem(message: "entry \(number) has no non-empty string find."))
+            }
+            guard let replace = entry["replace"] as? String else {
+                return .failure(ParseProblem(message: "entry \(number) has no string replace."))
+            }
+            var all = false
+            if let flag = entry["all"] {
+                // JSON numbers also bridge to Bool; only a real true/false counts.
+                guard let boolean = flag as? NSNumber, CFGetTypeID(boolean) == CFBooleanGetTypeID() else {
+                    return .failure(ParseProblem(message: "entry \(number) has an all that is not true or false."))
+                }
+                all = boolean.boolValue
+            }
+            replacements.append(MeetingNoteEdit.Replacement(find: find, replace: replace, all: all))
+        }
+        return .success(replacements)
     }
 
     private static func appliedResult(_ replacements: [MeetingNoteEdit.Replacement],

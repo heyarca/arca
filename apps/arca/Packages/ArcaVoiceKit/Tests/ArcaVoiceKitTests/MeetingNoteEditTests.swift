@@ -175,6 +175,27 @@ import Testing
         #expect(store.note == original)
     }
 
+    @Test func oneMalformedEntryRejectsTheWholeCall() {
+        let store = FakeStore(note())
+        for input in [#"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"launch"}]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":7,"replace":"x"}]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},"Rowan"]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"","replace":"x"}]}"#,
+                      #"{"replacements":[{"find":"Rowan","replace":"Robin","all":1}]}"#,
+                      #"{"replacements":[]}"#,
+                      #"{"replacements":{"find":"Rowan","replace":"Robin"}}"#] {
+            let outcome = MeetingNoteEditTool.run(inputJSON: input, store: store)
+            #expect(!outcome.ok, "\(input)")
+            #expect(outcome.receipt == nil)
+            #expect(outcome.result.hasPrefix("Nothing changed: "))
+        }
+        let second = MeetingNoteEditTool.run(
+            inputJSON: #"{"replacements":[{"find":"Rowan","replace":"Robin"},{"find":"launch"}]}"#, store: store)
+        #expect(second.result.contains("entry 2 has no string replace"))
+        #expect(store.saves == 0)
+        #expect(store.note == note())
+    }
+
     @Test func instructionMatchesWhetherTheToolIsOffered() {
         #expect(MeetingNoteEditTool.instruction(toolOffered: true).contains(MeetingNoteEditTool.name))
         let fallback = MeetingNoteEditTool.instruction(toolOffered: false)
