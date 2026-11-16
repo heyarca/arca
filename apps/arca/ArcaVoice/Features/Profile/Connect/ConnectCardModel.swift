@@ -25,6 +25,10 @@ struct ConnectEditorRequest: Identifiable, Hashable {
 final class ConnectCardModel {
     var phase: ConnectPhase = .loading
     var pairings: [ConnectHandle] = []
+    /// Whether the last pairings call answered. While unknown and no card is
+    /// listed, the card says "cannot reach", never "create" (a paired user must
+    /// not be led to make a second card).
+    var pairingsKnown = false
     /// The last refresh failed while cards were on screen; they stay.
     var refreshFailed = false
     /// A photo uploaded in this session, shown until the relay's copy loads.
@@ -58,7 +62,13 @@ final class ConnectCardModel {
     /// Pairings shown with main's actions: every pairing that is not one of the relay's cards.
     var shownPairings: [ConnectHandle] { pairings.filter { pairing in !cards.contains { $0.ownerId == pairing.relayOwnerId } } }
 
-    /// Counts saves, so a load that started before a save never replaces its result.
+    /// What the state sentence says: "no card" becomes "cannot reach" while the pairings are unknown.
+    var shownPhase: ConnectPhase {
+        if case .noCard = phase, !pairingsKnown { return .unreachable }
+        return phase
+    }
+
+    /// Counts saves and account changes, so an older load never replaces a newer result.
     private var generation = 0
     private var syncedOwners: Set<String> = []
 
@@ -68,8 +78,15 @@ final class ConnectCardModel {
         #endif
         let client = client
         let started = generation
-        async let loadedPairings = try? client.pairings()
-        if cards.isEmpty { phase = .loading }
+        // A state already on screen stays while it reloads; only a first load shows "checking".
+        // Pairings are applied as soon as the ARCA server answers, not after the relay.
+        let pairingsTask = Task { @MainActor in
+            let loaded = try? await client.pairings()
+            guard generation == started else { return loaded }
+            pairingsKnown = loaded != nil
+            if let loaded { pairings = Self.sorted(loaded) }
+            return loaded
+        }
         var found: [ConnectOwnerCard]?
         do {
             found = try await client.mine()
@@ -78,7 +95,6 @@ final class ConnectCardModel {
         } catch {
             // A cancelled load (the view went away) says nothing about the service.
             if Task.isCancelled || error is CancellationError {
-                if cards.isEmpty { phase = .loading }
             } else if generation == started {
                 // Cards already on screen stay; the line under them says the refresh failed.
                 if cards.isEmpty { phase = .unreachable } else { refreshFailed = true }
@@ -90,24 +106,34 @@ final class ConnectCardModel {
             // The relay's copy is loaded now; a photo uploaded in this session gives way to it.
             uploadedPhotos = uploadedPhotos.filter { id, _ in found.contains { $0.ownerId == id && $0.photoUrl == nil } }
         }
-        if let loaded = await loadedPairings {
-            pairings = loaded.sorted {
-                let order = $0.handle.localizedStandardCompare($1.handle)
-                return order == .orderedSame ? $0.relayOwnerId < $1.relayOwnerId : order == .orderedAscending
-            }
+        if let loaded = await pairingsTask.value, generation == started {
             // A relay card ARCA does not list yet: ask the server to record it, once per card.
             let missing = (found ?? []).filter { card in !loaded.contains { $0.relayOwnerId == card.ownerId } && !syncedOwners.contains(card.ownerId) }
             if !missing.isEmpty {
                 syncedOwners.formUnion(missing.map(\.ownerId))
-                if let synced = try? await client.sync() { pairings = synced }
+                if let synced = try? await client.sync(), generation == started { pairings = Self.sorted(synced) }
             }
         }
     }
 
-    /// The account behind this install changed: forget the proof and reload.
+    private static func sorted(_ handles: [ConnectHandle]) -> [ConnectHandle] {
+        handles.sorted {
+            let order = $0.handle.localizedStandardCompare($1.handle)
+            return order == .orderedSame ? $0.relayOwnerId < $1.relayOwnerId : order == .orderedAscending
+        }
+    }
+
+    /// The account behind this install changed: forget the proof and everything
+    /// shown for the previous account, then reload.
     func accountChanged() async {
         await client.resetProof()
+        generation += 1
         syncedOwners = []
+        phase = .loading
+        pairings = []
+        pairingsKnown = false
+        refreshFailed = false
+        uploadedPhotos = [:]
         await load()
     }
 
@@ -142,6 +168,7 @@ final class ConnectCardModel {
         let model = ConnectCardModel(client: client)
         model.phase = phase
         model.pairings = pairings
+        model.pairingsKnown = true
         model.refreshFailed = refreshFailed
         model.fixed = true
         return model
