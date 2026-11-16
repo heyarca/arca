@@ -129,7 +129,15 @@ struct ActionsReviewBody: View {
         case .proposal(let p):
             let text = sourceText(p)
             if let url = ActionsLinks.gmailThread(p) {
-                Button { openURL(url) } label: { text }
+                Button {
+                    openURL(url)
+                } label: {
+                    #if os(macOS)
+                    text.contentShape(Rectangle())
+                    #else
+                    text
+                    #endif
+                }
                     .buttonStyle(.plain)
                     #if os(macOS)
                     .arcaInteractiveCursor()
@@ -546,6 +554,9 @@ struct ActionsReviewBody: View {
                 } label: {
                     Label(copied ? L("복사했어요", "Copied") : L("복사하기", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 #if os(macOS)
                 .buttonStyle(.plain)
@@ -554,6 +565,9 @@ struct ActionsReviewBody: View {
                 Spacer()
                 ShareLink(item: draftText) {
                     Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 #if os(macOS)
                 .buttonStyle(.plain)
