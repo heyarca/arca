@@ -443,10 +443,8 @@ private struct ActionItemEditor: View {
                 Spacer()
                 Button(L("취소", "Cancel"), action: onCancel)
                     .buttonStyle(MacActionDialogButtonStyle())
-                    .arcaInteractiveCursor()
                 Button(L("저장", "Save")) { onSave(draft) }
                     .buttonStyle(MacActionDialogButtonStyle(prominent: true))
-                    .arcaInteractiveCursor()
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

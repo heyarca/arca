@@ -90,6 +90,7 @@ struct MacActionDialogButtonStyle: ButtonStyle {
             .background(prominent && isEnabled ? ArcaTheme.primaryButton
                         : selected ? ArcaTheme.ink.opacity(0.14) : ArcaTheme.surface3, in: Capsule())
             .opacity(configuration.isPressed ? 0.75 : 1)
+            .arcaInteractiveCursor()
     }
 }
 

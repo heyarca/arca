@@ -296,17 +296,14 @@ struct ParticipantPrepView: View {
                     onStart()
                 }
                 .buttonStyle(MacActionDialogButtonStyle())
-                .arcaInteractiveCursor()
                 Spacer(minLength: 8)
                 Button(L("취소", "Cancel"), role: .cancel, action: onCancel)
                     .buttonStyle(MacActionDialogButtonStyle())
-                    .arcaInteractiveCursor()
                 Button(L("녹음하기", "Record")) {
                     prep.commitDraft()
                     onStart()
                 }
                 .buttonStyle(MacActionDialogButtonStyle(prominent: true))
-                .arcaInteractiveCursor()
                 .keyboardShortcut(.defaultAction)
             }
             #else

@@ -615,12 +615,10 @@ struct MacRecoveryBanner: View {
         Button(isLocalFree ? L("무료로 모두 복구하기", "Rebuild all for free") : L("모두 복구하기", "Rebuild all"),
                action: rebuildAll)
             .buttonStyle(MacActionDialogButtonStyle(prominent: true))
-            .arcaInteractiveCursor()
             .fixedSize()
         if offersPaidRebuild {
             Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)"), action: rebuildWithSpeakers)
                 .buttonStyle(MacActionDialogButtonStyle())
-                .arcaInteractiveCursor()
                 .fixedSize()
         }
     }

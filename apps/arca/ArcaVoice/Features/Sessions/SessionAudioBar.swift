@@ -193,7 +193,6 @@ struct SessionAudioBar: View {
                 }
             }
             .buttonStyle(MacActionDialogButtonStyle())
-            .arcaInteractiveCursor()
             .fixedSize()
             .disabled(isWorking)
         }
