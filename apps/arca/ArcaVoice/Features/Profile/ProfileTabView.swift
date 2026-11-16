@@ -347,6 +347,7 @@ struct ProfileSettingsRow: View {
         }
         #if os(macOS)
         .padding(.bottom, separator ? 1 : 0)
+        .contentShape(Rectangle())
         #endif
     }
 }
@@ -796,6 +797,9 @@ struct ProfilePersonView: View {
                     } label: {
                         Text(services.coordinator.phase == .idle ? L("대화 시작", "Start conversation") : L("녹음 열기", "Open recording"))
                                 .frame(maxWidth: .infinity, minHeight: 50)
+                                #if os(macOS)
+                                .contentShape(Capsule())
+                                #endif
                     }.buttonStyle(.plain)
                         #if os(macOS)
                         .arcaInteractiveCursor()
@@ -936,6 +940,7 @@ struct ProfilePersonView: View {
                 Text(L("연락처 카드 공유", "Share contact card")).underline()
                     .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.link)
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).arcaInteractiveCursor()
             #else
             Button(action: previewContact) {
@@ -1022,6 +1027,9 @@ struct ProfilePersonView: View {
                             NavigationLink { ProfileRecordingDestination(directory: session.directory) } label: {
                                 timelineRow(symbol: "checkmark.circle.fill", title: session.title,
                                             caption: encounterCaption(encounter, session: session))
+                                    #if os(macOS)
+                                    .contentShape(Rectangle())
+                                    #endif
                             }.buttonStyle(.plain)
                                 #if os(macOS)
                                 .arcaInteractiveCursor()

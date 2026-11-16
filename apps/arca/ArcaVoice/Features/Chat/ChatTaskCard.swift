@@ -113,7 +113,13 @@ struct ChatTaskCard: View {
     }
 
     private func pillButton(_ status: String, action: String, run: @escaping () -> Void) -> some View {
-        Button(action: run) { pillRuns(status, action) }
+        Button(action: run) {
+            pillRuns(status, action)
+                #if os(macOS)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Capsule())
+                #endif
+        }
             .buttonStyle(.plain)
             #if os(macOS)
             .arcaInteractiveCursor()

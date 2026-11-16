@@ -232,6 +232,7 @@ struct ReplyApprovalRow: View {
                 }
                 #if os(macOS)
                 .foregroundStyle(ArcaTheme.dim)
+                .contentShape(Rectangle())
                 #else
                 .foregroundStyle(.secondary)
                 #endif
