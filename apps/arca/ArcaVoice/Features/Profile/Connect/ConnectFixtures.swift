@@ -90,7 +90,7 @@ enum ConnectFixtures {
         return .fixture(phase, pairings: pairings(name), client: client(owners: owners, pairings: pairings(name)))
     }
 
-    static let editorStates = ["new", "filled", "readonly", "long", "korean", "saving", "rename", "handle-taken", "bad-links",
+    static let editorStates = ["new", "filled", "readonly", "key-lost", "long", "korean", "saving", "rename", "handle-taken", "bad-links",
                                "bad-card", "photo-too-large", "too-many-cards", "network", "loading", "load-failed"]
 
     /// One editor in a fixed state. Errors are what the client throws for that answer.
@@ -125,6 +125,9 @@ enum ConnectFixtures {
             editor.links = ["http://juniper.example.com", "https://juniper.example.com/notes", "juniper"]
             editor.attempted = true
         case "photo-too-large": editor.error = .photoTooLarge
+        case "key-lost":
+            editor.keyLost = true
+            editor.saved = true
         case "network": editor.error = .network
         case "loading": editor.stage = .loading
         case "load-failed":
@@ -166,7 +169,8 @@ enum ConnectFixtures {
     static func scrollTarget(_ state: String) -> String? {
         switch state {
         case "bad-links": "links"
-        case "rename", "readonly", "handle-taken", "too-many-cards", "photo-too-large", "network": "ring"
+        case "rename": "confirm"
+        case "readonly", "handle-taken", "too-many-cards", "photo-too-large", "network", "key-lost": "status"
         default: nil
         }
     }
