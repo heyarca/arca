@@ -37,7 +37,7 @@ enum MacConnectorsSkinsPreviews {
                     ForEach(Array(ArcaSkins.all.prefix(4).enumerated()), id: \.offset) { index, skin in
                         MacSkinCard(skin: skin,
                             name: index == 1 ? L("아주 긴 이름을 가진 예시 스킨", "Synthetic skin with a long name") : skin.name,
-                            flavor: index == 1 ? L("긴 설명이 잘리지 않고 여러 줄로 표시되는지 확인하는 예시예요.", "A long synthetic description that stays readable over several lines without truncation.") : skin.flavor,
+                            flavor: index == 1 ? L("두 줄로 표시되는 긴 예시 설명이에요.", "A longer synthetic description on two lines.") : skin.flavor,
                             isWorn: index == 0, isOwned: index < 2, onWear: {})
                     }
                 }
