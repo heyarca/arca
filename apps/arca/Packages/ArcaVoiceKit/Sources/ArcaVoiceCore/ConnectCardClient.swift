@@ -282,10 +282,13 @@ public actor ConnectCardClient {
                     result = created.card
                     keyKept = created.keyKept
                 } catch ConnectError.handleTaken {
-                    // The answer to an earlier create may have been lost: if this account
-                    // already owns a card with this handle, continue with it. Its owner
-                    // token never arrived, so this device holds no key for it.
-                    guard let own = try await mine().first(where: { $0.handle == handle }) else { throw ConnectError.handleTaken }
+                    // The answer to an earlier create may have been lost: continue only
+                    // with a card of this account that can only be that create's result,
+                    // an owner with no card and no photo yet. Any card with content stays
+                    // "taken", so it is never overwritten by this form. Its owner token
+                    // never arrived, so this device holds no key for it.
+                    guard let own = try await mine().first(where: { $0.handle == handle && $0.card == nil && $0.photoUrl == nil })
+                    else { throw ConnectError.handleTaken }
                     result = own
                     keyKept = storedOwner(own.ownerId) != nil
                 }

@@ -521,6 +521,27 @@ import Testing
         }
     }
 
+    /// p17: a card of this account that already has content (claimed from Connect,
+    /// or made on another device) is never taken over by a create with its handle.
+    @Test func anOwnedCardWithContentStaysTaken() async throws {
+        let fake = Fake()
+        fake.owners = [ConnectOwnerCard(ownerId: "o1", handle: "min")]
+        fake.cards["o1"] = Data(#"{"name":"Min","role":"Founder","links":["https://a.com"],"avatar":4,"socials":{"x":"https://x.com/min"}}"#.utf8)
+        let c = client(fake)
+        await #expect(throws: ConnectSaveFailure(error: .handleTaken, card: nil, cardSaved: false, photoSaved: false, keyKept: true)) {
+            _ = try await c.save(existing: nil, handle: "min", card: ConnectCard(name: "Someone"), photo: .keep)
+        }
+        #expect(!fake.paths().contains("PUT /profile") && !fake.paths().contains("PUT /photo"))
+        let kept = try JSONSerialization.jsonObject(with: fake.cards["o1"]!) as! [String: Any]
+        #expect(kept["role"] as? String == "Founder" && kept["avatar"] as? Int == 4)
+        // A photo alone also counts as content.
+        fake.owners = [ConnectOwnerCard(ownerId: "o2", handle: "pic", photoUrl: "https://relay.test/photo/pic?v=1")]
+        await #expect(throws: ConnectSaveFailure(error: .handleTaken, card: nil, cardSaved: false, photoSaved: false, keyKept: true)) {
+            _ = try await c.save(existing: nil, handle: "pic", card: ConnectCard(name: "Someone"), photo: .keep)
+        }
+        #expect(!fake.paths().contains("PUT /profile"))
+    }
+
     /// p6: rename succeeds, the card save fails. The failure carries the new
     /// handle, `sync` is sent, and saving again does not rename back or again.
     @Test func renameThenCardFailsKeepsTheNewHandle() async throws {
