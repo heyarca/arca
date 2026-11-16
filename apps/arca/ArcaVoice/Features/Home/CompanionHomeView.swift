@@ -163,40 +163,11 @@ struct CompanionHomeView: View {
         // class the iPhone home had. Now they land as a dismissible banner.
         .overlay(alignment: .top) {
             if let error = services.coordinator.errorMessage {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(error)
-                        .font(.callout)
-                        .lineLimit(2)
-                    Spacer()
-                    if error.localizedCaseInsensitiveContains("마이크") || error.localizedCaseInsensitiveContains("microphone") {
-                        Button {
-                            MacPermissionCoach.shared.begin(.microphone)
-                        } label: {
-                            Text(L("설정 열기", "Open Settings"))
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(.orange, in: Capsule())
-                                .foregroundStyle(.black)
-                        }
-                        .buttonStyle(.arcaPress)
-                    }
-                    Button {
-                        services.coordinator.errorMessage = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(ArcaTheme.dim)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.arcaPress)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
-                .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ArcaTheme.o1.opacity(0.5)))
+                MacRecordingErrorBanner(
+                    message: error,
+                    onOpenSettings: error.localizedCaseInsensitiveContains("마이크") || error.localizedCaseInsensitiveContains("microphone")
+                        ? { MacPermissionCoach.shared.begin(.microphone) } : nil,
+                    onDismiss: { services.coordinator.errorMessage = nil })
                 .padding(.top, 12)
                 .padding(.leading, 100).padding(.trailing, 20)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -571,6 +542,7 @@ struct CompanionHomeView: View {
                 .background(ArcaTheme.ember, in: Capsule())
             }
             .buttonStyle(.plain)
+            .arcaInteractiveCursor()
             .keyboardShortcut("n", modifiers: .command)
             .help(L("녹음 · ⌘N", "Record · ⌘N"))
             .accessibilityLabel(L("녹음", "Record"))
@@ -613,6 +585,7 @@ struct CompanionHomeView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .background(GeometryReader { geo in
             Color.clear.preference(key: SidebarFramesKey.self, value: [item: geo.frame(in: .global)])
         })
@@ -761,6 +734,7 @@ struct CompanionHomeView: View {
                     .background(ArcaTheme.surface, in: Capsule())
             }
             .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
+            .arcaInteractiveCursor()
         }
     }
 
@@ -920,6 +894,7 @@ private struct MacSidebarDevicePresence: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
         .help(L("기기 및 동기화 상태", "Devices and sync status"))
         .popover(isPresented: $showingDetails) {
             MacProfileDevicesCard(showsSyncDetails: true).padding(16).frame(width: 374)
@@ -931,6 +906,50 @@ private struct MacSidebarDevicePresence: View {
     private var peerSummary: String {
         guard let peer = peers.first else { return "" }
         return " · \(peer.displayName) \(DevicePresenceBar.relativeLabel(peer.lastSeenAt, unitsStyle: .short))"
+    }
+}
+
+struct MacRecordingErrorBanner: View {
+    let message: String
+    var onOpenSettings: (() -> Void)?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(ArcaTheme.o1)
+            Text(message)
+                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .foregroundStyle(ArcaTheme.ink)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let onOpenSettings {
+                Button(action: onOpenSettings) {
+                    Text(L("설정 열기", "Open Settings"))
+                        .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14).frame(height: 32)
+                        .background(ArcaTheme.primaryButton, in: Capsule())
+                        .foregroundStyle(ArcaTheme.primaryGlyph)
+                }
+                .buttonStyle(.arcaPress)
+                .fixedSize()
+            }
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(ArcaTheme.dim)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.arcaPress)
+            .accessibilityLabel(L("닫기", "Close"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ArcaTheme.o1.opacity(0.5)))
     }
 }
 

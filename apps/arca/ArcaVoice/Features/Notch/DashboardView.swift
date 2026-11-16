@@ -167,22 +167,17 @@ struct NotchBriefingCard: View {
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .help(L("브리핑 생성 및 전체 보기", "Generate or read the full briefing"))
                 .notchDashboardPresentation(isPresented: showMenu)
                 .popover(isPresented: $showMenu) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Button(briefing == nil ? L("하루 정리하기", "Brief me") : L("다시 정리하기", "Refresh")) {
-                            showMenu = false
-                            generate()
-                        }
-                        .disabled(isBriefing)
-                        Button(L("전체 브리핑 보기", "Show full briefing")) {
-                            showMenu = false
-                            showDetails = true
-                        }
-                    }
-                    .buttonStyle(.plain).padding(16)
-                    .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+                    NotchBriefingMenu(hasBriefing: briefing != nil, isBriefing: isBriefing, generate: {
+                        showMenu = false
+                        generate()
+                    }, showFull: {
+                        showMenu = false
+                        showDetails = true
+                    })
                 }
                 Spacer()
                 if let generated = briefing?.generatedAt {
@@ -193,18 +188,7 @@ struct NotchBriefingCard: View {
             }
             .notchDashboardPresentation(isPresented: showDetails)
             .popover(isPresented: $showDetails) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let briefing {
-                            section(L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1, full: true)
-                            section(L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link, full: true)
-                            section(L("끝난 일", "Done"), items: briefing.done, tint: ArcaTheme.live, full: true)
-                        } else {
-                            Text(emptyMessage)
-                        }
-                        if let error { Text(error).foregroundStyle(ArcaTheme.o1) }
-                    }.padding(18)
-                }.frame(width: 480, height: 340).environment(\.colorScheme, .dark)
+                NotchBriefingDetails(briefing: briefing, emptyMessage: emptyMessage, error: error)
             }
             if isBriefing {
                 Text(L("하루를 정리하는 중이에요", "Reading your day"))
@@ -213,13 +197,13 @@ struct NotchBriefingCard: View {
                 HStack(alignment: .top, spacing: 14) {
                     section(L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1)
                     section(L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link)
-                    section(L("끝난 일", "Done"), items: briefing.done, tint: ArcaTheme.live)
+                    section(L("끝난 일", "Done"), items: briefing.done, tint: SettingsStatusColor.success)
                 }
             } else {
                 Button(action: generate) {
                     Text(emptyMessage).arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim).multilineTextAlignment(.leading)
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).arcaInteractiveCursor()
             }
             if let error {
                 Text(error).arcaTypography(size: 12, lineHeight: 16)
@@ -238,6 +222,87 @@ struct NotchBriefingCard: View {
 
     private func section(_ title: String, items: [String], tint: Color, full: Bool = false) -> some View {
         NotchBriefingSection(title: title, items: items, tint: tint, full: full)
+    }
+}
+
+struct NotchBriefingMenu: View {
+    let hasBriefing: Bool
+    let isBriefing: Bool
+    var generate: () -> Void
+    var showFull: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row(hasBriefing ? L("다시 정리하기", "Refresh") : L("하루 정리하기", "Brief me"),
+                symbol: "arrow.clockwise", action: generate)
+                .disabled(isBriefing)
+            row(L("전체 브리핑 보기", "Show full briefing"), symbol: "text.alignleft", action: showFull)
+        }
+        .padding(8)
+        .frame(minWidth: 240, alignment: .leading)
+        .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+    }
+
+    private func row(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            NotchBriefingMenuLabel(title: title, symbol: symbol)
+        }
+        .buttonStyle(.plain)
+        .arcaInteractiveCursor()
+    }
+}
+
+private struct NotchBriefingMenuLabel: View {
+    let title: String
+    let symbol: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 18)
+            Text(title).arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(isEnabled ? ArcaTheme.ink : ArcaTheme.mute)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+struct NotchBriefingDetails: View {
+    let briefing: AmbientOps.Briefing?
+    let emptyMessage: String
+    let error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let briefing {
+                    NotchBriefingSection(title: L("할 일", "Do"), items: briefing.today, tint: ArcaTheme.o1, full: true)
+                    NotchBriefingSection(title: L("부탁할 일", "Ask"), items: briefing.asks, tint: ArcaTheme.link, full: true)
+                    NotchBriefingSection(title: L("끝난 일", "Done"), items: briefing.done, tint: SettingsStatusColor.success, full: true)
+                } else {
+                    Text(emptyMessage)
+                        .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error {
+                    Text(error)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.o1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+        }
+        .frame(width: 480, height: 340)
+        .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
     }
 }
 
@@ -291,6 +356,7 @@ struct AIUsageMeter: View {
                     UsagePill(item: item)
                 }
                 .buttonStyle(.plain)
+                .arcaInteractiveCursor()
                 .help("\(item.connectionLabel) · \(item.remainingLabel) · \(snapshot.updatedLabel)")
             }
         }
@@ -608,6 +674,7 @@ struct NotchChatComposer: View {
             Button(action: startChat) {
                 Image(systemName: "plus").font(.system(size: 20, weight: .medium))
             }
+            .arcaInteractiveCursor()
             .help(L("새 대화", "New chat"))
             Button(action: startChat) {
                 Text(L("ARCA에게 물어보기", "Ask ARCA"))
@@ -616,9 +683,11 @@ struct NotchChatComposer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
+            .arcaInteractiveCursor()
             Button(action: startRecording) {
                 Image(systemName: "mic").font(.system(size: 20, weight: .medium))
             }
+            .arcaInteractiveCursor()
             .help(L("녹음", "Record"))
             ArcaPrimaryRoundButton(symbol: "waveform", label: L("녹음", "Record"), action: startRecording)
         }

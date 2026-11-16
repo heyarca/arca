@@ -128,6 +128,7 @@ struct MacMemoryPane: View {
                         .arcaGlass(radius: 21, desktop: true)
                         .opacity(pulseOn ? 0.5 : 1)
                 }
+                .arcaInteractiveCursor()
                 .disabled(engine.isWeaving)
             }
         }
@@ -162,6 +163,7 @@ struct MacMemoryPane: View {
                 .background(selected ? ArcaTheme.surface3 : ArcaTheme.surface, in: Capsule())
         }
         .buttonStyle(.plain)
+        .arcaInteractiveCursor()
     }
 
     @ViewBuilder private var graphMenu: some View {
@@ -336,6 +338,7 @@ struct MacMemoryPane: View {
                 }
             }
             .buttonStyle(.plain).foregroundStyle(ArcaTheme.link)
+            .arcaInteractiveCursor()
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

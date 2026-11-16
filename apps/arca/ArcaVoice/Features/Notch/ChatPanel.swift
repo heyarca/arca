@@ -69,22 +69,7 @@ struct ChatPanel: View {
     }
 
     private func browserOffer(_ task: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "globe")
-                .foregroundStyle(.green)
-            MarkdownInlineText(task)
-                .arcaTypography(size: 13, lineHeight: 16)
-                .foregroundStyle(ArcaTheme.dim)
-                .lineLimit(2)
-            Spacer()
-            Button(L("브라우저에서 하기", "Do it in browser")) { chat.runProposedBrowserTask() }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-                .controlSize(.small)
-        }
-        .padding(10)
-        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22))
-        .padding(.bottom, 6)
+        NotchBrowserOffer(task: task) { chat.runProposedBrowserTask() }
     }
 
     private var inputBar: some View {
@@ -119,6 +104,37 @@ struct ChatPanel: View {
 
     private var miniFace: some View {
         ArcaPetAvatar(size: 26)
+    }
+}
+
+struct NotchBrowserOffer: View {
+    let task: String
+    let onRun: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "globe")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(ArcaTheme.link)
+            MarkdownInlineText(task)
+                .arcaTypography(size: 13, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.dim)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onRun) {
+                Text(L("브라우저에서 하기", "Do it in browser"))
+                    .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
+                    .lineLimit(1)
+                    .padding(.horizontal, 14).frame(height: 32)
+                    .background(ArcaTheme.primaryButton, in: Capsule())
+                    .foregroundStyle(ArcaTheme.primaryGlyph)
+            }
+            .buttonStyle(.arcaPress)
+            .fixedSize()
+        }
+        .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 10)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+        .padding(.bottom, 6)
     }
 }
 
