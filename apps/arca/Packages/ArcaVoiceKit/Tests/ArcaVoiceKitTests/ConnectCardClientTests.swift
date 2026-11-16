@@ -48,8 +48,18 @@ import Testing
                 }
             }
             #expect(url.host == "relay.test")
+            let bearer = request.value(forHTTPHeaderField: "authorization")
+            if let bearer {
+                // Owner-token scope: only a rename, and never together with a proof.
+                #expect(request.value(forHTTPHeaderField: "x-arca-proof") == nil)
+                #expect(method == "POST" && url.path == "/owners")
+                let handle = (try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: String])["handle"]!
+                guard let i = owners.firstIndex(where: { bearer == "Bearer test-token-\($0.ownerId)" }) else { return (json(["error": "unauthorized"]), 401) }
+                if owners.contains(where: { $0.handle == handle && $0.ownerId != owners[i].ownerId }) { return (json(["error": "handle_taken"]), 409) }
+                owners[i].handle = handle
+                return (json(["ownerId": owners[i].ownerId, "handle": handle]), 200)
+            }
             #expect(request.value(forHTTPHeaderField: "x-arca-proof")?.hasPrefix("proof-") == true)
-            #expect(request.value(forHTTPHeaderField: "authorization") == nil)
             if rejectProofOnce { rejectProofOnce = false; return (json(["error": "bad_proof"]), 401) }
             if let relayOverride { return (Data(relayOverride.body.utf8), relayOverride.status) }
             let owner = request.value(forHTTPHeaderField: "x-arca-owner")
@@ -63,12 +73,9 @@ import Testing
                 return (try! JSONSerialization.data(withJSONObject: ["owners": rows]), 200)
             case ("POST", "/owners"):
                 let handle = (try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: String])["handle"]!
-                if owners.contains(where: { $0.handle == handle && $0.ownerId != owner }) { return (json(["error": "handle_taken"]), 409) }
-                if let owner {
-                    guard let i = owners.firstIndex(where: { $0.ownerId == owner }) else { return (json(["error": "not_your_card"]), 403) }
-                    owners[i].handle = handle
-                    return (json(["ownerId": owner, "handle": handle]), 200)
-                }
+                // Contract §8: card scope never renames.
+                if owner != nil { return (json(["error": "rename_needs_owner_token"]), 403) }
+                if owners.contains(where: { $0.handle == handle }) { return (json(["error": "handle_taken"]), 409) }
                 if owners.count >= 3 { return (json(["error": "too_many_cards"]), 409) }
                 let id = "owner-\(owners.count + 1)"
                 owners.append(ConnectOwnerCard(ownerId: id, handle: handle))
@@ -179,6 +186,7 @@ import Testing
         #expect(map(400, "bad_links") == .badLinks)
         #expect(map(409, "too_many_cards") == .tooManyCards)
         #expect(map(403, "not_your_card") == .notYourCard)
+        #expect(map(403, "rename_needs_owner_token") == .renameNeedsOwnerToken)
         #expect(map(401, "bad_proof") == .badProof)
         #expect(map(413, "too_large") == .photoTooLarge)
         #expect(map(503, "connect_proof_unconfigured", .server) == .unavailable)
@@ -194,7 +202,8 @@ import Testing
 
     @Test func overviewStates() async throws {
         let fake = Fake()
-        #expect(try await client(fake, signedIn: false).overview() == .notSignedIn)
+        // No credential could be obtained: the cloud is unreachable, not "signed out".
+        await #expect(throws: ConnectError.network) { try await client(fake, signedIn: false).overview() }
         fake.proofStatus = 403; fake.proofError = "sign_in_required"
         #expect(try await client(fake).overview() == .notSignedIn)
         fake.proofStatus = 200; fake.proofError = nil
@@ -291,14 +300,25 @@ import Testing
         #expect(renamed.handle == "minpark" && renamed.photoUrl == nil)
         #expect(keep.load("owner-1")?.handle == "minpark")
         #expect(fake.paths().contains("DELETE /photo"))
-        #expect(fake.requests.last { $0.httpMethod == "POST" && $0.url!.path == "/owners" }?.value(forHTTPHeaderField: "x-arca-owner") == "owner-1")
+        let rename = try #require(fake.requests.last { $0.httpMethod == "POST" && $0.url!.path == "/owners" })
+        #expect(rename.value(forHTTPHeaderField: "authorization") == "Bearer test-token-owner-1")
+        #expect(rename.value(forHTTPHeaderField: "x-arca-owner") == nil)
     }
 
-    @Test func renamingACardMadeElsewhereKeepsNoToken() async throws {
+    @Test func aCardMadeElsewhereCannotBeRenamedHere() async throws {
         let fake = Fake(), keep = Keep()
         fake.owners = [ConnectOwnerCard(ownerId: "o9", handle: "old")]
-        _ = try await client(fake, keep: keep).rename(ownerId: "o9", handle: "new")
-        #expect(keep.stored.isEmpty)
+        let c = client(fake, keep: keep)
+        #expect(await c.canRename(ownerId: "o9") == false)
+        await #expect(throws: ConnectError.renameNeedsOwnerToken) { _ = try await c.rename(ownerId: "o9", handle: "new") }
+        await #expect(throws: ConnectError.renameNeedsOwnerToken) {
+            _ = try await c.save(existing: fake.owners[0], handle: "new", card: ConnectCard(name: "x"), photo: .keep)
+        }
+        #expect(fake.requests.isEmpty)
+        #expect(fake.owners[0].handle == "old")
+        // An unchanged handle saves the card without a rename.
+        _ = try await c.save(existing: fake.owners[0], handle: "old", card: ConnectCard(name: "x"), photo: .keep)
+        #expect(!fake.paths().contains("POST /owners"))
     }
 
     @Test func relayRefusalsSurfaceAsTypedErrors() async throws {

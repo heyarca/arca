@@ -55,7 +55,7 @@ public actor ConnectCardClient {
 
     private let transport: ConnectTransport
     private let relayBase: URL
-    private let serverRequest: @Sendable (String, String) -> URLRequest?
+    private let serverRequest: @Sendable (String, String) async -> URLRequest?
     private let storeOwner: @Sendable (ConnectOwnerCredentials) -> Void
     private let storedOwner: @Sendable (String) -> ConnectOwnerCredentials?
     private let now: @Sendable () -> Date
@@ -63,12 +63,14 @@ public actor ConnectCardClient {
 
     /// - Parameters:
     ///   - serverRequest: a request to `/api/brain/<path>` with this install's
-    ///     ARCA credentials, or nil when it has none.
+    ///     ARCA credentials, or nil when none could be obtained. Only the
+    ///     server's `sign_in_required` means "not signed in"; a missing
+    ///     credential is the cloud being unreachable.
     ///   - storeOwner: keeps the owner token of a card created here.
     ///   - storedOwner: the owner token kept for an owner id, if this device created it.
     public init(transport: ConnectTransport,
                 relayBase: URL = ConnectCardClient.relayBaseURL,
-                serverRequest: @escaping @Sendable (String, String) -> URLRequest?,
+                serverRequest: @escaping @Sendable (String, String) async -> URLRequest?,
                 storeOwner: @escaping @Sendable (ConnectOwnerCredentials) -> Void = { _ in },
                 storedOwner: @escaping @Sendable (String) -> ConnectOwnerCredentials? = { _ in nil },
                 now: @escaping @Sendable () -> Date = { Date() }) {
@@ -83,7 +85,12 @@ public actor ConnectCardClient {
     /// The app's client: `BrainClient` credentials, the Keychain owner store, the real network.
     public static func live() -> ConnectCardClient {
         ConnectCardClient(transport: .live,
-                          serverRequest: { path, method in BrainClient.request(path, method: method) },
+                          serverRequest: { path, method in
+                              if let request = BrainClient.request(path, method: method) { return request }
+                              // A fresh install mints its device token first, as `ArcaProfileClient` does.
+                              guard await ArcaCloudAccount.linkCode() != nil else { return nil }
+                              return BrainClient.request(path, method: method)
+                          },
                           storeOwner: { ConnectOwnerStore.save($0) },
                           storedOwner: { ConnectOwnerStore.load(ownerId: $0) })
     }
@@ -123,7 +130,7 @@ public actor ConnectCardClient {
     }
 
     /// Pairings ARCA already lists, including ones recorded by older Connect builds.
-    func pairings() async throws -> [ConnectHandle] {
+    public func pairings() async throws -> [ConnectHandle] {
         try decodeHandles(try await server("people/connect-handle", method: "GET"))
     }
 
@@ -135,7 +142,7 @@ public actor ConnectCardClient {
     }
 
     private func server(_ path: String, method: String) async throws -> Data {
-        guard let request = serverRequest(path, method) else { throw ConnectError.signInRequired }
+        guard let request = await serverRequest(path, method) else { throw ConnectError.network }
         let (data, status) = try await send(request)
         guard status == 200 else { throw ConnectError.from(status: status, data: data, origin: .server) }
         return data
@@ -164,16 +171,26 @@ public actor ConnectCardClient {
         return ConnectOwnerCard(ownerId: reply.ownerId, handle: reply.handle)
     }
 
-    /// Renames a card's handle. The old handle becomes free for anyone.
+    /// Whether this device can rename the card: only with the owner token it
+    /// kept when it created the card (the relay refuses a rename by account proof).
+    public func canRename(ownerId: String) -> Bool { storedOwner(ownerId) != nil }
+
+    /// Renames a card created on this device, with its bearer owner token. The
+    /// old handle becomes free for anyone.
     public func rename(ownerId: String, handle: String) async throws -> String {
         guard ConnectRules.isValidHandle(handle) else { throw ConnectError.badHandle }
+        guard var kept = storedOwner(ownerId) else { throw ConnectError.renameNeedsOwnerToken }
+        var request = URLRequest(url: relayBase.appendingPathComponent("owners"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(kept.token)", forHTTPHeaderField: "authorization")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try JSONEncoder().encode(["handle": handle])
+        let (data, status) = try await send(request)
+        guard status == 200 else { throw ConnectError.from(status: status, data: data, origin: .relay) }
         struct Reply: Decodable { let handle: String }
-        let data = try await relay("owners", method: "POST", owner: ownerId, ok: [200], json: ["handle": handle])
         let renamed = (try? JSONDecoder().decode(Reply.self, from: data))?.handle ?? handle
-        if var kept = storedOwner(ownerId) {
-            kept.handle = renamed
-            storeOwner(kept)
-        }
+        kept.handle = renamed
+        storeOwner(kept)
         return renamed
     }
 

@@ -183,6 +183,8 @@ public enum ConnectError: Error, Sendable, Equatable {
     case photoTooLarge
     case tooManyCards
     case notYourCard
+    /// The relay renames only with the card's owner token, which only the device that created it holds.
+    case renameNeedsOwnerToken
     case badProof
     /// 503 (proof key or relay key not configured) or 502 (the server could not reach the relay).
     case unavailable
@@ -206,6 +208,7 @@ public enum ConnectError: Error, Sendable, Equatable {
         case "too_large": return .photoTooLarge
         case "too_many_cards": return .tooManyCards
         case "not_your_card": return .notYourCard
+        case "rename_needs_owner_token": return .renameNeedsOwnerToken
         case "bad_proof": return .badProof
         case "slow_down": return .rateLimited
         default: break
