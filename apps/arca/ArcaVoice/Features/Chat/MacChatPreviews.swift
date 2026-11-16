@@ -266,6 +266,7 @@ enum MacChatPreviews {
         renderRecordingErrorBanners(chat: chat, to: dir)
         MacOnboardingCoachPreviews.render(to: dir)
         renderMarkdownCallers(to: dir)
+        MacShellRestPreviews.render(to: dir)
     }
 
     private static func renderMarkdownCallers(to directory: URL) {
