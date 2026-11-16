@@ -737,7 +737,11 @@ private extension ActionsReviewBody {
             ArcaInfoCard {
                 VStack(alignment: .leading, spacing: 4.67) {
                     HStack(spacing: 8) {
-                        Image(systemName: headerSymbol).font(.system(size: 20, weight: .medium))
+                        if headerSymbol == "bubble.left" {
+                            Image(systemName: headerSymbol).font(.system(size: 20, weight: .medium))
+                        } else {
+                            Image("MacChatMail").resizable().renderingMode(.template).frame(width: 20, height: 20)
+                        }
                         headerTitle.arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                             .lineLimit(1).help(title)
                     }.frame(height: 20)

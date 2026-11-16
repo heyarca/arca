@@ -155,6 +155,7 @@ struct TodoColumn: View {
         NotchActionDetailCard(
             caption: proposal.question ?? L("\(proposal.author)님에게 답장", "Reply to \(proposal.author)"),
             symbol: proposal.sourceRaw == "gmail" ? "envelope" : "bubble.left",
+            symbolAsset: proposal.sourceRaw == "gmail" ? "MacChatMail" : nil,
             status: proposal.stateRaw == "failed" ? L("보내지 못했어요", "Couldn't send") : L("초안", "Draft"),
             actionTitle: L("답장 검토", "Review reply"), captionIsMarkdown: proposal.question != nil) {
                 if proposal.stateRaw == "failed" {
