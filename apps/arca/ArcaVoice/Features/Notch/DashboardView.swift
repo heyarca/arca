@@ -114,7 +114,8 @@ struct NotchDashboardHeader: View {
     private var focusPill: some View {
         HStack(spacing: 6) {
             FocusRing(score: score, isLive: isLive,
-                      lineWidth: 3, trackOpacity: 0.16)
+                      lineWidth: 3, trackOpacity: 0.16, palette: .notch)
+                .frame(width: 15, height: 15)
                 .frame(width: 18, height: 18)
             Text(score.map(String.init) ?? "—")
                 .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
