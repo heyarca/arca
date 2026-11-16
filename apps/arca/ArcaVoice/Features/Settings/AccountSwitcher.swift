@@ -88,6 +88,7 @@ struct AccountChip: View {
                 Image("MacAccountChevron").renderingMode(.template).resizable().scaledToFit()
                     .frame(width: 14, height: 14)
                     .foregroundStyle(ArcaTheme.mute)
+                    .accessibilityHidden(true)
                 }
             }
             .foregroundStyle(ArcaTheme.ink)
