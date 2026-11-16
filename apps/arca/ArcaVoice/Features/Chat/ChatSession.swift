@@ -29,8 +29,14 @@ final class ChatSession {
     @ObservationIgnored private var memoriesExtracted = false
     @ObservationIgnored private var hasNewTurns = false
     /// Extra grounding that rides every turn's system prompt — e.g. the full
-    /// meeting record when this chat is scoped to one session.
-    @ObservationIgnored private var contextBlock: String?
+    /// meeting record when this chat is scoped to one session. Built at the
+    /// start of each turn, so a turn sees the record as it is now.
+    @ObservationIgnored private var contextBlock: (@MainActor () -> String)?
+    /// The meeting note this chat may change through `edit_meeting_note`.
+    @ObservationIgnored private var noteStore: (any MeetingNoteStore)?
+    /// Note edits made during each assistant turn, by message id. Kept for the
+    /// open chat only; the reply text is what persists.
+    private(set) var noteEdits: [UUID: [MeetingNoteEditReceipt]] = [:]
 
     init(conversationId: String = UUID().uuidString) {
         self.conversationId = conversationId
@@ -57,9 +63,36 @@ final class ChatSession {
     }
 
     /// Scopes this conversation to a specific record (a meeting, a day log…):
-    /// the block is injected into the system prompt on every turn.
-    func attachContext(_ block: String) {
+    /// the block is rebuilt and injected into the system prompt on every turn.
+    /// With a note store, ARCA can also change that meeting's note.
+    func attachContext(_ block: @escaping @MainActor () -> String, noteStore: (any MeetingNoteStore)? = nil) {
         contextBlock = block
+        self.noteStore = noteStore
+    }
+
+    /// Puts the note back as it was before one edit, and says so in the
+    /// thread, so the next turn and a reopened chat both know.
+    func undoNoteEdit(_ receiptID: UUID, in messageID: UUID) {
+        guard let noteStore, var receipts = noteEdits[messageID],
+              let index = receipts.firstIndex(where: { $0.id == receiptID }) else { return }
+        let undone = MeetingNoteEditTool.undo(&receipts[index], store: noteStore)
+        noteEdits[messageID] = receipts
+        guard undone else { return }
+        let pairs = receipts[index].replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: ", ")
+        let text = L("노트를 고치기 전으로 되돌렸어요. (\(pairs))", "Put the note back as it was before that change. (\(pairs))")
+        messages.append(ChatMessage(role: .assistant, parts: [.text(text)]))
+        persist(role: "assistant", text: text)
+    }
+
+    private func editNote(inputJSON: String, liveID: UUID) -> (summary: String, result: String, ok: Bool) {
+        guard let noteStore else {
+            return (L("이 대화에서는 노트를 고칠 수 없어요", "This chat can't change a note"), "No meeting note in this chat.", false)
+        }
+        let outcome = MeetingNoteEditTool.run(inputJSON: inputJSON, store: noteStore)
+        if let receipt = outcome.receipt {
+            noteEdits[liveID, default: []].append(receipt)
+        }
+        return (outcome.summary, outcome.result, outcome.ok)
     }
 
     func restore(from entries: [ChatLogEntry]) {
@@ -85,6 +118,7 @@ final class ChatSession {
         messageDates = Dictionary(uniqueKeysWithValues: zip(messages, ordered).map { ($0.id, $1.createdAt) })
         draftText = ""
         inFlight = 0
+        noteEdits = [:]
         proposedBrowserTask = nil
         codexRunning = false
         memoriesExtracted = false
@@ -150,7 +184,8 @@ final class ChatSession {
         inFlight += 1
         Task { @MainActor in
             defer { inFlight -= 1 }
-            let decision = (try? await ChatRouter(apiKey: key).route(text, running: running.map(\.title))) ?? .answer
+            let decision = (try? await ChatRouter(apiKey: key).route(text, running: running.map(\.title),
+                                                                     editsNote: noteStore != nil)) ?? .answer
             switch decision {
             case .answer:
                 runTurn()
@@ -272,7 +307,7 @@ final class ChatSession {
         // 자동 녹음돼?" gets the app's answer, not generic advice.
         memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()
         if let contextBlock {
-            memoryBlock = "\n\n" + contextBlock + memoryBlock
+            memoryBlock = "\n\n" + contextBlock() + memoryBlock
         }
 
         // The live assistant turn: thoughts, tool steps and text stream into
@@ -344,10 +379,13 @@ final class ChatSession {
         return try await agent.turn(
             system: fullSystem,
             history: history,
-            tools: ChatToolbox.specs,
+            tools: ChatToolbox.specs + (noteStore == nil ? [] : [MeetingNoteEditTool.spec]),
             webSearch: true,
             execute: { name, inputJSON in
-                await ChatToolbox.execute(name: name, inputJSON: inputJSON)
+                if name == MeetingNoteEditTool.name {
+                    return await self.editNote(inputJSON: inputJSON, liveID: liveID)
+                }
+                return await ChatToolbox.execute(name: name, inputJSON: inputJSON)
             },
             onEvent: { event in
                 Task { @MainActor in self.apply(event, to: liveID) }

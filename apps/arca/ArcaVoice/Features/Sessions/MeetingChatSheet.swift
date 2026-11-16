@@ -56,7 +56,8 @@ struct MeetingChatSheet: View {
             if !stored.isEmpty {
                 chat.restore(from: stored)
             }
-            chat.attachContext(MeetingChatContext.block(for: session))
+            chat.attachContext({ MeetingChatContext.block(for: session) },
+                               noteStore: RecordingNoteStore(record: session))
             inputFocused = true
         }
         .onDisappear {
@@ -120,6 +121,11 @@ struct MeetingChatSheet: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(chat.messages) { message in
                         MeetingChatBubble(message: message).id(message.id)
+                        ForEach(chat.noteEdits[message.id] ?? []) { receipt in
+                            MeetingNoteEditRow(receipt: receipt) {
+                                chat.undoNoteEdit(receipt.id, in: message.id)
+                            }
+                        }
                     }
                     if chat.isThinking {
                         HStack(spacing: 8) {
@@ -214,6 +220,107 @@ private struct MeetingChatBubble: View {
     }
 }
 
+/// The line under a reply that changed the meeting note: what changed, where,
+/// and an Undo that puts the note back as it was before.
+struct MeetingNoteEditRow: View {
+    let receipt: MeetingNoteEditReceipt
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 16, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                    .foregroundStyle(ArcaTheme.ink)
+                if let detail {
+                    Text(detail)
+                        .arcaTypography(size: 13, lineHeight: 18)
+                        .foregroundStyle(ArcaTheme.dim)
+                        .textSelection(.enabled)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if receipt.canUndo && !receipt.undoBlocked {
+                Button(action: onUndo) {
+                    Text(L("되돌리기", "Undo"))
+                        .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
+                        .foregroundStyle(ArcaTheme.link)
+                        #if os(macOS)
+                        .contentShape(Rectangle())
+                        #endif
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                .arcaInteractiveCursor()
+                #endif
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch receipt.state {
+        case .applied: return receipt.undoBlocked ? "exclamationmark.circle" : "checkmark.circle.fill"
+        case .undone: return "arrow.uturn.backward.circle"
+        case .refused: return "exclamationmark.circle"
+        }
+    }
+
+    private var tint: Color {
+        switch receipt.state {
+        case .applied: return receipt.undoBlocked ? ArcaTheme.o1 : SettingsStatusColor.success
+        case .undone: return ArcaTheme.mute
+        case .refused: return ArcaTheme.o1
+        }
+    }
+
+    private var title: String {
+        switch receipt.state {
+        case .applied(let counts):
+            if receipt.undoBlocked {
+                return L("그 뒤로 노트가 바뀌어서 되돌리지 않았어요", "The note changed after this, so it wasn't undone")
+            }
+            return L("노트를 고쳤어요 · \(places(counts, korean: true))", "Updated the note · \(places(counts, korean: false))")
+        case .undone:
+            return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
+        case .refused(.ambiguous(_, let count)):
+            return L("노트의 \(count)곳에 있어서 바꾸지 않았어요", "Found in \(count) places, so nothing changed")
+        case .refused:
+            return L("노트에서 찾지 못해서 바꾸지 않았어요", "Not found in the note, so nothing changed")
+        }
+    }
+
+    private var detail: String? {
+        switch receipt.state {
+        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)):
+            return find
+        case .refused(.emptyFind):
+            return nil
+        case .applied, .undone:
+            return receipt.replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: "\n")
+        }
+    }
+
+    private func places(_ counts: MeetingNoteEdit.Counts, korean: Bool) -> String {
+        let parts: [(Int, String, String)] = [
+            (counts.summary, "요약", "in the summary"),
+            (counts.decisions, "결정", "in decisions"),
+            (counts.actionItems, "할 일", "in action items"),
+        ]
+        return parts.filter { $0.0 > 0 }
+            .map { korean ? "\($0.1) \($0.0)곳" : "\($0.0) \($0.2)" }
+            .joined(separator: ", ")
+    }
+}
+
 /// Builds the system-prompt grounding block for a meeting-scoped chat.
 enum MeetingChatContext {
     static func block(for session: RecordingSession, transcriptCap: Int = 24_000) -> String {
@@ -276,6 +383,7 @@ enum MeetingChatContext {
         }
 
         lines.append("\nGround every answer in this record. Reply in the user's language.")
+        lines.append("When the user corrects this note or asks to change it, change it yourself with edit_meeting_note, then say what changed. The transcript stays as recorded.")
         return lines.joined(separator: "\n")
     }
 }

@@ -45,7 +45,9 @@ public struct ChatRouter: Sendable {
     }
 
     /// `running` are the titles of tasks in flight, oldest first.
-    public func route(_ message: String, running: [String]) async throws -> Decision {
+    /// `editsNote`: this chat can change the open meeting's note itself, so a
+    /// correction to it is answered in the chat rather than started as a task.
+    public func route(_ message: String, running: [String], editsNote: Bool = false) async throws -> Decision {
         let tool: [String: Any] = [
             "name": "route",
             "description": "Decide how ARCA handles this chat message.",
@@ -64,7 +66,11 @@ public struct ChatRouter: Sendable {
             ] as [String: Any],
         ]
         let list = running.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
-        let text = "Running tasks:\n\(list.isEmpty ? "(none)" : list)\n\nMessage:\n\(message.prefix(1500))"
+        var text = "Running tasks:\n\(list.isEmpty ? "(none)" : list)\n\nMessage:\n\(message.prefix(1500))"
+        if editsNote {
+            text = "This chat is about one meeting and can edit the note of that meeting itself. A correction "
+                + "or a change to that note (\"it is X, not Y\") is mode=answer.\n\n" + text
+        }
         let body: [String: Any] = [
             "model": Self.model, "max_tokens": 200,
             "tools": [tool], "tool_choice": ["type": "tool", "name": "route"],
