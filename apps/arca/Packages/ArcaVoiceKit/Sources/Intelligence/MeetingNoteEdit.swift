@@ -258,8 +258,10 @@ public enum MeetingNoteEdit {
         let covered = edits.reduce(0) { count, edit in
             guard edit.op == .replace else { return count }
             let sectionCount = note.lines(edit.section).count
-            guard let pos = (try? Hashline.parseRef(edit.pos ?? edit.end ?? ""))?.line,
-                  let end = (try? Hashline.parseRef(edit.end ?? edit.pos ?? ""))?.line,
+            // As the engine reads them: an empty tag falls back to the other one.
+            let posText = Hashline.trim(edit.pos ?? ""), endText = Hashline.trim(edit.end ?? "")
+            guard let pos = (try? Hashline.parseRef(posText.isEmpty ? endText : posText))?.line,
+                  let end = (try? Hashline.parseRef(endText.isEmpty ? posText : endText))?.line,
                   pos >= 1, end >= 1, pos <= sectionCount, end <= sectionCount else { return count }
             return count + min(max(end - pos, 0), maxReplacedLines) + 1
         }
@@ -800,7 +802,7 @@ public enum MeetingNoteEditTool {
         let head = changes.sections.count == 1 ? "section" : "sections"
         let full = "\n\n" + changes.sections
             .map { "[\($0.rawValue)]\n\(after.taggedLines($0))" }
-            .joined()
+            .joined(separator: "\n\n")
         if full.count <= remaining {
             text += "\nFresh tags of the changed \(head) "
                 + "(use these for another \(name) call in this reply):" + full

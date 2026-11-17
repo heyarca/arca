@@ -45,6 +45,34 @@ import Testing
         #expect(deleted.note?.summaryMarkdown == "One\nThree")
     }
 
+    /// Each changed section has its own header in the result, so the tags of
+    /// one section are never read as part of the one before.
+    @Test func theResultSeparatesChangedSections() {
+        let before = note()
+        let store = FakeStore(before)
+        let outcome = MeetingNoteEditTool.run(inputJSON: json([
+            ["section": "summary", "op": "replace", "pos": tag(before, .summary, 2), "lines": ["Taeyang will send the recap."]],
+            ["section": "decisions", "op": "replace", "pos": tag(before, .decisions, 1), "lines": ["Taeyang owns the launch date."]],
+        ]), store: store)
+        #expect(outcome.ok)
+        #expect(outcome.result.contains("\n\n[summary]\n1#"))
+        #expect(outcome.result.contains("\n\n[decisions]\n1#"))
+    }
+
+    /// A replace whose `pos` is blank is the one line at `end`, and counts.
+    @Test func aReplaceWithOnlyEndCountsTowardsTheCap() {
+        let lines = (1...60).map { "line \($0)" }
+        let before = MeetingNoteSnapshot(summaryMarkdown: lines.joined(separator: "\n"), decisionsJSON: nil, actionItemsJSON: nil)
+        let range: [String: Any] = ["section": "summary", "op": "replace", "pos": tag(before, .summary, 1),
+                                    "end": tag(before, .summary, 40), "lines": ["x"]]
+        let endOnly: [String: Any] = ["section": "summary", "op": "replace", "pos": " ", "end": tag(before, .summary, 50),
+                                      "lines": ["y"]]
+        let store = FakeStore(before)
+        #expect(!MeetingNoteEditTool.run(inputJSON: json([range, endOnly]), store: store).ok)
+        #expect(store.note?.summaryMarkdown == before.summaryMarkdown)
+        #expect(MeetingNoteEditTool.run(inputJSON: json([range]), store: store).ok)
+    }
+
     // MARK: - Sections
 
     @Test func sectionsAreNumberedSeparately() {
