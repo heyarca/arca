@@ -30,8 +30,9 @@ enum MeetingDelegation {
         ], limit: 200_000)
 
         let source = "meeting:\(record.directoryName)"
+        let handedOff = TodoTask.macMiniHandoffPrefix + source
         let existing = (try? context.fetch(FetchDescriptor<TodoTask>(
-            predicate: #Predicate { $0.sourceRaw == source }))) ?? []
+            predicate: #Predicate { $0.sourceRaw == source || $0.sourceRaw == handedOff }))) ?? []
         // A re-summary writes fresh items without task links; the title is
         // what keeps it from filing the same to-do twice.
         var seen = Set(existing.map(\.title))
@@ -61,7 +62,7 @@ enum MeetingDelegation {
         RelaySync.shared.scheduleSync()
         TaskEngine.shared.proposeFromMeeting(record.title, tasks: created)
         Task { @MainActor in
-            for task in created {
+            for task in created where !task.isMacMiniHandoff {
                 await TaskEngine.shared.classify(task)
                 SummaryNotifier.scheduleDeadline(for: task)
                 // Looking something up sends nothing anywhere — ARCA just does

@@ -23,6 +23,7 @@ export async function meterCloud(
   email: string,
   kind: UsageKind,
   extra: { model?: string; audioSeconds?: number } = {},
+  opts: { record?: boolean } = {},
 ): Promise<Response | null> {
   const owner = `email:${email}`;
   const limits = LIMITS[kind];
@@ -48,6 +49,9 @@ export async function meterCloud(
       console.error("arca.cloud.meter_failed", err instanceof Error ? err.message : err);
     }
   }
-  await record({ owner, kind, ok: true, ...extra });
+  // `record: false` = check only; the caller writes the row once the call
+  // succeeded (the Studio path, so a failed or unreachable pass doesn't eat
+  // the user's monthly minutes).
+  if (opts.record !== false) await record({ owner, kind, ok: true, ...extra });
   return null;
 }

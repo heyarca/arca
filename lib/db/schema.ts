@@ -674,3 +674,62 @@ export const connectHandles = pgTable(
   },
   (table) => [primaryKey({ columns: [table.owner, table.relayOwnerId] })],
 );
+
+// Arca Max (M1): append-only event log + projects + runners. See docs/max and drizzle/0009_arca_max.sql.
+export const maxProjects = pgTable("max_projects", {
+  id: text("id").primaryKey(), // slug, e.g. "ring"
+  userId: uuid("user_id").notNull().references(() => users.id),
+  name: text("name").notNull(),
+  aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+  summary: text("summary").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const maxEvents = pgTable(
+  "max_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    projectId: text("project_id"),
+    kind: text("kind").notNull(),
+    actor: text("actor").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    refs: jsonb("refs").$type<string[]>().notNull().default([]),
+    clientId: text("client_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("max_events_user_id_idx").on(t.userId, t.id),
+    uniqueIndex("max_events_client_uq").on(t.userId, t.clientId).where(sql`client_id IS NOT NULL`),
+  ],
+);
+
+export const maxRunners = pgTable("max_runners", {
+  id: text("id").primaryKey(), // device id of the runner
+  userId: uuid("user_id").notNull().references(() => users.id),
+  caps: jsonb("caps").$type<string[]>().notNull().default([]),
+  lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Free-tier enrollments (`/api/arca/cloud/enroll`): one row per device handed
+ * a grant, so a renewal is told apart from a new identity and new identities
+ * can be counted per IP hash and per day. Created on first use by
+ * lib/arca/enrollments.ts (mirrors drizzle/0010_cloud_enrollments.sql).
+ */
+export const cloudEnrollments = pgTable(
+  "cloud_enrollments",
+  {
+    deviceId: text("device_id").primaryKey(),
+    /** sha256(ip + UTC day + server secret) — counts, can't identify. */
+    ipHash: text("ip_hash"),
+    platform: text("platform"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastEnrolledAt: timestamp("last_enrolled_at", { withTimezone: true }).notNull().defaultNow(),
+    enrollCount: integer("enroll_count").notNull().default(1),
+  },
+  (table) => [
+    index("cloud_enrollments_ip_created_idx").on(table.ipHash, table.createdAt),
+    index("cloud_enrollments_created_idx").on(table.createdAt),
+  ],
+);

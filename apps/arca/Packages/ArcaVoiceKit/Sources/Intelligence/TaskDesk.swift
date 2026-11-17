@@ -105,7 +105,9 @@ public final class TaskDesk {
         let tasks = (try? context.fetch(FetchDescriptor<TodoTask>(
             predicate: #Predicate { $0.stateRaw == running }))) ?? []
         // Only tasks this device was logging; a relayed `running` belongs to the Mac.
-        for task in tasks where !runningIDs.contains(task.uid) && !steps(for: task.uid).isEmpty {
+        // A hand-off's `running` is the Mac mini's, even though this device logs its steps.
+        for task in tasks where !runningIDs.contains(task.uid) && !task.isMacMiniHandoff
+            && !steps(for: task.uid).isEmpty {
             task.state = .failed
             log(task.uid, L("중단됨 · 다시 실행", "Interrupted · run again"), .interrupted)
             commit(task)

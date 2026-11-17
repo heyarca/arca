@@ -94,6 +94,21 @@ extension Color {
     }
 }
 
+// Compatibility tokens for mac-sync surfaces not redesigned in PR #13.
+enum ChatInk {
+    static let primary = ArcaTheme.ink
+    static let secondary = ArcaTheme.dim
+    static let tertiary = ArcaTheme.mute
+    static let muted = ArcaTheme.faint
+    static let accent = ArcaTheme.ember
+    static let onAccent = Color.white
+}
+
+enum ChatType {
+    static let body = ArcaFont.font(16)
+    static let small = ArcaFont.font(13)
+}
+
 // MARK: - Spacing / radius
 
 /// Multiples of 4. Reach for these before writing a raw number.

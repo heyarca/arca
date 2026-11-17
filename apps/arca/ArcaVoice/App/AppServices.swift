@@ -81,6 +81,18 @@ final class AppServices {
             #if DEBUG
             MeetingDelegation.seedIfRequested(context: container.mainContext)
             ActionPlanRunner.seedIfRequested(context: container.mainContext)
+            // `-arcaVoiceAsk "<text>"`: run the Arca에게 말하기 shortcut's own
+            // function end to end and write what it would say to
+            // Documents/voice-ask.txt (simulator checks against the real backend).
+            if let text = UserDefaults.standard.string(forKey: "arcaVoiceAsk"), !text.isEmpty {
+                let started = Date()
+                let reply = await ChatSession.askByVoice(text)
+                let line = String(format: "%.1fs\t%@\n", Date().timeIntervalSince(started), reply)
+                let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("voice-ask.txt")
+                let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                try? (old + line).write(to: url, atomically: true, encoding: .utf8)
+            }
             #endif
         }
         // Body + focus tracking. Starts read-only and battery-free: on iOS it

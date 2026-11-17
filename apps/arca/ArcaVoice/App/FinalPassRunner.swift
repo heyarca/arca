@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Observation
 import SwiftData
 import ArcaVoiceKit
 #if os(iOS)
@@ -8,15 +9,85 @@ import UIKit
 
 /// Runs the background quality pass for a stored session (used by both live
 /// recordings and Watch transfers), then optionally auto-sends the summary email.
+/// Where each recording's final pass is right now, for the detail screen.
+///
+/// The pass is held in memory; the session row only says `.ready` +
+/// `qualityPassPending`. Without this the screen showed "받아쓰기가 아직
+/// 없어요 … 인터넷이 연결되면 다시 시도해요" over a pass that was uploading at
+/// that moment, and the retry button silently did nothing.
+@MainActor @Observable
+final class FinalPassStatus {
+    static let shared = FinalPassStatus()
+
+    enum Phase: Equatable {
+        /// Waiting for another recording's pass to finish.
+        case queued
+        /// Converting the audio before upload.
+        case preparing
+        /// `done` of `total` five-minute chunks back (0/0 until the count is known).
+        case transcribing(done: Int, total: Int)
+        /// The transcript is saved; speaker names and notes are being written.
+        case summarizing
+    }
+
+    private(set) var phases: [String: Phase] = [:]
+
+    func phase(_ directoryName: String) -> Phase? { phases[directoryName] }
+
+    func set(_ directoryName: String, _ phase: Phase?) {
+        // Progress only moves forward while the same pass runs.
+        if case .summarizing? = phases[directoryName], case .transcribing? = phase { return }
+        if case .transcribing(let done, let total)? = phase,
+           case .transcribing(let oldDone, let oldTotal)? = phases[directoryName],
+           total == oldTotal, done < oldDone { return }
+        phases[directoryName] = phase
+    }
+
+    /// The line under the spinner.
+    static func line(for phase: Phase) -> String {
+        switch phase {
+        case .queued:
+            return L("다른 녹음을 먼저 받아 적고 있어요. 곧 시작해요.",
+                     "Transcribing another recording first. This one is next.")
+        case .preparing:
+            return L("받아쓸 준비를 하고 있어요.", "Getting the audio ready.")
+        case .transcribing(let done, let total) where total > 0:
+            return L("받아 적는 중이에요 (\(done)/\(total)). 앱을 열어두면 더 빨라요.",
+                     "Transcribing (\(done)/\(total)). Keeping ARCA open makes it faster.")
+        case .transcribing:
+            return L("받아 적는 중이에요. 앱을 열어두면 더 빨라요.",
+                     "Transcribing. Keeping ARCA open makes it faster.")
+        case .summarizing:
+            return L("회의록을 정리하는 중이에요.", "Writing up the notes.")
+        }
+    }
+}
+
 @MainActor
 enum FinalPassRunner {
-    /// Sessions whose pass is running right now, keyed by directory name.
+    /// Sessions whose pass is running right now, keyed by directory name, with
+    /// the token of the pass that owns the claim.
     ///
     /// The retry sweep runs at launch, on every `didBecomeActive`, and on
     /// network changes — without this, coming back to the app during a long
     /// pass would start a second one over the same audio, bill for it twice,
-    /// and race to rewrite the transcript.
-    private static var inFlight: Set<String> = []
+    /// and race to rewrite the transcript. The token is what lets a stalled
+    /// pass be replaced: the old one's cleanup must not release the new one's
+    /// claim.
+    private static var inFlight: [String: UUID] = [:]
+    private static var passTasks: [String: Task<Void, Never>] = [:]
+    /// When each running pass last moved (started, or finished a chunk).
+    private static var lastProgress: [String: Date] = [:]
+    /// Chunk progress per audio file, summed per session for the status line.
+    private static var fileProgress: [String: [URL: (done: Int, total: Int)]] = [:]
+
+    /// No chunk finished for this long while uploading means the pass is
+    /// stuck, not slow. A five-minute chunk takes 10–30 s; the slowest seen
+    /// was 132 s on cellular with nine uploads at once. The usual cause is the
+    /// app having been in the background: iOS treats uploads started there as
+    /// discretionary and holds them until Wi-Fi (one tester's chunks reached
+    /// the server 30 and 80 minutes after the app last ran).
+    static let stallAfter: TimeInterval = 300
 
     static func run(
         record: RecordingSession,
@@ -27,22 +98,51 @@ enum FinalPassRunner {
         rosterSnapshots: [RosterSnapshot] = [],
         recordingStartedAt: Date? = nil,
         engine: TranscriptionEngine? = nil,
-        announceFailure: Bool = false
+        announceFailure: Bool = false,
+        urgent: Bool = false
     ) {
-        guard !inFlight.contains(record.directoryName) else {
-            DebugTrace.log("final pass: already running for \(record.directoryName), skipping")
+        let dir = record.directoryName
+        guard inFlight[dir] == nil else {
+            DebugTrace.log("final pass: already running for \(dir), skipping")
             return
         }
         // Claimed up front, not on failure: if the app is quit or crashes while
         // the pass is running, this is the only thing left saying the
         // recording is still owed a transcript.
         record.qualityPassPending = true
-        inFlight.insert(record.directoryName)
-        Task { @MainActor in
+        let token = UUID()
+        inFlight[dir] = token
+        lastProgress[dir] = .now
+        installProgressSink()
+        FinalPassStatus.shared.set(dir, .queued)
+        // The recording just stopped, or the user tapped retry: ahead of the
+        // background sweep's backlog.
+        let urgent = urgent || announceFailure
+        passTasks[dir] = Task { @MainActor in
             // Every exit below releases the retry slot: success, empty result,
-            // and failure alike. Leaking one would freeze that recording out of
-            // all future retries.
-            defer { inFlight.remove(record.directoryName) }
+            // failure and cancellation alike. Leaking one would freeze that
+            // recording out of all future retries.
+            defer {
+                if inFlight[dir] == token {
+                    inFlight[dir] = nil
+                    passTasks[dir] = nil
+                    lastProgress[dir] = nil
+                    fileProgress[dir] = nil
+                    FinalPassStatus.shared.set(dir, nil)
+                }
+                // The session only crosses the relay once it is `.ready`; don't
+                // wait for the next foreground for that to happen.
+                RelaySync.shared.scheduleSync(after: 3)
+            }
+            // One pass at a time. The sweep used to start every owed recording
+            // at once — eleven five-minute uploads in parallel from one phone
+            // on cellular — so each took 30–130 s, past the request timeout,
+            // and the retries piled on more.
+            guard await acquireSlot(dir, urgent: urgent) else { return }
+            defer { releaseSlot() }
+            guard !Task.isCancelled, inFlight[dir] == token else { return }
+            lastProgress[dir] = .now
+            FinalPassStatus.shared.set(dir, .preparing)
             #if os(iOS)
             // The uploads themselves run on a background URLSession, which
             // `nsurlsessiond` finishes out of process — that is what actually
@@ -61,12 +161,107 @@ enum FinalPassRunner {
                 markUnreadable(record)
                 return
             }
+            FinalPassStatus.shared.set(dir, .transcribing(done: 0, total: 0))
             await process(record: record, files: files, userNotes: userNotes,
                           ownerName: ownerName, languageHints: languageHints,
                           rosterSnapshots: rosterSnapshots,
                           recordingStartedAt: recordingStartedAt, engine: engine,
                           announceFailure: announceFailure)
         }
+    }
+
+    // MARK: - One pass at a time
+
+    private static var slotBusy = false
+    private static var slotWaiters: [(dir: String, continuation: CheckedContinuation<Bool, Never>)] = []
+
+    /// Waits for the single pass slot. False if the waiting task was cancelled.
+    private static func acquireSlot(_ dir: String, urgent: Bool) async -> Bool {
+        if !slotBusy {
+            slotBusy = true
+            return true
+        }
+        let granted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            if urgent { slotWaiters.insert((dir, continuation), at: 0) } else { slotWaiters.append((dir, continuation)) }
+        }
+        if Task.isCancelled {
+            if granted { releaseSlot() }
+            return false
+        }
+        return granted
+    }
+
+    /// Moves a queued pass to the front: the user is looking at that recording.
+    private static func promote(_ dir: String) {
+        guard let index = slotWaiters.firstIndex(where: { $0.dir == dir }), index > 0 else { return }
+        slotWaiters.insert(slotWaiters.remove(at: index), at: 0)
+    }
+
+    private static func releaseSlot() {
+        if slotWaiters.isEmpty {
+            slotBusy = false
+        } else {
+            slotWaiters.removeFirst().continuation.resume(returning: true)
+        }
+    }
+
+    // MARK: - Progress and stalls
+
+    private static var progressSinkInstalled = false
+
+    /// Chunk progress from the transcriber, mapped back to the session that
+    /// owns the file.
+    private static func installProgressSink() {
+        guard !progressSinkInstalled else { return }
+        progressSinkInstalled = true
+        TranscriptionProgress.sink = { file, done, total in
+            Task { @MainActor in FinalPassRunner.recordProgress(file: file, done: done, total: total) }
+        }
+    }
+
+    private static func recordProgress(file: URL, done: Int, total: Int) {
+        // Session directories hold the channel files; `part-N/` holds resumed
+        // parts. Either way the session is the first directory under the root.
+        let root = SessionPaths.sessionsRoot.standardizedFileURL.path
+        let path = file.standardizedFileURL.path
+        guard path.hasPrefix(root) else { return }
+        let rest = path.dropFirst(root.count).split(separator: "/")
+        guard let dir = rest.first.map(String.init), inFlight[dir] != nil else { return }
+        lastProgress[dir] = .now
+        // Negative = this file's uploads ended in an error (a fallback may run).
+        fileProgress[dir, default: [:]][file] = total < 0 ? nil : (done, total)
+        let parts = fileProgress[dir]!.values
+        FinalPassStatus.shared.set(dir, .transcribing(done: parts.reduce(0) { $0 + $1.done },
+                                                      total: parts.reduce(0) { $0 + $1.total }))
+    }
+
+    /// Whether this recording's pass is running and has stopped moving: a
+    /// pass suspended mid-upload whose transfers the system is holding.
+    static func isStalled(_ directoryName: String) -> Bool {
+        guard inFlight[directoryName] != nil, slotHolder(directoryName),
+              let last = lastProgress[directoryName] else { return false }
+        return Date.now.timeIntervalSince(last) > stallAfter
+    }
+
+    /// Uploading chunks: the only stage that can hang. Correction, speaker
+    /// names and notes run on the in-process network, which fails (and
+    /// retries) rather than waiting forever, and reports no chunk progress —
+    /// treating it as stalled would restart a pass that's nearly done.
+    private static func slotHolder(_ directoryName: String) -> Bool {
+        guard case .transcribing = FinalPassStatus.shared.phase(directoryName) else { return false }
+        return (fileProgress[directoryName] ?? [:]).values.contains { $0.total > 0 && $0.done < $0.total }
+    }
+
+    /// Cancels a stalled pass so the caller can start a fresh one. Finished
+    /// chunks are in `UploadResultCache`, so the new pass only sends the rest.
+    private static func abandonStalledPass(_ directoryName: String) {
+        DebugTrace.log("final pass: \(directoryName) made no progress for \(Int(stallAfter))s — restarting")
+        passTasks[directoryName]?.cancel()
+        passTasks[directoryName] = nil
+        inFlight[directoryName] = nil
+        lastProgress[directoryName] = nil
+        fileProgress[directoryName] = nil
+        FinalPassStatus.shared.set(directoryName, nil)
     }
 
     /// The pass itself, once the audio is in its final format.
@@ -100,6 +295,7 @@ enum FinalPassRunner {
         if engine == nil, record.segments.contains(where: \.isFinal),
            summaryPendingLeads.contains(where: { record.processingError?.hasPrefix($0) == true }),
            (record.note?.summaryMarkdown ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            FinalPassStatus.shared.set(record.directoryName, .summarizing)
             await summarizeStoredTranscript(record: record, ownerName: ownerName)
             return
         }
@@ -128,13 +324,20 @@ enum FinalPassRunner {
             // so transcription spells them right.
             let rosterNames = RosterNameMapper.participantNames(
                 in: rosterSnapshots, ownerName: ownerName)
+            nonisolated(unsafe) let pending = record
             let output = try await pipeline.process(
                 files: files,
                 ownerName: ownerName,
                 hints: TranscriptHints(vocabulary: rosterNames, languageCodes: languageHints,
                                        keyterms: BrainClient.cachedContext?.glossary ?? []),
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
-                liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback)
+                liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback,
+                onTranscribed: { transcript in
+                    await MainActor.run { saveEarlyTranscript(transcript, to: pending) }
+                })
+            // Replaced by a fresh pass while this one was waiting: whatever it
+            // got back is from a torn-down upload and must not be written.
+            try Task.checkCancellation()
 
             // The on-device transcript is the only copy of what was said.
             // Replace it ONLY once the cloud pass has actually produced
@@ -262,6 +465,18 @@ enum FinalPassRunner {
                 // Last: one more model call, and nothing the user is waiting on.
                 await rememberFromMeeting(record: record, notes: notes)
             }
+        } catch is CancellationError {
+            // Replaced by a fresh pass (stall) or the app is going away. Not a
+            // failure: the recording stays owed and the cache keeps the chunks.
+            record.state = .ready
+            record.qualityPassPending = true
+            try? record.modelContext?.save()
+            DebugTrace.log("final pass: \(record.directoryName) cancelled, still pending")
+        } catch where Task.isCancelled {
+            // The pipeline reports a cancelled channel as a channel failure.
+            record.state = .ready
+            record.qualityPassPending = true
+            try? record.modelContext?.save()
         } catch {
             // Cutting the audio into upload chunks failed. If the file itself
             // can't be decoded end to end, no retry will ever fix it; any other
@@ -277,10 +492,16 @@ enum FinalPassRunner {
             // missing, so mark the session for retry rather than final.
             record.state = .ready
             record.qualityPassPending = true
-            record.processingError = L(
-                "정확한 전사를 아직 못 했어요 (\(error.localizedDescription)). 기기에서 만든 전사는 그대로 있어요. 인터넷이 연결되면 다시 시도해요.",
-                "The accurate transcript isn't ready yet (\(error.localizedDescription)). Your on-device transcript is safe. I'll retry once you're online.")
+            record.processingError = failureMessage(error, hasLiveTranscript: !record.segments.isEmpty)
             try? record.modelContext?.save()
+            DebugTrace.log("final pass: \(record.directoryName) failed — \(error.localizedDescription)")
+            // Failures used to stay on the phone: the server only ever saw the
+            // successful chunk uploads, so a meeting that never transcribed
+            // looked healthy from the Mac mini.
+            // `transcript_ready` with ok=false: a kind `/api/brain/events`
+            // already accepts, so today's server records the row; `error`
+            // rides along for when it stores the text.
+            BrainClient.trackFailure("transcript_ready", error: "final pass: \(error.localizedDescription)")
             // Once, for the recording the user just finished. Retries run on
             // every launch and foreground; announcing each one is what filled
             // the lock screen. The library row still shows the error.
@@ -288,6 +509,46 @@ enum FinalPassRunner {
                 SummaryNotifier.processingFailed(record: record, message: error.localizedDescription)
             }
         }
+    }
+
+    /// Writes the final transcript as soon as it exists, ahead of attribution
+    /// and notes, marked "summary owed" so a pass killed after this point
+    /// resumes with `summarizeStoredTranscript` instead of transcribing again.
+    /// The end of the pass rewrites these rows with named speakers.
+    private static func saveEarlyTranscript(_ transcript: AttributedTranscript, to record: RecordingSession) {
+        guard !Task.isCancelled, !transcript.turns.isEmpty else { return }
+        let produced = Set(transcript.turns.map { $0.channel.rawValue })
+        record.segments.removeAll { produced.contains($0.channelRaw) }
+        for turn in transcript.turns {
+            record.segments.append(StoredSegment(
+                text: turn.text, start: turn.start, end: turn.end, channel: turn.channel,
+                speakerKey: transcript.speakerNames[turn.speakerKey] ?? turn.speakerKey,
+                isFinal: true))
+        }
+        record.state = .ready
+        record.qualityPassPending = true
+        record.processingError = summaryPendingMessage(L("회의록을 쓰는 중", "writing the notes"))
+        record.touch()
+        try? record.modelContext?.save()
+        FinalPassStatus.shared.set(record.directoryName, .summarizing)
+        DebugTrace.log("final pass: \(record.directoryName) transcript saved (\(transcript.turns.count) turns), notes next")
+    }
+
+    /// What the detail screen says when the pass failed: what went wrong in
+    /// plain words, then the actual error, so a screenshot is enough to debug.
+    static func failureMessage(_ error: Error, hasLiveTranscript: Bool) -> String {
+        let raw = error.localizedDescription
+        let plain = UserFacingError.message(for: (error as? OpenAITranscriptionError).flatMap {
+            if case .transport(let inner) = $0 { return inner } else { return nil }
+        } ?? error)
+        let head = hasLiveTranscript
+            ? L("정확한 받아쓰기를 아직 못 했어요. 녹음 중에 만든 받아쓰기는 그대로 있어요.",
+                "The accurate transcript isn't ready yet. The transcript made while recording is safe.")
+            : L("받아쓰기를 못 했어요. 오디오는 이 기기에 그대로 있어요.",
+                "Transcription failed. The audio is still on this device.")
+        let tail = L("자동으로 다시 시도해요.", "I'll retry automatically.")
+        let detail = plain == raw ? raw : "\(plain) (\(raw))"
+        return "\(head) \(tail)\n\(L("이유", "Reason")): \(String(detail.prefix(300)))"
     }
 
     private static func markUnreadable(_ record: RecordingSession) {
@@ -357,7 +618,7 @@ enum FinalPassRunner {
     static func compactLeftoverRecordings(context: ModelContext) {
         let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
         for record in sessions where record.state != .recording && record.state != .processing
-            && !record.qualityPassPending && !inFlight.contains(record.directoryName) {
+            && !record.qualityPassPending && inFlight[record.directoryName] == nil {
             let directory = SessionPaths.directory(for: record.directoryName)
             let cafs = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
                 .filter(AudioFinalizer.isRecordingFile)
@@ -377,9 +638,10 @@ enum FinalPassRunner {
                 }
             }
             guard !toCompact.isEmpty else { continue }
-            inFlight.insert(record.directoryName)
+            let token = UUID()
+            inFlight[record.directoryName] = token
             Task { @MainActor in
-                defer { inFlight.remove(record.directoryName) }
+                defer { if inFlight[record.directoryName] == token { inFlight[record.directoryName] = nil } }
                 _ = await compactRecordingFiles(record: record, files: toCompact)
             }
         }
@@ -641,13 +903,22 @@ enum FinalPassRunner {
                       userInitiated: Bool = false) -> Bool {
         guard record.state != .recording, record.state != .processing,
               !record.audioAssets.isEmpty,
-              record.directoryName != AppServices.shared.coordinator.activeDirectoryName,
-              !inFlight.contains(record.directoryName) else { return false }
+              record.directoryName != AppServices.shared.coordinator.activeDirectoryName else { return false }
+        // Running, unless it has stopped moving: a pass suspended mid-upload
+        // never resumes on its own, and it used to hold the slot forever, so
+        // neither the sweep nor the button could start a fresh one until the
+        // app was force-quit.
+        let stalled = isStalled(record.directoryName)
+        if inFlight[record.directoryName] != nil, !stalled {
+            if userInitiated { promote(record.directoryName) }
+            return false
+        }
         let previous = attempts[record.directoryName]
-        if !userInitiated, engine == nil, let previous,
+        if !userInitiated, !stalled, engine == nil, let previous,
            Date.now.timeIntervalSince(previous.last) < retryDelay(afterAttempts: previous.count) {
             return false
         }
+        if stalled { abandonStalledPass(record.directoryName) }
         attempts[record.directoryName] = ((previous?.count ?? 0) + 1, .now)
         var files: [CaptureChannel: URL] = [:]
         for asset in record.audioAssets {
@@ -660,7 +931,7 @@ enum FinalPassRunner {
         run(record: record, files: files,
             userNotes: record.note?.roughMarkdown,
             ownerName: ownerName, languageHints: languageHints,
-            engine: engine)
+            engine: engine, urgent: userInitiated)
         return true
     }
 

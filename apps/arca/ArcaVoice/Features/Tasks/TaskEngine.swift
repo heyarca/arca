@@ -1,6 +1,9 @@
 import Foundation
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Classifies tasks (autonomy judgment) and runs the ones ARCA is allowed to
 /// "toss" — research/draft via Claude anywhere; send/broad via Codex on the
@@ -28,6 +31,13 @@ final class TaskEngine {
         guard desk == nil else { return }
         let desk = TaskDesk(context: context, work: { [weak self] task, draftOnly, log in
             guard let self else { throw TaskError.noKey }
+            #if os(iOS)
+            // A task started from the shortcut runs with the app in the
+            // background; ask iOS for the extra minute it allows.
+            // ponytail: ~30s of background time; longer work finishes when the app is next opened.
+            let bg = UIApplication.shared.beginBackgroundTask(withName: "arca-task")
+            defer { UIApplication.shared.endBackgroundTask(bg) }
+            #endif
             return try await self.work(task, draftOnly: draftOnly, log: log)
         }, send: { [weak self] task in
             guard let self else { throw TaskError.noKey }
@@ -37,6 +47,13 @@ final class TaskEngine {
             guard let self else { return }
             if self.deskRunning > desk.runningCount, task.state == .done || task.state == .needsUser {
                 self.lastFinishedAt = .now
+                #if os(iOS)
+                // A task asked for by voice: the shortcut already said "맡겼어요",
+                // so the finish (or the draft waiting for 승인) is a notification.
+                if task.sourceRaw == ChatSession.voiceTaskSource {
+                    SummaryNotifier.taskHandled(title: task.title, needsReview: task.state == .needsUser)
+                }
+                #endif
             }
             self.deskRunning = desk.runningCount
             RelaySync.shared.scheduleSync()
@@ -47,6 +64,7 @@ final class TaskEngine {
 
     /// Starts (or restarts) a chat task on the desk.
     func start(_ task: TodoTask) {
+        guard !task.isMacMiniHandoff else { return }   // the Mac mini runs these
         // 맡기기 on something ARCA judged "yours" is the user's say-so — run
         // it, but as a draft that waits for them.
         if task.actionKind == .manual { task.actionKind = .broad }
@@ -88,6 +106,9 @@ final class TaskEngine {
 
     /// Runs ARCA's autonomy judgment for a task and stores the verdict.
     func classify(_ task: TodoTask) async {
+        // A hand-off is already decided: the Mac mini does it. Its rationale is
+        // what keeps the Mac app's agent off it, so never overwrite it.
+        guard !task.isMacMiniHandoff else { return }
         guard let key = anthropicKey else {
             task.autonomyRationale = L("Anthropic 키가 없어요. 설정에서 키를 넣어 주세요",
                                        "No Anthropic key. Add one in Settings")
@@ -96,6 +117,7 @@ final class TaskEngine {
         do {
             let j = try await AutonomyClassifier(apiKey: key, model: model)
                 .classify(title: task.title, detail: task.detail)
+            guard !task.isMacMiniHandoff else { return }   // handed off while judging
             task.actionKind = j.actionKind
             task.urgency = j.urgency
             task.autonomyRationale = j.rationale
@@ -105,6 +127,7 @@ final class TaskEngine {
             try? task.modelContext?.save()
             RelaySync.shared.scheduleSync()
         } catch {
+            guard !task.isMacMiniHandoff else { return }
             task.autonomyRationale = L("분류 실패: \(Self.friendlyMessage(for: error))",
                                        "Couldn't classify: \(Self.friendlyMessage(for: error))")
         }
@@ -114,6 +137,7 @@ final class TaskEngine {
     /// `approved` is the user's explicit "네" to "대신 처리할까요?" — that yes is
     /// the permission, so the global autonomy level doesn't gate it.
     func toss(_ task: TodoTask, approved: Bool = false) {
+        guard !task.isMacMiniHandoff else { return }   // the Mac mini runs these
         guard approved ? !task.actionKind.isManual : task.isTossable() else { return }
         task.state = .running
         task.resultMarkdown = L("▸ 시작했어요", "▸ Started")

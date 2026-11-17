@@ -97,7 +97,8 @@ public struct ProcessingPipeline: Sendable {
         ownerName: String,
         hints: TranscriptHints = TranscriptHints(),
         userNotes: String? = nil,
-        liveFallback: AttributedTranscript? = nil
+        liveFallback: AttributedTranscript? = nil,
+        onTranscribed: (@Sendable (AttributedTranscript) async -> Void)? = nil
     ) async throws -> Output {
         // One dead channel (empty mic file, corrupt tap) must not sink the
         // whole pass — transcribe per channel, keep what succeeds, and only
@@ -175,6 +176,16 @@ public struct ProcessingPipeline: Sendable {
                           notes: nil,
                           emptyReason: transcribedChannels == 0 ? .noAudioCaptured : .noSpeechFound,
                           channelErrors: channelErrors)
+        }
+
+        // The words are in hand. Attribution and notes are several more model
+        // calls on the in-process network, which doesn't survive the app being
+        // suspended and killed — hand the transcript over now, so a kill from
+        // here on costs the summary, not the meeting.
+        if source == .finalPass, let onTranscribed {
+            var early = merged
+            if !groupSegments { early.turns = Self.grouped(early.turns) }
+            await onTranscribed(early)
         }
 
         var attributed = false

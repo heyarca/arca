@@ -10,11 +10,47 @@ options:
 packages:
   ArcaVoiceKit:
     path: Packages/ArcaVoiceKit
+  ArcaMaxKit:
+    path: Packages/ArcaMaxKit
   PostHog:
     url: https://github.com/PostHog/posthog-ios.git
     from: 3.0.0
 
 targets:
+  # Arca Max (작업명) — 대화 하나로 모든 작업. 화면만, 판단·실행은 러너(services/arca-runner).
+  ARCA-Max:
+    type: application
+    supportedDestinations: [macOS]
+    sources:
+      - path: ArcaMax
+      # The live pet, shared with ARCA (plain SwiftUI, no ArcaTheme). Sprites are copied into ArcaMax/Assets.xcassets.
+      - path: ArcaVoice/DesignSystem/ArcaPet.swift
+    dependencies:
+      - package: ArcaMaxKit
+        product: ArcaMaxKit
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    info:
+      path: ArcaMax/Support/Info.plist
+      properties:
+        CFBundleDisplayName: Arca Max
+        NSMicrophoneUsageDescription: "말로 Arca에게 일을 맡길 때 마이크를 써요. 소리는 이 Mac에서 바로 글자로 바뀌고, 녹음 파일은 어디에도 보내지 않아요."
+        NSSpeechRecognitionUsageDescription: "말한 내용을 이 Mac 안에서 글자로 바꿔 Arca에게 보내요."
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "15.0"
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_NAME: Arca Max
+        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.max
+        DEVELOPMENT_TEAM: Q85V836Q45
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: true
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_ENTITLEMENTS: ArcaVoice/Support/ArcaVoice-macOS.entitlements
+
   MarkdownTests:
     type: bundle.unit-test
     platform: macOS
@@ -57,6 +93,9 @@ targets:
       properties:
         CFBundleDisplayName: ARCA
         CFBundleVersion: "33"
+        INAlternativeAppNames:
+          - INAlternativeAppName: 아카
+          - INAlternativeAppName: 아르카
         UIAppFonts:
           - PlusJakartaSans-Regular.ttf
           - PlusJakartaSans-Medium.ttf

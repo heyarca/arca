@@ -234,23 +234,71 @@ public enum BrainClient {
     static let eventQueueKey = "brainEventQueue"
 
     struct EventBody: Encodable {
-        struct E: Encodable { let kind: String }
+        struct E: Encodable {
+            let kind: String
+            /// Only on failures, so success events encode exactly as before.
+            var ok: Bool?
+            var error: String?
+        }
         let events: [E]
+    }
+
+    /// One queued event. Stored as a bare kind string when it's a success, so
+    /// queues written by older builds still decode.
+    struct QueuedEvent: Codable, Equatable {
+        var kind: String
+        var error: String?
+
+        init(kind: String, error: String? = nil) {
+            self.kind = kind
+            self.error = error
+        }
+
+        init(from decoder: Decoder) throws {
+            if let kind = try? decoder.singleValueContainer().decode(String.self) {
+                self.init(kind: kind)
+                return
+            }
+            let keyed = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(kind: try keyed.decode(String.self, forKey: .kind),
+                      error: try keyed.decodeIfPresent(String.self, forKey: .error))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            if let error {
+                var keyed = encoder.container(keyedBy: CodingKeys.self)
+                try keyed.encode(kind, forKey: .kind)
+                try keyed.encode(error, forKey: .error)
+            } else {
+                var single = encoder.singleValueContainer()
+                try single.encode(kind)
+            }
+        }
+
+        private enum CodingKeys: String, CodingKey { case kind, error }
     }
 
     /// Pure: the request body for a batch of event kinds (the server stamps `at`).
     static func eventsPayload(_ kinds: [String]) -> Data? {
-        guard !kinds.isEmpty else { return nil }
-        return try? encoder.encode(EventBody(events: kinds.map { .init(kind: $0) }))
+        eventsPayload(events: kinds.map { QueuedEvent(kind: $0) })
     }
 
-    static func pendingEventKinds() -> [String] {
+    static func eventsPayload(events: [QueuedEvent]) -> Data? {
+        guard !events.isEmpty else { return nil }
+        return try? encoder.encode(EventBody(events: events.map {
+            .init(kind: $0.kind, ok: $0.error == nil ? nil : false, error: $0.error)
+        }))
+    }
+
+    static func pendingEventKinds() -> [String] { pendingEvents().map(\.kind) }
+
+    static func pendingEvents() -> [QueuedEvent] {
         guard let text = AccountDefaults.string(eventQueueKey), let data = text.data(using: .utf8) else { return [] }
-        return (try? decoder.decode([String].self, from: data)) ?? []
+        return (try? decoder.decode([QueuedEvent].self, from: data)) ?? []
     }
 
-    private static func saveQueue(_ kinds: [String]) {
-        let capped = Array(kinds.suffix(500))
+    private static func saveQueue(_ events: [QueuedEvent]) {
+        let capped = Array(events.suffix(500))
         if let data = try? encoder.encode(capped), let text = String(data: data, encoding: .utf8) {
             AccountDefaults.set(text, for: eventQueueKey)
         }
@@ -266,7 +314,17 @@ public enum BrainClient {
     public static func track(_ kind: String) {
         onTrack?(kind)
         guard isAvailable else { return }
-        saveQueue(pendingEventKinds() + [kind])
+        saveQueue(pendingEvents() + [QueuedEvent(kind: kind)])
+        Task.detached(priority: .utility) { await flushEvents() }
+    }
+
+    /// Records a failure (`ok=false` with the error text) so it shows up next
+    /// to the successes server-side. A failed final pass used to be visible
+    /// only on the phone that had it.
+    public static func trackFailure(_ kind: String, error: String) {
+        onTrack?(kind)
+        guard isAvailable else { return }
+        saveQueue(pendingEvents() + [QueuedEvent(kind: kind, error: String(error.prefix(300)))])
         Task.detached(priority: .utility) { await flushEvents() }
     }
 
@@ -274,10 +332,10 @@ public enum BrainClient {
     /// failure — in which case the queue is kept for the next attempt.
     @discardableResult
     public static func flushEvents() async -> Int? {
-        let queued = pendingEventKinds()
+        let queued = pendingEvents()
         guard !queued.isEmpty, var request = request("events", method: "POST") else { return nil }
         let batch = Array(queued.prefix(100))
-        guard let body = eventsPayload(batch) else { return nil }
+        guard let body = eventsPayload(events: batch) else { return nil }
         request.httpBody = body
         struct Reply: Decodable { let accepted: Int }
         guard let (data, response) = try? await URLSession.shared.data(for: request),

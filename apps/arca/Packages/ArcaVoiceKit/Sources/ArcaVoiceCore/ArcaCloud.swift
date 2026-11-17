@@ -119,8 +119,38 @@ public enum ArcaCloud {
     /// anything is configured, and a failure just leaves things as they were.
     @discardableResult
     public static func enrollIfNeeded() async -> Bool {
-        if inviteToken != nil { return true }
+        // A free-tier grant is renewed in its last 30 days (same device id,
+        // so the server sees a known device). A personal invite is never
+        // touched. Before this, an expired free grant stayed stored forever
+        // and every cloud call 401'd, so the server could not shorten grants.
+        if let token = inviteToken {
+            guard isFreeTier, freeGrantNeedsRenewal(token) else { return true }
+            if await enroll() { return true }
+            return !freeGrantExpired(token)
+        }
         if KeychainStore.get(.anthropic)?.isEmpty == false { return true }
+        return await enroll()
+    }
+
+    public static let freeGrantRenewalWindow: TimeInterval = 30 * 86_400
+
+    public static func freeGrantExpiry(_ code: String) -> Date? {
+        let parts = code.split(separator: ".")
+        guard parts.count >= 3, let exp = TimeInterval(parts[parts.count - 2]) else { return nil }
+        return Date(timeIntervalSince1970: exp)
+    }
+
+    public static func freeGrantNeedsRenewal(_ code: String, now: Date = .now) -> Bool {
+        guard let expiry = freeGrantExpiry(code) else { return false }
+        return expiry.timeIntervalSince(now) < freeGrantRenewalWindow
+    }
+
+    public static func freeGrantExpired(_ code: String, now: Date = .now) -> Bool {
+        guard let expiry = freeGrantExpiry(code) else { return false }
+        return expiry <= now
+    }
+
+    private static func enroll() async -> Bool {
         var request = URLRequest(url: baseURL.appendingPathComponent("enroll"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")

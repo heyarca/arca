@@ -26,7 +26,7 @@ struct OnboardingView: View {
     @FocusState private var nameFocused: Bool
     @FocusState private var companionFocused: Bool
 
-    private let pageCount = 7
+    private let pageCount = 8
 
     #if DEBUG
     /// `-onboardingPage 2` opens straight to that page. Reviewing this flow
@@ -57,7 +57,8 @@ struct OnboardingView: View {
                 // The beta is the core loop (talk, record, "대신 처리할까요?"),
                 // so the Health ask waits for the condition screen itself.
                 CalendarPage(action: advance).tag(5)
-                CreditPage(action: finish).tag(6)
+                ActionButtonPage(action: advance).tag(6)
+                CreditPage(action: finish).tag(7)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .padding(.top, 16)
@@ -282,7 +283,29 @@ private struct CalendarPage: View {
     }
 }
 
-// MARK: - Page 7 · ready
+// MARK: - Page 7 · Action Button
+
+/// Optional. Apple lets no app assign the Action Button itself, so this is the
+/// shortest honest path: a looping coach mark, then one tap into Settings.
+private struct ActionButtonPage: View {
+    let action: () -> Void
+
+    var body: some View {
+        OneJobPage(title: L("동작 버튼에 연결할까요?", "Put Arca on the Action Button?"),
+                   sub: L("누르고 말하면 앱을 열지 않아도 대답해요. 잠금 화면에서도요.",
+                          "Press and talk. Arca answers without opening the app, even locked."),
+                   cta: L("설정 열기", "Open Settings"),
+                   action: { ActionButtonSetup.openSettings(); UserDefaults.standard.set(true, forKey: "arca.actionButtonCard.dismissed"); action() },
+                   secondary: (L("나중에 할게요", "Later"), action)) {
+            VStack(spacing: 16) {
+                ActionButtonCoach()
+                GetShortcutButton()
+            }
+        }
+    }
+}
+
+// MARK: - Page 8 · ready
 
 private struct CreditPage: View {
     let action: () -> Void

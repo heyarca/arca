@@ -67,6 +67,11 @@ final class RelaySync {
               let relay = GitHubRelay() else { return }
         syncing = true
         defer { syncing = false }
+        // Tasks are one file every device rewrites; sessions, chats and
+        // presence are separate files. A tasks.json failure (too big, a bad
+        // row, a conflict streak) used to abort the whole cycle, so recordings
+        // sat on the phone for two days while the task file was over 1 MiB.
+        var taskError: Error?
         do {
             for attempt in 0..<2 {
                 let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
@@ -79,18 +84,82 @@ final class RelaySync {
                     continue
                 }
             }
-            await syncSessions(relay: relay, context: context)
-            await syncChats(relay: relay, context: context)
-            await syncVitals(relay: relay)
-            await DevicePresenceRelay.sync(relay: relay)
+        } catch {
+            taskError = error
+            DebugTrace.log("relay: tasks.json sync failed, syncing sessions anyway — \(error)")
+        }
+        await syncSessions(relay: relay, context: context)
+        await syncChats(relay: relay, context: context)
+        await syncVitals(relay: relay)
+        await DevicePresenceRelay.sync(relay: relay)
+        lastSyncAt = .now
+        lastError = taskError.map { UserFacingError.message(for: $0) }
+        guard taskError == nil else { return }
+        #if os(macOS)
+        runRelayedTasks(context: context)
+        #else
+        MacMiniHandoff.watch()
+        #endif
+    }
+
+    // MARK: - Live session (transcript while still recording)
+
+    /// Pushes the recording in progress to `live/<uid>.json` so the Mac mini
+    /// can read the conversation within a minute instead of after the final
+    /// pass and the next foreground sync. Separate directory on purpose:
+    /// `sessions/` is the shared library every device imports, and a row in
+    /// `.recording` there would look like a killed recording to the Mac app.
+    /// Returns the new blob sha (pass it back next time), or the old one on
+    /// failure — a live push is best-effort and never blocks recording.
+    func pushLive(_ session: RecordingSession, sha: String?) async -> String? {
+        guard let relay = GitHubRelay() else { return sha }
+        var wire = SessionWire(session)
+        wire.updatedAt = .now
+        // The row's duration is only set at stop; readers window by it.
+        if wire.duration == 0 {
+            wire.duration = max(Date.now.timeIntervalSince(session.createdAt),
+                                wire.segments.map(\.end).max() ?? 0)
+        }
+        let path = "live/\(session.directoryName).json"
+        let message = "live session from \(Self.deviceName)"
+        do {
+            return try await relay.push(wire, path: path, sha: sha, message: message)
+        } catch GitHubRelay.RelayError.conflict {
+            // A resumed recording (or a lost response) left the file there.
+            guard let remote = try? await relay.pull(SessionWire.self, path: path) else { return nil }
+            return try? await relay.push(wire, path: path, sha: remote.sha, message: message)
+        } catch {
+            DebugTrace.log("relay: live push failed — \(error)")
+            return sha
+        }
+    }
+
+    /// Tasks only: pull → merge → push when something changed. Cheap enough to
+    /// poll every few seconds while a Mac mini hand-off is out, so its card
+    /// moves (보냄 → 하는 중 → 완료) without waiting for the next full sync.
+    func refreshTasks() async {
+        guard !syncing, let context = container?.mainContext,
+              let relay = GitHubRelay() else { return }
+        syncing = true
+        defer { syncing = false }
+        do {
+            let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
+            let remoteWires = remote.value ?? []
+            let merged = merge(remoteWires, into: context)
+            if Self.fingerprint(merged) != Self.fingerprint(remoteWires) {
+                try await relay.push(merged, path: "tasks.json", sha: remote.sha,
+                                     message: "sync from \(Self.deviceName)")
+            }
             lastSyncAt = .now
             lastError = nil
-            #if os(macOS)
-            runRelayedTasks(context: context)
-            #endif
         } catch {
             lastError = UserFacingError.message(for: error)
         }
+    }
+
+    private static func fingerprint(_ wires: [TaskWire]) -> [String] {
+        wires.map { "\($0.uid)|\($0.stateRaw)|\($0.updatedAt.timeIntervalSince1970)|\($0.resultMarkdown?.count ?? -1)" }
+            .sorted()
     }
 
     // MARK: - Sessions (transcripts + notes; audio stays local)
@@ -276,7 +345,11 @@ final class RelaySync {
                 let wireRank = TodoTask.rank(of: TaskState(rawValue: wire.stateRaw) ?? .open)
                 let wireWins = wireRank > localRank
                     || (wireRank == localRank && wire.updatedAt > local.updatedAt)
-                if wireWins { wire.apply(to: local) }
+                if wireWins {
+                    let before = local.state
+                    wire.apply(to: local)
+                    MacMiniHandoff.noteTransition(local, from: before)
+                }
             } else {
                 let task = TodoTask(title: wire.title)
                 wire.apply(to: task)
@@ -304,7 +377,8 @@ final class RelaySync {
     /// level lets ARCA take end-to-end without being asked.
     private func runRelayedTasks(context: ModelContext) {
         let tasks = (try? context.fetch(FetchDescriptor<TodoTask>())) ?? []
-        for task in tasks {
+        // `arca:*` hand-offs belong to the Mac mini's Hermes ARCA — never run them here too.
+        for task in tasks where !task.isMacMiniHandoff {
             switch task.state {
             case .open where task.autonomyRationale.isEmpty && task.sourceRaw != "mac":
                 Task { @MainActor in

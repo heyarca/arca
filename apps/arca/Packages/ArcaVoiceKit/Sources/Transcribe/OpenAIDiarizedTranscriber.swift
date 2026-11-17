@@ -95,6 +95,17 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     }
 
     public func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
+        do {
+            return try await transcribeChunks(fileURL: fileURL, channel: channel, hints: hints)
+        } catch {
+            // Uploads are over for this file, whatever runs next (the
+            // on-device fallback reports no chunks).
+            TranscriptionProgress.report(file: fileURL, done: -1, total: -1)
+            throw error
+        }
+    }
+
+    private func transcribeChunks(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arca-chunks-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -108,6 +119,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         }
 
         var pieces: [(chunk: SpeechChunker.Chunk, transcript: Transcript)] = []
+        TranscriptionProgress.report(file: fileURL, done: 0, total: chunks.count)
         for batchStart in stride(from: 0, to: chunks.count, by: Self.maxConcurrentUploads) {
             let batch = chunks[batchStart..<min(batchStart + Self.maxConcurrentUploads, chunks.count)]
             let done = try await withThrowingTaskGroup(of: (SpeechChunker.Chunk, Transcript).self) { group in
@@ -116,12 +128,15 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                         let scribe = backend == .scribe
                         var transcript: Transcript
                         do {
+                            let language = scribe ? nil : Self.resolvedLanguage(hints)
+                            let key = cacheKey(chunk: chunk, channel: channel, language: language)
                             transcript = try await withTransientRetry(delays: Self.retryDelays) {
                                 try await transcribeSingle(fileURL: chunk.url, channel: channel,
-                                                           language: scribe ? nil : Self.resolvedLanguage(hints),
+                                                           language: language,
                                                            prompt: scribe ? nil : Self.promptHint(hints),
                                                            keyterms: scribe ? Self.keyterms(hints) : [],
-                                                           seconds: chunk.duration)
+                                                           seconds: chunk.duration,
+                                                           cacheKey: key)
                             }
                         } catch OpenAITranscriptionError.repetitionLoop where loopFallback != nil {
                             // Only this chunk goes to the next engine; its
@@ -139,7 +154,11 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                     }
                 }
                 var collected: [(SpeechChunker.Chunk, Transcript)] = []
-                for try await piece in group { collected.append(piece) }
+                for try await piece in group {
+                    collected.append(piece)
+                    TranscriptionProgress.report(file: fileURL, done: batchStart + collected.count,
+                                                 total: chunks.count)
+                }
                 return collected
             }
             pieces.append(contentsOf: done.sorted { $0.0.index < $1.0.index }.map { ($0.0, $0.1) })
@@ -215,9 +234,27 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         return result.sorted { $0.start < $1.start }
     }
 
+    /// Identifies one chunk's request for `UploadResultCache`: same audio, same
+    /// engine, same language → same answer. Nil for a chunk with no fingerprint
+    /// (nothing to match on).
+    func cacheKey(chunk: SpeechChunker.Chunk, channel: CaptureChannel, language: String?) -> String? {
+        guard !chunk.fingerprint.isEmpty else { return nil }
+        return [endpoint.host ?? "", model, backend == .scribe ? "scribe" : "whisper",
+                language ?? "auto", channel.rawValue, chunk.fingerprint].joined(separator: "|")
+    }
+
     private func transcribeSingle(fileURL: URL, channel: CaptureChannel,
                                   language: String?, prompt: String?, keyterms: [String],
-                                  seconds: TimeInterval) async throws -> Transcript {
+                                  seconds: TimeInterval, cacheKey: String? = nil) async throws -> Transcript {
+        // Done on an earlier attempt (or finished by the system while ARCA was
+        // killed): reuse it rather than paying to send the chunk again.
+        if let cacheKey, let cached = UploadResultCache.load(cacheKey) {
+            if let transcript = try? Self.decodeTranscript(from: cached, channel: channel,
+                                                           rejectLoops: backend == .whisper) {
+                return transcript
+            }
+            UploadResultCache.remove(cacheKey)
+        }
         let boundary = "arca-\(UUID().uuidString)"
 
         var request = URLRequest(url: endpoint)
@@ -254,8 +291,10 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile)
+            (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile,
+                                                    cacheKey: cacheKey)
         } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw OpenAITranscriptionError.transport(error)
         }
 
@@ -266,7 +305,9 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             throw OpenAITranscriptionError.api(status: http.statusCode, message: Self.apiErrorMessage(from: data))
         }
 
-        return try Self.decodeTranscript(from: data, channel: channel, rejectLoops: backend == .whisper)
+        let transcript = try Self.decodeTranscript(from: data, channel: channel, rejectLoops: backend == .whisper)
+        if let cacheKey { UploadResultCache.store(data, for: cacheKey) }
+        return transcript
     }
 
     // MARK: - Request building

@@ -2,6 +2,9 @@ import Foundation
 import Network
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Keeps re-offering un-transcribed recordings to the cloud pass until it lands.
 ///
@@ -42,6 +45,7 @@ final class PassRetryScheduler {
         // Launch sweep also reclaims sessions stranded in `.processing` by a
         // previous run that was killed mid-upload.
         sweep(resetStuckPasses: true, force: true)
+        startHeartbeat()
 
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -68,6 +72,27 @@ final class PassRetryScheduler {
     /// Foreground/scene-activation hook, for a phone that stayed open for days.
     func appBecameActive() {
         sweep()
+    }
+
+    /// While the app is open, a recording that's still owed a transcript gets
+    /// re-offered every minute (subject to each session's own backoff), and a
+    /// pass that stalled mid-upload is replaced. Before this, a pass that
+    /// stopped moving while the app sat open waited for the user to leave and
+    /// come back.
+    private var heartbeat: Task<Void, Never>?
+
+    private func startHeartbeat() {
+        guard heartbeat == nil else { return }
+        heartbeat = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self else { return }
+                #if os(iOS)
+                guard UIApplication.shared.applicationState == .active else { continue }
+                #endif
+                self.sweep()
+            }
+        }
     }
 
     private func sweep(resetStuckPasses: Bool = false, force: Bool = false) {
