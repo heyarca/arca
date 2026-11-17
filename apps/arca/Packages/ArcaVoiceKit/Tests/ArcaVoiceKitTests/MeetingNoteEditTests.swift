@@ -192,33 +192,144 @@ import Testing
     }
 
     @Test func lineChangesPairReplacementsAndKeepInsertsAndDeletes() {
-        let changes = MeetingNoteEdit.lineChanges(from: ["a", "b", "c", "d"], to: ["a", "B", "c", "new", "d", "e"], in: .summary)
-        #expect(changes == [.init(section: .summary, before: "b", after: "B"),
-                            .init(section: .summary, before: nil, after: "new"),
-                            .init(section: .summary, before: nil, after: "e")])
+        let diff = MeetingNoteEdit.lineChanges(from: ["a", "b", "c", "d"], to: ["a", "B", "c", "new", "d", "e"], in: .summary)
+        #expect(diff.changes == [.init(section: .summary, before: "b", after: "B"),
+                                 .init(section: .summary, before: nil, after: "new"),
+                                 .init(section: .summary, before: nil, after: "e")])
+        #expect(diff.addedIndexes == [1, 3, 5])
         #expect(MeetingNoteEdit.lineChanges(from: ["a", "b"], to: ["b"], in: .summary)
-                == [.init(section: .summary, before: "a", after: nil)])
+                .changes == [.init(section: .summary, before: "a", after: nil)])
     }
 
-    @Test func receiptRowsAreCutAndBounded() {
-        let long = String(repeating: "가", count: 50)
+    @Test func receiptRowsShowFocusedExcerpts() {
+        // A change inside a long line: two rows with the changed part and context.
+        let long = "The recap, the deck and the budget note all go to Fictional Yunseong this week."
+        let new = long.replacingOccurrences(of: "Fictional Yunseong", with: "Fictional Taeyang")
+        let rows = MeetingNoteEdit.Changes(lines: [.init(section: .summary, before: long, after: new)]).receiptRows().rows
+        #expect(rows.count == 1 && rows[0].contains("\n"))
+        #expect(rows[0].hasPrefix("− ") && rows[0].contains("+ "))
+        #expect(rows[0].contains("Yunseong") && rows[0].contains("Taeyang"))
+        #expect(!rows[0].contains("The recap, the deck"))
+        // A small change in a short line stays one "before → after" row.
+        let small = MeetingNoteEdit.Changes(lines: [.init(section: .summary, before: "Ship in May", after: "Ship in June")]).receiptRows().rows
+        #expect(small == ["Ship in May → Ship in June"])
+    }
+
+    @Test func receiptRowsStripMarkersNameBlanksAndSpacing() {
         let changes = MeetingNoteEdit.Changes(lines: [
-            .init(section: .summary, before: "Yunseong sends it.", after: "Taeyang sends it."),
-            .init(section: .summary, before: nil, after: "  - Added line"),
-            .init(section: .summary, before: "Removed line", after: nil),
-            .init(section: .decisions, before: long, after: "Short"),
-            .init(section: .actionItems, before: "a", after: "b"),
-            .init(section: .actionItems, before: "c", after: "d"),
+            .init(section: .summary, before: nil, after: "- 예산은 다음 주에 정해요"),
+            .init(section: .summary, before: "> 인용 문장", after: nil),
+            .init(section: .summary, before: "", after: nil),
+            .init(section: .decisions, before: "  - 들여쓴 결정", after: "- 들여쓴 결정"),
+            .init(section: .actionItems, before: "2. 두 번째 항목", after: nil),
         ])
         let (rows, more) = changes.receiptRows()
-        #expect(rows == ["Yunseong sends it. → Taeyang sends it.", "+ - Added line", "− Removed line",
-                         String(repeating: "가", count: 39) + "… → Short"])
-        #expect(more == 2)
-        #expect(MeetingNoteEditTool.lineCounts(changes) == L("요약 3줄, 결정 1줄, 할 일 2줄",
-            "3 lines in the summary, 1 line in decisions, 2 lines in action items"))
+        let blank = L("(빈 줄)", "(blank line)")
+        let spacing = L("(공백만 바뀜)", "(spacing only)")
+        #expect(rows == ["+ 예산은 다음 주에 정해요", "− 인용 문장", "− \(blank)", "들여쓴 결정 \(spacing)"])
+        #expect(more == 1)
     }
 
-    // MARK: - Tool entry
+    @Test func aSpacingOnlyChangeShowsOneRowAndNumbersKeepTheirMarker() {
+        let rows = MeetingNoteEdit.Changes(lines: [
+            .init(section: .summary, before: "1. 첫 항목", after: nil),
+            .init(section: .summary, before: "##### 작은 제목", after: nil),
+        ]).receiptRows().rows
+        #expect(rows == ["− 첫 항목", "− 작은 제목"])
+        let spacing = MeetingNoteEdit.Changes(lines: [.init(section: .summary, before: "둘째  줄", after: "둘째 줄")]).receiptRows().rows
+        #expect(spacing == ["둘째 줄 \(L("(공백만 바뀜)", "(spacing only)"))"])
+    }
+
+    private func cappedBase() -> (MeetingNoteSnapshot, (Int, Int) -> MeetingNoteEdit.Edit) {
+        let lines = (1...45).map { "Line \($0)" }
+        let base = MeetingNoteSnapshot(summaryMarkdown: lines.joined(separator: "\n"),
+                                       decisionsJSON: encode(["One decision."]), actionItemsJSON: nil)
+        return (base, { from, to in
+            .init(section: .summary, op: .replace, pos: Hashline.tag(from, lines[from - 1]),
+                  end: Hashline.tag(to, lines[to - 1]), lines: ["R\(from)"])
+        })
+    }
+
+    @Test func capFirst() throws {
+        let (base, rangeEdit) = cappedBase()
+        #expect(throws: Never.self) { try MeetingNoteEdit.apply([rangeEdit(1, 20), rangeEdit(21, 40)], to: base).get() }
+    }
+
+    @Test func capSecond() {
+        let (base, rangeEdit) = cappedBase()
+        #expect(throws: MeetingNoteEdit.Refusal.tooManyReplacedLines(count: 41)) {
+            try MeetingNoteEdit.apply([rangeEdit(1, 41)], to: base).get()
+        }
+    }
+
+    @Test func capThird() {
+        let (base, rangeEdit) = cappedBase()
+        #expect(throws: MeetingNoteEdit.Refusal.tooManyReplacedLines(count: 41)) {
+            try MeetingNoteEdit.apply([rangeEdit(1, 30), rangeEdit(31, 40),
+                                       .init(section: .decisions, op: .replace, pos: tag(base, .decisions, 1), lines: ["x"])],
+                                      to: base).get()
+        }
+    }
+
+    @Test func capFourth() throws {
+        let (base, rangeEdit) = cappedBase()
+        #expect(throws: Never.self) {
+            try MeetingNoteEdit.apply([.init(section: .summary, op: .append, pos: Hashline.tag(1, "Line 1"), lines: ["x"]),
+                                       rangeEdit(2, 41)], to: base).get()
+        }
+    }
+
+    @Test func capToolRefusal() {
+        let (base, rangeEdit) = cappedBase()
+        let store = FakeStore(base)
+        let outcome = MeetingNoteEditTool.run(inputJSON: json([["section": "summary", "op": "replace",
+                                                                "pos": Hashline.tag(1, "Line 1"),
+                                                                "end": Hashline.tag(41, "Line 41"), "lines": ["x"]]]),
+                                              store: store)
+        #expect(!outcome.ok && outcome.result.contains("would replace 41 lines together"))
+        #expect(outcome.result.contains("or ask the user"))
+        #expect(store.saves == 0)
+    }
+
+    @Test func aLongResultListsAWindowAroundTheChangedLines() throws {
+        let line = "The fictional team reviews the draft, the budget and the launch plan in detail. "
+        var summary = ""
+        for index in 1...130 { summary += "Line \(index) start. " + line + "\n" }
+        summary += "Last line."
+        let before = MeetingNoteSnapshot(summaryMarkdown: String(summary.dropLast()), decisionsJSON: nil, actionItemsJSON: nil)
+        let lines = before.lines(.summary)
+        #expect(before.taggedLines(.summary).count > 6_000)
+        func edit(_ index: Int) -> MeetingNoteEdit.Edit {
+            .init(section: .summary, op: .replace, pos: Hashline.tag(index, lines[index - 1]),
+                  lines: [lines[index - 1].replacingOccurrences(of: "reviews", with: "revises")])
+        }
+        let edits = [edit(105), edit(125)]
+        let newLines = edits.map { $0.lines[0] }
+        let store = MeetingNoteEditTests.FakeStore(before)
+        let outcome = MeetingNoteEditTool.run(inputJSON: json(edits.map { edit -> [String: Any] in
+            ["section": "summary", "op": "replace", "pos": edit.pos!, "lines": edit.lines]
+        }), store: store)
+        #expect(outcome.ok)
+        #expect(outcome.result.count < 12_000)
+        for (number, newLine) in zip([105, 125], newLines) {
+            #expect(outcome.result.contains(Hashline.tag(number, newLine)))
+        }
+        #expect(outcome.result.contains("the section has \(lines.count) lines"))
+        #expect(outcome.result.contains("moved by 0 lines"))
+        #expect(outcome.result.contains("    ..."))
+        #expect(outcome.result.contains("Tell the user in one short line what changed"))
+    }
+
+    @Test func shortSectionsAreStillListedInFull() throws {
+        let before = note()
+        let store = MeetingNoteEditTests.FakeStore(before)
+        let outcome = MeetingNoteEditTool.run(inputJSON: rename(before), store: store)
+        #expect(outcome.ok)
+        let after = try #require(store.note)
+        #expect(outcome.result.contains("[summary]\n" + after.taggedLines(.summary)))
+    }
+
+    // MARK: - Tool entry    // MARK: - Tool entry
 
     @MainActor final class FakeStore: MeetingNoteStore {
         var note: MeetingNoteSnapshot?
@@ -382,7 +493,7 @@ import Testing
                      #"op: "replace", pos: "2#YB", lines:"#, #"end: "3#PJ""#, "lines: null",
                      #"op: "append", pos: "5#JQ""#, #"op: "prepend", pos: "5#JQ""#,
                      #"op: "append", lines:"#, #"op: "prepend", lines:"#,
-                     "Tag mismatch (>>>)", "at most 10 edits per call", "at most 4000 characters",
+                     "Tag mismatch (>>>)", "at most 10 edits per call", "at most 4000 characters", "cover at most 40 lines together",
                      "At most 3 changes per reply", "stop and ask the user", "Never show them to the user",
                      "replace ONE line with exactly ONE non-empty line", "never a blank line"] {
             #expect(text.contains(part), "\(part)")

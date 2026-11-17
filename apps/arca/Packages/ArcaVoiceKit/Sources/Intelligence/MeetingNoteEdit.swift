@@ -99,11 +99,16 @@ public enum MeetingNoteEdit {
         public var noopEdits: Int
         /// Identical edits dropped before applying.
         public var deduplicatedEdits: Int
+        /// The new-side indexes of the changed lines per changed section,
+        /// for a result window when a section is too long to list in full.
+        public var changedIndexes: [MeetingNoteSection: [Int]]
 
-        public init(lines: [LineChange], noopEdits: Int = 0, deduplicatedEdits: Int = 0) {
+        public init(lines: [LineChange], noopEdits: Int = 0, deduplicatedEdits: Int = 0,
+                    changedIndexes: [MeetingNoteSection: [Int]] = [:]) {
             self.lines = lines
             self.noopEdits = noopEdits
             self.deduplicatedEdits = deduplicatedEdits
+            self.changedIndexes = changedIndexes
         }
 
         public func count(in section: MeetingNoteSection) -> Int {
@@ -114,22 +119,105 @@ public enum MeetingNoteEdit {
             MeetingNoteSection.allCases.filter { count(in: $0) > 0 }
         }
 
-        /// The receipt's rows: "before → after", "+ inserted", "− deleted",
-        /// each side cut to `maxLength` characters; `more` counts the rest.
-        public func receiptRows(maxRows: Int = 4, maxLength: Int = 40) -> (rows: [String], more: Int) {
-            func cut(_ text: String) -> String {
-                let trimmed = Hashline.trim(text)
-                return trimmed.count > maxLength ? String(trimmed.prefix(maxLength - 1)) + "…" : trimmed
+        /// The receipt's rows, built for reading: a replaced line shows the
+        /// changed part with a little context ("before → after", or "− before"
+        /// and "+ after" as two rows when together they would be too long),
+        /// inserted and deleted lines carry "+"/"−" without their Markdown
+        /// marker, a blank line is "(빈 줄)", and a change that differs only in
+        /// white space shows the line once. `more` counts the rest.
+        public func receiptRows(maxRows: Int = 4, maxLength: Int = 44) -> (rows: [String], more: Int) {
+            let rows = lines.prefix(maxRows).map { Self.row($0, maxLength: maxLength) }
+            return (rows, max(0, lines.count - maxRows))
+        }
+
+        nonisolated private static func row(_ change: LineChange, maxLength: Int) -> String {
+            let spacingOnly: Bool
+            if let before = change.before, let after = change.after {
+                spacingOnly = stripWhitespace(before).utf8.elementsEqual(stripWhitespace(after).utf8)
+            } else {
+                spacingOnly = false
             }
-            let rows = lines.prefix(maxRows).map { change -> String in
-                switch (change.before, change.after) {
-                case (let before?, let after?): return "\(cut(before)) → \(cut(after))"
-                case (nil, let after?): return "+ \(cut(after))"
-                case (let before?, nil): return "− \(cut(before))"
-                case (nil, nil): return ""
+            if spacingOnly, let after = change.after {
+                return trimmedExcerpt(after, limit: maxLength) + " " + L("(공백만 바뀜)", "(spacing only)")
+            }
+            switch (change.before, change.after) {
+            case (let before?, let after?):
+                let oldExcerpt = focusedExcerpt(before, changed: after, limit: maxLength)
+                let newExcerpt = focusedExcerpt(after, changed: before, limit: maxLength)
+                if oldExcerpt.count + newExcerpt.count <= 44 {
+                    return "\(oldExcerpt) → \(newExcerpt)"
+                }
+                return "− \(oldExcerpt)\n+ \(newExcerpt)"
+            case (nil, let after?):
+                return "+ \(plainLine(after, limit: maxLength))"
+            case (let before?, nil):
+                return "− \(plainLine(before, limit: maxLength))"
+            case (nil, nil):
+                return ""
+            }
+        }
+
+        /// The changed part of `text` (against `changed`) with up to 12
+        /// characters of context on each side; "…" marks what is cut.
+        nonisolated private static func focusedExcerpt(_ text: String, changed other: String, limit: Int) -> String {
+            let oldChars = Array(Hashline.trim(text)), newChars = Array(Hashline.trim(other))
+            var prefix = 0
+            while prefix < oldChars.count, prefix < newChars.count, oldChars[prefix] == newChars[prefix] { prefix += 1 }
+            var suffix = 0
+            while suffix < oldChars.count - prefix, suffix < newChars.count - prefix,
+                  oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] { suffix += 1 }
+            let middle = oldChars[prefix..<(oldChars.count - suffix)]
+            let context = 12
+            let pre = prefix > 0 ? String(oldChars[max(0, prefix - context)..<prefix]) : ""
+            let suf = suffix > 0 ? String(oldChars[(oldChars.count - suffix)..<min(oldChars.count, oldChars.count - suffix + context)]) : ""
+            var excerpt = (prefix > context ? "…" : "") + pre + String(middle) + suf + (suffix > context ? "…" : "")
+            excerpt = Hashline.trim(excerpt)
+            if excerpt.isEmpty {
+                // Nothing left after trimming (the change was at the ends):
+                // show the start of the line so the new text is never gone.
+                excerpt = String(oldChars.prefix(limit))
+                if oldChars.count > limit { excerpt += "…" }
+            }
+            return excerpt
+        }
+
+        /// One line for a "+"/"−" row: trimmed, one Markdown marker removed,
+        /// a blank line named, then cut.
+        nonisolated private static func plainLine(_ text: String, limit: Int) -> String {
+            trimmedExcerpt(text, limit: limit)
+        }
+
+        nonisolated private static func trimmedExcerpt(_ text: String, limit: Int) -> String {
+            let trimmed = Hashline.trim(text)
+            guard !trimmed.isEmpty else { return L("(빈 줄)", "(blank line)") }
+            let stripped = Hashline.trim(stripOneMarker(trimmed))
+            let body = stripped.isEmpty ? trimmed : stripped
+            return body.count > limit ? String(body.prefix(limit - 1)) + "…" : body
+        }
+
+        /// One leading Markdown marker: "- ", "* ", "+ ", "1. ", "# ", "###### ", "> ".
+        nonisolated private static func stripOneMarker(_ text: String) -> String {
+            for marker in ["- ", "* ", "+ ", "> "] where text.hasPrefix(marker) {
+                return String(text.dropFirst(marker.count))
+            }
+            if text.hasPrefix("#") {
+                let hashes = text.prefix(while: { $0 == "#" })
+                if hashes.count <= 6, text.count > hashes.count, text[text.index(text.startIndex, offsetBy: hashes.count)] == " " {
+                    return String(text.dropFirst(hashes.count + 1))
                 }
             }
-            return (rows, max(0, lines.count - maxRows))
+            let digits = text.prefix(while: { $0.isNumber })
+            if digits.count >= 1, text.count > digits.count,
+               text[text.index(text.startIndex, offsetBy: digits.count)] == ".",
+               text.count > digits.count + 1,
+               text[text.index(text.startIndex, offsetBy: digits.count + 1)] == " " {
+                return String(text.dropFirst(digits.count + 2))
+            }
+            return text
+        }
+
+        nonisolated private static func stripWhitespace(_ text: String) -> String {
+            String(String.UnicodeScalarView(text.unicodeScalars.filter { !Hashline.isWhitespace($0) }))
         }
     }
 
@@ -143,6 +231,8 @@ public enum MeetingNoteEdit {
         case notAllowed(section: MeetingNoteSection, edit: Int)
         case tooManyEdits(count: Int)
         case tooLarge(characters: Int)
+        /// The replace edits of one call would cover more lines than allowed.
+        case tooManyReplacedLines(count: Int)
         /// The note would end up exactly as it is now.
         case noChange
         case turnLimit(applied: Int)
@@ -152,6 +242,9 @@ public enum MeetingNoteEdit {
     public static let maxEdits = 10
     /// All new lines of one call together.
     public static let maxNewText = 4_000
+    /// The lines the replace edits of one call cover together, so one call
+    /// cannot delete or rewrite the whole note.
+    public static let maxReplacedLines = 40
     /// Applied calls in one assistant reply; past that the model asks the user.
     public static let maxAppliedEditsPerTurn = 3
 
@@ -162,6 +255,16 @@ public enum MeetingNoteEdit {
         guard edits.count <= maxEdits else { return .failure(.tooManyEdits(count: edits.count)) }
         let newText = edits.reduce(0) { $0 + $1.lines.joined(separator: "\n").count }
         guard newText <= maxNewText else { return .failure(.tooLarge(characters: newText)) }
+        // Range sizes of the replace edits added up; a bad tag is refused by
+        // the engine with its own message, so it is skipped here.
+        let covered = edits.reduce(0) { count, edit in
+            guard edit.op == .replace else { return count }
+            let pos = (try? Hashline.parseRef(edit.pos ?? edit.end ?? ""))?.line
+            let end = (try? Hashline.parseRef(edit.end ?? edit.pos ?? ""))?.line
+            guard let pos else { return count }
+            return count + max(1, (end ?? pos) - pos + 1)
+        }
+        guard covered <= maxReplacedLines else { return .failure(.tooManyReplacedLines(count: covered)) }
 
         var bySection: [MeetingNoteSection: [Hashline.Edit]] = [:]
         for (index, edit) in edits.enumerated() {
@@ -194,11 +297,25 @@ public enum MeetingNoteEdit {
 
         var edited = note
         var changes: [LineChange] = []
+        var changedIndexes: [MeetingNoteSection: [Int]] = [:]
         for section in MeetingNoteSection.allCases {
             guard let after = results[section] else { continue }
             let before = note.lines(section)
             guard !Hashline.sameLines(before, after) else { continue }
-            changes += lineChanges(from: before, to: after, in: section)
+            if section == .summary {
+                let diff = lineChanges(from: before, to: after, in: section)
+                changes += diff.changes
+                changedIndexes[section] = diff.addedIndexes.map { $0 + 1 }
+            } else {
+                // One-line replaces only, so the counts match: report by
+                // index, and a swap of two texts is two changed lines.
+                var indexes: [Int] = []
+                for index in before.indices where !after[index].utf8.elementsEqual(before[index].utf8) {
+                    changes.append(LineChange(section: section, before: before[index], after: after[index]))
+                    indexes.append(index + 1)
+                }
+                changedIndexes[section] = indexes
+            }
             switch section {
             case .summary:
                 edited.summaryMarkdown = after.joined(separator: "\n")
@@ -217,7 +334,8 @@ public enum MeetingNoteEdit {
             }
         }
         guard !changes.isEmpty, edited != note else { return .failure(.noChange) }
-        return .success((edited, Changes(lines: changes, noopEdits: noop, deduplicatedEdits: deduplicated)))
+        return .success((edited, Changes(lines: changes, noopEdits: noop, deduplicatedEdits: deduplicated,
+                                         changedIndexes: changedIndexes)))
     }
 
     /// The anchor of a replace of exactly one line by exactly one non-empty
@@ -245,7 +363,11 @@ public enum MeetingNoteEdit {
     /// A line diff of one section: runs of removed and added lines between
     /// unchanged ones are paired up as replacements, the rest are deletions
     /// or insertions.
-    static func lineChanges(from old: [String], to new: [String], in section: MeetingNoteSection) -> [LineChange] {
+    /// A line diff of one section: runs of removed and added lines between
+    /// unchanged ones are paired up as replacements, the rest are deletions
+    /// or insertions. Also returns the new-side indexes of the changed lines.
+    static func lineChanges(from old: [String], to new: [String], in section: MeetingNoteSection)
+        -> (changes: [LineChange], addedIndexes: [Int]) {
         let n = old.count, m = new.count
         var common = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
         for i in stride(from: n - 1, through: 0, by: -1) {
@@ -255,6 +377,7 @@ public enum MeetingNoteEdit {
             }
         }
         var changes: [LineChange] = []
+        var addedIndexes: [Int] = []
         var removed: [String] = []
         var added: [String] = []
         func flush() {
@@ -276,11 +399,12 @@ public enum MeetingNoteEdit {
                 i += 1
             } else {
                 added.append(new[j])
+                addedIndexes.append(j)
                 j += 1
             }
         }
         flush()
-        return changes
+        return (changes, addedIndexes)
     }
 }
 
@@ -420,8 +544,9 @@ public enum MeetingNoteEditTool {
           7. The transcript, speakers, assignees, due dates and the user's own notes are never changed here.
           8. All edits of one call are applied together or not at all.
           9. Limits: at most \(MeetingNoteEdit.maxEdits) edits per call; the new text of one call at most \
-        \(MeetingNoteEdit.maxNewText) characters. At most \(MeetingNoteEdit.maxAppliedEditsPerTurn) changes per \
-        reply; after that, stop and ask the user before changing more.
+        \(MeetingNoteEdit.maxNewText) characters; the replace edits of one call cover at most \
+        \(MeetingNoteEdit.maxReplacedLines) lines together. At most \(MeetingNoteEdit.maxAppliedEditsPerTurn) \
+        changes per reply; after that, stop and ask the user before changing more.
 
         EXAMPLES (one per operation), for a summary read as:
           1#KJ|## 논의
@@ -548,7 +673,7 @@ public enum MeetingNoteEditTool {
             let total = changes.lines.count
             return Outcome(summary: L("노트 \(total)줄을 고쳤어요",
                                       total == 1 ? "Changed 1 line in the note" : "Changed \(total) lines in the note"),
-                           result: appliedResult(changes, after: after), ok: true, receipt: receipt)
+                           result: appliedResult(changes, before: before, after: after), ok: true, receipt: receipt)
         }
     }
 
@@ -639,7 +764,14 @@ public enum MeetingNoteEditTool {
         return .success(edits)
     }
 
-    private static func appliedResult(_ changes: MeetingNoteEdit.Changes, after: MeetingNoteSnapshot) -> String {
+    /// A changed section is listed in full up to this many characters;
+    /// longer ones are shown as a window around the changed lines.
+    nonisolated static let maxSectionResult = 6_000
+    /// Context lines shown on each side of a result window.
+    nonisolated static let resultWindowContext = 3
+
+    private static func appliedResult(_ changes: MeetingNoteEdit.Changes, before: MeetingNoteSnapshot,
+                                      after: MeetingNoteSnapshot) -> String {
         let counts = changes.sections.map { section in
             let count = changes.count(in: section)
             return "\(section.rawValue) \(count) line\(count == 1 ? "" : "s")"
@@ -654,10 +786,42 @@ public enum MeetingNoteEditTool {
         text += "\nFresh tags of the changed section\(changes.sections.count == 1 ? "" : "s") "
             + "(use these for another \(name) call in this reply):"
         for section in changes.sections {
-            text += "\n\n[\(section.rawValue)]\n" + after.taggedLines(section)
+            let tagged = after.taggedLines(section)
+            if tagged.count <= maxSectionResult {
+                text += "\n\n[\(section.rawValue)]\n" + tagged
+                continue
+            }
+            text += "\n\n[\(section.rawValue)] " + resultWindow(changes, section, before: before, after: after)
         }
         return text + "\n\nTell the user in one short line what changed, in plain words without tags; "
             + "they can press Undo in the chat."
+    }
+
+    /// The changed region with context, fresh tags, and "    ..." gaps, as in
+    /// the mismatch message — for a section too long to list in full.
+    private static func resultWindow(_ changes: MeetingNoteEdit.Changes, _ section: MeetingNoteSection,
+                                     before: MeetingNoteSnapshot, after: MeetingNoteSnapshot) -> String {
+        let lines = after.lines(section)
+        let changed = Set(changes.changedIndexes[section] ?? [])
+        var shownLines = Set<Int>()
+        for line in changed {
+            for near in (line - resultWindowContext)...(line + resultWindowContext)
+            where near >= 1 && near <= lines.count {
+                shownLines.insert(near)
+            }
+        }
+        var shown: [String] = []
+        var previous: Int?
+        for line in shownLines.sorted() {
+            if let previous, line > previous + 1 { shown.append("    ...") }
+            previous = line
+            shown.append(Hashline.formatLine(line, lines[line - 1]))
+        }
+        let moved = lines.count - before.lines(section).count
+        let text = "the section has \(lines.count) lines; lines after the shown region moved by \(moved) "
+            + "line\(moved == 1 ? "" : "s") (a line's ID letters stay the same unless the line is blank); "
+            + "the changed lines are shown with their fresh tags:"
+        return text + "\n" + shown.joined(separator: "\n")
     }
 
     public static func refusalSummary(_ refusal: MeetingNoteEdit.Refusal) -> String {
@@ -670,7 +834,7 @@ public enum MeetingNoteEditTool {
             return L("고칠 위치가 맞지 않아요", "The edit didn't fit the note")
         case .notAllowed:
             return L("이 부분은 한 줄씩 고치기만 할 수 있어요", "Only one line at a time here")
-        case .tooManyEdits, .tooLarge:
+        case .tooManyEdits, .tooLarge, .tooManyReplacedLines:
             return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
         case .noChange:
             return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
@@ -700,6 +864,10 @@ public enum MeetingNoteEditTool {
         case .tooLarge(let characters):
             return "Nothing changed: the new text of this call is \(characters) characters, more than "
                 + "\(MeetingNoteEdit.maxNewText). Make the change smaller: fix only what the user asked about."
+        case .tooManyReplacedLines(let count):
+            return "Nothing changed: these edits would replace \(count) lines together, more than the limit of "
+                + "\(MeetingNoteEdit.maxReplacedLines). Make the change smaller: fix only what the user asked "
+                + "about, or ask the user before rewriting more."
         case .noChange:
             return "Nothing changed: after these edits the note would be exactly as it is now (already the same)."
         case .turnLimit(let applied):
