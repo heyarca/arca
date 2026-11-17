@@ -60,7 +60,7 @@ final class LibraryCardTests: XCTestCase {
     }
 
     func testCodeIsNotAGistAndInlineCodeRemainsLiteral() {
-        XCTAssertNil(LibraryCard.lead(fromSummary: "```swift\nlet marker = "**literal**"\n```"))
+        XCTAssertNil(LibraryCard.lead(fromSummary: "```swift\nlet marker = \"**literal**\"\n```"))
         XCTAssertNil(LibraryCard.lead(fromSummary: "~~~swift\nlet x = 1\n\nlet y = 2\n~~~"))
         XCTAssertNil(LibraryCard.lead(fromSummary: "```swift\nunfinished\n\ncode"))
         XCTAssertEqual(LibraryCard.lead(fromSummary: "```swift\nlet x = 1\n```\n\nReal prose."), "Real prose.")
