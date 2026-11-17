@@ -27,7 +27,7 @@ public enum LibraryCard {
             case .product: "paintbrush.pointed"
             case .engineering: "chevron.left.forwardslash.chevron.right"
             case .investment: "chart.line.uptrend.xyaxis"
-            case .customer: "handshake"
+            case .customer: "person.2"
             case .hardware: "cpu"
             case .operations: "creditcard"
             case .personal: "note.text"

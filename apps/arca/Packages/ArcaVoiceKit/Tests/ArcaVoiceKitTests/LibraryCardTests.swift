@@ -1,7 +1,18 @@
 import XCTest
+#if canImport(AppKit)
+import AppKit
+#endif
 @testable import ArcaVoiceCore
 
 final class LibraryCardTests: XCTestCase {
+    #if canImport(AppKit)
+    func testEveryTopicHasAnAvailableSymbol() {
+        for topic in LibraryCard.Topic.allCases {
+            XCTAssertNotNil(NSImage(systemSymbolName: topic.symbol, accessibilityDescription: nil), topic.rawValue)
+        }
+    }
+    #endif
+
     // MARK: Topic
 
     func testTopicFollowsTitleAndSummaryKeywords() {
