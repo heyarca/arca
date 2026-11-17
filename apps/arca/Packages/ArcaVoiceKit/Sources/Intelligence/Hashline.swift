@@ -193,7 +193,9 @@ public enum Hashline {
             let posText = Hashline.trim(raw.pos ?? "")
             let endText = Hashline.trim(raw.end ?? "")
             let anchor: String? = !posText.isEmpty ? posText : (!endText.isEmpty ? endText : nil)
-            let rangeEnd: String? = raw.op == .replace && !posText.isEmpty && !endText.isEmpty ? endText : nil
+            // As in the reference: `end` given alone is also the range end, so
+            // that edit is the range end...end and gets the range clean-up.
+            let rangeEnd: String? = raw.op == .replace && !endText.isEmpty ? endText : nil
             if raw.op == .replace, anchor == nil {
                 throw .invalidReference(
                     "replace requires at least one anchor line reference (pos or end)")

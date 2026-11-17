@@ -401,6 +401,14 @@ import Testing
                 == ["## 요약", "태양님이 요약을 보내요.", "- 다음 회의는 금요일", "- 예산은 다음 주에 정해요"])
     }
 
+    /// `end` given alone is the range end...end, as in the canonical engine,
+    /// so the echo of the line after the range is dropped.
+    @Test func treatsEndAloneAsARangeOfOneLine() throws {
+        let lines = ["keep", "old", "***"]
+        #expect(try apply(lines, [.init(op: .replace, end: anchor(lines, 2), lines: ["new", "more", "***"])])
+                == ["keep", "new", "more", "***"])
+    }
+
     // MARK: - Normalising (normalize-edits.test.ts)
 
     @Test func normalisesAnchorsAsTheCanonicalEngine() throws {
