@@ -6,16 +6,17 @@ import ArcaVoiceKit
 /// The meeting's topic as a line glyph on a rounded ARCA-orange tile.
 struct LibraryTopicTile: View {
     let topic: LibraryCard.Topic
+    var capture: LibraryCard.Capture? = nil
     var size: CGFloat = 32
 
     var body: some View {
-        Image(systemName: topic.symbol)
+        Image(systemName: capture?.symbol ?? topic.symbol)
             .font(.system(size: size * 0.44, weight: .medium))
             .foregroundStyle(ArcaTheme.o1)
             .frame(width: size, height: size)
             .background(ArcaTheme.ember.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
-            .help(topic.label)
-            .accessibilityLabel(topic.label)
+            .help(capture?.label ?? topic.label)
+            .accessibilityLabel(capture?.label ?? topic.label)
     }
 }
 

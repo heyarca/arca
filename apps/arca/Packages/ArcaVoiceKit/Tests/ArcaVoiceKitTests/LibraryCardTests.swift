@@ -116,6 +116,12 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(LibraryCard.displayTitle("🔗 Link"), "Link")
         XCTAssertEqual(LibraryCard.displayTitle("Q4 plan"), "Q4 plan")
         XCTAssertEqual(LibraryCard.displayTitle("2026 계획"), "2026 계획")
+        XCTAssertEqual(LibraryCard.displayTitle("🔥 Launch day"), "🔥 Launch day")
+        XCTAssertEqual(LibraryCard.displayTitle("📸Photo"), "📸Photo")
+        XCTAssertEqual(LibraryCard.capture(title: "📸 Receipt", isScreenshot: true, isShared: false), .screenshot)
+        XCTAssertEqual(LibraryCard.capture(title: "🔗 Reference", isScreenshot: true, isShared: false), .sharedLink)
+        XCTAssertEqual(LibraryCard.capture(title: "🔗 Reference", isScreenshot: false, isShared: true), .sharedLink)
+        XCTAssertNil(LibraryCard.capture(title: "🔥 Launch day", isScreenshot: false, isShared: false))
     }
 
     // MARK: People

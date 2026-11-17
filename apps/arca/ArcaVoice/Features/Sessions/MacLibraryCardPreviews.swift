@@ -32,6 +32,8 @@ enum MacLibraryCardPreviews {
              ["Juniper Lee", "Me"], [], .voiceMemo, -2),
             ("Fictional design review", "**Summary**\n- skipped\n\nThe team reviewed the onboarding mockups in Figma. Five fictional guests agreed to cut the second screen and ship the simpler flow to beta on Monday.",
              ["Rowan Kim", "Juniper Lee", "Avery", "Sam Park", "Noa"], [], .macMeeting, -4),
+            ("Fictional customer meeting", "Rowan reviewed the customer contract. The team will send a proposal tomorrow.", ["Rowan"], [], .macMeeting, -5),
+            ("📸 Fictional receipt", "A fictional receipt captured for later reference.", [], [], .screenshot, -6),
             ("Fictional standup", "Fixed the deploy bug in the relay and moved the release to Thursday.", ["Speaker 1", "Speaker 2"], [], .voiceMemo, -26),
             ("가상 정산 메모", "11월 세금계산서 발행 일정과 비용 정산을 정리했어요.", [], [], .voiceMemo, -28),
             ("Recording Nov 6, 08:56", "", [], [], .voiceMemo, -30),

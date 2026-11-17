@@ -215,21 +215,25 @@ public enum LibraryCard {
 
     // MARK: - Title
 
-    /// The stored title without the leading emoji older capture paths put
-    /// there ("📸 Receipt"); the card's icon tile carries that meaning now.
+    /// Remove capture-generated prefixes, not an emoji the user chose.
     public static func displayTitle(_ title: String) -> String {
-        var rest = Substring(title)
-        while let first = rest.first, isEmoji(first) || (first.isWhitespace && rest.count < title.count) {
-            rest = rest.dropFirst()
+        for prefix in ["📸 ", "🔗 "] where title.hasPrefix(prefix) {
+            let rest = String(title.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? title : rest
         }
-        let trimmed = rest.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? title : trimmed
+        return title
     }
 
-    private static func isEmoji(_ character: Character) -> Bool {
-        guard let scalar = character.unicodeScalars.first else { return false }
-        return scalar.properties.isEmojiPresentation
-            || (scalar.properties.isEmoji && scalar.value > 0x238C && character.unicodeScalars.count > 1)
+    public enum Capture: Sendable {
+        case screenshot, sharedLink
+        public var symbol: String { self == .screenshot ? "photo" : "link" }
+        public var label: String { self == .screenshot ? L("스크린샷", "Screenshot") : L("공유 링크", "Shared link") }
+    }
+
+    public static func capture(title: String, isScreenshot: Bool, isShared: Bool) -> Capture? {
+        if (isScreenshot || isShared), title.hasPrefix("🔗 ") { return .sharedLink }
+        if isScreenshot { return .screenshot }
+        return nil
     }
 
     // MARK: - People

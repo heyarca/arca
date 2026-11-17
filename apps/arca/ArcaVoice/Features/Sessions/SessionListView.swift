@@ -333,7 +333,7 @@ struct SessionListView: View {
             let lead = card.lead
             let people = card.people
             HStack(alignment: .top, spacing: 10) {
-                LibraryTopicTile(topic: card.topic)
+                LibraryTopicTile(topic: card.topic, capture: macCapture(session))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.title)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
@@ -388,7 +388,12 @@ struct SessionListView: View {
         }
     }
 
+    private func macCapture(_ session: RecordingSession) -> LibraryCard.Capture? {
+        LibraryCard.capture(title: session.title, isScreenshot: session.source == .screenshot, isShared: session.source == .shared)
+    }
+
     private func macSourceSymbol(_ session: RecordingSession) -> String {
+        if let capture = macCapture(session) { return capture.symbol }
         switch session.source {
         case .macMeeting: return "video"
         case .watchMemo: return "applewatch"
@@ -399,6 +404,7 @@ struct SessionListView: View {
 
     private func macMetadata(_ session: RecordingSession, includesSource: Bool = true) -> String {
         let time = session.createdAt.formatted(.dateTime.hour().minute())
+        if let capture = macCapture(session) { return "\(time) · \(capture.label)" }
         let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes], width: .abbreviated))
         guard includesSource else { return "\(time) · \(duration)" }
         let source: String
