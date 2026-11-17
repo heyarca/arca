@@ -259,7 +259,6 @@ struct MeetingNoteEditRow: View {
                         Text(row)
                             .arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.dim)
-                            .lineLimit(1)
                     }
                     if more > 0 {
                         Text(L("외 \(more)줄", "and \(more) more"))
@@ -274,6 +273,7 @@ struct MeetingNoteEditRow: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if canUndo {
                 Button(action: onUndo) {
@@ -284,6 +284,7 @@ struct MeetingNoteEditRow: View {
                         .contentShape(Rectangle())
                         #endif
                 }
+                .accessibilityLabel(L("되돌리기", "Undo"))
                 .buttonStyle(.plain)
                 #if os(macOS)
                 .arcaInteractiveCursor()
@@ -293,7 +294,6 @@ struct MeetingNoteEditRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
     private var symbol: String {
@@ -329,6 +329,8 @@ struct MeetingNoteEditRow: View {
             return L("결정과 할 일은 한 줄씩 고치기만 할 수 있어요", "Decisions and action items can only be changed line by line")
         case .refused(.turnLimit):
             return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
+        case .refused(.tooManyEdits), .refused(.tooLarge), .refused(.tooManyReplacedLines):
+            return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
         case .refused(let refusal):
             return MeetingNoteEditTool.refusalSummary(refusal)
         }

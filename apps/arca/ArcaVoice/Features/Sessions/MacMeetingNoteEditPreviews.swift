@@ -27,11 +27,13 @@ enum MacMeetingNoteEditPreviews {
 
     private static func thread(state: String) -> some View {
         let changes = MeetingNoteEdit.Changes(lines: [
-            .init(section: .summary, before: "Fictional Yunseong sends the recap.", after: "Fictional Taeyang sends the recap."),
-            .init(section: .summary, before: nil, after: L("- 예산은 다음 주에 정해요", "- The budget is set next week.")),
-            .init(section: .summary, before: L("- Fictional Yunseong 님이 날짜를 정해요", "- Fictional Yunseong picks the date."), after: nil),
+            .init(section: .summary,
+                  before: "The recap, the deck and the budget note all go to Fictional Yunseong this week.",
+                  after: "The recap, the deck and the budget note all go to Fictional Taeyang this week."),
+            .init(section: .summary, before: nil, after: L("예산은 다음 주에 정해요", "The budget is set next week.")),
+            .init(section: .summary, before: L("Fictional Yunseong 님이 날짜를 정해요", "Fictional Yunseong picks the date."), after: nil),
             .init(section: .decisions, before: "Fictional Yunseong owns the date.", after: "Fictional Taeyang owns the date."),
-            .init(section: .actionItems, before: "Ask Fictional Yunseong for the deck", after: "Ask Fictional Taeyang for the deck"),
+            .init(section: .actionItems, before: "Send the weekly deck", after: "Send the weekly deck to Taeyang"),
         ])
         let note = MeetingNoteSnapshot(summaryMarkdown: "Fictional summary.", decisionsJSON: nil, actionItemsJSON: nil)
         let receipt: MeetingNoteEditReceipt
