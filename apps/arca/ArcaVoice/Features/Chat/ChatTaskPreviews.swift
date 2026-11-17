@@ -321,6 +321,7 @@ enum ChatTaskPreviews {
 
     /// Writes one PNG per scene into `dir`.
     static func render(to dir: URL) {
+        LibraryPeopleDirectory.shared.setPreviewPeople([], photos: [:])
         NotchCraftPreviews.assertDashboardPresentationLifetime()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         ArcaCraftPreviews.render(to: dir)

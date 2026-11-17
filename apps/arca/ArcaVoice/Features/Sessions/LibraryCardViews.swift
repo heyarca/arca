@@ -30,8 +30,14 @@ struct LibraryParticipantStack: View {
     var body: some View {
         HStack(spacing: -size * 0.3) {
             ForEach(people.prefix(limit)) { person in
-                ProfileIdentityAvatar(name: person.name, photo: person.photoURL.flatMap(directory.photo),
-                                      personID: person.colorKey, size: size)
+                Group {
+                    if let photo = person.photoURL.flatMap(directory.photo) {
+                        Image(nsImage: photo).resizable().scaledToFill()
+                            .frame(width: size, height: size).clipShape(Circle())
+                    } else {
+                        ProfileIdentityAvatar(name: person.name, photo: nil, personID: person.colorKey, size: size)
+                    }
+                }
                     .overlay(Circle().stroke(ArcaTheme.surface, lineWidth: 2).padding(-1))
                     .task(id: person.photoURL) {
                         if let url = person.photoURL { await directory.loadPhoto(url) }
@@ -62,28 +68,27 @@ final class LibraryPeopleDirectory {
         didSet { index = LibraryCard.PeopleIndex(known) }
     }
     private(set) var index = LibraryCard.PeopleIndex([])
-    /// Downloaded once and shared, so scrolling the list never refetches a face.
-    private var photos: [String: Data] = [:]
-    private var photoRequests: Set<String> = []
+    private let photoCache = LibraryPhotoCache()
     private var loading = false
     private var loadedAt: Date?
+    #if DEBUG
+    private var previewOnly = false
+    #endif
 
-    func photo(_ url: String) -> Data? { photos[url] }
+    func photo(_ url: String) -> NSImage? { photoCache.image(url) }
 
     func loadPhoto(_ url: String) async {
-        guard photos[url] == nil, !photoRequests.contains(url), let remote = URL(string: url) else { return }
-        photoRequests.insert(url)
-        guard let (data, response) = try? await URLSession.shared.data(from: remote),
-              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-              NSImage(data: data) != nil else {
-            // Left in `photoRequests`: a broken photo stays initials instead of retrying per row.
-            return
-        }
-        photos[url] = data
+        #if DEBUG
+        guard !previewOnly else { return }
+        #endif
+        await photoCache.load(url)
     }
 
     /// Refreshes at most every ten minutes; a failed fetch keeps what was there.
     func loadIfNeeded() async {
+        #if DEBUG
+        guard !previewOnly else { return }
+        #endif
         if loading { return }
         if let loadedAt, Date.now.timeIntervalSince(loadedAt) < 600 { return }
         loading = true
@@ -97,9 +102,9 @@ final class LibraryPeopleDirectory {
 
     #if DEBUG
     func setPreviewPeople(_ people: [LibraryCard.KnownPerson], photos: [String: Data]) {
+        previewOnly = true
         known = people
-        self.photos.merge(photos) { $1 }
-        loadedAt = .now
+        photoCache.setPreviewPhotos(photos)
     }
     #endif
 }
