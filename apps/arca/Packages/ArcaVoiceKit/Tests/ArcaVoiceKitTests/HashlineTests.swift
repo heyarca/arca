@@ -253,10 +253,14 @@ import Testing
         #expect(try replace(lines, 2, ["join(\\n)"]) == ["line 1", "join(\\n)", "line 3"])
     }
 
-    @Test func stripsCopiedTagPrefixesAndDiffMarkers() throws {
+    /// The canonical engine also drops a leading diff "+". In a note that is
+    /// text, so it stays here.
+    @Test func stripsCopiedTagPrefixesAndKeepsALeadingPlus() throws {
         let lines = ["line 1", "line 2", "line 3"]
         #expect(try replace(lines, 2, ["1#VK|first", "2#NP|second"]) == ["line 1", "first", "second", "line 3"])
-        #expect(try replace(lines, 2, ["+changed"]) == ["line 1", "changed", "line 3"])
+        #expect(try replace(lines, 2, ["+15% growth"]) == ["line 1", "+15% growth", "line 3"])
+        #expect(try apply(lines, [.init(op: .append, pos: anchor(lines, 3), lines: ["+ plus item", "+82 10 0000 0000"])])
+                == ["line 1", "line 2", "line 3", "+ plus item", "+82 10 0000 0000"])
         #expect(Hashline.stripLinePrefixes(["- item one", "- item two", ""]) == ["- item one", "- item two", ""])
         #expect(Hashline.stripLinePrefixes(["++conflict", "++another"]) == ["++conflict", "++another"])
         // Fewer than half of the non-empty lines carry a prefix: kept.
@@ -299,19 +303,22 @@ import Testing
         #expect(try replace(lines, 1, 7, new) == new)
     }
 
-    @Test func collapsesAReWrappedLineOnlyWhenUniqueAndLongEnough() throws {
-        let request = "const request = buildRequest({ method: \"GET\", retries: 3 })"
-        #expect(try replace([request, "const done = true"], 1, 1, ["const request = buildRequest({", "method: \"GET\", retries: 3 })"])
-                == [request, "const done = true"])
-        #expect(try replace(["const query = a + b", "const query = a+b", "const done = true"], 1, 2, ["const query = a +", "b"])
-                == ["const query = a +", "b", "const done = true"])
-        let twice = ["const expression = alpha +", "beta + gamma", "const expression = alpha +", "beta + gamma"]
-        #expect(try replace(["const expression = alpha + beta + gamma", "const done = true"], 1, 1, twice)
-                == twice + ["const done = true"])
-        #expect(try replace(["a + b", "const done = true"], 1, 1, ["a +", "b"]) == ["a +", "b", "const done = true"])
-        #expect(try replace(["The team agreed to ship the beta in May.", "Next item"], 1, 2,
-                            ["The team agreed to ship", "the beta in May.", "Next item changed"])
-                == ["The team agreed to ship the beta in May.", "Next item changed"])
+    /// Not ported: the canonical engine joins new lines that re-wrap one
+    /// original line (`restoreOldWrappedLines`). In a note a line break is
+    /// content, and the rule drops text when two neighbouring lines share
+    /// words, so new lines are stored as written.
+    @Test func keepsReWrappedLinesAsWritten() throws {
+        #expect(try replace(["The team agreed to ship the beta in May.", "Next item"], 1, 1,
+                            ["The team agreed to ship", "the beta in May."])
+                == ["The team agreed to ship", "the beta in May.", "Next item"])
+        // Inputs that made the ported rule index past the end of the lines.
+        #expect(try replace(["the plan is to ship in May", "ship in May and review in June"], 1, 2,
+                            ["the plan is to", "ship in", "May", "and review in June"])
+                == ["the plan is to", "ship in", "May", "and review in June"])
+        #expect(try replace(["- 예산은 다음 주 화요일 회의에서 정해요", "다음 주 화요일 회의에서 정해요"], 1, 2,
+                            ["- 예산은", "다음 주 화요일", "회의에서 정해요"])
+                == ["- 예산은", "다음 주 화요일", "회의에서 정해요"])
+        #expect(try replace(["aaa bbb", "bbb ccc"], 1, 2, ["aaa", "bbb", "ccc"]) == ["aaa", "bbb", "ccc"])
     }
 
     /// Not ported: the canonical engine splits one merged line back over the
@@ -483,6 +490,20 @@ import Testing
         let lines = ["keep", "old", "***"]
         #expect(try apply(lines, [.init(op: .replace, end: anchor(lines, 2), lines: ["new", "more", "***"])])
                 == ["keep", "new", "more", "***"])
+    }
+
+    /// The echo of the line after a range is recognised against the lines as
+    /// the caller read them, not against lines appended in the same call.
+    @Test func stripsTheRangeEchoAgainstTheOriginalLines() throws {
+        let lines = ["a", "b", "c", "d line"]
+        #expect(try apply(lines, [
+            .init(op: .replace, pos: anchor(lines, 2), end: anchor(lines, 3), lines: ["B", "C", "C2", "d line"]),
+            .init(op: .append, pos: anchor(lines, 3), lines: ["x"]),
+        ]) == ["a", "B", "C", "C2", "x", "d line"])
+        #expect(try apply(lines, [
+            .init(op: .replace, pos: anchor(lines, 2), end: anchor(lines, 3), lines: ["B", "C", "x"]),
+            .init(op: .append, pos: anchor(lines, 3), lines: ["x"]),
+        ]) == ["a", "B", "C", "x", "x", "d line"])
     }
 
     // MARK: - Normalising (normalize-edits.test.ts)

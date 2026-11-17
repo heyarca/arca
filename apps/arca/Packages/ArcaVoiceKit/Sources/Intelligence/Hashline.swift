@@ -236,7 +236,9 @@ public enum Hashline {
             switch edit.op {
             case .replace:
                 let start = pos!.line
-                return end.map { Hashline.replaceRange(lines, start: start, end: $0.line, with: edit.lines) }
+                return end.map {
+                    Hashline.replaceRange(lines, start: start, end: $0.line, with: edit.lines, original: original)
+                }
                     ?? Hashline.replaceLine(lines, start, with: edit.lines)
             case .append:
                 guard let pos else { return try Hashline.appendAtEnd(lines, edit.lines) }
@@ -387,23 +389,17 @@ public enum Hashline {
     // MARK: - Replacement text clean-up
 
     private static let hashlinePrefixPattern = regex(#"\A\s*(?:>>>|>>)?\s*[0-9]+\s*#\s*[ZPMQVRWSNKTXJBYH]{2}\|"#)
-    private static let diffPlusPattern = regex(#"\A\+(?!\+)"#)
 
-    /// Drops `N#ID|` prefixes echoed from the tagged lines, or diff `+`
-    /// prefixes, when at least half of the non-empty lines carry them.
+    /// Drops `N#ID|` prefixes echoed from the tagged lines when at least half
+    /// of the non-empty lines carry them. The reference also drops a leading
+    /// diff "+"; in notes a leading "+" is text ("+15% growth", "+82 10 …",
+    /// a "+ " list marker), so it stays.
     public static func stripLinePrefixes(_ lines: [String]) -> [String] {
         let nonEmpty = lines.filter { !$0.isEmpty }
         guard !nonEmpty.isEmpty else { return lines }
         let hashCount = nonEmpty.filter { matches(hashlinePrefixPattern, $0) }.count
-        let plusCount = nonEmpty.filter { matches(diffPlusPattern, $0) }.count
-        let half = Double(nonEmpty.count) * 0.5
-        if hashCount > 0, Double(hashCount) >= half {
-            return lines.map { replacing(hashlinePrefixPattern, in: $0, with: "") }
-        }
-        if plusCount > 0, Double(plusCount) >= half {
-            return lines.map { replacing(diffPlusPattern, in: $0, with: "") }
-        }
-        return lines
+        guard hashCount > 0, Double(hashCount) >= Double(nonEmpty.count) * 0.5 else { return lines }
+        return lines.map { replacing(hashlinePrefixPattern, in: $0, with: "") }
     }
 
     static func restoreLeadingIndent(_ template: String, _ line: String) -> String {
@@ -447,10 +443,14 @@ public enum Hashline {
         return result
     }
 
-    static func replaceRange(_ lines: [String], start: Int, end: Int, with text: [String]) -> [String] {
-        let original = Array(lines[(start - 1)..<end])
-        let stripped = stripRangeBoundaryEcho(lines, start: start, end: end, stripLinePrefixes(text))
-        let corrected = autocorrectReplacementLines(original, stripped)
+    /// `original`: the lines as the caller read them. The echo of the line
+    /// before or after the range is recognised against those, not against
+    /// lines another edit of the same call put next to the range.
+    static func replaceRange(_ lines: [String], start: Int, end: Int, with text: [String],
+                             original: [String]) -> [String] {
+        let replaced = Array(lines[(start - 1)..<end])
+        let stripped = stripRangeBoundaryEcho(original, start: start, end: end, stripLinePrefixes(text))
+        let corrected = autocorrectReplacementLines(replaced, stripped)
         var result = lines
         result.replaceSubrange((start - 1)..<end, with: restoringFirstIndent(corrected, from: lines[start - 1]))
         return result
@@ -493,49 +493,14 @@ public enum Hashline {
 
     // MARK: - Autocorrect of replacement lines
 
-    /// The reference also splits one merged line back over a range
-    /// (`maybeExpandSingleLineMerge`); that heuristic splits at "; " and code
-    /// operators, which is wrong for prose, so it is left out.
+    /// Only the indent is restored. The reference also splits one merged
+    /// line back over a range (`maybeExpandSingleLineMerge`) and joins lines
+    /// that re-wrap an original line (`restoreOldWrappedLines`). Both undo
+    /// re-flowed code; in a note a line break is content, the first splits at
+    /// "; " and code operators, and the second can drop text when two
+    /// neighbouring lines share words. Both are left out.
     static func autocorrectReplacementLines(_ original: [String], _ replacement: [String]) -> [String] {
-        restoreIndentForPairedReplacement(original, restoreOldWrappedLines(original, replacement))
-    }
-
-    /// Original lines the replacement re-wrapped over several lines (same
-    /// text apart from white space) are put back as the one original line.
-    static func restoreOldWrappedLines(_ original: [String], _ replacement: [String]) -> [String] {
-        guard !original.isEmpty, replacement.count >= 2 else { return replacement }
-        var canonical: [String: (line: String, count: Int)] = [:]
-        for line in original {
-            let key = stripWhitespace(line)
-            if let existing = canonical[key] {
-                canonical[key] = (existing.line, existing.count + 1)
-            } else {
-                canonical[key] = (line, 1)
-            }
-        }
-        var candidates: [(start: Int, length: Int, replacement: String, canonical: String)] = []
-        for start in replacement.indices {
-            var length = 2
-            while length <= 10, start + length <= replacement.count {
-                let span = replacement[start..<(start + length)]
-                if !span.contains(where: { trim($0).isEmpty }) {
-                    let key = stripWhitespace(span.joined())
-                    if let match = canonical[key], match.count == 1, key.utf16.count >= 6 {
-                        candidates.append((start, length, match.line, key))
-                    }
-                }
-                length += 1
-            }
-        }
-        guard !candidates.isEmpty else { return replacement }
-        var keyCounts: [String: Int] = [:]
-        for candidate in candidates { keyCounts[candidate.canonical, default: 0] += 1 }
-        let unique = candidates.filter { keyCounts[$0.canonical] == 1 }.sorted { $0.start > $1.start }
-        var corrected = replacement
-        for candidate in unique {
-            corrected.replaceSubrange(candidate.start..<(candidate.start + candidate.length), with: [candidate.replacement])
-        }
-        return corrected
+        restoreIndentForPairedReplacement(original, replacement)
     }
 
     /// Same number of lines: each new line without indent takes the indent of
