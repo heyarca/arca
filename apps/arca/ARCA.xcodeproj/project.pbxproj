@@ -1814,14 +1814,14 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				A2C2CC5B65D2CE33A3A4B1C4 /* MarkdownTests */,
 				4198F00CF610372E4D469F75 /* ARCA */,
 				AA7BCFCA4F20736AD9AFC131 /* ARCA-Beta */,
-				AAEA9CBEA1E826DEB167B4D9 /* ARCA-Test */,
 				BEB38118D64A46CA93C377C1 /* ARCA-CallLab */,
-				2D37175D7CF4D57539D49BDE /* ArcaVoiceWidgets */,
+				AAEA9CBEA1E826DEB167B4D9 /* ARCA-Test */,
 				D033CFF376733706A1D56D11 /* ArcaVoiceShare */,
 				310CF35C6A7E2CA054FF05FE /* ArcaVoiceWatch */,
+				2D37175D7CF4D57539D49BDE /* ArcaVoiceWidgets */,
+				A2C2CC5B65D2CE33A3A4B1C4 /* MarkdownTests */,
 			);
 		};
 /* End PBXProject section */

@@ -58,7 +58,10 @@ struct LibraryParticipantStack: View {
 final class LibraryPeopleDirectory {
     static let shared = LibraryPeopleDirectory()
 
-    private(set) var known: [LibraryCard.KnownPerson] = []
+    private(set) var known: [LibraryCard.KnownPerson] = [] {
+        didSet { index = LibraryCard.PeopleIndex(known) }
+    }
+    private(set) var index = LibraryCard.PeopleIndex([])
     /// Downloaded once and shared, so scrolling the list never refetches a face.
     private var photos: [String: Data] = [:]
     private var photoRequests: Set<String> = []
@@ -101,16 +104,4 @@ final class LibraryPeopleDirectory {
     #endif
 }
 
-extension LibraryCard {
-    /// Everything the Library card reads off a session, in one pass.
-    @MainActor
-    static func people(for session: RecordingSession, known: [KnownPerson]) -> [Person] {
-        var speakers: [String] = []
-        for segment in session.segments.sorted(by: { $0.start < $1.start }) {
-            if let key = segment.speakerKey, !speakers.contains(key) { speakers.append(key) }
-        }
-        return people(participants: session.participants, speakerKeys: speakers,
-                      ownerName: RecordingCoordinator.ownerName, known: known)
-    }
-}
 #endif

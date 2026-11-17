@@ -3,6 +3,10 @@ import XCTest
 import AppKit
 #endif
 @testable import ArcaVoiceCore
+#if os(macOS)
+import Store
+import SwiftData
+#endif
 
 final class LibraryCardTests: XCTestCase {
     #if canImport(AppKit)
@@ -12,6 +16,39 @@ final class LibraryCardTests: XCTestCase {
         }
     }
     #endif
+
+    #if os(macOS)
+    @MainActor
+    func testCardCacheRefreshesSessionAndPeopleIndependently() throws {
+        let container = try ModelContainer(for: RecordingSession.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let session = RecordingSession(title: "Design meeting", source: .macMeeting)
+        container.mainContext.insert(session)
+        session.segments = [
+            StoredSegment(text: "Later", start: 20, end: 21, channel: .microphone, speakerKey: "Rowan", isFinal: true),
+            StoredSegment(text: "First", start: 0, end: 1, channel: .microphone, speakerKey: "Juniper", isFinal: true),
+            StoredSegment(text: "Earlier", start: 10, end: 11, channel: .microphone, speakerKey: "Rowan", isFinal: true),
+        ]
+        let cache = LibraryCardCache()
+        let empty = LibraryCard.PeopleIndex([])
+        let first = cache.card(for: session, index: empty, ownerName: "Owner")
+        XCTAssertEqual(first.people.map(\.name), ["Juniper", "Rowan"])
+        session.title = "Changed title"
+        XCTAssertEqual(cache.card(for: session, index: empty, ownerName: "Owner").title, first.title)
+        let known = LibraryCard.PeopleIndex([.init(id: "rowan", name: "Rowan", photoURL: "https://example.com/photo")])
+        let refreshed = cache.card(for: session, index: known, ownerName: "Owner")
+        XCTAssertEqual(refreshed.title, first.title)
+        XCTAssertEqual(refreshed.people.last?.photoURL, "https://example.com/photo")
+        session.touch()
+        XCTAssertEqual(cache.card(for: session, index: known, ownerName: "Owner").title, "Changed title")
+        cache.retain(sessionIDs: [])
+        session.title = "After eviction"
+        XCTAssertEqual(cache.card(for: session, index: known, ownerName: "Owner").title, "After eviction")
+    }
+    #endif
+
+    func testTopicIgnoresDetailsAfterTheGist() {
+        XCTAssertEqual(LibraryCard.topic(title: "Weekly check-in", summary: "We met today.\n\n## Details\n\nInvestors discussed the seed valuation and cap table."), .general)
+    }
 
     // MARK: Topic
 

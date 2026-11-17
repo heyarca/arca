@@ -92,8 +92,12 @@ public enum LibraryCard {
     /// No hits at all is `.general` — a wrong specific icon is worse than a
     /// neutral one.
     public static func topic(title: String, summary: String?) -> Topic {
+        topic(title: title, gist: lead(fromSummary: summary))
+    }
+
+    public static func topic(title: String, gist: String?) -> Topic {
         let title = title.lowercased()
-        let summary = (summary ?? "").lowercased()
+        let summary = (gist ?? "").lowercased()
         var best: (topic: Topic, score: Int) = (.general, 0)
         for topic in Topic.allCases where topic != .general {
             var score = 0
@@ -263,12 +267,17 @@ public enum LibraryCard {
     /// full of "S" circles says nothing about who was there.
     public static func people(participants: [MeetingParticipant], speakerKeys: [String],
                               ownerName: String, known: [KnownPerson]) -> [Person] {
+        people(participants: participants, speakerKeys: speakerKeys, ownerName: ownerName, index: PeopleIndex(known))
+    }
+
+    public static func people(participants: [MeetingParticipant], speakerKeys: [String],
+                              ownerName: String, index: PeopleIndex) -> [Person] {
         var seen = Set<String>()
         var out: [Person] = []
         func add(name rawName: String, email: String?) {
             let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, !isGenericSpeaker(name), !sameName(name, ownerName) else { return }
-            let match = self.match(name: name, email: email, in: known)
+            let match = index.match(name: name, email: email)
             // A known person's id, so "Rowan Kim" from the invite and "Rowan"
             // from the transcript are one face.
             let key = match?.id ?? normalized(name)
@@ -282,24 +291,36 @@ public enum LibraryCard {
         return out
     }
 
-    /// Email first (the one identifier that can't be ambiguous), then the
-    /// exact name, then a unique given-name match — "민성" is "박민성" when
-    /// there is only one 민성 in the people list.
+    public struct PeopleIndex: Sendable {
+        public let id = UUID()
+        private var emails: [String: KnownPerson] = [:]
+        private var names: [String: KnownPerson] = [:]
+        private var candidates: [(person: KnownPerson, name: String, words: [String])] = []
+
+        public init(_ known: [KnownPerson]) {
+            for person in known {
+                for email in person.emails {
+                    if emails[email.lowercased()] == nil { emails[email.lowercased()] = person }
+                }
+                let name = normalized(person.name)
+                if names[name] == nil { names[name] = person }
+                candidates.append((person, name, person.name.split(whereSeparator: \.isWhitespace).map { normalized(String($0)) }))
+            }
+        }
+
+        public func match(name: String, email: String?) -> KnownPerson? {
+            if let email, let person = emails[email.lowercased()] { return person }
+            let key = normalized(name)
+            guard !key.isEmpty else { return nil }
+            if let person = names[key] { return person }
+            guard key.count >= 2 else { return nil }
+            let matches = candidates.filter { $0.name.hasPrefix(key) || $0.name.hasSuffix(key) || $0.words.contains(key) }
+            return matches.count == 1 ? matches[0].person : nil
+        }
+    }
+
     public static func match(name: String, email: String?, in known: [KnownPerson]) -> KnownPerson? {
-        if let email = email?.lowercased(), !email.isEmpty,
-           let hit = known.first(where: { $0.emails.contains { $0.lowercased() == email } }) {
-            return hit
-        }
-        let key = normalized(name)
-        guard !key.isEmpty else { return nil }
-        if let hit = known.first(where: { normalized($0.name) == key }) { return hit }
-        guard key.count >= 2 else { return nil }
-        let partial = known.filter { person in
-            let full = normalized(person.name)
-            return full.hasSuffix(key) || full.hasPrefix(key)
-                || person.name.split(separator: " ").contains { normalized(String($0)) == key }
-        }
-        return partial.count == 1 ? partial[0] : nil
+        PeopleIndex(known).match(name: name, email: email)
     }
 
     /// "Min Sung Park" → "MP"; a Korean name gets its first syllable

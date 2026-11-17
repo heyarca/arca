@@ -11,6 +11,7 @@ struct SessionListView: View {
     @Binding var showRecorder: Bool
     @FocusState private var listFocused: Bool
     @State private var peopleDirectory = LibraryPeopleDirectory.shared
+    @State private var cardCache = LibraryCardCache()
     @Environment(RecordingCoordinator.self) private var coordinator
     #endif
     #if os(iOS)
@@ -267,6 +268,7 @@ struct SessionListView: View {
                 if let selectedID { proxy.scrollTo(selectedID) }
             }
             .task { await peopleDirectory.loadIfNeeded() }
+        .onChange(of: sessions.map(\.id)) { _, ids in cardCache.retain(sessionIDs: Set(ids)) }
         }
     }
 
@@ -326,14 +328,13 @@ struct SessionListView: View {
             showRecorder = false
             listFocused = true
         } label: {
-            let title = LibraryCard.displayTitle(SessionTitle.display(session.title, createdAt: session.createdAt))
-            let summary = session.note?.summaryMarkdown
-            let lead = LibraryCard.lead(fromSummary: summary)
-            let people = LibraryCard.people(for: session, known: peopleDirectory.known)
+            let card = cardCache.card(for: session, index: peopleDirectory.index, ownerName: RecordingCoordinator.ownerName)
+            let lead = card.lead
+            let people = card.people
             HStack(alignment: .top, spacing: 10) {
-                LibraryTopicTile(topic: LibraryCard.topic(title: title, summary: summary))
+                LibraryTopicTile(topic: card.topic)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    Text(card.title)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
                     if lead != nil || Self.excerpt(session) != nil {
