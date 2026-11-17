@@ -160,7 +160,8 @@ public enum Hashline {
         var seen = Set<String>()
         let deduplicated = parsed.filter { seen.insert($0.dedupeKey).inserted }
         let unique = deduplicated.sorted { a, b in
-            if a.sortLine != b.sortLine { return a.sortLine > b.sortLine }
+            if a.position != b.position { return a.position > b.position }
+            if a.anchorLine != b.anchorLine { return a.anchorLine > b.anchorLine }
             if a.edit.op.precedence != b.edit.op.precedence { return a.edit.op.precedence < b.edit.op.precedence }
             return a.index < b.index
         }
@@ -171,7 +172,7 @@ public enum Hashline {
         var lines = original
         var noop = 0
         for edit in unique {
-            let next = try edit.applied(to: lines)
+            let next = try edit.applied(to: lines, original: original)
             if sameLines(next, lines) {
                 noop += 1
             } else {
@@ -206,19 +207,32 @@ public enum Hashline {
             end = try rangeEnd.map { (text) throws(Failure) in try Hashline.parseRef(text, hintFrom: lines) }
         }
 
-        var sortLine: Double {
+        /// Where the edit sits among the original lines: a replace at its last
+        /// line, an insert in the gap after (`append`) or before (`prepend`)
+        /// its anchor. Edits run from the highest position down, so an edit
+        /// never moves a line that a later one still points at. The reference
+        /// sorts an insert at its anchor line itself, which puts an append
+        /// after a replaced line in the wrong place (or reads past the end)
+        /// when the replacement has another number of lines.
+        var position: Double {
             switch edit.op {
             case .replace: return Double((end ?? pos)?.line ?? 0)
-            case .append, .prepend: return pos.map { Double($0.line) } ?? -.infinity
+            case .append: return pos.map { Double($0.line) + 0.5 } ?? -.infinity
+            case .prepend: return pos.map { Double($0.line) - 0.5 } ?? -.infinity
             }
         }
+
+        var anchorLine: Int { (end ?? pos)?.line ?? 0 }
 
         var dedupeKey: String {
             [edit.op.rawValue, edit.pos.map(Hashline.normalizeRef) ?? "", edit.end.map(Hashline.normalizeRef) ?? "",
              Hashline.stripLinePrefixes(edit.lines).joined(separator: "\n")].joined(separator: "|")
         }
 
-        func applied(to lines: [String]) throws(Failure) -> [String] {
+        /// `original` gives the text of an insert's anchor line as the caller
+        /// read it: by the time the insert runs, a replace of that same line
+        /// may have changed or removed it.
+        func applied(to lines: [String], original: [String]) throws(Failure) -> [String] {
             switch edit.op {
             case .replace:
                 let start = pos!.line
@@ -226,10 +240,12 @@ public enum Hashline {
                     ?? Hashline.replaceLine(lines, start, with: edit.lines)
             case .append:
                 guard let pos else { return try Hashline.appendAtEnd(lines, edit.lines) }
-                return try Hashline.insertAfter(lines, pos.line, anchor: edit.pos ?? "", edit.lines)
+                return try Hashline.insertAfter(lines, pos.line, anchor: edit.pos ?? "",
+                                                anchorText: original[pos.line - 1], edit.lines)
             case .prepend:
                 guard let pos else { return try Hashline.prependAtStart(lines, edit.lines) }
-                return try Hashline.insertBefore(lines, pos.line, anchor: edit.pos ?? "", edit.lines)
+                return try Hashline.insertBefore(lines, pos.line, anchor: edit.pos ?? "",
+                                                 anchorText: original[pos.line - 1], edit.lines)
             }
         }
     }
@@ -298,6 +314,20 @@ public enum Hashline {
         for (previous, current) in zip(ranges, ranges.dropFirst()) where current.start <= previous.end {
             throw .overlap("Overlapping edits detected: lines \(previous.start)-\(previous.end) overlap with lines "
                 + "\(current.start)-\(current.end). Replace each line with one edit only.")
+        }
+        // An insert in a gap inside a replaced range has no place left once
+        // the range is replaced. The gaps at both ends of the range are fine.
+        for edit in edits where edit.edit.op != .replace {
+            guard let anchor = edit.pos?.line else { continue }
+            let inside = ranges.first { range in
+                edit.edit.op == .append ? range.start <= anchor && anchor < range.end
+                                        : range.start < anchor && anchor <= range.end
+            }
+            if let inside {
+                throw .overlap("Overlapping edits detected: \(edit.edit.op.rawValue) at line \(anchor) is inside "
+                    + "lines \(inside.start)-\(inside.end), which the same call replaces. "
+                    + "Put the new lines into that replacement instead.")
+            }
         }
     }
 
@@ -431,16 +461,18 @@ public enum Hashline {
         return [restoreLeadingIndent(template, first)] + lines.dropFirst()
     }
 
-    static func insertAfter(_ lines: [String], _ line: Int, anchor: String, _ text: [String]) throws(Failure) -> [String] {
-        let new = stripInsertAnchorEcho(lines[line - 1], stripLinePrefixes(text))
+    static func insertAfter(_ lines: [String], _ line: Int, anchor: String, anchorText: String,
+                            _ text: [String]) throws(Failure) -> [String] {
+        let new = stripInsertAnchorEcho(anchorText, stripLinePrefixes(text))
         guard !new.isEmpty else { throw .emptyInsert("append (anchored) requires non-empty text for \(anchor)") }
         var result = lines
         result.insert(contentsOf: new, at: line)
         return result
     }
 
-    static func insertBefore(_ lines: [String], _ line: Int, anchor: String, _ text: [String]) throws(Failure) -> [String] {
-        let new = stripInsertBeforeEcho(lines[line - 1], stripLinePrefixes(text))
+    static func insertBefore(_ lines: [String], _ line: Int, anchor: String, anchorText: String,
+                             _ text: [String]) throws(Failure) -> [String] {
+        let new = stripInsertBeforeEcho(anchorText, stripLinePrefixes(text))
         guard !new.isEmpty else { throw .emptyInsert("prepend (anchored) requires non-empty text for \(anchor)") }
         var result = lines
         result.insert(contentsOf: new, at: line - 1)

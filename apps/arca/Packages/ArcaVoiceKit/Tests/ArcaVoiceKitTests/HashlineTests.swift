@@ -401,6 +401,82 @@ import Testing
                 == ["## 요약", "태양님이 요약을 보내요.", "- 다음 회의는 금요일", "- 예산은 다음 주에 정해요"])
     }
 
+    // MARK: - Inserts next to replaced lines (differences from the canonical engine)
+
+    /// The canonical engine sorts an insert at its anchor line, so an insert
+    /// anchored inside a replaced range runs after the range has changed size
+    /// and reads a line that is gone ("undefined is not an object"). Here the
+    /// whole call is refused.
+    @Test func refusesAnInsertInsideAReplacedRange() {
+        let lines = (1...8).map { "line \($0)" }
+        let range = Hashline.Edit(op: .replace, pos: anchor(lines, 5), end: anchor(lines, 8), lines: ["one line"])
+        let inserts: [Hashline.Edit] = [
+            .init(op: .append, pos: anchor(lines, 6), lines: ["x"]),
+            .init(op: .append, pos: anchor(lines, 5), lines: ["x"]),
+            .init(op: .prepend, pos: anchor(lines, 6), lines: ["x"]),
+            .init(op: .prepend, pos: anchor(lines, 8), lines: ["x"]),
+        ]
+        for insert in inserts {
+            for edits in [[range, insert], [insert, range]] {
+                do {
+                    _ = try apply(lines, edits)
+                    Issue.record("expected an overlap")
+                } catch {
+                    guard case .overlap(let message) = error else { Issue.record("\(error)"); return }
+                    #expect(message.contains("is inside lines 5-8"))
+                }
+            }
+        }
+    }
+
+    /// The gaps at both ends of a replaced range stay free.
+    @Test func insertsAtBothEndsOfAReplacedRange() throws {
+        let lines = ["a", "b", "c", "d"]
+        #expect(try apply(lines, [
+            .init(op: .replace, pos: anchor(lines, 2), end: anchor(lines, 3), lines: ["B", "B2", "B3"]),
+            .init(op: .append, pos: anchor(lines, 3), lines: ["after"]),
+            .init(op: .prepend, pos: anchor(lines, 2), lines: ["before"]),
+        ]) == ["a", "before", "B", "B2", "B3", "after", "d"])
+    }
+
+    /// An append after a replaced line lands after the whole replacement
+    /// (the canonical engine puts it after the first new line).
+    @Test func appendsAfterTheWholeReplacementOfItsAnchor() throws {
+        let lines = ["- item"]
+        #expect(try apply(lines, [
+            .init(op: .append, pos: anchor(lines, 1), lines: ["- added"]),
+            .init(op: .replace, pos: anchor(lines, 1), lines: ["- one", "- two", "- three"]),
+        ]) == ["- one", "- two", "- three", "- added"])
+    }
+
+    /// A deleted line can still anchor inserts (the canonical engine reads the
+    /// removed line and fails).
+    @Test func insertsAroundADeletedLine() throws {
+        let lines = ["a", "b", "c"]
+        #expect(try apply(lines, [
+            .init(op: .replace, pos: anchor(lines, 3), lines: []),
+            .init(op: .prepend, pos: anchor(lines, 3), lines: ["x", "y"]),
+        ]) == ["a", "b", "x", "y"])
+        #expect(try apply(lines, [
+            .init(op: .replace, pos: anchor(lines, 3), lines: []),
+            .init(op: .append, pos: anchor(lines, 3), lines: ["z"]),
+        ]) == ["a", "b", "z"])
+        #expect(try apply(["only"], [
+            .init(op: .replace, pos: anchor(["only"], 1), lines: []),
+            .init(op: .prepend, pos: anchor(["only"], 1), lines: ["new"]),
+        ]) == ["new"])
+    }
+
+    /// The echo of an anchor line is recognised against the line as the
+    /// caller read it, also when another edit of the same call sits there.
+    @Test func stripsTheAnchorEchoAgainstTheOriginalLine() throws {
+        let lines = ["a", "- anchor", "c"]
+        #expect(try apply(lines, [
+            .init(op: .prepend, pos: anchor(lines, 2), lines: ["first"]),
+            .init(op: .prepend, pos: anchor(lines, 2), lines: ["second", "- anchor"]),
+        ]) == ["a", "second", "first", "- anchor", "c"])
+    }
+
     /// `end` given alone is the range end...end, as in the canonical engine,
     /// so the echo of the line after the range is dropped.
     @Test func treatsEndAloneAsARangeOfOneLine() throws {
