@@ -54,33 +54,33 @@ public enum LibraryCard {
         var keywords: [String] {
             switch self {
             case .strategy:
-                ["전략", "방향", "비전", "로드맵", "우선순위", "피벗", "목표", "okr", "분기 계획", "사업 계획",
-                 "strategy", "roadmap", "vision", "priorit", "pivot", "planning", "offsite", "direction"]
+                ["전략", "로드맵", "우선순위", "피벗", "목표", "okr", "분기 계획", "사업 계획",
+                 "strategy", "roadmap", "vision", "priority", "priorities", "pivot", "planning", "offsite", "direction"]
             case .product:
                 ["제품", "디자인", "기획", "ux", "ui", "화면", "프로토타입", "피그마", "사용성", "와이어",
                  "product", "design", "figma", "prototype", "mockup", "feature", "usability", "spec"]
             case .engineering:
-                ["개발", "코드", "버그", "배포", "서버", "api", "앱 빌드", "릴리스", "테스트플라이트", "리팩", "인프라", "깃허브",
+                ["개발", "버그", "배포", "서버", "api", "앱 빌드", "릴리스", "테스트플라이트", "리팩", "인프라", "깃허브",
                  "engineering", "code", "bug", "deploy", "backend", "frontend", "release", "testflight",
                  "refactor", "infra", "github", "pull request", "sprint", "standup"]
             case .investment:
-                ["투자", "ir", "시드", "시리즈", "밸류", "주주", "벤처", "펀딩", "지분", "엔젤", "텀싯",
-                 "investor", "investment", "fundrais", "seed", "series a", "valuation", "vc", "term sheet",
+                ["투자", "ir", "시드 라운드", "시리즈", "밸류", "주주", "벤처", "펀딩", "지분", "엔젤", "텀싯",
+                 "investor", "investment", "fundraising", "fundraise", "seed", "series a", "valuation", "vc", "term sheet",
                  "cap table", "pitch", "investor call"]
             case .customer:
-                ["고객", "세일즈", "영업", "계약", "제안서", "파트너", "도입", "데모", "견적", "클라이언트", "인터뷰",
+                ["고객", "세일즈", "계약", "제안서", "파트너", "도입", "데모", "견적", "클라이언트", "고객 인터뷰",
                  "customer", "client", "sales", "deal", "contract", "proposal", "partner", "demo", "quote",
-                 "onboarding call", "interview"]
+                 "onboarding call", "customer interview"]
             case .hardware:
                 ["하드웨어", "기기", "펌웨어", "회로", "pcb", "배터리", "센서", "양산", "부품", "목업", "금형", "칩",
-                 "hardware", "device", "firmware", "circuit", "battery", "sensor", "manufactur", "component",
+                 "hardware", "firmware", "circuit", "battery", "sensor", "manufacturing",
                  "enclosure", "prototype board"]
             case .operations:
-                ["운영", "정산", "세금", "회계", "급여", "인사", "채용", "비용", "예산", "청구", "결제", "계산서", "법무",
+                ["운영", "정산", "세금", "회계", "급여", "채용", "비용", "예산", "청구", "결제", "계산서", "법무",
                  "operations", "billing", "invoice", "payroll", "accounting", "tax", "budget", "expense",
-                 "hiring", "recruit", "legal", "settlement", "reimburse"]
+                 "hiring", "recruiting", "legal", "settlement", "reimbursement"]
             case .personal:
-                ["메모", "일기", "생각", "회고", "아이디어", "하루", "개인", "운동", "독서",
+                ["일기", "회고", "아이디어", "운동", "독서",
                  "memo", "journal", "diary", "thought", "reflection", "idea", "personal", "day wrap", "note to self"]
             case .general:
                 []
@@ -89,8 +89,7 @@ public enum LibraryCard {
     }
 
     /// Picks the topic whose keywords appear most, title hits counting double.
-    /// No hits at all is `.general` — a wrong specific icon is worse than a
-    /// neutral one.
+    /// Require a title hit or two gist hits rather than guessing from one incidental word.
     public static func topic(title: String, summary: String?) -> Topic {
         topic(title: title, gist: lead(fromSummary: summary))
     }
@@ -107,24 +106,15 @@ public enum LibraryCard {
             }
             if score > best.score { best = (topic, score) }
         }
-        return best.topic
+        return best.score >= 2 ? best.topic : .general
     }
 
-    /// Latin keywords of three letters or fewer ("ui", "ir", "vc", "api")
-    /// must stand alone, or "build" would count as UI and "their" as IR.
+    /// Latin keywords match complete words, including a simple plural "s".
     private static func contains(_ text: String, _ keyword: String) -> Bool {
-        guard keyword.count <= 3, keyword.allSatisfy({ $0.isASCII && $0.isLetter }) else {
-            return text.contains(keyword)
-        }
-        var searchRange = text.startIndex..<text.endIndex
-        while let found = text.range(of: keyword, range: searchRange) {
-            let before = found.lowerBound == text.startIndex ? nil : text[text.index(before: found.lowerBound)]
-            let after = found.upperBound == text.endIndex ? nil : text[found.upperBound]
-            let isWordChar: (Character?) -> Bool = { $0.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false }
-            if !isWordChar(before) && !isWordChar(after) { return true }
-            searchRange = found.upperBound..<text.endIndex
-        }
-        return false
+        guard keyword.allSatisfy({ $0.isASCII }) else { return text.contains(keyword) }
+        let pattern = #"(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: keyword)
+            + #"s?(?![\p{L}\p{N}_])"#
+        return text.range(of: pattern, options: .regularExpression) != nil
     }
 
     // MARK: - Summary line

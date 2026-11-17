@@ -75,6 +75,20 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(LibraryCard.topic(title: "IR deck", summary: nil), .investment)
     }
 
+    func testTopicAvoidsIncidentalWordsAndSupportsPlurals() {
+        for phrase in ["specific", "respect", "perspective", "ideal", "Memory usage", "메모리", "인사이트",
+                       "3영업일", "생각한다고", "하루 만에", "개인정보", "시드니", "비전공자", "그 방향으로",
+                       "QR코드", "revision", "On-device component", "Demographic"] {
+            XCTAssertEqual(LibraryCard.topic(title: phrase, summary: nil), .general, phrase)
+            XCTAssertEqual(LibraryCard.topic(title: "Weekly check-in", summary: phrase), .general, phrase)
+        }
+        XCTAssertEqual(LibraryCard.topic(title: "채용 인터뷰", summary: nil), .operations)
+        XCTAssertEqual(LibraryCard.topic(title: "Fixed two bugs.", summary: nil), .engineering)
+        XCTAssertEqual(LibraryCard.topic(title: "Reviewed the APIs.", summary: nil), .engineering)
+        XCTAssertEqual(LibraryCard.topic(title: "Weekly check-in", summary: "Fixed bugs and reviewed APIs."), .engineering)
+        XCTAssertEqual(LibraryCard.topic(title: "Weekly check-in", summary: "A customer joined."), .general)
+    }
+
     // MARK: Summary line
 
     func testLeadTakesTheOpeningProseAndSkipsStructure() {
