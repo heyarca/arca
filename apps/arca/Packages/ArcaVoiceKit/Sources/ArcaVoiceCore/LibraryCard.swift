@@ -134,7 +134,7 @@ public enum LibraryCard {
     /// and how it ended. Headings, section labels and bullets are skipped;
     /// markdown emphasis is removed. nil when the summary has no prose.
     public static func lead(fromSummary markdown: String?, maxLength: Int = 140) -> String? {
-        guard let markdown else { return nil }
+        guard let markdown, maxLength > 0 else { return nil }
         let paragraph = proseOutsideFences(markdown)
             .components(separatedBy: "\n\n")
             .lazy
@@ -145,9 +145,7 @@ public enum LibraryCard {
         guard var line = sentences.first else { return nil }
         // The opener usually says who met and about what; the next sentence
         // says where it landed. Keep both when they fit the card's lines.
-        if sentences.count > 1, line.count + 1 + sentences[1].count <= maxLength {
-            line += " " + sentences[1]
-        }
+        if sentences.count > 1 { line += " " + sentences[1] }
         if line.count > maxLength {
             line = String(line.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "…"
         }
@@ -160,9 +158,11 @@ public enum LibraryCard {
         let lines = block.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard let first = lines.first else { return nil }
         if first.hasPrefix("#") || first.hasPrefix(">") || first.hasPrefix("|") { return nil }
-        if first.hasPrefix("- ") || first.hasPrefix("* ") || first.first?.isNumber == true && first.contains(". ") {
+        if first.hasPrefix("- ") || first.hasPrefix("* ") || first.hasPrefix("+ ") || first.hasPrefix("• ")
+            || first.range(of: #"^\d+[.)]\s"#, options: .regularExpression) != nil {
             return nil
         }
+        if first.range(of: #"^([-*_])(?:\s*\1){2,}$"#, options: .regularExpression) != nil { return nil }
         // "**결정 사항**" alone on its line is a section label.
         if first.hasPrefix("**"), first.hasSuffix("**"), lines.count > 1 || first.count < 40 { return nil }
         let joined = lines.joined(separator: " ")

@@ -87,9 +87,9 @@ final class LibraryCardTests: XCTestCase {
         """
         // Who met, then where it landed.
         XCTAssertEqual(LibraryCard.lead(fromSummary: summary), "김 대표와 민이 계약서를 검토했어요. 금요일까지 수정본을 보내기로 했어요.")
-        // A second sentence that would overflow the card is left for the note.
+        // Keep the start of the second sentence when it overflows the card.
         XCTAssertEqual(LibraryCard.lead(fromSummary: "투자사와 시드 라운드 조건을 논의했어요. 다음 주 텀싯을 받기로 했어요.", maxLength: 30),
-                       "투자사와 시드 라운드 조건을 논의했어요.")
+                       "투자사와 시드 라운드 조건을 논의했어요. 다음 주 텀…")
         XCTAssertEqual(LibraryCard.lead(fromSummary: "# Title\n\n- only bullets"), nil)
         XCTAssertEqual(LibraryCard.lead(fromSummary: "**Decisions**\n- Ship it\n\nKim and Min met. They agreed to ship Friday."),
                        "Kim and Min met. They agreed to ship Friday.")
@@ -102,6 +102,24 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertNil(LibraryCard.lead(fromSummary: "```swift\nunfinished\n\ncode"))
         XCTAssertEqual(LibraryCard.lead(fromSummary: "```swift\nlet x = 1\n```\n\nReal prose."), "Real prose.")
         XCTAssertEqual(LibraryCard.lead(fromSummary: "Keep `**literal**` and `a_b` unchanged."), "Keep **literal** and a_b unchanged.")
+    }
+
+    func testGistSkipsListsAndDividersButKeepsDigitFirstProse() {
+        let prose = "3명이 모여 11월 출시 일정을 정했어요. 다음 주에 다시 확인해요."
+        XCTAssertEqual(LibraryCard.lead(fromSummary: prose), prose)
+        for structure in ["1. Task", "1) Task", "• Task", "---", "***", "___"] {
+            XCTAssertEqual(LibraryCard.lead(fromSummary: structure + "\n\n" + prose), prose, structure)
+        }
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "[Reference](https://example.com/a_(b)) explains it."), "Reference explains it.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "Heading\r\n\r\nAnother paragraph."), "Heading")
+        XCTAssertNil(LibraryCard.lead(fromSummary: "# Heading\nText"))
+        XCTAssertNil(LibraryCard.lead(fromSummary: "**Heading**\nText"))
+        XCTAssertNil(LibraryCard.lead(fromSummary: "- bullet\n- bullet"))
+        let second = "요약입니다. " + String(repeating: "긴 문장이 이어집니다 ", count: 20)
+        let lead = LibraryCard.lead(fromSummary: second, maxLength: 40)
+        XCTAssertTrue(lead?.hasPrefix("요약입니다. 긴 문장") == true)
+        XCTAssertEqual(lead?.last, "…")
+        XCTAssertLessThanOrEqual(lead?.count ?? 0, 40)
     }
 
     func testLeadIsBounded() {
