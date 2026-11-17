@@ -34,8 +34,8 @@ enum MacShellRestPreviews {
         VStack(alignment: .leading, spacing: 14) {
             label(L("마이크 권한 오류 · 설정 열기", "Microphone error · Open Settings"))
             MacRecordingErrorBanner(
-                message: L("시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 ARCA를 켜야 녹음할 수 있어요.",
-                           "Turn on ARCA in System Settings › Privacy & Security › Microphone to record."),
+                message: L("시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 Arca를 켜야 녹음할 수 있어요.",
+                           "Turn on Arca in System Settings › Privacy & Security › Microphone to record."),
                 onOpenSettings: {}, onDismiss: {})
             label(L("일반 오류 · 닫기만", "Other error · dismiss only"))
             MacRecordingErrorBanner(

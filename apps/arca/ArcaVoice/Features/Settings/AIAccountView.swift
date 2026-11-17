@@ -15,8 +15,8 @@ struct AIAccountView: View {
 
     var body: some View {
         OneJobPage(title: L("ChatGPT 계정을 연결할까요?", "Connect your ChatGPT account?"),
-                   sub: L("회의 요약과 대화에 써요. 녹음 받아쓰기는 ARCA가 무료로 해요.",
-                          "Used for meeting notes and chat. ARCA transcribes for free."),
+                   sub: L("회의 요약과 대화에 써요. 녹음 받아쓰기는 Arca가 무료로 해요.",
+                          "Used for meeting notes and chat. Arca transcribes for free."),
                    cta: L("ChatGPT로 연결하기", "Connect ChatGPT"),
                    action: {
                        // TODO(backend): no ChatGPT account-link route exists yet. Until it

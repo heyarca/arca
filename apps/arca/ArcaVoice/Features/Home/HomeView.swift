@@ -151,7 +151,7 @@ struct HomeView: View {
                                     .accessibilityHidden(true)
                             }
                             .accessibilityElement()
-                            .accessibilityLabel(L("ARCA", "ARCA"))
+                            .accessibilityLabel(L("Arca", "Arca"))
                             .accessibilityHint(phase == .recording
                                 ? L("누르면 녹음을 끝내요", "Tap to stop recording")
                                 : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))

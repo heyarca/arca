@@ -62,7 +62,7 @@ struct TodoListView: View {
                         .foregroundStyle(.green)
                     Text(L("할 일이 없어요", "Nothing to do"))
                         .font(.footnote.weight(.semibold))
-                    Text(L("아이폰 ARCA에 할 일이 생기면 여기에 보여요.", "To-dos from ARCA on your iPhone show up here."))
+                    Text(L("아이폰 Arca에 할 일이 생기면 여기에 보여요.", "To-dos from Arca on your iPhone show up here."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

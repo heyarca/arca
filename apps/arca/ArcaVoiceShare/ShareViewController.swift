@@ -34,7 +34,7 @@ final class ShareViewController: UIViewController {
         checkmark.contentMode = .scaleAspectFit
         checkmark.translatesAutoresizingMaskIntoConstraints = false
 
-        label.text = L("ARCA로 보냈어요", "Sent to ARCA")
+        label.text = L("Arca로 보냈어요", "Sent to Arca")
         label.textColor = .white
         label.font = .systemFont(ofSize: 15, weight: .medium)
         label.translatesAutoresizingMaskIntoConstraints = false

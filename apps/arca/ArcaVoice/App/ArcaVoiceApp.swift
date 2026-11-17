@@ -29,7 +29,7 @@ struct ArcaVoiceApp: App {
             container = try Self.makeContainer()
         } catch {
             NSLog("[ArcaVoice] persistent store failed, falling back to in-memory store: %@", "\(error)")
-            AppServices.shared.startupNotice = L("저장된 데이터를 열지 못해서 임시 공간으로 실행했어요. 앱을 다시 켜주세요.", "Couldn't open your saved data, so ARCA is using temporary storage. Restart the app.")
+            AppServices.shared.startupNotice = L("저장된 데이터를 열지 못해서 임시 공간으로 실행했어요. 앱을 다시 켜주세요.", "Couldn't open your saved data, so Arca is using temporary storage. Restart the app.")
             do {
                 let schema = Schema([
                     RecordingSession.self,
@@ -97,7 +97,7 @@ struct ArcaVoiceApp: App {
 
         #if os(macOS)
         // The chat in its own window — opened from the floating ARCA.
-        Window(L("ARCA 채팅", "ARCA Chat"), id: "arca-chat") {
+        Window(L("Arca 채팅", "Arca Chat"), id: "arca-chat") {
             ChatWindowView()
                 .id(language.generation)
         }

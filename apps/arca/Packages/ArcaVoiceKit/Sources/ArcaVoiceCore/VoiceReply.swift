@@ -55,6 +55,17 @@ public enum VoiceReply {
         return out.count > maxChars ? String(out.prefix(maxChars)) + "…" : out
     }
 
+    /// When a hands-free turn (island Talk, no app on screen) stops listening:
+    /// a short pause after words, nothing said for a while, or a hard cap.
+    public static func listeningDone(heard: String, startedAt: Date, lastChangeAt: Date, now: Date,
+                                     pause: TimeInterval = 1.6, silence: TimeInterval = 7,
+                                     cap: TimeInterval = 30) -> Bool {
+        let said = !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if now.timeIntervalSince(startedAt) >= cap { return true }
+        return said ? now.timeIntervalSince(lastChangeAt) >= pause
+                    : now.timeIntervalSince(startedAt) >= silence
+    }
+
     /// Polls `check` until it returns a value or `timeout` passes (then nil).
     public static func waitFor<T>(timeout: Duration, every step: Duration,
                                   _ check: () async -> T?) async -> T? {

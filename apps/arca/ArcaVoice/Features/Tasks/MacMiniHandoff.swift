@@ -21,10 +21,10 @@ enum MacMiniHandoff {
     static func send(_ task: TodoTask) {
         guard !task.isHandoffInFlight else { return }
         task.handToMacMini()
-        task.resultMarkdown = L("▸ Mac mini ARCA에게 보냈어요", "▸ Sent to ARCA on the Mac mini")
+        task.resultMarkdown = L("▸ Mac mini Arca에게 보냈어요", "▸ Sent to Arca on the Mac mini")
         guard let context = task.modelContext ?? AppServices.shared.container?.mainContext else { return }
         // The card's timer counts from the last `.plan` step.
-        context.insert(TaskStep(taskUID: task.uid, text: L("Mac mini ARCA에게 보냈어요", "Sent to ARCA on the Mac mini"),
+        context.insert(TaskStep(taskUID: task.uid, text: L("Mac mini Arca에게 보냈어요", "Sent to Arca on the Mac mini"),
                                 kind: .plan))
         try? context.save()
         BrainClient.track("handoff_mac_mini")
@@ -89,7 +89,7 @@ enum MacMiniHandoff {
         guard task.isMacMiniHandoff, task.state != old, let context = task.modelContext else { return }
         let line: (String, TaskStepKind)?
         switch task.state {
-        case .running: line = (L("Mac mini ARCA가 시작했어요", "ARCA on the Mac mini started"), .step)
+        case .running: line = (L("Mac mini Arca가 시작했어요", "Arca on the Mac mini started"), .step)
         case .done: line = (L("끝났어요", "Done"), .done)
         case .needsUser: line = (L("확인이 필요해요", "Needs you"), .draft)
         case .failed: line = (L("하지 못했어요 · 다시 시키기", "Couldn't finish · send again"), .failed)
@@ -167,7 +167,7 @@ struct HandToArcaButton: View {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.up.forward.circle.fill")
                     .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                Text(L("ARCA한테 시키기", "Hand to ARCA"))
+                Text(L("Arca한테 시키기", "Hand to Arca"))
                     .font(.system(size: compact ? 12 : 13, weight: .semibold))
                     .lineLimit(1)
             }
@@ -176,7 +176,7 @@ struct HandToArcaButton: View {
             .foregroundStyle(ChatInk.accent)
         }
         .buttonStyle(.arcaPress)
-        .accessibilityHint(L("Mac mini의 ARCA가 이 일을 처리해요", "ARCA on the Mac mini will do this"))
+        .accessibilityHint(L("Mac mini의 Arca가 이 일을 처리해요", "Arca on the Mac mini will do this"))
     }
 }
 

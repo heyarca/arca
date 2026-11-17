@@ -115,12 +115,12 @@ struct ActionsTaskSheet: View {
         case .running:
             HStack(spacing: 8) {
                 DotLoader(size: 14)
-                Text(L("ARCA가 처리하는 중이에요", "ARCA is working on it"))
+                Text(L("Arca가 처리하는 중이에요", "Arca is working on it"))
                     .arcaTypography(size: 13, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.mute)
             }
         case .tossed:
-            Text(L("맥으로 보냈어요. 맥의 ARCA가 처리해요.", "Sent to your Mac. ARCA will run it there."))
+            Text(L("맥으로 보냈어요. 맥의 Arca가 처리해요.", "Sent to your Mac. Arca will run it there."))
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.mute)
         case .needsUser:
@@ -422,8 +422,8 @@ struct ActionsQuickAddSheet: View {
                     .opacity(draftTitleIsEmpty ? 0.4 : 1)
                     .disabled(draftTitleIsEmpty)
             }
-            Text(L("적으면 ARCA가 판단해요. 맡길 수 있는 일엔 바로 물어봐요.",
-                   "ARCA judges it. Anything it can take, it offers to take."))
+            Text(L("적으면 Arca가 판단해요. 맡길 수 있는 일엔 바로 물어봐요.",
+                   "Arca judges it. Anything it can take, it offers to take."))
                 .arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.mute)
                 .padding(.horizontal, 16)

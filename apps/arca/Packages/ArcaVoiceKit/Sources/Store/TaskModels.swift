@@ -29,8 +29,8 @@ public enum AutonomyLevel: Int, Codable, Sendable, CaseIterable, Comparable {
     public var detail: String {
         switch self {
         case .off:
-            return L("ARCA won't act on its own. It only suggests.",
-                     ko: "ARCA는 직접 움직이지 않아요. 제안만 해요.")
+            return L("Arca won't act on its own. It only suggests.",
+                     ko: "Arca는 직접 움직이지 않아요. 제안만 해요.")
         case .readOnly:
             return L("Only gathers, summarizes and researches. Sends nothing out.",
                      ko: "정보를 모으고 요약하고 찾아보기만 해요. 밖으로 보내는 일은 하지 않아요.")
@@ -216,7 +216,7 @@ extension TodoTask {
     public func handToMacMini() {
         if !isMacMiniHandoff { sourceRaw = Self.macMiniHandoffPrefix + sourceRaw }
         state = .open
-        autonomyRationale = L("Mac mini ARCA가 처리", "ARCA on the Mac mini handles this")
+        autonomyRationale = L("Mac mini Arca가 처리", "Arca on the Mac mini handles this")
         touch()
     }
 }

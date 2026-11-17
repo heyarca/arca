@@ -336,8 +336,8 @@ final class ChatSession {
             // first open) has no key yet — enroll now instead of sending a
             // tester to a Settings screen they have no key for.
             guard !enrollAttempted else {
-                appendAssistant(L("ARCA 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 보내 주세요.",
-                                  "Couldn't reach ARCA's server. Check your connection and send it again."))
+                appendAssistant(L("Arca 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 보내 주세요.",
+                                  "Couldn't reach Arca's server. Check your connection and send it again."))
                 return
             }
             inFlight += 1
@@ -562,7 +562,7 @@ final class ChatSession {
         appendAssistant("식사를 기록했어요. 애플 건강에는 아이폰이 다음 동기화 때 넣어요.")
         #else
         if !entry.writtenToHealth {
-            appendAssistant("식사는 ARCA에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
+            appendAssistant("식사는 Arca에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
         }
         #endif
     }

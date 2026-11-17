@@ -14,7 +14,7 @@ enum ChatToolbox {
     static let specs: [ClaudeToolSpec] = [
         ClaudeToolSpec(
             name: "search_memory",
-            description: "Search the user's long-term memory (facts, preferences, projects, insights ARCA has learned). Use before claiming you don't know something about the user.",
+            description: "Search the user's long-term memory (facts, preferences, projects, insights Arca has learned). Use before claiming you don't know something about the user.",
             schemaJSON: #"{"type":"object","properties":{"query":{"type":"string","description":"Keywords or a short phrase; Korean or English."}},"required":["query"]}"#),
         ClaudeToolSpec(
             name: "list_meetings",
@@ -26,11 +26,11 @@ enum ChatToolbox {
             schemaJSON: #"{"type":"object","properties":{"id":{"type":"string","description":"The meeting id from list_meetings."},"include_transcript":{"type":"boolean","description":"Include the full transcript (long). Default true."}},"required":["id"]}"#),
         ClaudeToolSpec(
             name: "create_todo",
-            description: "Create a to-do in the user's ARCA task list. Use when the user asks to remember, track, or hand off something.",
+            description: "Create a to-do in the user's Arca task list. Use when the user asks to remember, track, or hand off something.",
             schemaJSON: #"{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"due":{"type":"string","description":"ISO 8601 date or datetime, if any."}},"required":["title"]}"#),
         ClaudeToolSpec(
             name: "save_note",
-            description: "Save a markdown document the user asked for (a report, a plan, a draft) as a note file. It lands in the user's Obsidian vault when one is connected, otherwise in ~/Documents/ARCA. Returns the path.",
+            description: "Save a markdown document the user asked for (a report, a plan, a draft) as a note file. It lands in the user's Obsidian vault when one is connected, otherwise in ~/Documents/Arca. Returns the path.",
             schemaJSON: #"{"type":"object","properties":{"title":{"type":"string"},"markdown":{"type":"string"}},"required":["title","markdown"]}"#),
         ClaudeToolSpec(
             name: "open_url",
@@ -38,7 +38,7 @@ enum ChatToolbox {
             schemaJSON: #"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}"#),
         ClaudeToolSpec(
             name: "run_browser_task",
-            description: "Delegate a multi-step task to ARCA's own browser window (find and compare things across sites, fill a form, read a page behind a login the user has done there, post in a web app). ARCA looks at screenshots and clicks/types itself; the user watches and approves risky clicks. Describe the goal, not the clicks. Slow — use for things that genuinely need a browser.",
+            description: "Delegate a multi-step task to Arca's own browser window (find and compare things across sites, fill a form, read a page behind a login the user has done there, post in a web app). Arca looks at screenshots and clicks/types itself; the user watches and approves risky clicks. Describe the goal, not the clicks. Slow — use for things that genuinely need a browser.",
             schemaJSON: #"{"type":"object","properties":{"task":{"type":"string","description":"One paragraph describing the outcome wanted."}},"required":["task"]}"#),
     ]
 

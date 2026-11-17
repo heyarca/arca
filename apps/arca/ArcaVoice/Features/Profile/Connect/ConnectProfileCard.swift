@@ -6,36 +6,36 @@ extension ConnectError {
     /// One sentence for the editor or the Profile card.
     var message: String {
         switch self {
-        case .signInRequired: L("명함을 저장하려면 ARCA 계정에 로그인해주세요.", "Sign in to your ARCA account to save your card.")
+        case .signInRequired: L("명함을 저장하려면 Arca 계정에 로그인해주세요.", "Sign in to your Arca account to save your card.")
         case .handleTaken: L("이미 쓰이는 핸들이에요. 다른 핸들을 골라주세요.", "That handle is taken. Pick another one.")
         case .badHandle: L("핸들은 1~32자예요. 영문 소문자, 숫자, 밑줄, 하이픈만 쓸 수 있고 첫 글자는 영문이나 숫자예요.", "A handle is 1 to 32 lowercase letters, numbers, _ or -, starting with a letter or number.")
         case .badCard: L("이름(필수, 40자까지)과 다른 칸의 길이를 확인해주세요.", "Check the name (required, up to 40 characters) and the length of the other fields.")
         case .badLinks: L("링크는 https://로 시작해야 해요. 3개까지 넣을 수 있고, 하나에 200자까지예요.", "Links start with https://, up to 3, each up to 200 characters.")
         case .badPhoto: L("이 사진은 쓸 수 없어요. 다른 사진을 골라주세요.", "This photo can't be used. Pick another one.")
         case .photoTooLarge: L("사진을 줄여도 150KB보다 커요. 다른 사진을 골라주세요.", "This photo is still over 150 KB after shrinking. Pick another one.")
-        case .tooManyCards: L("한 계정에는 명함을 3개까지 만들 수 있어요.", "An ARCA account can have up to 3 cards.")
-        case .notYourCard: L("이 명함은 내 ARCA 계정에 연결돼 있지 않아요.", "This card isn't linked to your ARCA account.")
+        case .tooManyCards: L("한 계정에는 명함을 3개까지 만들 수 있어요.", "An Arca account can have up to 3 cards.")
+        case .notYourCard: L("이 명함은 내 Arca 계정에 연결돼 있지 않아요.", "This card isn't linked to your Arca account.")
         case .renameNeedsOwnerToken: L("핸들은 이 명함을 만든 기기에서 바꿀 수 있어요.", "You can change the handle on the device where this card was made.")
-        case .badProof: L("ARCA 계정을 확인하지 못했어요. 다시 시도해주세요.", "Couldn't confirm your ARCA account. Try again.")
+        case .badProof: L("Arca 계정을 확인하지 못했어요. 다시 시도해주세요.", "Couldn't confirm your Arca account. Try again.")
         case .unavailable, .network, .rateLimited, .unexpected:
-            L("ARCA Connect에 연결할 수 없어요. 잠시 뒤에 다시 시도해주세요.", "Can't reach ARCA Connect. Try again in a moment.")
+            L("Arca Connect에 연결할 수 없어요. 잠시 뒤에 다시 시도해주세요.", "Can't reach Arca Connect. Try again in a moment.")
         }
     }
 }
 
 enum ConnectCopy {
-    static var title: String { "ARCA Connect" }
+    static var title: String { "Arca Connect" }
     static var myCard: String { L("내 명함", "My card") }
     static var ringNote: String {
-        L("반지에는 iPhone의 ARCA Connect에서 기록해요.", "Your ring is written in ARCA Connect on iPhone.")
+        L("반지에는 iPhone의 Arca Connect에서 기록해요.", "Your ring is written in Arca Connect on iPhone.")
     }
     static var handleReadOnly: String {
-        L("핸들은 이 명함을 만든 기기에서 바꿀 수 있어요. 핸들을 바꾸면 반지에는 iPhone의 ARCA Connect에서 다시 기록해야 해요.",
-          "You can change the handle on the device where this card was made. After a change, write your ring again in ARCA Connect on iPhone.")
+        L("핸들은 이 명함을 만든 기기에서 바꿀 수 있어요. 핸들을 바꾸면 반지에는 iPhone의 Arca Connect에서 다시 기록해야 해요.",
+          "You can change the handle on the device where this card was made. After a change, write your ring again in Arca Connect on iPhone.")
     }
     static func renameWarning(old: String, new: String) -> String {
-        L("핸들을 바꿔요. 지금 핸들: \(old), 새 핸들: \(new). 예전 핸들이 기록된 반지는 iPhone의 ARCA Connect에서 다시 기록할 때까지 이 명함을 열지 못해요. 예전 핸들은 누구나 가져갈 수 있게 돼요.",
-          "This changes your handle from \(old) to \(new). A ring written with the old handle stops opening this card until you write it again in ARCA Connect on iPhone. The old handle becomes free for anyone to take.")
+        L("핸들을 바꿔요. 지금 핸들: \(old), 새 핸들: \(new). 예전 핸들이 기록된 반지는 iPhone의 Arca Connect에서 다시 기록할 때까지 이 명함을 열지 못해요. 예전 핸들은 누구나 가져갈 수 있게 돼요.",
+          "This changes your handle from \(old) to \(new). A ring written with the old handle stops opening this card until you write it again in Arca Connect on iPhone. The old handle becomes free for anyone to take.")
     }
     static func ringLink(_ handle: String) -> String { "hi.heyarca.app/\(handle)" }
     static var publicCardNote: String {
@@ -45,8 +45,8 @@ enum ConnectCopy {
     /// Contract §10: the owner token of a card made on a Mac stays in the Mac
     /// Keychain, and the inbox reader is ARCA Connect on iPhone.
     static var macCreateNote: String {
-        L("Mac에서 만든 명함으로 사람들이 보낸 연락처는 아직 읽을 수 없어요. iPhone에서 만들면 ARCA Connect에서 읽을 수 있어요.",
-          "If you make your card on a Mac, you can't read the contact details people send back to it yet. Make it on your iPhone to read them in ARCA Connect.")
+        L("Mac에서 만든 명함으로 사람들이 보낸 연락처는 아직 읽을 수 없어요. iPhone에서 만들면 Arca Connect에서 읽을 수 있어요.",
+          "If you make your card on a Mac, you can't read the contact details people send back to it yet. Make it on your iPhone to read them in Arca Connect.")
     }
     static let website = URL(string: "https://ring.heyarca.app")!
 }
@@ -187,7 +187,7 @@ struct ConnectPairingLink: View {
             }
             HStack(spacing: 8) {
                 Link(destination: handle.ringURL ?? ConnectCopy.website) {
-                    ArcaInsetPill { Text(L("ARCA Connect 열기", "Open ARCA Connect")) }.contentShape(Capsule())
+                    ArcaInsetPill { Text(L("Arca Connect 열기", "Open Arca Connect")) }.contentShape(Capsule())
                 }.arcaInteractiveCursor()
                 if let url = handle.shareURL { ConnectSharePill(url: url) }
             }.buttonStyle(.plain)
@@ -294,13 +294,13 @@ struct ConnectCardStateContent<AccountPage: View>: View {
             }
             if noLink { ConnectWebsiteLink() }
         case .notSignedIn:
-            note(L("ARCA 앱에서 명함을 만들고 편집하려면 ARCA 계정에 로그인해야 해요. 이 기기를 계정에 연결하면 돼요.",
-                   "To make and edit your card in the ARCA app, sign in to your ARCA account. This links this device to the account."))
+            note(L("Arca 앱에서 명함을 만들고 편집하려면 Arca 계정에 로그인해야 해요. 이 기기를 계정에 연결하면 돼요.",
+                   "To make and edit your card in the Arca app, sign in to your Arca account. This links this device to the account."))
             stack { signInActions }
             if noLink { ConnectWebsiteLink() }
         case .noCard where !model.pairings.isEmpty:
-            note(L("ARCA Connect에서 만든 명함은 iPhone에서 최신 ARCA Connect를 한 번 열면 여기서 편집할 수 있어요.",
-                   "The card you made in ARCA Connect can be edited here after you open the updated ARCA Connect on your iPhone once."))
+            note(L("Arca Connect에서 만든 명함은 iPhone에서 최신 Arca Connect를 한 번 열면 여기서 편집할 수 있어요.",
+                   "The card you made in Arca Connect can be edited here after you open the updated Arca Connect on your iPhone once."))
             ConnectPill(title: L("대신 새 명함 만들기", "Create a new card instead")) { onEdit(ConnectEditorRequest(ownerId: nil)) }
         case .noCard:
             note(L("반지를 대거나 링크를 연 사람이 받는 명함이에요. 이름, 하는 일, 사진, 링크를 넣을 수 있어요.",
@@ -317,10 +317,10 @@ struct ConnectCardStateContent<AccountPage: View>: View {
             note(ConnectCopy.ringNote)
         case .unreachable:
             note(linkOnScreen
-                 ? L("지금은 ARCA Connect에 연결할 수 없어요. 명함은 그대로 있어요. 잠시 뒤에 다시 시도해주세요.",
-                     "Can't reach ARCA Connect right now. Your card is unchanged. Try again in a moment.")
-                 : L("지금은 ARCA Connect에 연결할 수 없어요. 잠시 뒤에 다시 시도해주세요.",
-                     "Can't reach ARCA Connect right now. Try again in a moment."))
+                 ? L("지금은 Arca Connect에 연결할 수 없어요. 명함은 그대로 있어요. 잠시 뒤에 다시 시도해주세요.",
+                     "Can't reach Arca Connect right now. Your card is unchanged. Try again in a moment.")
+                 : L("지금은 Arca Connect에 연결할 수 없어요. 잠시 뒤에 다시 시도해주세요.",
+                     "Can't reach Arca Connect right now. Try again in a moment."))
             stack {
                 ConnectPill(title: L("다시 시도", "Try again")) { Task { await model.load() } }
                 if noLink { ConnectWebsiteLink() }
@@ -347,6 +347,14 @@ struct ConnectCardStateContent<AccountPage: View>: View {
             }
         }
         .disabled(signingIn)
+        #if os(iOS)
+        AppleSignInButton { email in
+            guard email != nil else { return }
+            Task { @MainActor in await model.load() }
+        }
+        .frame(height: 44)
+        .disabled(signingIn)
+        #endif
         NavigationLink { accountPage() } label: {
             ArcaInsetPill { Text(L("기기 연결 코드", "Device link code")) }.contentShape(Capsule())
         }
@@ -399,7 +407,7 @@ struct ConnectAccountPage: View {
             .scrollContentBackground(.hidden)
             .background(ArcaTheme.bg)
             #endif
-            .navigationTitle(L("ARCA 계정", "ARCA account"))
+            .navigationTitle(L("Arca 계정", "Arca account"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

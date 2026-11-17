@@ -8,5 +8,6 @@ struct ArcaVoiceWidgetsBundle: WidgetBundle {
         VitalsWidget()
         NowWidget()
         ArcaTalkControl()
+        ArcaRecordControl()
     }
 }

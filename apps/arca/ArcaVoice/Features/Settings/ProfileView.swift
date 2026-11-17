@@ -154,7 +154,7 @@ struct ProfileView: View {
         if profile.displayName.isEmpty {
             profile.displayName = AccountDefaults.string("cloudAccountName") ?? ""
         }
-        if remote == nil { notice = L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach ARCA right now. Try saving again later.") }
+        if remote == nil { notice = L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach Arca right now. Try saving again later.") }
         loaded = true
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-profileDemo") {

@@ -65,7 +65,7 @@ struct ArcaCloudSection: View {
                 }
             }
         } header: {
-            Text("ARCA Cloud")
+            Text("Arca Cloud")
         } footer: {
             Text(footer)
         }
@@ -139,10 +139,10 @@ struct ArcaCloudSection: View {
     #endif
     private var footer: String {
         if let status, status.linked {
-            return "이 기기는 ARCA Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
+            return "이 기기는 Arca Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
         }
         if code == nil {
-            return "지금은 ARCA Cloud에 연결할 수 없어요. 녹음과 요약은 그대로 쓸 수 있어요."
+            return "지금은 Arca Cloud에 연결할 수 없어요. 녹음과 요약은 그대로 쓸 수 있어요."
         }
         return "온보딩을 열고 로그인한 뒤 기기 연결 단계에서 위 코드를 붙여 넣으면 연결돼요. 이 기기 전용 코드라서 다른 사람과 나누면 안 돼요."
     }
@@ -235,7 +235,7 @@ struct MacSettingsCloudSection: View {
                 }
             }
         } header: {
-            Text("ARCA Cloud")
+            Text("Arca Cloud")
         } footer: {
             Text(footer)
         }

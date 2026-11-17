@@ -345,10 +345,10 @@ struct ActionsWorkingRow: View {
     private var statusLine: some View {
         switch task.state {
         case .running:
-            Text(L("ARCA가 처리하는 중이에요", "ARCA is working on it"))
+            Text(L("Arca가 처리하는 중이에요", "Arca is working on it"))
                 .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
         case .tossed:
-            Text(L("맥으로 보냈어요. 맥의 ARCA가 처리해요.", "Sent to your Mac. ARCA will run it there."))
+            Text(L("맥으로 보냈어요. 맥의 Arca가 처리해요.", "Sent to your Mac. Arca will run it there."))
                 .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
         default:
             if let plan = ActionsTaskInfo.planLine(task) {

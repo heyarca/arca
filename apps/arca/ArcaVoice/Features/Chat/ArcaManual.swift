@@ -23,7 +23,7 @@ enum ArcaManual {
     Recording
     - ARCA never records on its own. A recording starts only when the user starts it.
     - iPhone: on 홈, tap ARCA to start or stop a recording. Hold ARCA to talk to it by voice.
-    - iPhone shortcuts: "Record with ARCA" and "Talk to ARCA" in the Shortcuts app. They can be \
+    - iPhone shortcuts: "Record with Arca" and "Talk to Arca" in the Shortcuts app. They can be \
     assigned to the Action Button or Back Tap. While recording, the Dynamic Island / Live \
     Activity has a stop button.
     - Mac: when Zoom, Teams, FaceTime, Slack huddle, Discord or a browser meeting (Meet etc.) \
@@ -88,7 +88,7 @@ enum ArcaManual {
         #if os(iOS)
         if WCSession.isSupported(), WCSession.default.activationState == .activated {
             let session = WCSession.default
-            lines.append("Apple Watch: \(session.isPaired ? "paired" : "no watch paired"), ARCA watch app \(session.isWatchAppInstalled ? "installed" : "not installed")")
+            lines.append("Apple Watch: \(session.isPaired ? "paired" : "no watch paired"), Arca watch app \(session.isWatchAppInstalled ? "installed" : "not installed")")
         } else {
             lines.append("Apple Watch: unknown (not connected yet)")
         }

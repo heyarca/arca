@@ -258,8 +258,8 @@ struct VitalsView: View {
                 .buttonStyle(.arcaPress)
                 .disabled(vitals.isMeasuring)
                 #else
-                Text(L("애플워치의 ARCA에서 측정을 시작해요. 워치 화면을 아래로 넘기고 ‘몰입 측정’을 누르세요. 결과는 아이폰을 거쳐 여기에 보여요.",
-                       "Start a measurement in ARCA on your Apple Watch. Swipe down and tap ‘Measure focus’. The result shows up here through your iPhone."))
+                Text(L("애플워치의 Arca에서 측정을 시작해요. 워치 화면을 아래로 넘기고 ‘몰입 측정’을 누르세요. 결과는 아이폰을 거쳐 여기에 보여요.",
+                       "Start a measurement in Arca on your Apple Watch. Swipe down and tap ‘Measure focus’. The result shows up here through your iPhone."))
                     #if os(macOS)
                     .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
@@ -354,8 +354,8 @@ struct VitalsView: View {
     private func startMeasure() {
         vitals.beginMeasuring()
         guard PhoneWatchSync.shared.requestDeepMeasure(seconds: measureSeconds) else {
-            vitals.failMeasuring(L("애플워치와 연결하지 못했어요. 워치에서 ARCA를 열고 ‘몰입 측정’을 눌러주세요.",
-                                   "Couldn’t reach your Apple Watch. Open ARCA on the watch and tap ‘Measure focus’."))
+            vitals.failMeasuring(L("애플워치와 연결하지 못했어요. 워치에서 Arca를 열고 ‘몰입 측정’을 눌러주세요.",
+                                   "Couldn’t reach your Apple Watch. Open Arca on the watch and tap ‘Measure focus’."))
             return
         }
     }
@@ -634,7 +634,7 @@ struct VitalsView: View {
                 }
 
                 Text(L("채팅에 “점심 김치찌개 먹었어”라고 말하면 돼요. 칼로리를 계산해서 애플 건강에 저장해요.",
-                       "Just say “had kimchi stew for lunch” in chat. ARCA estimates the calories and saves them to Apple Health."))
+                       "Just say “had kimchi stew for lunch” in chat. Arca estimates the calories and saves them to Apple Health."))
                     #if os(macOS)
                     .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.mute)
@@ -671,7 +671,7 @@ struct VitalsView: View {
     // MARK: - Coach
 
     private var coachCard: some View {
-        card(L("ARCA의 조언", "ARCA’s advice"), systemImage: "sparkles") {
+        card(L("Arca의 조언", "Arca’s advice"), systemImage: "sparkles") {
             VStack(alignment: .leading, spacing: ArcaSpacing.md) {
                 if let coach {
                     MarkdownInlineText(coach.headline)
@@ -801,7 +801,7 @@ struct VitalsView: View {
                 .font(.system(.callout, design: .rounded, weight: .bold))
                 #endif
             Text(L("수면, 심박, HRV, 활동으로 몰입 준비도와 스트레스를 계산해요. 데이터는 이 기기에만 있고, 맥에는 요약만 보내요.",
-                   "ARCA uses sleep, heart rate, HRV and activity to work out readiness and stress. Your data stays on this device. Only a summary goes to your Mac."))
+                   "Arca uses sleep, heart rate, HRV and activity to work out readiness and stress. Your data stays on this device. Only a summary goes to your Mac."))
                 #if os(macOS)
                 .arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.dim)
@@ -814,7 +814,7 @@ struct VitalsView: View {
             Button {
                 Task { await vitals.requestPermission() }
             } label: {
-                Text(L("건강 연결하기", "Connect Health"))
+                Text(L("계속", "Continue"))
                     .font(.system(.callout, design: .rounded, weight: .bold))
                     .padding(.horizontal, ArcaSpacing.xl)
                     .padding(.vertical, 10)
@@ -898,10 +898,10 @@ struct VitalsView: View {
                                "Last measured on iPhone \(relayed.formatted(.relative(presentation: .named)))"))
                             .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
                     } else {
-                        Text(phoneSeen ? L("아이폰 ARCA와 연결했어요. 건강 데이터는 아직 오지 않았어요.",
-                                           "Your iPhone's ARCA is connected. No health data has come in yet.")
-                                       : L("아이폰 ARCA에서 같은 계정으로 로그인해주세요.",
-                                           "Sign in to ARCA on your iPhone with this account."))
+                        Text(phoneSeen ? L("아이폰 Arca와 연결했어요. 건강 데이터는 아직 오지 않았어요.",
+                                           "Your iPhone's Arca is connected. No health data has come in yet.")
+                                       : L("아이폰 Arca에서 같은 계정으로 로그인해주세요.",
+                                           "Sign in to Arca on your iPhone with this account."))
                             .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
                     }
                 }
@@ -909,9 +909,9 @@ struct VitalsView: View {
             }
             if relayed == nil {
                 VStack(alignment: .leading, spacing: 6) {
-                    stepRow(1, L("아이폰에 ARCA 설치하기 (TestFlight)", "Install ARCA on iPhone (TestFlight)"),
+                    stepRow(1, L("아이폰에 Arca 설치하기 (TestFlight)", "Install Arca on iPhone (TestFlight)"),
                             done: phoneSeen, link: URL(string: "https://testflight.apple.com/join/U78MNCxj"))
-                    stepRow(2, L("아이폰 ARCA › 컨디션에서 Apple 건강 허용하기", "In iPhone ARCA › Condition, allow Apple Health"), done: false, link: nil)
+                    stepRow(2, L("아이폰 Arca › 컨디션에서 Apple 건강 허용하기", "In iPhone Arca › Condition, allow Apple Health"), done: false, link: nil)
                     stepRow(3, L("설정 › 계정에서 같은 계정인지 확인하기", "Check both use the same account in Settings › Account"), done: false, link: nil)
                 }
                 Text(L("허용하면 1분 안에 수면, 심박, HRV, 걸음, 운동 기록이 여기에 보여요.",
@@ -942,8 +942,8 @@ struct VitalsView: View {
     #endif
 
     private var footnote: some View {
-        Text(L("ARCA는 의료 기기가 아니어서 진단하지 않아요. 여기 숫자는 애플 건강의 측정값과 그걸로 계산한 지표예요.",
-               "ARCA is not a medical device and doesn't diagnose. These numbers come from Apple Health and what ARCA works out from them."))
+        Text(L("Arca는 의료 기기가 아니어서 진단하지 않아요. 여기 숫자는 애플 건강의 측정값과 그걸로 계산한 지표예요.",
+               "Arca is not a medical device and doesn't diagnose. These numbers come from Apple Health and what Arca works out from them."))
             #if os(macOS)
             .arcaTypography(size: 12, lineHeight: 16)
             .foregroundStyle(ArcaTheme.mute)

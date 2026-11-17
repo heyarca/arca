@@ -376,7 +376,7 @@ final class AmbientOps {
         today.dateFormat = "yyyy-MM-dd (EEEE) HH:mm"
         let planSchema: [String: Any] = [
             "type": "array",
-            "description": "The steps ARCA takes on its own besides the reply, in order. Empty for newsletters / FYI.",
+            "description": "The steps Arca takes on its own besides the reply, in order. Empty for newsletters / FYI.",
             "items": [
                 "type": "object",
                 "properties": [

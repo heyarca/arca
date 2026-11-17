@@ -137,7 +137,7 @@ struct ChatTabView: View {
 
     // MARK: - Header
 
-    private var companionName: String { HatchedCompanion.load()?.name ?? "ARCA" }
+    private var companionName: String { HatchedCompanion.load()?.name ?? "Arca" }
 
     private var header: some View {
         ArcaFloatingHeader {
@@ -311,7 +311,7 @@ struct ChatTabView: View {
             if !inputFocused {
                 ChatEmptyPet(onTap: { Task { await beginVoiceTurn() } })
                     .accessibilityElement()
-                    .accessibilityLabel(L("아카에게 말하기", "Talk to ARCA"))
+                    .accessibilityLabel(L("아카에게 말하기", "Talk to Arca"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { Task { await beginVoiceTurn() } }
             }

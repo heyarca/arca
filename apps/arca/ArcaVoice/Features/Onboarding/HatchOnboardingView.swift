@@ -489,7 +489,7 @@ struct HatchOnboardingView: View {
 
     private func skipAll() {
         if spec == nil { spec = CompanionGenesis.generate(profile: profile, salt: salt) }
-        if companionName.isEmpty { companionName = spec?.nameCandidates.first ?? "ARCA" }
+        if companionName.isEmpty { companionName = spec?.nameCandidates.first ?? "Arca" }
         scene = .done
     }
 
@@ -756,8 +756,8 @@ struct OnboardingPowerCard: View {
                     .onSubmit { onSaveOpenAI() }
             }
         case .eyes where status == .needsSettings:
-            Text(L("시스템 설정 › 화면 기록에서 ARCA를 켜면 바로 깨어나요.",
-                   "Turn on ARCA in System Settings › Screen Recording to wake it."))
+            Text(L("시스템 설정 › 화면 기록에서 Arca를 켜면 바로 깨어나요.",
+                   "Turn on Arca in System Settings › Screen Recording to wake it."))
                 .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
         default:
             EmptyView()

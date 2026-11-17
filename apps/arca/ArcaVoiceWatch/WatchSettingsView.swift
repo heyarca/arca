@@ -25,7 +25,7 @@ struct WatchSettingsView: View {
                        "Tap to talk, double tap to record, hold for a quick memo"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("ARCA \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                Text("Arca \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }

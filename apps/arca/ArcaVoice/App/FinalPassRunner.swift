@@ -53,10 +53,10 @@ final class FinalPassStatus {
             return L("받아쓸 준비를 하고 있어요.", "Getting the audio ready.")
         case .transcribing(let done, let total) where total > 0:
             return L("받아 적는 중이에요 (\(done)/\(total)). 앱을 열어두면 더 빨라요.",
-                     "Transcribing (\(done)/\(total)). Keeping ARCA open makes it faster.")
+                     "Transcribing (\(done)/\(total)). Keeping Arca open makes it faster.")
         case .transcribing:
             return L("받아 적는 중이에요. 앱을 열어두면 더 빨라요.",
-                     "Transcribing. Keeping ARCA open makes it faster.")
+                     "Transcribing. Keeping Arca open makes it faster.")
         case .summarizing:
             return L("회의록을 정리하는 중이에요.", "Writing up the notes.")
         }

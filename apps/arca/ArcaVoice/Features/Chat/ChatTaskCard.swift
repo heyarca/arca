@@ -556,7 +556,7 @@ struct ChatComposer: View {
             .accessibilityLabel(L("말하기", "Talk"))
             ArcaPrimaryRoundButton(
                 symbol: text.isEmpty && attachment == nil && !listening ? "waveform" : "arrow.up",
-                label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
+                label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to Arca") : L("보내기", "Send"),
                 action: listening ? onMic : onSend)
         }
         #if os(iOS)
@@ -587,13 +587,13 @@ struct ChatComposer: View {
 
     @ViewBuilder private var field: some View {
         if snapshot {
-            Text(L("아카에게 말하기", "Talk to ARCA"))
+            Text(L("아카에게 말하기", "Talk to Arca"))
                 .arcaTypography(size: 16, lineHeight: 20)
                 .foregroundStyle(ArcaTheme.placeholder)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             TextField("", text: $text,
-                      prompt: Text(L("아카에게 말하기", "Talk to ARCA")).foregroundStyle(ArcaTheme.placeholder),
+                      prompt: Text(L("아카에게 말하기", "Talk to Arca")).foregroundStyle(ArcaTheme.placeholder),
                       axis: .vertical)
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 16, lineHeight: 20)

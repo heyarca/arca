@@ -514,7 +514,7 @@ struct ActionsReviewBody: View {
                 }
                 if showDirection {
                     HStack(spacing: 6) {
-                        TextField(L("바꿀 내용을 알려주세요", "Tell ARCA what to change"),
+                        TextField(L("바꿀 내용을 알려주세요", "Tell Arca what to change"),
                                   text: $direction, axis: .vertical)
                             .textFieldStyle(.plain)
                             .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
@@ -806,7 +806,7 @@ private extension ActionsReviewBody {
             }
             if showDirection {
                 ArcaInfoCard {
-                    TextField(L("바꿀 내용을 알려주세요", "Tell ARCA what to change"), text: $direction, axis: .vertical)
+                    TextField(L("바꿀 내용을 알려주세요", "Tell Arca what to change"), text: $direction, axis: .vertical)
                         .textFieldStyle(.plain).arcaTypography(size: 15, lineHeight: 20).onSubmit(applyDirection)
                     Button(action: applyDirection) {
                         Text(L("적용", "Apply"))
@@ -910,7 +910,7 @@ private extension ActionsReviewBody {
             HStack(spacing: 8) {
                 Image("MacActionsQuote").resizable().renderingMode(.template).frame(width: 20, height: 20)
                     .accessibilityHidden(true)
-                Text(L("ARCA가 초안을 쓴 이유", "Why ARCA drafted this"))
+                Text(L("Arca가 초안을 쓴 이유", "Why Arca drafted this"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                     .lineLimit(1)
             }.frame(height: 20)

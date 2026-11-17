@@ -56,8 +56,8 @@ struct DayLogView: View {
             Label(L("타임라인과 스냅샷은 맥이 기록해요", "Your Mac records the timeline and snapshots"),
                   systemImage: "laptopcomputer")
                 .font(.system(.callout, design: .rounded, weight: .bold))
-            Text(L("앱 사용 시간과 화면은 맥에서만 볼 수 있어서 맥 ARCA가 기록해요. 하루가 끝나면 정리해서 아래에 보내줘요.",
-                   "Only your Mac can see app time and your screen, so ARCA on the Mac records them. At the end of the day, it sends a wrap-up below."))
+            Text(L("앱 사용 시간과 화면은 맥에서만 볼 수 있어서 맥 Arca가 기록해요. 하루가 끝나면 정리해서 아래에 보내줘요.",
+                   "Only your Mac can see app time and your screen, so Arca on the Mac records them. At the end of the day, it sends a wrap-up below."))
                 .font(.system(.caption, design: .rounded))
                 .foregroundStyle(.white.opacity(0.62))
                 .fixedSize(horizontal: false, vertical: true)
@@ -108,8 +108,8 @@ struct DayLogView: View {
     }
 
     private static var emptyDigestLine: String {
-        return L("맥 ARCA가 하루를 정리하면 여기에 보여요.",
-                 "When ARCA on your Mac wraps up a day, it shows up here.")
+        return L("맥 Arca가 하루를 정리하면 여기에 보여요.",
+                 "When Arca on your Mac wraps up a day, it shows up here.")
     }
 
     private func sectionTitle(_ title: String, icon: String) -> some View {

@@ -22,6 +22,11 @@ struct ArcaStartRecordingIntent: AppIntent {
     func perform() async throws -> some IntentResult { .result() }
 }
 
+struct ArcaTalkIntent: AppIntent {
+    static let title: LocalizedStringResource = "Talk"
+    func perform() async throws -> some IntentResult { .result() }
+}
+
 let root = CommandLine.arguments[1]
 let outDir = CommandLine.arguments[2]
 
@@ -130,10 +135,23 @@ struct Card<V: View>: View {
         }
     }
     // Island pieces render and the compact/minimal glyphs show the character.
-    for (name, look) in looks.prefix(4) {
-        _ = render(Card(width: 360, content: HStack { CompanionGlyph(pose: look.restingPose).frame(width: 44, height: 44); Spacer(); IslandExpandedTrailing(look: look) }.padding(12)), "island-expanded-top-\(name)")
-        _ = render(Card(width: 360, content: IslandExpandedBottom(look: look).padding(12)), "island-expanded-bottom-\(name)")
-        _ = render(Card(width: 200, content: HStack { CompanionGlyph(pose: look.restingPose).frame(width: 22, height: 22); Spacer(); IslandCompactTrailing(look: look) }.padding(.horizontal, 10).padding(.vertical, 6)), "island-compact-\(name)")
+    for (name, look) in looks {
+        // The whole expanded island as iOS lays it out: leading + trailing on
+        // top, the button row underneath (371pt wide on a 6.1" phone).
+        let expanded = VStack(spacing: 8) {
+            HStack { IslandExpandedLeading(look: look); Spacer(minLength: 8); IslandExpandedTrailing(look: look) }
+            IslandExpandedBottom(look: look)
+        }.padding(.horizontal, 18).padding(.vertical, 16)
+        if let rep = render(Card(width: 371, content: expanded), "island-expanded-\(name)") {
+            // glyph slot: 18pt padding + 4pt inset, 40pt square at the top.
+            let share = orangeShare(rep, x0: 22 * 3, y0: 16 * 3, w: 40 * 3, h: 40 * 3)
+            check(share > 0.12, "expanded \(name): character visible (orange \(String(format: "%.2f", share)))")
+            // Only one character: nothing orange-figure-sized right of the status.
+            let right = orangeShare(rep, x0: 200 * 3, y0: 16 * 3, w: 150 * 3, h: 40 * 3)
+            // Paused / stale captions are orange on purpose; only check plain faces.
+            if look.subtitleColor != .orange { check(right < 0.02, "expanded \(name): no second figure in the top row (orange \(String(format: "%.2f", right)))") }
+        } else { failures += 1 }
+        _ = render(Card(width: 200, content: HStack { IslandCompactDot(look: look); Spacer(); IslandCompactTrailing(look: look) }.padding(.horizontal, 10).padding(.vertical, 6)), "island-compact-\(name)")
         if let rep = render(CompanionGlyph(pose: look.restingPose).frame(width: 18, height: 18), "island-minimal-\(name)") {
             let share = orangeShare(rep, x0: 0, y0: 0, w: rep.pixelsWide, h: rep.pixelsHigh)
             check(share > 0.12, "minimal \(name): character visible (orange \(String(format: "%.2f", share)))")

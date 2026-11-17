@@ -117,7 +117,7 @@ enum ActionsCraftPreviews {
             draft: "김대표님, 오늘 통화 감사합니다.\n논의한 내용을 정리해 보내드립니다. 개정된 덱을 첨부했어요.\n말씀하신 대로 계약서 초안은 금요일까지 검토해 회신드리겠습니다.\n\n민성 드림")
         kimProposal.subject = "투자 통화: 정리와 다음 단계"
         kimProposal.question = "김대표님께 후속 메일을 보낼까요?"
-        kimProposal.attachmentName = "ARCA-deck-v3.pdf"
+        kimProposal.attachmentName = "Arca-deck-v3.pdf"
         kimProposal.createdAt = now.addingTimeInterval(-2 * 3600)
         let origin = ActionPlan.origin(source: "gmail", thread: "preview-thread", body: "")
         var logged = PlanStep(kind: .todo, title: "회의록 정리")

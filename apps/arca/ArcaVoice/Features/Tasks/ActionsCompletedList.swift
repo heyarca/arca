@@ -20,8 +20,8 @@ struct ActionsCompletedList: View {
             LazyVStack(alignment: .leading, spacing: 8) {
                 if tasks.isEmpty && proposals.isEmpty {
                     ArcaEmptyState(title: L("아직 끝낸 일이 없어요.", "Nothing finished yet."),
-                                   message: L("ARCA가 대신 끝낸 일은 결과와 함께 여기에 남아요.",
-                                              "Tasks ARCA finishes for you show up here with the result."))
+                                   message: L("Arca가 대신 끝낸 일은 결과와 함께 여기에 남아요.",
+                                              "Tasks Arca finishes for you show up here with the result."))
                 }
                 ForEach(proposals) { proposal in
                     VStack(alignment: .leading, spacing: 4) {

@@ -641,7 +641,7 @@ final class BrainEngine {
         var errorDescription: String? {
             switch self {
             case .api(let status, let message): return "Weaving failed (HTTP \(status)): \(message)"
-            case .noToolUse: return "Couldn't parse ARCA's response"
+            case .noToolUse: return "Couldn't parse Arca's response"
             }
         }
     }

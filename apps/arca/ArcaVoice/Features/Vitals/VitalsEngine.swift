@@ -211,8 +211,8 @@ final class VitalsEngine {
         let metricsByDay = await HealthVitals.shared.history(
             days: Self.historyDays, now: now, calendar: calendar)
         guard !metricsByDay.isEmpty else {
-            statusMessage = L("Apple 건강에서 읽은 데이터가 없어요. 건강 앱에서 ARCA 권한을 켜주세요.",
-                              "Nothing came in from Apple Health. Turn on ARCA's access in the Health app.")
+            statusMessage = L("Apple 건강에서 읽은 데이터가 없어요. 건강 앱에서 Arca 권한을 켜주세요.",
+                              "Nothing came in from Apple Health. Turn on Arca's access in the Health app.")
             return
         }
 

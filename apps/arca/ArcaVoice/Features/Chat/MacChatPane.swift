@@ -34,7 +34,7 @@ struct MacChatHeader: View {
         VStack(spacing: -6) {
             ChatHeaderPetAvatar(thinking: thinking, listening: false)
                 .frame(width: 58, height: 58).zIndex(1)
-            Text(HatchedCompanion.load()?.name ?? "ARCA")
+            Text(HatchedCompanion.load()?.name ?? "Arca")
                 .arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
                 .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: true)
         }
@@ -51,7 +51,7 @@ struct MacChatHeader: View {
                 ArcaHeaderRoundButton(symbol: "globe", label: L("브라우저", "Browser"), desktop: true) {
                     BrowserAgentWindow.present()
                 }
-                .help(L("ARCA가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser ARCA uses. Sign in here once."))
+                .help(L("Arca가 쓰는 브라우저예요. 여기서 한 번만 로그인하면 돼요.", "The browser Arca uses. Sign in here once."))
             }
             if showsIdentity {
                 ArcaHeaderCapsuleButton(title: L("새 대화", "New"), desktop: true, action: onNew)
@@ -160,7 +160,7 @@ struct CompanionChatThread: View {
     }
 
     private func saveAsNote(_ text: String) {
-        let title = text.split(separator: "\n").first.map { String($0.trimmingCharacters(in: CharacterSet(charactersIn: "# *"))).prefix(60) } ?? "ARCA note"
+        let title = text.split(separator: "\n").first.map { String($0.trimmingCharacters(in: CharacterSet(charactersIn: "# *"))).prefix(60) } ?? "Arca note"
         if let url = try? ChatToolbox.saveNote(title: String(title), markdown: text) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
@@ -169,7 +169,7 @@ struct CompanionChatThread: View {
 
 struct CompanionChatInput: View {
     @Binding var text: String
-    var placeholder = L("ARCA에게 말 걸기", "Talk to ARCA")
+    var placeholder = L("Arca에게 말 걸기", "Talk to Arca")
     var maxLines = 4
     let onSend: () -> Void
     var onSendImage: ((Data) -> Void)? = nil

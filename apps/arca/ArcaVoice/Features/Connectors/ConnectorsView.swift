@@ -184,8 +184,8 @@ struct ConnectorsView: View {
                 }
 
                 Section {
-                    Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 ARCA 기억으로 가져올 수 있어요.",
-                           "Connect services through your Composio account. ARCA can bring what's in them into its memory."))
+                    Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 Arca 기억으로 가져올 수 있어요.",
+                           "Connect services through your Composio account. Arca can bring what's in them into its memory."))
                         .font(ConnectorStyle.captionFont)
                         .foregroundStyle(ConnectorStyle.secondaryText)
                         .listRowBackground(Color.clear)
@@ -276,8 +276,8 @@ struct ConnectorsView: View {
             } header: {
                 Text(L("기타 커넥터", "Other connectors"))
             } footer: {
-                Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 ARCA 기억으로 가져올 수 있어요.",
-                       "Connect services through your Composio account. ARCA can bring what's in them into its memory."))
+                Text(L("Composio 계정으로 서비스를 연결해요. 연결한 서비스의 내용은 Arca 기억으로 가져올 수 있어요.",
+                       "Connect services through your Composio account. Arca can bring what's in them into its memory."))
             }
         }
         .frame(minWidth: 440, minHeight: 500)
@@ -287,8 +287,8 @@ struct ConnectorsView: View {
     #if !os(macOS)
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("ARCA가 미리 알아야 할 서비스를 연결해요.",
-                   "Connect the services ARCA should know about."))
+            Text(L("Arca가 미리 알아야 할 서비스를 연결해요.",
+                   "Connect the services Arca should know about."))
                 .font(ConnectorStyle.titleFont)
                 .foregroundStyle(ConnectorStyle.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1025,8 +1025,8 @@ private struct AppleHealthConnectorRow: View {
                     #endif
                     .fixedSize(horizontal: false, vertical: true)
             case .awaitingPhone:
-                Text(L("아이폰 ARCA에서 Apple 건강을 연결하면 이 맥에서도 볼 수 있어요.",
-                       "Connect Apple Health in ARCA on your iPhone to see it on this Mac too."))
+                Text(L("아이폰 Arca에서 Apple 건강을 연결하면 이 맥에서도 볼 수 있어요.",
+                       "Connect Apple Health in Arca on your iPhone to see it on this Mac too."))
                     #if os(macOS)
                     .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
                     #else
@@ -1053,8 +1053,8 @@ private struct AppleHealthConnectorRow: View {
                     #endif
                     .fixedSize(horizontal: false, vertical: true)
             case .askedNoData:
-                Text(L("아직 읽은 값이 없어요. 건강 앱 > 공유 > 앱에서 ARCA를 켜주세요.",
-                       "Nothing has come in yet. Turn on ARCA in Health > Sharing > Apps."))
+                Text(L("아직 읽은 값이 없어요. 건강 앱 > 공유 > 앱에서 Arca를 켜주세요.",
+                       "Nothing has come in yet. Turn on Arca in Health > Sharing > Apps."))
                     #if os(macOS)
                     .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
                     #else
@@ -1082,7 +1082,7 @@ private struct AppleHealthConnectorRow: View {
                     if isWorking {
                         ProgressView().controlSize(.mini).padding(.horizontal, 12)
                     } else {
-                        Text(L("연결하기", "Connect"))
+                        Text(L("계속", "Continue"))
                             .font(.caption.weight(.bold))
                             .foregroundStyle(ConnectorPalette.ember)
                             .padding(.horizontal, 12)
@@ -1566,7 +1566,7 @@ private struct MacConnectorsSummary: View {
     }
 
     private var title: some View {
-        Text(L("ARCA가 미리 알아야 할 서비스를 연결해요.", "Connect the services ARCA should know about."))
+        Text(L("Arca가 미리 알아야 할 서비스를 연결해요.", "Connect the services Arca should know about."))
             .arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
             .fixedSize(horizontal: false, vertical: true)
     }

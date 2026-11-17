@@ -44,7 +44,7 @@ enum BrowserAgentWindow {
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
-            w.title = L("ARCA 브라우저", "ARCA Browser")
+            w.title = L("Arca 브라우저", "Arca Browser")
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false

@@ -86,10 +86,10 @@ struct ZoneReportView: View {
                 .arcaText(.caption).foregroundStyle(ArcaTheme.o1)
             Text("ZONE \(VitalsFormat.hoursMinutes(max(1, zone.lastSessionMinutes)))")
                 .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-            Text(L("· ARCA가 막은 방해 \(zone.handled.count)건",
+            Text(L("· Arca가 막은 방해 \(zone.handled.count)건",
                    zone.handled.count == 1
-                       ? "· ARCA blocked 1 interruption"
-                       : "· ARCA blocked \(zone.handled.count) interruptions"))
+                       ? "· Arca blocked 1 interruption"
+                       : "· Arca blocked \(zone.handled.count) interruptions"))
                 .arcaText(.caption).foregroundStyle(ArcaTheme.dim)
             if !zone.attention.isEmpty {
                 Text(L("· 확인할 일 \(zone.attention.count)건",
@@ -124,7 +124,7 @@ struct ZoneReportView: View {
     // What ARCA handled — the "I took care of these" side.
     private var handledSummary: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(L("ARCA가 처리한 일 \(handled.count)건", "ARCA handled \(handled.count)"),
+            Label(L("Arca가 처리한 일 \(handled.count)건", "Arca handled \(handled.count)"),
                   systemImage: "checkmark.seal.fill")
                 .arcaText(.headline).foregroundStyle(ArcaTheme.link)
             if handled.isEmpty {

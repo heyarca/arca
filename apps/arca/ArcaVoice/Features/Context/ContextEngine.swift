@@ -74,7 +74,7 @@ final class ContextEngine {
     /// summary (and the shared image, if any) — used for a direct inline answer.
     func answerDirect(_ instruction: String) async -> String {
         guard let apiKey = ArcaCloud.anthropicKey, !apiKey.isEmpty else {
-            return "Add an Anthropic key in Settings to ask ARCA."
+            return "Add an Anthropic key in Settings to ask Arca."
         }
         var parts: [ChatMessage.Part] = []
         if let item, item.kind == .image, let url = SharedInbox.imageURL(for: item),
@@ -87,7 +87,7 @@ final class ContextEngine {
             return try await ClaudeChat(apiKey: apiKey, model: model, extraSystem: extraSystem)
                 .reply(to: [ChatMessage(role: .user, parts: parts)], maxTokens: 500)
         } catch {
-            return "Couldn't reach ARCA: \(Self.friendlyMessage(for: error))"
+            return "Couldn't reach Arca: \(Self.friendlyMessage(for: error))"
         }
     }
 
@@ -213,7 +213,7 @@ final class ContextEngine {
 
         let tool: [String: Any] = [
             "name": "suggest_context_actions",
-            "description": "Record what's on screen and the concrete actions ARCA can offer to take.",
+            "description": "Record what's on screen and the concrete actions Arca can offer to take.",
             "input_schema": [
                 "type": "object",
                 "properties": [
@@ -226,7 +226,7 @@ final class ContextEngine {
                             "properties": [
                                 "label": ["type": "string", "description": "Short button label, e.g. 'Add to Calendar'"],
                                 "kind": ["type": "string", "enum": ["calendar", "task", "plan", "reply_draft", "note"]],
-                                "detail": ["type": "string", "description": "One line explaining what ARCA will do if tapped"],
+                                "detail": ["type": "string", "description": "One line explaining what Arca will do if tapped"],
                                 "payload": [
                                     "type": "object",
                                     "description": "Kind-specific fields. calendar: title, startISO, endISO?, location?. task: title, detail. reply_draft: draft. plan/note: usually empty.",
@@ -324,7 +324,7 @@ final class ContextEngine {
             switch self {
             case .noImage: return "Couldn't read the shared image"
             case .api(let status, let message): return "Analysis failed (HTTP \(status)): \(message)"
-            case .noToolUse: return "Couldn't parse ARCA's response"
+            case .noToolUse: return "Couldn't parse Arca's response"
             }
         }
     }

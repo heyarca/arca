@@ -263,7 +263,7 @@ struct ReplyApprovalRow: View {
 
             if showDirection {
                 HStack(spacing: 6) {
-                    TextField(L("Tell ARCA what to change", ko: "바꿀 내용을 알려주세요"),
+                    TextField(L("Tell Arca what to change", ko: "바꿀 내용을 알려주세요"),
                               text: $direction, axis: .vertical)
                         .textFieldStyle(.plain)
                         #if os(macOS)

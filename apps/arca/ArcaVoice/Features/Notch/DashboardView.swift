@@ -46,8 +46,8 @@ struct DashboardView: View {
 
     private var vitalsTooltip: String {
         guard vitals.ringScore != nil else {
-            return L("아이폰 ARCA에서 건강 데이터를 허용하면 여기에 컨디션이 보여요.",
-                     "Allow Health access in ARCA on your iPhone to see your condition here.")
+            return L("아이폰 Arca에서 건강 데이터를 허용하면 여기에 컨디션이 보여요.",
+                     "Allow Health access in Arca on your iPhone to see your condition here.")
         }
         var line = vitals.ringLabel
         if let next = vitals.nextFocusWindow() {
@@ -87,7 +87,7 @@ struct NotchDashboardHeader: View {
     var body: some View {
         HStack(spacing: 10) {
             ArcaPetAvatar(size: 26).frame(width: 26, height: 26)
-            Text("ARCA").arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+            Text("Arca").arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
             focusPill
             Spacer()
             Button(action: onRecord) {
@@ -110,7 +110,7 @@ struct NotchDashboardHeader: View {
                     .background(ArcaTheme.surface, in: Circle())
             }
             .buttonStyle(.arcaPress)
-            .help(L("ARCA 앱 열기", "Open the ARCA app"))
+            .help(L("Arca 앱 열기", "Open the Arca app"))
         }
     }
 
@@ -682,7 +682,7 @@ struct NotchChatComposer: View {
             .arcaInteractiveCursor()
             .help(L("새 대화", "New chat"))
             Button(action: startChat) {
-                Text(L("ARCA에게 물어보기", "Ask ARCA"))
+                Text(L("Arca에게 물어보기", "Ask Arca"))
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .foregroundStyle(ArcaTheme.mute)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -723,7 +723,7 @@ private struct ZoneToggle: View {
         .buttonStyle(.arcaPress)
         .help(zone.isActive
               ? L("ZONE을 끝내고 리포트 받기", "End ZONE and get the report")
-              : L("ZONE 시작하기. 방해 알림은 ARCA가 막아요", "Start ZONE. ARCA holds back interruptions"))
+              : L("ZONE 시작하기. 방해 알림은 Arca가 막아요", "Start ZONE. Arca holds back interruptions"))
     }
 }
 #endif

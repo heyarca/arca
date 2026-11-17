@@ -184,8 +184,8 @@ struct CompanionHomeView: View {
         .task {
             guard let dir = UserDefaults.standard.string(forKey: "arcaSnapshotDir") else { return }
             let app = NSApplication.shared
-            let chatTitles: Set<String> = ["ARCA Chat", "ARCA 채팅"]
-            let browserTitles: Set<String> = ["ARCA Browser", "ARCA 브라우저"]
+            let chatTitles: Set<String> = ["Arca Chat", "Arca 채팅"]
+            let browserTitles: Set<String> = ["Arca Browser", "Arca 브라우저"]
             let auxiliaryTitles = chatTitles.union(browserTitles)
             guard let mainWindow = app.windows.first(where: {
                 $0.isVisible && $0.styleMask.contains(.titled) && $0.sheetParent == nil
@@ -360,7 +360,7 @@ struct CompanionHomeView: View {
             if !(UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true) {
                 services.setFloatingCompanion(enabled: true)
             }
-            let name = HatchedCompanion.load()?.name ?? "ARCA"
+            let name = HatchedCompanion.load()?.name ?? "Arca"
             TourDirector.shared.start(
                 steps: CompanionTour.steps(companionName: name),
                 anchorFor: { section in
@@ -688,7 +688,7 @@ struct CompanionHomeView: View {
                 .frame(width: 240, height: 196)
             }
             .buttonStyle(.arcaPress)
-            .help(L("ARCA를 누르면 바로 녹음해요", "Tap ARCA to start recording"))
+            .help(L("Arca를 누르면 바로 녹음해요", "Tap Arca to start recording"))
             .contextMenu { recordCTA }
             VStack(spacing: 6) {
                 Text(CompanionHomeViewModel.greeting(ownerName: services.ownerName))
@@ -756,7 +756,7 @@ struct CompanionHomeView: View {
                                   onShowInspector: showRightRail ? nil : { openInspector() },
                                   onNew: startEmptyChat)
                     newChatGreeting
-                    CompanionDraftComposer(placeholder: L("ARCA에게 말 걸기", "Talk to ARCA"), onSend: { text in
+                    CompanionDraftComposer(placeholder: L("Arca에게 말 걸기", "Talk to Arca"), onSend: { text in
                         startNewConversation(text: text)
                     }, onSendImage: { text, image in
                         startNewConversation(text: text, image: image)
@@ -852,7 +852,7 @@ private struct SidebarFramesKey: PreferenceKey {
 extension CompanionHomeView {
     /// SwiftUI global (top-left, window content) → AppKit screen (bottom-left).
     static func screenRect(from rect: CGRect) -> CGRect? {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) && $0.title != "ARCA 채팅" && $0.title != "ARCA Chat" }),
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) && $0.title != "Arca 채팅" && $0.title != "Arca Chat" }),
               let content = window.contentView else { return nil }
         let contentOriginOnScreen = window.convertToScreen(content.frame).origin
         let x = contentOriginOnScreen.x + rect.minX
@@ -979,7 +979,7 @@ extension CompanionHomeView {
         let marker = "audit-meeting-seed"
         let existing = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
         guard !existing.contains(where: { $0.directoryName == marker }) else { return }
-        let session = RecordingSession(title: "Seed round pricing review — Voyager × ARCA",
+        let session = RecordingSession(title: "Seed round pricing review — Voyager × Arca",
                                        source: .macMeeting, directoryName: marker,
                                        createdAt: Date().addingTimeInterval(60 * 60))
         session.meetingApp = "Zoom"

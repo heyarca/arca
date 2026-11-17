@@ -182,11 +182,11 @@ struct MacProfileView: View {
             }.padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
             Button { settings = true } label: { ProfileSettingsRow(title: L("언어", "Language"), value: language.choice.label) }
                 .arcaInteractiveCursor()
-            Button { settings = true } label: { ProfileSettingsRow(title: L("노치의 ARCA", "ARCA in the notch"), value: notchStyle == "cozy" ? L("포근하게", "Cozy") : L("깔끔하게", "Clean")) }
+            Button { settings = true } label: { ProfileSettingsRow(title: L("노치의 Arca", "Arca in the notch"), value: notchStyle == "cozy" ? L("포근하게", "Cozy") : L("깔끔하게", "Clean")) }
                 .arcaInteractiveCursor()
-            Button { settings = true } label: { ProfileSettingsRow(title: L("플로팅 ARCA", "Floating ARCA"), value: (UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true) ? L("켜짐", "On") : L("꺼짐", "Off")) }
+            Button { settings = true } label: { ProfileSettingsRow(title: L("플로팅 Arca", "Floating Arca"), value: (UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true) ? L("켜짐", "On") : L("꺼짐", "Off")) }
                 .arcaInteractiveCursor()
-            Button { settings = true } label: { ProfileSettingsRow(title: L("ARCA가 혼자 할 수 있는 일", "What ARCA may do alone"), value: AutonomyLevel(rawValue: autonomyRaw)?.label ?? "") }
+            Button { settings = true } label: { ProfileSettingsRow(title: L("Arca가 혼자 할 수 있는 일", "What Arca may do alone"), value: AutonomyLevel(rawValue: autonomyRaw)?.label ?? "") }
                 .arcaInteractiveCursor()
             NavigationLink { StorageSettingsView().macProfileDestination() } label: { ProfileSettingsRow(title: L("저장 공간", "Storage"), value: StorageJanitor.format(StorageJanitor.shared.report.audioBytes + StorageJanitor.shared.report.dayLogBytes + StorageJanitor.shared.report.logBytes), separator: false) }
                 .arcaInteractiveCursor()
@@ -199,7 +199,7 @@ struct MacProfileView: View {
 
     private var growthCard: some View {
         ArcaInfoCard(bottomPadding: 6) {
-            ProfileCardTitle(title: "ARCA", symbol: "sparkles")
+            ProfileCardTitle(title: "Arca", symbol: "sparkles")
             HStack(spacing: 14) {
                 ArcaPet(size: 64, mood: .idle)
                 VStack(alignment: .leading, spacing: 6) {

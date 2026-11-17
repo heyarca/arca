@@ -38,8 +38,8 @@ enum MacOnboardingCoachPreviews {
                     ArcaLanguage.shared.set(width == 440 ? .korean : .english)
                     let icon = NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil) ?? NSImage()
                     MacWindowPreviews.capture(
-                        PermissionCoachCard(permission: permission, appName: "ARCA", appIcon: icon,
-                                            bundleDirectory: "/Synthetic/Preview Builds/ARCA",
+                        PermissionCoachCard(permission: permission, appName: "Arca", appIcon: icon,
+                                            bundleDirectory: "/Synthetic/Preview Builds/Arca",
                                             onClose: {}, onDrag: { NSItemProvider() })
                             .padding(12).background(ArcaTheme.bg).arcaLegacyDark(),
                         size: NSSize(width: width, height: 320), scheme: scheme,

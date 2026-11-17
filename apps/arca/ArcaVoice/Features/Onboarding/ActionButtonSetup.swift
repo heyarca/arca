@@ -27,7 +27,7 @@ enum ActionButtonSetup {
     static let steps: [(row: String, caption: String)] = [
         ("동작 버튼", "‹ 설정 › 동작 버튼"),
         ("단축어 선택", "옆으로 넘겨 ‘단축어’ › ‘단축어 선택’"),
-        ("Arca에게 말하기", "ARCA › Arca에게 말하기"),
+        ("Arca에게 말하기", "Arca › Arca에게 말하기"),
     ]
 }
 
@@ -53,7 +53,7 @@ struct ActionButtonCoach: View {
     private let rows: [[String]] = [
         ["일반", "동작 버튼", "Siri"],
         ["무음 모드", "단축어", "단축어 선택"],
-        ["ARCA", "Arca에게 말하기", "Talk"],
+        ["Arca", "Arca에게 말하기", "Talk"],
     ]
 
     var body: some View {
@@ -95,7 +95,7 @@ struct ActionButtonCoach: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("설정, 동작 버튼, 단축어 선택, ARCA, Arca에게 말하기 순서로 눌러요")
+        .accessibilityLabel("설정, 동작 버튼, 단축어 선택, Arca, Arca에게 말하기 순서로 눌러요")
     }
 }
 

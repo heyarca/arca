@@ -89,8 +89,8 @@ struct RecordView: View {
             VStack(spacing: 6) {
                 Text(L("녹음할 준비가 됐어요", "Ready to record"))
                     .arcaText(.title1)
-                Text(L("ARCA를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
-                       "Tap ARCA to start listening. When you stop, you get the summary, decisions and to-dos."))
+                Text(L("Arca를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
+                       "Tap Arca to start listening. When you stop, you get the summary, decisions and to-dos."))
                     #if os(macOS)
                     .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
                     .foregroundStyle(ArcaTheme.dim)

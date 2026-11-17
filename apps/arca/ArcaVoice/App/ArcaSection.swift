@@ -70,18 +70,18 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
     /// One line explaining what lives here, used on the entry cards.
     var blurb: String {
         switch self {
-        case .home: return L("ARCA와 대화하거나 바로 녹음해요", "Talk to ARCA or start recording")
-        case .chat: return L("ARCA와 나눈 대화", "Your conversations with ARCA")
+        case .home: return L("Arca와 대화하거나 바로 녹음해요", "Talk to Arca or start recording")
+        case .chat: return L("Arca와 나눈 대화", "Your conversations with Arca")
         case .condition: return L("몰입 준비도·수면·스트레스", "Readiness · Sleep · Stress")
-        case .tasks: return L("ARCA가 처리 중인 것과 남은 것", "What ARCA is handling, and what's left")
-        case .memory: return L("ARCA가 기억하는 나에 대한 것", "What ARCA remembers about you")
+        case .tasks: return L("Arca가 처리 중인 것과 남은 것", "What Arca is handling, and what's left")
+        case .memory: return L("Arca가 기억하는 나에 대한 것", "What Arca remembers about you")
         case .day: return L("오늘 무엇에 시간을 썼는지", "Where your time went today")
-        case .wiki: return L("ARCA가 기록한 내 이야기", "Your story, written by ARCA")
+        case .wiki: return L("Arca가 기록한 내 이야기", "Your story, written by Arca")
         case .library: return L("녹음·받아쓰기·회의록", "Recordings · transcripts · notes")
-        case .skills: return L("ARCA가 할 수 있는 것과 얼마나 자랐는지", "What ARCA can do, and how much it has grown")
+        case .skills: return L("Arca가 할 수 있는 것과 얼마나 자랐는지", "What Arca can do, and how much it has grown")
         case .shop: return L("일하고 받은 코인으로 코트를 사요", "Buy coats with coins you earn")
         #if os(macOS)
-        case .profile, .settings: return L("내 정보와 ARCA 설정", "Your profile and ARCA settings")
+        case .profile, .settings: return L("내 정보와 Arca 설정", "Your profile and Arca settings")
         #endif
         }
     }

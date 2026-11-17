@@ -319,7 +319,7 @@ public struct ComposioEmailSender: Sendable {
             }
             html += "</ul>"
         }
-        html += "<p style=\"color:#aaa;font-size:12px\">\(L("이 메일은 ARCA가 자동으로 보냈어요.", "This email was sent automatically by ARCA."))</p></div>"
+        html += "<p style=\"color:#aaa;font-size:12px\">\(L("이 메일은 Arca가 자동으로 보냈어요.", "This email was sent automatically by Arca."))</p></div>"
         return html
     }
 

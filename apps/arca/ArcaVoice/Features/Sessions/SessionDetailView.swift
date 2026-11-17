@@ -357,7 +357,7 @@ struct SessionDetailView: View {
             ArcaHeaderTitlePill(title: displayTitle, desktop: true)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true) {
+                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask Arca about this"), desktop: true) {
                     showingMeetingChat = true
                 }
                 ShareLink(item: SessionClipboardText.markdown(for: session)) {
@@ -953,7 +953,7 @@ struct SessionDetailView: View {
                           systemImage: "arrow.trianglehead.2.clockwise")
                 } description: {
                     Text(L("오디오는 이 기기에 있어요. 앱을 열어두면 자동으로 다시 받아 적어요. 지금 바로 시작해도 돼요.",
-                           "The audio is still on this device. With ARCA open it retries on its own, or you can start now."))
+                           "The audio is still on this device. With Arca open it retries on its own, or you can start now."))
                         + Text(verbatim: "\n")
                         + Text(recoveryCostHint)
                 } actions: {

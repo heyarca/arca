@@ -165,8 +165,8 @@ public enum TranscribeError: Error, LocalizedError {
         case .localeNotSupported(let identifier):
             return L("이 기기에서는 \(identifier) 받아쓰기를 지원하지 않아요.", "This device can't transcribe \(identifier) on-device.")
         case .speechNotAuthorized:
-            return L("시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 ARCA를 켜면 받아쓸 수 있어요.",
-                     "Turn on ARCA in System Settings › Privacy & Security › Speech Recognition to transcribe.")
+            return L("시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 Arca를 켜면 받아쓸 수 있어요.",
+                     "Turn on Arca in System Settings › Privacy & Security › Speech Recognition to transcribe.")
         }
     }
 }

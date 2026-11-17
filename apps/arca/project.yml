@@ -6,6 +6,7 @@ options:
     iOS: "26.0"
     watchOS: "26.0"
   createIntermediateGroups: true
+  developmentLanguage: en
 
 packages:
   ArcaVoiceKit:
@@ -91,7 +92,7 @@ targets:
     info:
       path: ArcaVoice/Support/Info.plist
       properties:
-        CFBundleDisplayName: ARCA
+        CFBundleDisplayName: Arca
         CFBundleVersion: "33"
         INAlternativeAppNames:
           - INAlternativeAppName: 아카
@@ -103,17 +104,17 @@ targets:
           - PlusJakartaSans-Bold.ttf
         # Encryption is provided solely by Apple OS frameworks (CryptoKit/TLS).
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
-        NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
-        NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
+        NSMicrophoneUsageDescription: "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
+        NSSpeechRecognitionUsageDescription: "Arca turns what you recorded or said into text."
+        NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
         NSSupportsLiveActivities: true
-        NSPhotoLibraryUsageDescription: 방금 찍은 스크린샷을 읽고 할 일로 정리해요.
-        NSCalendarsWriteOnlyAccessUsageDescription: 메일에 온 일정을 캘린더에 넣어요.
-        NSCalendarsFullAccessUsageDescription: 메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.
+        NSPhotoLibraryUsageDescription: "Arca reads the screenshot you just took and turns it into to-dos."
+        NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
+        NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
         # Declared here, not hand-added to Info.plist — `xcodegen generate`
         # rewrites the plist from these properties and drops anything missing.
-        NSHealthShareUsageDescription: 수면·심박·HRV·활동을 읽고 언제 집중이 잘 되고 언제 쉬어야 하는지 알려드려요. 기기 밖으로 나가지 않아요.
-        NSHealthUpdateUsageDescription: 말씀하신 식사와 집중 측정 시간을 Apple 건강에 기록해요.
+        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device."
+        NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.voice
             CFBundleURLSchemes: [arca]
@@ -160,12 +161,12 @@ targets:
     info:
       path: ArcaVoice/Support/Info-Beta.plist
       properties:
-        CFBundleDisplayName: ARCA Beta
-        NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
-        NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
-        NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
-        NSCalendarsWriteOnlyAccessUsageDescription: 메일에 온 일정을 캘린더에 넣어요.
-        NSCalendarsFullAccessUsageDescription: 메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.
+        CFBundleDisplayName: Arca Beta
+        NSMicrophoneUsageDescription: "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
+        NSSpeechRecognitionUsageDescription: "Arca turns what you recorded or said into text."
+        NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
+        NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
+        NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.beta
             CFBundleURLSchemes: [arca-beta]
@@ -203,15 +204,15 @@ targets:
     info:
       path: ArcaVoice/Support/Info-Test.plist
       properties:
-        CFBundleDisplayName: ARCA Test
-        NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
-        NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
-        NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
-        NSPhotoLibraryUsageDescription: 방금 찍은 스크린샷을 읽고 할 일로 정리해요.
-        NSCalendarsWriteOnlyAccessUsageDescription: 메일에 온 일정을 캘린더에 넣어요.
-        NSCalendarsFullAccessUsageDescription: 메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.
-        NSHealthShareUsageDescription: ARCA는 수면·HRV·안정 심박을 읽어, 그날 남긴 기록과 몸의 상태를 나란히 보여드립니다. 이 데이터는 기기에 남고 서버로 올라가지 않습니다.
-        NSHealthUpdateUsageDescription: ARCA가 기록한 마음챙김 세션을 애플 건강에 남깁니다.
+        CFBundleDisplayName: Arca Test
+        NSMicrophoneUsageDescription: "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
+        NSSpeechRecognitionUsageDescription: "Arca turns what you recorded or said into text."
+        NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
+        NSPhotoLibraryUsageDescription: "Arca reads the screenshot you just took and turns it into to-dos."
+        NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
+        NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
+        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device."
+        NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.voice.test
             CFBundleURLSchemes: [arca-test]
@@ -282,7 +283,7 @@ targets:
     info:
       path: ArcaVoiceWidgets/Info.plist
       properties:
-        CFBundleDisplayName: ARCA
+        CFBundleDisplayName: Arca
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -309,7 +310,7 @@ targets:
     info:
       path: ArcaVoiceShare/Info.plist
       properties:
-        CFBundleDisplayName: Share to ARCA
+        CFBundleDisplayName: Share to Arca
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: ArcaVoiceShare.ShareViewController
@@ -336,12 +337,12 @@ targets:
     info:
       path: ArcaVoiceWatch/Support/Info.plist
       properties:
-        CFBundleDisplayName: ARCA
+        CFBundleDisplayName: Arca
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.thezone.arca.voice
-        NSMicrophoneUsageDescription: ARCA records voice notes from your wrist.
-        NSHealthShareUsageDescription: ARCA reads your heart rate while you measure a focus session, so it can tell you how deep you actually got.
-        NSHealthUpdateUsageDescription: ARCA saves each focus measurement to Apple Health as mindful minutes.
+        NSMicrophoneUsageDescription: "Arca records voice notes from your wrist."
+        NSHealthShareUsageDescription: "Arca reads your heart rate while you measure a focus session, so it can tell you how deep you got."
+        NSHealthUpdateUsageDescription: "Arca saves each focus measurement to Apple Health as mindful minutes."
         # `audio` keeps a foreground-started recording session running after the
         # wrist drops. The two WKBackgroundModes cover the two long-running
         # sessions the watch app actually opens: `mindfulness` grants

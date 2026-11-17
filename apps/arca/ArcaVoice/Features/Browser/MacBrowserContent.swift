@@ -99,7 +99,7 @@ struct MacBrowserContent<Page: View>: View {
             HStack(spacing: 9) {
                 ArcaPet(size: 28, mood: isRunning ? .thinking : .idle)
                     .frame(width: 28, height: 28)
-                Text(isRunning ? L("ARCA가 작업 중이에요", "ARCA is working here") : L("ARCA에게 맡길 일", "Task for ARCA"))
+                Text(isRunning ? L("Arca가 작업 중이에요", "Arca is working here") : L("Arca에게 맡길 일", "Task for Arca"))
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: isRunning ? stop : start) {
@@ -138,8 +138,8 @@ struct MacBrowserContent<Page: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Text(L("이 창에서 한 번 로그인하면 ARCA도 로그인 상태를 유지해요.",
-                   "Sign in once in this window and ARCA stays signed in."))
+            Text(L("이 창에서 한 번 로그인하면 Arca도 로그인 상태를 유지해요.",
+                   "Sign in once in this window and Arca stays signed in."))
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.mute)
         }
@@ -254,8 +254,8 @@ struct MacBrowserContent<Page: View>: View {
                     .foregroundStyle(pendingKind == nil ? ArcaTheme.dim : ArcaTheme.o1)
             }
             if steps.isEmpty {
-                Text(L("작업을 시작하면 ARCA가 하는 일이 여기에 한 단계씩 보여요.",
-                       "Each step ARCA takes shows up here."))
+                Text(L("작업을 시작하면 Arca가 하는 일이 여기에 한 단계씩 보여요.",
+                       "Each step Arca takes shows up here."))
                     .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
             } else {
                 VStack(spacing: 0) {

@@ -10,10 +10,12 @@ extension Notification.Name {
     static let arcaChatWithShare = Notification.Name("arca.chatWithShare")
 }
 
-/// "Talk to ARCA" — wire it to the Action Button or Back Tap via Shortcuts.
+/// "Open Arca and talk" — the in-app voice turn. Kept (type name included)
+/// so shortcuts people already built keep working; the no-open entry is
+/// `ArcaTalkIntent`.
 struct TalkToARCAIntent: AppIntent {
-    static let title: LocalizedStringResource = "Talk to ARCA"
-    static let description = IntentDescription("Start a voice conversation with ARCA.")
+    static let title: LocalizedStringResource = "Open Arca and talk"
+    static let description = IntentDescription("Open Arca and start a voice conversation.")
     static let openAppWhenRun = true
 
     @MainActor
@@ -23,10 +25,11 @@ struct TalkToARCAIntent: AppIntent {
     }
 }
 
-/// "Record with ARCA" — one press starts a transcribed session.
+/// "Open Arca and record" — kept for existing shortcuts; the no-open
+/// Action Button entry is `ArcaRecordIntent`.
 struct RecordWithARCAIntent: AppIntent {
-    static let title: LocalizedStringResource = "Record with ARCA"
-    static let description = IntentDescription("Start an ARCA recording session.")
+    static let title: LocalizedStringResource = "Open Arca and record"
+    static let description = IntentDescription("Open Arca and start a recording.")
     static let openAppWhenRun = true
 
     @MainActor
@@ -69,15 +72,15 @@ struct ArcaShortcuts: AppShortcutsProvider {
             shortTitle: "Arca에게 말하기",
             systemImageName: "bubble.left.and.text.bubble.right.fill")
         AppShortcut(
-            intent: TalkToARCAIntent(),
-            phrases: ["Talk to \(.applicationName)"],
-            shortTitle: "Talk",
-            systemImageName: "waveform.and.mic")
-        AppShortcut(
-            intent: RecordWithARCAIntent(),
-            phrases: ["Record with \(.applicationName)"],
-            shortTitle: "Record",
+            intent: ArcaRecordIntent(),
+            phrases: ["Record with \(.applicationName)", "\(.applicationName) 녹음"],
+            shortTitle: "Arca Record",
             systemImageName: "mic.fill")
+        AppShortcut(
+            intent: ArcaTalkIntent(),
+            phrases: ["Talk to \(.applicationName)", "\(.applicationName)와 대화"],
+            shortTitle: "Talk to Arca",
+            systemImageName: "bubble.left.fill")
     }
 }
 #endif

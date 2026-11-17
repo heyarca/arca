@@ -84,8 +84,8 @@ struct ConnectEditorStatus: View {
     let editor: ConnectEditorModel
     var body: some View {
         if editor.keyLost {
-            Text(L("이 기기에 명함 열쇠를 저장하지 못했어요. 핸들은 나중에 바꿀 수 없고, 이 명함으로 보낸 연락처는 ARCA Connect에서 읽을 수 없어요.",
-                   "This device couldn't keep the card's key. You can't change the handle later, and ARCA Connect can't read contact details sent to this card."))
+            Text(L("이 기기에 명함 열쇠를 저장하지 못했어요. 핸들은 나중에 바꿀 수 없고, 이 명함으로 보낸 연락처는 Arca Connect에서 읽을 수 없어요.",
+                   "This device couldn't keep the card's key. You can't change the handle later, and Arca Connect can't read contact details sent to this card."))
                 .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -111,7 +111,7 @@ struct ConnectEditorGate<Content: View>: View {
         case .loading:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(L("ARCA Connect에서 명함을 불러오는 중이에요", "Loading your card from ARCA Connect"))
+                Text(L("Arca Connect에서 명함을 불러오는 중이에요", "Loading your card from Arca Connect"))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

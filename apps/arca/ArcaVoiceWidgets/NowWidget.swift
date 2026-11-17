@@ -15,7 +15,7 @@ struct NowWidget: Widget {
             NowWidgetView(entry: entry)
                 .containerBackground(for: .widget) { NowPalette.background }
         }
-        .configurationDisplayName(WidgetCopy.pick("ARCA 지금", "ARCA Now"))
+        .configurationDisplayName(WidgetCopy.pick("Arca 지금", "Arca Now"))
         .description(WidgetCopy.pick("지금 제일 중요한 것 하나만 보여줘요.",
                                      "The one thing that matters most right now."))
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline])
@@ -124,7 +124,7 @@ struct NowWidgetView: View {
     private var kind: String { card?.kind ?? (entry.notLinked ? "link" : "calm") }
 
     private var emptyTitle: String {
-        entry.notLinked ? WidgetCopy.pick("ARCA 계정 연결하기", "Link your ARCA account")
+        entry.notLinked ? WidgetCopy.pick("Arca 계정 연결하기", "Link your Arca account")
                         : WidgetCopy.pick("급한 거 없어요", "Nothing urgent")
     }
 
@@ -218,7 +218,7 @@ struct NowWidgetView: View {
             if card?.dueAt != nil {
                 countdown
             } else {
-                Text(card?.subtitle ?? (entry.notLinked ? WidgetCopy.pick("탭해서 ARCA 열기", "Tap to open ARCA") : ""))
+                Text(card?.subtitle ?? (entry.notLinked ? WidgetCopy.pick("탭해서 Arca 열기", "Tap to open Arca") : ""))
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(NowPalette.dim)
                     .lineLimit(2)

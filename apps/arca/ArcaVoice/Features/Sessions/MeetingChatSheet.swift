@@ -317,7 +317,7 @@ struct MeetingNoteEditRow: View {
         case .refused(.findHasNoWords):
             return L("찾을 글자가 없어서 바꾸지 않았어요", "No letters to match, so nothing changed")
         case .refused(.turnLimit):
-            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
+            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. Arca asks before changing more.")
         case .refused(.noChange):
             return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
         case .refused(.emptyFind), .refused(.notFound):

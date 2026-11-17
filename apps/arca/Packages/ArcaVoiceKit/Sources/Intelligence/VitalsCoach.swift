@@ -146,7 +146,7 @@ public struct VitalsCoach: Sendable {
             case .noToolUse:
                 return "Couldn't parse the vitals advice response"
             case .notEnoughData:
-                return L("기록이 조금 더 쌓이면 조언을 만들 수 있어요.", "Once a bit more data builds up, ARCA can give advice.")
+                return L("기록이 조금 더 쌓이면 조언을 만들 수 있어요.", "Once a bit more data builds up, Arca can give advice.")
             }
         }
     }

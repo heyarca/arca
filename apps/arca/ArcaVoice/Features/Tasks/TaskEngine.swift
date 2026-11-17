@@ -177,8 +177,8 @@ final class TaskEngine {
                     if GitHubRelay() != nil {
                         // The phone can't drive Codex — relay it to the Mac agent.
                         task.state = .tossed
-                        task.resultMarkdown = L("맥으로 보냈어요. 맥의 ARCA가 처리해요.",
-                                                "Sent to your Mac. ARCA will run it there.")
+                        task.resultMarkdown = L("맥으로 보냈어요. 맥의 Arca가 처리해요.",
+                                                "Sent to your Mac. Arca will run it there.")
                     } else {
                         // No Mac to hand it to: do the part ARCA can do here —
                         // the ready-to-send draft — and leave the send to the user.
@@ -251,7 +251,7 @@ final class TaskEngine {
         return String(log.suffix(400))
         #else
         if GitHubRelay() != nil {
-            return L("Mac으로 보냈어요. ARCA가 거기서 보낼 거예요.", "Sent to your Mac — ARCA will send it there.")
+            return L("Mac으로 보냈어요. Arca가 거기서 보낼 거예요.", "Sent to your Mac — Arca will send it there.")
         }
         throw SendError.noChannel
         #endif

@@ -60,7 +60,7 @@ struct TodoColumn: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Button(L("할 일 추가하기", "Add a task")) { openManagement(.add) }
                             .arcaInteractiveCursor()
-                        Button(L("ARCA 제안 \(suggestions.count)개", "ARCA suggestions (\(suggestions.count))")) {
+                        Button(L("Arca 제안 \(suggestions.count)개", "Arca suggestions (\(suggestions.count))")) {
                             openManagement(.suggestions)
                         }.arcaInteractiveCursor()
                         Button(L("완료", "Completed")) { openManagement(.completed) }
@@ -91,7 +91,7 @@ struct TodoColumn: View {
                             Text(L("할 일 추가하기", "Add a task")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                             addBar
                         case .suggestions:
-                            Text(L("ARCA 제안", "ARCA suggestions")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
+                            Text(L("Arca 제안", "Arca suggestions")).arcaTypography(size: 16, lineHeight: 20, weight: .semibold)
                             ForEach(suggestions) { task in
                                 TodoTaskRow(task: task, level: level)
                             }
@@ -474,7 +474,7 @@ struct TodoTaskRow: View {
             HStack(spacing: 6) {
                 ArcaPet(size: 22, mood: .working)
                     .frame(width: 20, height: 20)
-                Text(L("ARCA가 하는 중이에요", "ARCA is on it")).arcaTypography(size: 13, lineHeight: 18)
+                Text(L("Arca가 하는 중이에요", "Arca is on it")).arcaTypography(size: 13, lineHeight: 18)
                    .foregroundStyle(ArcaTheme.o1)
             }
         case .done where task.resultMarkdown != nil:
@@ -525,8 +525,8 @@ struct TodoTaskRow: View {
                    .foregroundStyle(ArcaTheme.primaryGlyph)
             }
             .buttonStyle(.arcaPress)
-            .help(L("ARCA가 대신 할 수 있어요: \(task.autonomyRationale)",
-                    "ARCA can run this: \(task.autonomyRationale)"))
+            .help(L("Arca가 대신 할 수 있어요: \(task.autonomyRationale)",
+                    "Arca can run this: \(task.autonomyRationale)"))
         } else if task.actionKind == .manual && task.state == .open && !task.autonomyRationale.isEmpty {
             Image(systemName: "person.fill")
                 .font(.caption2)

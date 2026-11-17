@@ -91,7 +91,7 @@ struct ActionsSections: View {
         if !rows.isEmpty || !board.sendingProposals.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 ActionsSectionHeader(title: rows.contains { $0.state == .open }
-                    ? L("ARCA가 맡을 수 있어요", "ARCA can help") : L("ARCA가 하는 중", "ARCA is on it"),
+                    ? L("Arca가 맡을 수 있어요", "Arca can help") : L("Arca가 하는 중", "Arca is on it"),
                                      count: rows.count + board.sendingProposals.count)
                 ArcaListCard {
                     ForEach(Array(board.sendingProposals.enumerated()), id: \.element.uid) { index, p in
