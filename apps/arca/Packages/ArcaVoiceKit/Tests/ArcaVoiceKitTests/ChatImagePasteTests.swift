@@ -6,6 +6,18 @@ import ImageIO
 @testable import Intelligence
 
 final class ChatImagePasteTests: XCTestCase {
+    func testPasteShortcutUsesCommandCharactersAndIgnoresCapsLock() {
+        XCTAssertTrue(ChatImagePaste.isPasteShortcut(characters: "v", modifiers: .command))
+        XCTAssertTrue(ChatImagePaste.isPasteShortcut(characters: "V", modifiers: [.command, .capsLock]))
+        XCTAssertTrue(ChatImagePaste.isPasteShortcut(characters: "v", modifiers: [.command, .numericPad]))
+        for flags: NSEvent.ModifierFlags in [[], .shift, [.command, .shift], [.command, .option], [.command, .control]] {
+            XCTAssertFalse(ChatImagePaste.isPasteShortcut(characters: "v", modifiers: flags))
+        }
+        for characters in [nil, "ㅍ", "м", "x"] {
+            XCTAssertFalse(ChatImagePaste.isPasteShortcut(characters: characters, modifiers: .command))
+        }
+    }
+
     /// A 2400×1200 PNG, like a Retina screenshot — big enough to prove the downscale.
     private func png(width: Int = 2400, height: Int = 1200) -> Data {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,

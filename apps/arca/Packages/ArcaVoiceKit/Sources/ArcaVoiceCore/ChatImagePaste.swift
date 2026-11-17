@@ -11,6 +11,11 @@ import UniformTypeIdentifiers
 /// become the same attachment, so paste, drop and the + button all feed one
 /// send path.
 public enum ChatImagePaste {
+    public static func isPasteShortcut(characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+        modifiers.intersection([.command, .shift, .option, .control]) == .command
+            && characters?.lowercased() == "v"
+    }
+
     /// Longest side of the attached JPEG — matches the + button's downscale.
     public static let maxPixels = 1600
 
