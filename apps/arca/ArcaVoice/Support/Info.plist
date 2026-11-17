@@ -45,6 +45,8 @@
 	<string>메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>메일에 온 일정을 캘린더에 넣어요.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>수면·심박·HRV·활동을 읽고 언제 집중이 잘 되고 언제 쉬어야 하는지 알려드려요. 기기 밖으로 나가지 않아요.</string>
 	<key>NSHealthUpdateUsageDescription</key>

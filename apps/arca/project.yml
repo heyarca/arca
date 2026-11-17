@@ -56,6 +56,7 @@ targets:
       path: ArcaVoice/Support/Info.plist
       properties:
         CFBundleDisplayName: ARCA
+        NSDocumentsFolderUsageDescription: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
         CFBundleVersion: "33"
         UIAppFonts:
           - PlusJakartaSans-Regular.ttf
@@ -122,6 +123,7 @@ targets:
       path: ArcaVoice/Support/Info-Beta.plist
       properties:
         CFBundleDisplayName: ARCA Beta
+        NSDocumentsFolderUsageDescription: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
         NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
         NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.
@@ -165,6 +167,7 @@ targets:
       path: ArcaVoice/Support/Info-Test.plist
       properties:
         CFBundleDisplayName: ARCA Test
+        NSDocumentsFolderUsageDescription: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
         NSMicrophoneUsageDescription: 회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.
         NSSpeechRecognitionUsageDescription: 녹음한 말을 글로 받아적어요.
         NSAudioCaptureUsageDescription: 다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.

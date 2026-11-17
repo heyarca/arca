@@ -201,28 +201,34 @@ enum FinalPassRunner {
                 }
             }
             #if os(macOS)
-            // Zoom's own transcript knows who spoke from its audio routing,
-            // so where Zoom saved one locally its names win.
-            if output.transcriptSource == .finalPass, record.meetingApp == "Zoom",
-               let startedAt = recordingStartedAt,
-               let file = ZoomTranscript.localFile(
-                   near: startedAt,
-                   root: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Zoom")),
-               let vtt = try? String(contentsOf: file, encoding: .utf8) {
-                let cues = ZoomTranscript.parse(vtt)
-                let remote = record.segments.filter { $0.channelRaw != CaptureChannel.microphone.rawValue }
-                let created = (try? file.deletingLastPathComponent()
-                    .resourceValues(forKeys: [.creationDateKey]))?.creationDate
-                // Zoom counts from when its recording started; ARCA from its own.
-                let offset = created.map { max(0, $0.timeIntervalSince(startedAt)) } ?? 0
-                let names = ZoomTranscript.names(for: remote.map { ($0.start, $0.end) }, cues: cues, offset: offset)
-                var applied = 0
-                for (segment, name) in zip(remote, names) {
-                    guard let name, name.caseInsensitiveCompare(ownerName) != .orderedSame else { continue }
-                    segment.speakerKey = name
-                    applied += 1
+            if output.transcriptSource == .finalPass, record.meetingApp == "Zoom" {
+                // Send value snapshots, never SwiftData models, off the main actor.
+                // Stored time/duration are also available when this is a retry.
+                let segments = record.segments.filter {
+                    $0.channelRaw == CaptureChannel.systemAudio.rawValue
+                        || $0.channelRaw == CaptureChannel.microphone.rawValue
                 }
-                DebugTrace.log("zoom transcript names: \(applied)/\(remote.count) lines from \(file.lastPathComponent)")
+                let turns = segments.map { segment in
+                    SpeakerTurn(speakerKey: segment.speakerKey ?? "", text: segment.text,
+                                start: segment.start, end: segment.end,
+                                channel: segment.channelRaw == CaptureChannel.microphone.rawValue ? .microphone : .systemAudio)
+                }
+                let startedAt = record.createdAt
+                let duration = record.duration
+                let zoomRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Zoom")
+                let match = await Task.detached(priority: .utility) {
+                    ZoomTranscript.localNames(for: turns, recordingStart: startedAt, duration: duration,
+                                              root: zoomRoot, ownerName: ownerName)
+                }.value
+                for (segment, name) in zip(segments, match.names) {
+                    guard segment.channelRaw == CaptureChannel.systemAudio.rawValue,
+                          let name, name != segment.speakerKey,
+                          let file = match.file else { continue }
+                    // Quoted fields escape newlines so names cannot forge trace entries.
+                    DebugTrace.log("zoom transcript rename: start=\(segment.start) old=\(String(reflecting: segment.speakerKey)) new=\(String(reflecting: name)) file=\(String(reflecting: file.path))")
+                    segment.speakerKey = name
+                }
+                DebugTrace.log("zoom transcript: \(match.reason) file=\(String(reflecting: match.file?.path)) offset=\(String(reflecting: match.offset))")
             }
             #endif
             if let notes = output.notes {

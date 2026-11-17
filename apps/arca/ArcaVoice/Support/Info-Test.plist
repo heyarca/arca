@@ -35,10 +35,12 @@
 	<string>15.0</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.</string>
-	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>메일에 온 일정을 캘린더에 넣어요.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>메일에 온 일정을 캘린더에 넣어요.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>ARCA는 수면·HRV·안정 심박을 읽어, 그날 남긴 기록과 몸의 상태를 나란히 보여드립니다. 이 데이터는 기기에 남고 서버로 올라가지 않습니다.</string>
 	<key>NSHealthUpdateUsageDescription</key>
