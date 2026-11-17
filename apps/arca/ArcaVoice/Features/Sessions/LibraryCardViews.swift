@@ -68,6 +68,7 @@ final class LibraryPeopleDirectory {
         didSet { index = LibraryCard.PeopleIndex(known) }
     }
     private(set) var index = LibraryCard.PeopleIndex([])
+    private(set) var ownerEmails: [String] = []
     private let photoCache = LibraryPhotoCache()
     private var loading = false
     private var loadedAt: Date?
@@ -89,6 +90,7 @@ final class LibraryPeopleDirectory {
         #if DEBUG
         guard !previewOnly else { return }
         #endif
+        ownerEmails = [AccountStore.current().email, AccountDefaults.string("cloudAccountEmail")].compactMap { $0 }
         if loading { return }
         if let loadedAt, Date.now.timeIntervalSince(loadedAt) < 600 { return }
         loading = true

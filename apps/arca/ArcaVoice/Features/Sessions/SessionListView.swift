@@ -328,7 +328,8 @@ struct SessionListView: View {
             showRecorder = false
             listFocused = true
         } label: {
-            let card = cardCache.card(for: session, index: peopleDirectory.index, ownerName: RecordingCoordinator.ownerName)
+            let card = cardCache.card(for: session, index: peopleDirectory.index,
+                                      ownerName: RecordingCoordinator.ownerName, ownerEmails: peopleDirectory.ownerEmails)
             let lead = card.lead
             let people = card.people
             HStack(alignment: .top, spacing: 10) {

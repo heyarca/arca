@@ -137,6 +137,29 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(people[2].initials, "준")
     }
 
+    func testShortNamesDoNotMatchInsideAnotherName() {
+        let known: [LibraryCard.KnownPerson] = [
+            .init(id: "sam", name: "Samantha Lee"), .init(id: "jo", name: "John Smith"),
+            .init(id: "ann", name: "Anna Park"), .init(id: "jisu", name: "지수현"),
+        ]
+        let index = LibraryCard.PeopleIndex(known)
+        for name in ["Sam", "Jo", "Ann", "지수", "amantha", "mith"] {
+            XCTAssertNil(index.match(name: name, email: nil), name)
+        }
+        XCTAssertEqual(index.match(name: "John", email: nil)?.id, "jo")
+        XCTAssertEqual(index.match(name: "Lee", email: nil)?.id, "sam", "a complete word is allowed")
+        XCTAssertEqual(LibraryCard.match(name: "지수", email: nil, in: [.init(id: "kim", name: "김지수")])?.id, "kim")
+    }
+
+    func testOwnerEmailAndGenericLabelsAreExcluded() {
+        let known: [LibraryCard.KnownPerson] = [.init(id: "owner", name: "Junho Yeo", emails: ["owner@example.com"])]
+        let people = LibraryCard.people(
+            participants: [.init(name: "Junho Yeo", email: "OWNER@example.com")],
+            speakerKeys: ["Junho", "Guest", "Others", "Them", "상대방", "Unknown speaker", "Speaker A", "Avery"],
+            ownerName: "준호", known: known, ownerEmails: ["owner@example.com"])
+        XCTAssertEqual(people.map(\.name), ["Avery"])
+    }
+
     func testAmbiguousGivenNameDoesNotGuess() {
         let known = [LibraryCard.KnownPerson(id: "a", name: "박민성"), LibraryCard.KnownPerson(id: "b", name: "김민성")]
         XCTAssertNil(LibraryCard.match(name: "민성", email: nil, in: known))

@@ -19,19 +19,21 @@ public final class LibraryCardCache {
         let participants: [MeetingParticipant]
         var directoryID: UUID
         var ownerName: String
+        var ownerEmails: [String]
         var card: Card
     }
 
     private var entries: [PersistentIdentifier: Entry] = [:]
     public init() {}
 
-    public func card(for session: RecordingSession, index: LibraryCard.PeopleIndex, ownerName: String) -> Card {
+    public func card(for session: RecordingSession, index: LibraryCard.PeopleIndex, ownerName: String, ownerEmails: [String] = []) -> Card {
         if var entry = entries[session.id], entry.updatedAt == session.updatedAt {
-            if entry.directoryID != index.id || entry.ownerName != ownerName {
+            if entry.directoryID != index.id || entry.ownerName != ownerName || entry.ownerEmails != ownerEmails {
                 entry.card.people = LibraryCard.people(participants: entry.participants, speakerKeys: entry.speakers,
-                                                       ownerName: ownerName, index: index)
+                                                       ownerName: ownerName, index: index, ownerEmails: ownerEmails)
                 entry.directoryID = index.id
                 entry.ownerName = ownerName
+                entry.ownerEmails = ownerEmails
                 entries[session.id] = entry
             }
             return entry.card
@@ -51,9 +53,9 @@ public final class LibraryCardCache {
         let participants = session.participants
         let card = Card(title: title, lead: lead, summary: summary, topic: LibraryCard.topic(title: title, gist: lead),
                         people: LibraryCard.people(participants: participants, speakerKeys: speakers,
-                                                   ownerName: ownerName, index: index))
+                                                   ownerName: ownerName, index: index, ownerEmails: ownerEmails))
         entries[session.id] = Entry(updatedAt: session.updatedAt, speakers: speakers, participants: participants,
-                                   directoryID: index.id, ownerName: ownerName, card: card)
+                                   directoryID: index.id, ownerName: ownerName, ownerEmails: ownerEmails, card: card)
         return card
     }
 

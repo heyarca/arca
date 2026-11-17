@@ -266,18 +266,21 @@ public enum LibraryCard {
     /// and generic labels ("Me", "Speaker 2", "화자 1") are left out — a card
     /// full of "S" circles says nothing about who was there.
     public static func people(participants: [MeetingParticipant], speakerKeys: [String],
-                              ownerName: String, known: [KnownPerson]) -> [Person] {
-        people(participants: participants, speakerKeys: speakerKeys, ownerName: ownerName, index: PeopleIndex(known))
+                              ownerName: String, known: [KnownPerson], ownerEmails: [String] = []) -> [Person] {
+        people(participants: participants, speakerKeys: speakerKeys, ownerName: ownerName, index: PeopleIndex(known), ownerEmails: ownerEmails)
     }
 
     public static func people(participants: [MeetingParticipant], speakerKeys: [String],
-                              ownerName: String, index: PeopleIndex) -> [Person] {
+                              ownerName: String, index: PeopleIndex, ownerEmails: [String] = []) -> [Person] {
+        let ownerEmails = Set(ownerEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
         var seen = Set<String>()
         var out: [Person] = []
         func add(name rawName: String, email: String?) {
             let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, !isGenericSpeaker(name), !sameName(name, ownerName) else { return }
             let match = index.match(name: name, email: email)
+            if let email, ownerEmails.contains(email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) { return }
+            if let match, match.emails.contains(where: { ownerEmails.contains($0.lowercased()) }) { return }
             // A known person's id, so "Rowan Kim" from the invite and "Rowan"
             // from the transcript are one face.
             let key = match?.id ?? normalized(name)
@@ -295,7 +298,7 @@ public enum LibraryCard {
         public let id = UUID()
         private var emails: [String: KnownPerson] = [:]
         private var names: [String: KnownPerson] = [:]
-        private var candidates: [(person: KnownPerson, name: String, words: [String])] = []
+        private var shortNames: [String: [KnownPerson]] = [:]
 
         public init(_ known: [KnownPerson]) {
             for person in known {
@@ -304,7 +307,11 @@ public enum LibraryCard {
                 }
                 let name = normalized(person.name)
                 if names[name] == nil { names[name] = person }
-                candidates.append((person, name, person.name.split(whereSeparator: \.isWhitespace).map { normalized(String($0)) }))
+                var short = Set(person.name.split(whereSeparator: \.isWhitespace).map { normalized(String($0)) })
+                if name.count >= 3, name.unicodeScalars.allSatisfy({ (0xAC00...0xD7A3).contains($0.value) }) {
+                    short.insert(String(name.dropFirst()))
+                }
+                for key in short where key.count >= 2 { shortNames[key, default: []].append(person) }
             }
         }
 
@@ -314,8 +321,8 @@ public enum LibraryCard {
             guard !key.isEmpty else { return nil }
             if let person = names[key] { return person }
             guard key.count >= 2 else { return nil }
-            let matches = candidates.filter { $0.name.hasPrefix(key) || $0.name.hasSuffix(key) || $0.words.contains(key) }
-            return matches.count == 1 ? matches[0].person : nil
+            guard let matches = shortNames[key], matches.count == 1 else { return nil }
+            return matches[0]
         }
     }
 
@@ -339,10 +346,10 @@ public enum LibraryCard {
 
     static func isGenericSpeaker(_ name: String) -> Bool {
         let lowered = name.lowercased()
-        if ["me", "나", "other", "상대", "unknown", "microphone", "system", "mixed", "fictional speaker"].contains(lowered) {
+        if ["me", "나", "other", "others", "them", "guest", "상대", "상대방", "unknown", "unknown speaker", "microphone", "system", "mixed", "fictional speaker"].contains(lowered) {
             return true
         }
-        return lowered.range(of: #"^(speaker|화자|참석자|guest)\s*\d+$"#, options: .regularExpression) != nil
+        return lowered.range(of: #"^(speaker|화자|참석자|guest)\s*(\d+|[a-z])$"#, options: .regularExpression) != nil
     }
 
     private static func sameName(_ a: String, _ b: String) -> Bool {
