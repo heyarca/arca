@@ -338,10 +338,10 @@ struct SessionListView: View {
                     Text(card.title)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
-                    if lead != nil || Self.excerpt(session) != nil {
+                    if lead != nil || card.summary?.isEmpty == false {
                         Group {
                             if let lead { Text(verbatim: lead) }
-                            else if let excerpt = Self.excerpt(session) { MarkdownInlineText(excerpt, allowsLinks: false) }
+                            else if let summary = card.summary { MarkdownInlineText(summary, allowsLinks: false) }
                         }.arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.dim).lineLimit(3).truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: true)
