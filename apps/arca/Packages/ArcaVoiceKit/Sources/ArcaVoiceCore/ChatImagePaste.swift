@@ -34,10 +34,16 @@ public enum ChatImagePaste {
         }
 
         public init(_ pasteboard: NSPasteboard) {
-            fileURLs = (pasteboard.readObjects(forClasses: [NSURL.self],
-                                               options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-            hasText = pasteboard.string(forType: .string) != nil
-            imageData = imageTypes.compactMap { pasteboard.data(forType: $0) }
+            let types = pasteboard.types ?? []
+            fileURLs = types.contains(.fileURL)
+                ? (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+                : []
+            hasText = types.contains(.string)
+            imageData = []
+            if fileURLs.isEmpty, !types.contains(.fileURL), !hasText,
+               let type = imageTypes.first(where: types.contains), let data = pasteboard.data(forType: type) {
+                imageData = [data]
+            }
         }
 
         /// True when ⌘V should attach instead of pasting text. A copied file
@@ -54,14 +60,11 @@ public enum ChatImagePaste {
         /// pasteboard as TIFF too, and the icon is not what the user meant. A
         /// copied file that isn't an image therefore attaches nothing.
         public var jpeg: Data? {
+            guard hasImage else { return nil }
             if !fileURLs.isEmpty { return fileURLs.lazy.compactMap(ChatImagePaste.jpeg(fromFile:)).first }
             return imageData.lazy.compactMap(ChatImagePaste.jpeg(fromImageData:)).first
         }
     }
-
-    public static func jpeg(from pasteboard: NSPasteboard) -> Data? { Contents(pasteboard).jpeg }
-
-    public static func hasImage(_ pasteboard: NSPasteboard) -> Bool { Contents(pasteboard).hasImage }
 
     private static let imageTypes: [NSPasteboard.PasteboardType] = [
         .png, .tiff, NSPasteboard.PasteboardType(UTType.jpeg.identifier),

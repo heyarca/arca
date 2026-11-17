@@ -95,6 +95,29 @@ final class ChatImagePasteTests: XCTestCase {
         XCTAssertEqual(content.last?["text"] as? String, "이 화면 뭐가 문제야?")
     }
 
+    func testPasteboardReadsOnlyTheChosenRepresentation() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let provider = ImageDataProvider(data: png(width: 12, height: 8))
+        func publish(text: Bool) throws {
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            item.setDataProvider(provider, forTypes: [.png, .tiff])
+            if text { item.setString("Keep this text", forType: .string) }
+            guard pasteboard.writeObjects([item]) else { throw XCTSkip("No pasteboard server") }
+        }
+        try publish(text: true)
+        let richText = ChatImagePaste.Contents(pasteboard)
+        XCTAssertFalse(richText.hasImage)
+        XCTAssertNil(richText.jpeg)
+        XCTAssertTrue(provider.reads.isEmpty)
+        try publish(text: false)
+        let screenshot = ChatImagePaste.Contents(pasteboard)
+        XCTAssertTrue(screenshot.hasImage)
+        XCTAssertEqual(provider.reads, [.png])
+        XCTAssertEqual(screenshot.imageData.count, 1)
+    }
+
     func testReadsARealPasteboard() throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -102,8 +125,19 @@ final class ChatImagePasteTests: XCTestCase {
         guard pasteboard.setData(png(width: 120, height: 80), forType: .png) else {
             throw XCTSkip("No pasteboard server in this session (headless runner).")
         }
-        XCTAssertTrue(ChatImagePaste.hasImage(pasteboard))
-        XCTAssertEqual(ChatImagePaste.jpeg(from: pasteboard).flatMap(pixelSize)?.0, 120)
+        let contents = ChatImagePaste.Contents(pasteboard)
+        XCTAssertTrue(contents.hasImage)
+        XCTAssertEqual(contents.jpeg.flatMap(pixelSize)?.0, 120)
+    }
+}
+
+private final class ImageDataProvider: NSObject, NSPasteboardItemDataProvider {
+    let data: Data
+    var reads: [NSPasteboard.PasteboardType] = []
+    init(data: Data) { self.data = data }
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        reads.append(type)
+        item.setData(data, forType: type)
     }
 }
 #endif
