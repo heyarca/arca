@@ -131,7 +131,7 @@ public enum LibraryCard {
     /// markdown emphasis is removed. nil when the summary has no prose.
     public static func lead(fromSummary markdown: String?, maxLength: Int = 140) -> String? {
         guard let markdown else { return nil }
-        let paragraph = markdown
+        let paragraph = proseOutsideFences(markdown)
             .components(separatedBy: "\n\n")
             .lazy
             .compactMap(proseLine)
@@ -162,13 +162,34 @@ public enum LibraryCard {
         // "**결정 사항**" alone on its line is a section label.
         if first.hasPrefix("**"), first.hasSuffix("**"), lines.count > 1 || first.count < 40 { return nil }
         let joined = lines.joined(separator: " ")
-        let plain = joined
-            .replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "__", with: "")
-            .replacingOccurrences(of: "`", with: "")
-            .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let parsed = try? AttributedString(markdown: joined, options: options)
+        let plain = parsed.map { String($0.characters) } ?? joined
         return plain.isEmpty ? nil : plain
+    }
+
+    private static func proseOutsideFences(_ markdown: String) -> String {
+        var fence: (marker: Character, count: Int)?
+        var lines: [String] = []
+        for line in markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let marker = trimmed.first
+            let count = trimmed.prefix { $0 == marker }.count
+            if let open = fence {
+                if marker == open.marker, count >= open.count,
+                   trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty {
+                    fence = nil
+                }
+                continue
+            }
+            if let marker, (marker == "`" || marker == "~"), count >= 3 {
+                fence = (marker, count)
+                lines.append("")
+            } else {
+                lines.append(line)
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func splitSentences(_ text: String) -> [String] {

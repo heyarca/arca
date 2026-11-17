@@ -328,7 +328,7 @@ struct SessionListView: View {
         } label: {
             let title = LibraryCard.displayTitle(SessionTitle.display(session.title, createdAt: session.createdAt))
             let summary = session.note?.summaryMarkdown
-            let lead = LibraryCard.lead(fromSummary: summary) ?? Self.excerpt(session)
+            let lead = LibraryCard.lead(fromSummary: summary)
             let people = LibraryCard.people(for: session, known: peopleDirectory.known)
             HStack(alignment: .top, spacing: 10) {
                 LibraryTopicTile(topic: LibraryCard.topic(title: title, summary: summary))
@@ -336,8 +336,11 @@ struct SessionListView: View {
                     Text(title)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
-                    if let lead {
-                        MarkdownInlineText(lead, allowsLinks: false).arcaTypography(size: 13, lineHeight: 18)
+                    if lead != nil || Self.excerpt(session) != nil {
+                        Group {
+                            if let lead { Text(verbatim: lead) }
+                            else if let excerpt = Self.excerpt(session) { MarkdownInlineText(excerpt, allowsLinks: false) }
+                        }.arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.dim).lineLimit(3).truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: true)
                     }

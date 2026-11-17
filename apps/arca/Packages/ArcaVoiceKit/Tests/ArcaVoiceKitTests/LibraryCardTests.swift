@@ -59,6 +59,14 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertNil(LibraryCard.lead(fromSummary: nil))
     }
 
+    func testCodeIsNotAGistAndInlineCodeRemainsLiteral() {
+        XCTAssertNil(LibraryCard.lead(fromSummary: "```swift\nlet marker = "**literal**"\n```"))
+        XCTAssertNil(LibraryCard.lead(fromSummary: "~~~swift\nlet x = 1\n\nlet y = 2\n~~~"))
+        XCTAssertNil(LibraryCard.lead(fromSummary: "```swift\nunfinished\n\ncode"))
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "```swift\nlet x = 1\n```\n\nReal prose."), "Real prose.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "Keep `**literal**` and `a_b` unchanged."), "Keep **literal** and a_b unchanged.")
+    }
+
     func testLeadIsBounded() {
         let long = String(repeating: "가", count: 400)
         let lead = LibraryCard.lead(fromSummary: long, maxLength: 140)
