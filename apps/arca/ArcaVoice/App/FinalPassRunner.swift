@@ -200,6 +200,31 @@ enum FinalPassRunner {
                     DebugTrace.log("roster renames applied: \(renames)")
                 }
             }
+            #if os(macOS)
+            // Zoom's own transcript knows who spoke from its audio routing,
+            // so where Zoom saved one locally its names win.
+            if output.transcriptSource == .finalPass, record.meetingApp == "Zoom",
+               let startedAt = recordingStartedAt,
+               let file = ZoomTranscript.localFile(
+                   near: startedAt,
+                   root: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Zoom")),
+               let vtt = try? String(contentsOf: file, encoding: .utf8) {
+                let cues = ZoomTranscript.parse(vtt)
+                let remote = record.segments.filter { $0.channelRaw != CaptureChannel.microphone.rawValue }
+                let created = (try? file.deletingLastPathComponent()
+                    .resourceValues(forKeys: [.creationDateKey]))?.creationDate
+                // Zoom counts from when its recording started; ARCA from its own.
+                let offset = created.map { max(0, $0.timeIntervalSince(startedAt)) } ?? 0
+                let names = ZoomTranscript.names(for: remote.map { ($0.start, $0.end) }, cues: cues, offset: offset)
+                var applied = 0
+                for (segment, name) in zip(remote, names) {
+                    guard let name, name.caseInsensitiveCompare(ownerName) != .orderedSame else { continue }
+                    segment.speakerKey = name
+                    applied += 1
+                }
+                DebugTrace.log("zoom transcript names: \(applied)/\(remote.count) lines from \(file.lastPathComponent)")
+            }
+            #endif
             if let notes = output.notes {
                 let note = record.note ?? SessionNote(roughMarkdown: userNotes ?? "")
                 note.summaryMarkdown = notes.summaryMarkdown
