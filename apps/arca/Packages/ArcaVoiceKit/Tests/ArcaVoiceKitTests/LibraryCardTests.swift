@@ -1,0 +1,95 @@
+import XCTest
+@testable import ArcaVoiceCore
+
+final class LibraryCardTests: XCTestCase {
+    // MARK: Topic
+
+    func testTopicFollowsTitleAndSummaryKeywords() {
+        XCTAssertEqual(LibraryCard.topic(title: "투자사 미팅", summary: "시드 라운드 밸류를 논의했어요."), .investment)
+        XCTAssertEqual(LibraryCard.topic(title: "Weekly standup", summary: "Fixed the deploy bug."), .engineering)
+        XCTAssertEqual(LibraryCard.topic(title: "펌웨어 점검", summary: "배터리 센서 이슈"), .hardware)
+        XCTAssertEqual(LibraryCard.topic(title: "Design review", summary: "Figma mockups for onboarding."), .product)
+        XCTAssertEqual(LibraryCard.topic(title: "고객사 데모", summary: "계약 조건 합의"), .customer)
+        XCTAssertEqual(LibraryCard.topic(title: "11월 정산", summary: "세금계산서 발행"), .operations)
+        XCTAssertEqual(LibraryCard.topic(title: "내년 로드맵", summary: nil), .strategy)
+        XCTAssertEqual(LibraryCard.topic(title: "Day wrap-up", summary: "A short journal entry."), .personal)
+    }
+
+    func testTitleOutweighsSummary() {
+        // The summary leans engineering once; the title says investment.
+        XCTAssertEqual(LibraryCard.topic(title: "Investor call", summary: "We talked about the code."), .investment)
+    }
+
+    func testUnknownIsGeneralAndShortLatinKeywordsNeedWordBoundaries() {
+        XCTAssertEqual(LibraryCard.topic(title: "녹음 11월 6일 08:56", summary: nil), .general)
+        // "build" holds "ui", "their" holds "ir" — neither is a product or IR meeting.
+        XCTAssertEqual(LibraryCard.topic(title: "Their build", summary: nil), .general)
+        XCTAssertEqual(LibraryCard.topic(title: "IR deck", summary: nil), .investment)
+    }
+
+    // MARK: Summary line
+
+    func testLeadTakesTheOpeningProseAndSkipsStructure() {
+        let summary = """
+        **김 대표**와 **민**이 계약서를 검토했어요. 금요일까지 수정본을 보내기로 했어요.
+
+        ## 주제별 상세
+
+        - 단가 협의
+        """
+        // Who met, then where it landed.
+        XCTAssertEqual(LibraryCard.lead(fromSummary: summary), "김 대표와 민이 계약서를 검토했어요. 금요일까지 수정본을 보내기로 했어요.")
+        // A second sentence that would overflow the card is left for the note.
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "투자사와 시드 라운드 조건을 논의했어요. 다음 주 텀싯을 받기로 했어요.", maxLength: 30),
+                       "투자사와 시드 라운드 조건을 논의했어요.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "# Title\n\n- only bullets"), nil)
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "**Decisions**\n- Ship it\n\nKim and Min met. They agreed to ship Friday."),
+                       "Kim and Min met. They agreed to ship Friday.")
+        XCTAssertNil(LibraryCard.lead(fromSummary: nil))
+    }
+
+    func testLeadIsBounded() {
+        let long = String(repeating: "가", count: 400)
+        let lead = LibraryCard.lead(fromSummary: long, maxLength: 140)
+        XCTAssertEqual(lead?.count, 140)
+        XCTAssertEqual(lead?.last, "…")
+    }
+
+    func testDisplayTitleDropsALeadingEmoji() {
+        XCTAssertEqual(LibraryCard.displayTitle("📸 영수증 정리"), "영수증 정리")
+        XCTAssertEqual(LibraryCard.displayTitle("🔗 Link"), "Link")
+        XCTAssertEqual(LibraryCard.displayTitle("Q4 plan"), "Q4 plan")
+        XCTAssertEqual(LibraryCard.displayTitle("2026 계획"), "2026 계획")
+    }
+
+    // MARK: People
+
+    func testPeopleMergeParticipantsAndSpeakersAndDropOwnerAndGenericLabels() {
+        let known = [
+            LibraryCard.KnownPerson(id: "p-kim", name: "김지수", emails: ["jisu@example.com"], photoURL: "https://example.com/kim.jpg"),
+            LibraryCard.KnownPerson(id: "p-park", name: "박민성", photoURL: "https://example.com/park.jpg"),
+        ]
+        let people = LibraryCard.people(
+            participants: [MeetingParticipant(name: "Jisu", email: "jisu@example.com")],
+            speakerKeys: ["Me", "민성", "화자 2", "Speaker 3", "Jisu", "준호", "Owner", "김지수"],
+            ownerName: "Owner", known: known)
+        // "김지수" is the same known person as the invite's Jisu — one face, not two.
+        XCTAssertEqual(people.map(\.name), ["Jisu", "민성", "준호"])
+        XCTAssertEqual(people[0].photoURL, "https://example.com/kim.jpg", "matched by email")
+        XCTAssertEqual(people[1].photoURL, "https://example.com/park.jpg", "unique given-name match")
+        XCTAssertNil(people[2].photoURL, "unknown person falls back to initials")
+        XCTAssertEqual(people[2].initials, "준")
+    }
+
+    func testAmbiguousGivenNameDoesNotGuess() {
+        let known = [LibraryCard.KnownPerson(id: "a", name: "박민성"), LibraryCard.KnownPerson(id: "b", name: "김민성")]
+        XCTAssertNil(LibraryCard.match(name: "민성", email: nil, in: known))
+        XCTAssertEqual(LibraryCard.match(name: "김민성", email: nil, in: known)?.id, "b")
+    }
+
+    func testInitials() {
+        XCTAssertEqual(LibraryCard.initials("Min Sung Park"), "MP")
+        XCTAssertEqual(LibraryCard.initials("rowan"), "R")
+        XCTAssertEqual(LibraryCard.initials("박민성"), "박")
+    }
+}

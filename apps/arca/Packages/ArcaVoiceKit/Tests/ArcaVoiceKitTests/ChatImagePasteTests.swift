@@ -1,0 +1,97 @@
+#if os(macOS)
+import XCTest
+import AppKit
+import ImageIO
+@testable import ArcaVoiceCore
+@testable import Intelligence
+
+final class ChatImagePasteTests: XCTestCase {
+    /// A 2400×1200 PNG, like a Retina screenshot — big enough to prove the downscale.
+    private func png(width: Int = 2400, height: Int = 1200) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.orange.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    private func pixelSize(_ jpeg: Data) -> (Int, Int)? {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (w, h)
+    }
+
+    func testClipboardScreenshotBecomesABoundedJPEG() throws {
+        // ⌘⌃⇧4 puts PNG (and TIFF) bytes on the pasteboard, no file behind it.
+        let contents = ChatImagePaste.Contents(imageData: [png()])
+        XCTAssertTrue(contents.hasImage)
+        let jpeg = try XCTUnwrap(contents.jpeg)
+        XCTAssertEqual(Array(jpeg.prefix(2)), [0xFF, 0xD8], "JPEG magic")
+        let size = try XCTUnwrap(pixelSize(jpeg))
+        XCTAssertEqual(max(size.0, size.1), ChatImagePaste.maxPixels)
+    }
+
+    func testTIFFBytesAttach() throws {
+        let tiff = try XCTUnwrap(NSImage(data: png(width: 200, height: 100))?.tiffRepresentation)
+        let contents = ChatImagePaste.Contents(imageData: [tiff])
+        XCTAssertTrue(contents.hasImage)
+        XCTAssertEqual(contents.jpeg.flatMap(pixelSize)?.0, 200, "small images are not upscaled")
+    }
+
+    func testCopiedImageFileAttachesAndANonImageFileDoesNot() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = dir.appendingPathComponent("shot.png")
+        try png(width: 300, height: 200).write(to: image)
+        let icon = try XCTUnwrap(NSImage(data: png(width: 32, height: 32))?.tiffRepresentation)
+
+        let imageFile = ChatImagePaste.Contents(fileURLs: [image], hasText: true, imageData: [icon])
+        XCTAssertTrue(imageFile.hasImage, "a copied image file attaches even though Finder adds its name as text")
+        XCTAssertEqual(imageFile.jpeg.flatMap(pixelSize)?.0, 300, "the file, not Finder's 32px icon")
+
+        let text = dir.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: text)
+        let textFile = ChatImagePaste.Contents(fileURLs: [text], hasText: true, imageData: [icon])
+        XCTAssertFalse(textFile.hasImage)
+        XCTAssertNil(textFile.jpeg)
+    }
+
+    func testPlainTextStaysText() {
+        XCTAssertFalse(ChatImagePaste.Contents(hasText: true).hasImage)
+        // Rich text from a web page: text and an image together pastes as text.
+        XCTAssertFalse(ChatImagePaste.Contents(hasText: true, imageData: [png(width: 10, height: 10)]).hasImage)
+        XCTAssertNil(ChatImagePaste.Contents().jpeg)
+    }
+
+    /// The pasted JPEG is what the model receives: the same `send(image:)`
+    /// path as the + button puts it in the request as a base64 image block.
+    func testPastedImageReachesTheClaudeRequest() throws {
+        let jpeg = try XCTUnwrap(ChatImagePaste.Contents(imageData: [png(width: 400, height: 300)]).jpeg)
+        let wire = ClaudeChat.wireMessage(ChatMessage(role: .user, parts: [.image(jpeg), .text("이 화면 뭐가 문제야?")]))
+        let content = try XCTUnwrap(wire["content"] as? [[String: Any]])
+        XCTAssertEqual(content.first?["type"] as? String, "image")
+        let source = try XCTUnwrap(content.first?["source"] as? [String: Any])
+        XCTAssertEqual(source["media_type"] as? String, "image/jpeg")
+        XCTAssertEqual(source["data"] as? String, jpeg.base64EncodedString())
+        XCTAssertEqual(content.last?["text"] as? String, "이 화면 뭐가 문제야?")
+    }
+
+    func testReadsARealPasteboard() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        guard pasteboard.setData(png(width: 120, height: 80), forType: .png) else {
+            throw XCTSkip("No pasteboard server in this session (headless runner).")
+        }
+        XCTAssertTrue(ChatImagePaste.hasImage(pasteboard))
+        XCTAssertEqual(ChatImagePaste.jpeg(from: pasteboard).flatMap(pixelSize)?.0, 120)
+    }
+}
+#endif
