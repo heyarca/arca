@@ -40,6 +40,7 @@ public final class LibraryPhotoCache {
 
     private nonisolated static func download(_ url: URL, session: URLSession) async throws -> Download {
         let (bytes, response) = try await session.bytes(from: url, delegate: HTTPSRedirects())
+        defer { bytes.task.cancel() }
         guard let response = response as? HTTPURLResponse else { return .retry }
         if (400..<500).contains(response.statusCode) { return .rejected }
         guard (200..<300).contains(response.statusCode), response.expectedContentLength <= maxBytes else { return .retry }

@@ -37,12 +37,33 @@ final class LibraryPhotoCacheTests: XCTestCase {
         }
         await cache.load("http://example.test/insecure")
         XCTAssertEqual(PhotoProtocol.count("insecure"), 0)
+
+        let started = expectation(description: "stream started")
+        let stopped = expectation(description: "cancelled stream stopped")
+        PhotoProtocol.pause(started: started, stopped: stopped)
+        let url = "https://example.test/task-cancel"
+        let task = Task { await cache.load(url) }
+        await fulfillment(of: [started], timeout: 5)
+        task.cancel()
+        await task.value
+        await fulfillment(of: [stopped], timeout: 5)
+        XCTAssertNil(cache.image(url))
+        await cache.load(url)
+        XCTAssertNotNil(cache.image(url))
+        XCTAssertEqual(PhotoProtocol.count("task-cancel"), 2)
     }
 }
 
 private final class PhotoProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var counts: [String: Int] = [:]
+    nonisolated(unsafe) private static var started: XCTestExpectation?
+    nonisolated(unsafe) private static var stopped: XCTestExpectation?
+    static func pause(started: XCTestExpectation, stopped: XCTestExpectation) {
+        lock.lock(); defer { lock.unlock() }
+        self.started = started
+        self.stopped = stopped
+    }
     static func reset() { lock.lock(); defer { lock.unlock() }; counts = [:] }
     static func count(_ path: String) -> Int { lock.lock(); defer { lock.unlock() }; return counts[path] ?? 0 }
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -61,6 +82,12 @@ private final class PhotoProtocol: URLProtocol, @unchecked Sendable {
         let headers = path == "large-header" ? ["Content-Length": String(LibraryPhotoCache.maxBytes + 1)] : [:]
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if path == "task-cancel", attempt == 1 {
+            client?.urlProtocol(self, didLoad: Data([0]))
+            Self.lock.lock(); let started = Self.started; Self.started = nil; Self.lock.unlock()
+            started?.fulfill()
+            return
+        }
         let data: Data
         if path == "invalid" { data = Data("not an image".utf8) }
         else if path == "large-body" { data = Data(repeating: 0, count: LibraryPhotoCache.maxBytes + 1) }
@@ -73,6 +100,10 @@ private final class PhotoProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
-    override func stopLoading() {}
+    override func stopLoading() {
+        guard request.url?.lastPathComponent == "task-cancel" else { return }
+        Self.lock.lock(); let stopped = Self.stopped; Self.stopped = nil; Self.lock.unlock()
+        stopped?.fulfill()
+    }
 }
 #endif
