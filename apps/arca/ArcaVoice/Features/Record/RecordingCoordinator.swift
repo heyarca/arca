@@ -264,16 +264,13 @@ final class RecordingCoordinator {
             // the transcript can carry real names instead of "Speaker 1".
             if channels.contains(.systemAudio) {
                 rosterWatcher.start()
-                // Nobody typed names: the calendar event happening now is the
-                // next best guess, and its emails are what link a voice to a
-                // profile photo afterwards.
+                // Only an unambiguous invitation may supply suggested participants.
                 if plannedParticipants.isEmpty {
                     Task { [weak self] in
                         let prep = ParticipantPrep()
-                        await prep.pullFromCalendar(ownerName: Self.ownerName)
-                        guard let self, self.plannedParticipants.isEmpty, !prep.participants.isEmpty else { return }
-                        self.plannedParticipants = prep.participants
-                        DebugTrace.log("participants from calendar: \(prep.participants.count)")
+                        await prep.pullFromCalendar(ownerName: Self.ownerName, meetingApp: meetingApp,
+                                                    at: record.createdAt)
+                        self?.applyCalendarParticipants(prep.participants, for: dirName)
                     }
                 }
             }
@@ -425,6 +422,42 @@ final class RecordingCoordinator {
         #endif
         Task { await session.resume() }
     }
+
+    #if os(macOS)
+    private func applyCalendarParticipants(_ participants: [MeetingParticipant], for recordingDirectory: String) {
+        guard phase == .recording, directoryName == recordingDirectory,
+              plannedParticipants.isEmpty, !participants.isEmpty else { return }
+        plannedParticipants = participants
+        DebugTrace.log("participants from calendar: \(participants.count)")
+    }
+
+    #if DEBUG
+    /// Exercises delayed lookup results without capture, accounts, or persistence.
+    static func assertCalendarLookupLifetime() {
+        let coordinator = RecordingCoordinator()
+        let calendar = [MeetingParticipant(name: "Rowan Kim", email: "rowan@example.com", origin: .calendar)]
+        let typed = [MeetingParticipant(name: "Juniper Lee", origin: .typed)]
+        coordinator.directoryName = "recording-A"
+        coordinator.phase = .recording
+        coordinator.applyCalendarParticipants(calendar, for: "recording-A")
+        precondition(coordinator.plannedParticipants == calendar)
+        coordinator.plannedParticipants = []
+        coordinator.phase = .stopping
+        coordinator.applyCalendarParticipants(calendar, for: "recording-A")
+        precondition(coordinator.plannedParticipants.isEmpty)
+        coordinator.phase = .idle
+        coordinator.applyCalendarParticipants(calendar, for: "recording-A")
+        precondition(coordinator.plannedParticipants.isEmpty)
+        coordinator.directoryName = "recording-B"
+        coordinator.phase = .recording
+        coordinator.applyCalendarParticipants(calendar, for: "recording-A")
+        precondition(coordinator.plannedParticipants.isEmpty)
+        coordinator.plannedParticipants = typed
+        coordinator.applyCalendarParticipants(calendar, for: "recording-B")
+        precondition(coordinator.plannedParticipants == typed)
+    }
+    #endif
+    #endif
 
     private func ingest(_ segment: LiveSegment) {
         var segment = segment
@@ -657,6 +690,9 @@ final class RecordingCoordinator {
 
             liveRecord = nil
             persistedSegmentCount = 0
+            #if os(macOS)
+            plannedParticipants = []
+            #endif
             phase = .idle
             startedAt = nil
             recordingStartedAt = nil

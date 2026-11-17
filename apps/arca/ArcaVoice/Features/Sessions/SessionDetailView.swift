@@ -97,10 +97,28 @@ struct SessionDetailView: View {
         var output = names.map {
             SessionParticipant(name: $0, email: emails[$0.lowercased()], isSegmentSpeaker: true)
         }
-        // People named before the recording started. They belong on the card
-        // even when nothing attributed a line to them — on the on-device engine
-        // nothing ever will, and "who was in this meeting" is worth keeping
-        // regardless of who the transcript managed to label.
+        #if os(macOS)
+        for planned in session.participants {
+            let isCalendar = planned.origin == .calendar || planned.emailOrigin == .calendar
+            let index = output.firstIndex { existing in
+                if let email = existing.email, let plannedEmail = planned.email {
+                    return email.caseInsensitiveCompare(plannedEmail) == .orderedSame
+                }
+                return existing.name.caseInsensitiveCompare(planned.name) == .orderedSame
+            }
+            if let index {
+                if output[index].email == nil { output[index].email = planned.email }
+                // A transcript match is not confirmation of a calendar address.
+                if output[index].origin != .calendar { output[index].origin = isCalendar ? .calendar : planned.origin }
+                if isCalendar { output[index].calendarParticipantIDs.insert(planned.id) }
+            } else {
+                output.append(SessionParticipant(name: planned.name, email: planned.email, isSegmentSpeaker: false,
+                    origin: isCalendar ? .calendar : planned.origin, calendarParticipantIDs: isCalendar ? [planned.id] : []))
+            }
+        }
+        let existingKeys = Set(output.map(\.id))
+        #else
+        // Keep the existing iOS participant presentation unchanged.
         var existingKeys = Set(output.map(\.id))
         for planned in session.participants {
             let participant = SessionParticipant(
@@ -110,6 +128,7 @@ struct SessionDetailView: View {
                 existingKeys.insert(participant.id)
             }
         }
+        #endif
         for attendee in participantOnlyAttendees {
             let name = attendee.displayName ?? attendee.email
             let participant = SessionParticipant(name: name, email: attendee.email, isSegmentSpeaker: false)
@@ -119,6 +138,16 @@ struct SessionDetailView: View {
         }
         return output
     }
+
+    #if os(macOS)
+    private func removeCalendarParticipants(_ ids: Set<String>) {
+        session.participants.removeAll {
+            ($0.origin == .calendar || $0.emailOrigin == .calendar) && ids.contains($0.id)
+        }
+        session.touch()
+        try? modelContext.save()
+    }
+    #endif
 
     private var meetingNotes: MeetingNotes? {
         guard let note = session.note,
@@ -249,7 +278,8 @@ struct SessionDetailView: View {
                     sessionStart: session.createdAt,
                     sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
                     onSaveSpeaker: saveSpeaker(oldName:newName:email:),
-                    onAddParticipantOnly: addParticipantOnly(name:email:))
+                    onAddParticipantOnly: addParticipantOnly(name:email:),
+                    onRemoveCalendarParticipant: removeCalendarParticipants)
             }
         }
         .sheet(isPresented: $showingMeetingChat) {
@@ -1316,8 +1346,27 @@ private struct EmailMinutesSheet: View {
         var options = participants.compactMap { participant -> EmailRecipientOption? in
             guard let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !email.isEmpty else { return nil }
+            #if os(macOS)
+            return EmailRecipientOption(name: participant.name, email: email, isFallback: false,
+                                        isCalendar: participant.origin == .calendar,
+                                        isInitiallySelected: participant.isInitiallySelectedForEmail)
+            #else
             return EmailRecipientOption(name: participant.name, email: email, isFallback: false)
+            #endif
         }
+        #if os(macOS)
+        // A duplicate speaker row must not select the same calendar address.
+        var uniqueOptions: [EmailRecipientOption] = []
+        for option in options {
+            if let index = uniqueOptions.firstIndex(where: { $0.id == option.id }) {
+                uniqueOptions[index].isCalendar = uniqueOptions[index].isCalendar || option.isCalendar
+                uniqueOptions[index].isInitiallySelected = uniqueOptions[index].isInitiallySelected && option.isInitiallySelected
+            } else {
+                uniqueOptions.append(option)
+            }
+        }
+        options = uniqueOptions
+        #endif
         let fallback = fallbackRecipient.trimmingCharacters(in: .whitespacesAndNewlines)
         if !fallback.isEmpty,
            !options.contains(where: { $0.email.caseInsensitiveCompare(fallback) == .orderedSame }) {
@@ -1325,7 +1374,11 @@ private struct EmailMinutesSheet: View {
                                                email: fallback, isFallback: true))
         }
         self.options = options
+        #if os(macOS)
+        _selected = State(initialValue: Set(options.filter(\.isInitiallySelected).map(\.email)))
+        #else
         _selected = State(initialValue: Set(options.map(\.email)))
+        #endif
     }
 
     #if os(macOS)
@@ -1338,6 +1391,7 @@ private struct EmailMinutesSheet: View {
                 Spacer(minLength: 8)
                 Button(L("닫기", "Close")) { dismiss() }
                     .buttonStyle(MacActionDialogButtonStyle())
+                    .contentShape(Capsule())
             }
 
             ArcaInfoCard(maxWidth: .infinity) {
@@ -1364,6 +1418,11 @@ private struct EmailMinutesSheet: View {
                                     HStack(spacing: 8) {
                                         Text(option.name)
                                             .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                                        if option.isCalendar {
+                                            Label(L("캘린더", "Calendar"), systemImage: "calendar")
+                                                .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                                                .foregroundStyle(ArcaTheme.dim)
+                                        }
                                         if option.isFallback {
                                             Text(L("기본", "Default"))
                                                 .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
@@ -1383,7 +1442,16 @@ private struct EmailMinutesSheet: View {
                             .tint(ArcaTheme.ember)
                             .frame(minHeight: 44)
                             .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                            .arcaInteractiveCursor()
                         }
+                    }
+                    if options.contains(where: \.isCalendar) {
+                        Text(L("캘린더에서 가져온 주소는 직접 선택해야 보내요.",
+                               "Select calendar addresses explicitly to include them."))
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -1422,6 +1490,7 @@ private struct EmailMinutesSheet: View {
                 Spacer()
                 Button(L("취소", "Cancel")) { dismiss() }
                     .buttonStyle(MacActionDialogButtonStyle())
+                    .contentShape(Capsule())
                     .disabled(isSending)
                 Button {
                     send()
@@ -1434,6 +1503,7 @@ private struct EmailMinutesSheet: View {
                     }
                 }
                 .buttonStyle(MacActionDialogButtonStyle(prominent: true))
+                .contentShape(Capsule())
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSending || recipients.isEmpty)
             }
@@ -1567,6 +1637,10 @@ private struct EmailRecipientOption: Identifiable {
     var name: String
     var email: String
     var isFallback: Bool
+    #if os(macOS)
+    var isCalendar = false
+    var isInitiallySelected = true
+    #endif
 }
 
 #if DEBUG && os(macOS)

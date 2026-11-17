@@ -23,6 +23,16 @@ public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identi
     public var name: String
     public var email: String?
     public var origin: Origin
+    #if os(macOS)
+    /// Address provenance can differ from the name when a calendar invite
+    /// supplies an email for a name the user typed. Optional for older records.
+    public var emailOrigin: Origin?
+
+    public var isInitiallySelectedForEmail: Bool {
+        email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && (emailOrigin ?? origin) != .calendar
+    }
+    #endif
 
     /// Email wins when present: the same person typed by hand and pulled from a
     /// calendar invite must collapse to one entry, and their display names
@@ -37,6 +47,9 @@ public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identi
         let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.email = (trimmedEmail?.isEmpty == false) ? trimmedEmail : nil
         self.origin = origin
+        #if os(macOS)
+        self.emailOrigin = self.email == nil ? nil : origin
+        #endif
     }
 }
 
@@ -67,10 +80,18 @@ extension Array where Element == MeetingParticipant {
             }
             if result[index].email == nil, let email = candidate.email {
                 result[index].email = email
+                #if os(macOS)
+                result[index].emailOrigin = candidate.emailOrigin ?? candidate.origin
+                #endif
             }
             // A hand-typed name is the one the user will recognize; never let a
             // calendar's "MIN SUNG PARK" overwrite it.
             if result[index].origin != .typed, candidate.origin == .typed {
+                #if os(macOS)
+                if result[index].email != nil, result[index].emailOrigin == nil {
+                    result[index].emailOrigin = result[index].origin
+                }
+                #endif
                 result[index].name = candidate.name
                 result[index].origin = .typed
             }

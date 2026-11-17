@@ -17,18 +17,50 @@ public struct CalendarEventInfo: Sendable, Codable, Equatable, Identifiable {
     public var start: Date
     public var end: Date
     public var attendees: [CalendarAttendeeInfo]
+    public var conferenceLinks: [String]?
+    public var location: String?
 
     public init(id: String = UUID().uuidString, title: String, start: Date, end: Date,
-                attendees: [CalendarAttendeeInfo] = []) {
+                attendees: [CalendarAttendeeInfo] = [], conferenceLinks: [String]? = nil, location: String? = nil) {
         self.id = id
         self.title = title
         self.start = start
         self.end = end
         self.attendees = attendees
+        self.conferenceLinks = conferenceLinks
+        self.location = location
     }
 }
 
 public enum CalendarOverlapScorer {
+    #if os(macOS)
+    /// Ambiguous invitations are not evidence of who joined the recording.
+    public static func meetingForRecording(in events: [CalendarEventInfo], at now: Date,
+                                           meetingApp: String?) -> CalendarEventInfo? {
+        let candidates = events.filter {
+            !$0.attendees.isEmpty && $0.end > now && $0.start <= now.addingTimeInterval(10 * 60)
+        }
+        if let meetingApp {
+            let matches = candidates.filter { event in
+                let links = (event.conferenceLinks ?? []) + [event.location].compactMap { $0 }
+                return links.contains { link in
+                    if link.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .caseInsensitiveCompare(meetingApp) == .orderedSame { return true }
+                    let host = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased()
+                    switch meetingApp {
+                    case "Zoom": return host == "zoom.us" || host?.hasSuffix(".zoom.us") == true
+                    case "Google Meet": return host == "meet.google.com"
+                    case "Teams", "Microsoft Teams": return host == "teams.microsoft.com" || host == "teams.live.com"
+                    default: return false
+                    }
+                }
+            }
+            if matches.count == 1 { return matches[0] }
+        }
+        return candidates.count == 1 ? candidates[0] : nil
+    }
+    #endif
+
     public static func overlapSeconds(event: CalendarEventInfo, start: Date, end: Date) -> TimeInterval {
         let lower = max(event.start.timeIntervalSinceReferenceDate, start.timeIntervalSinceReferenceDate)
         let upper = min(event.end.timeIntervalSinceReferenceDate, end.timeIntervalSinceReferenceDate)
@@ -153,9 +185,22 @@ public struct ComposioCalendarReader: Sendable {
               let end = date(from: item["end"] as? [String: Any], isEnd: true) else {
             return nil
         }
+        #if os(macOS)
+        let accountEmails = [item["organizer"], item["creator"]]
+            .compactMap { $0 as? [String: Any] }
+            .filter { $0["self"] as? Bool == true }
+            .compactMap { ($0["email"] as? String)?.lowercased() }
+        #endif
         let attendees = (item["attendees"] as? [[String: Any]] ?? []).compactMap { attendee -> CalendarAttendeeInfo? in
+            #if os(macOS)
+            guard attendee["self"] as? Bool != true,
+                  attendee["resource"] as? Bool != true else { return nil }
+            #endif
             guard let email = (attendee["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !email.isEmpty else { return nil }
+            #if os(macOS)
+            guard !accountEmails.contains(email.lowercased()) else { return nil }
+            #endif
             let displayName = (attendee["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return CalendarAttendeeInfo(email: email, displayName: displayName?.isEmpty == false ? displayName : nil)
         }
@@ -164,7 +209,11 @@ public struct ComposioCalendarReader: Sendable {
             title: (item["summary"] as? String) ?? "Calendar event",
             start: start,
             end: end,
-            attendees: attendees
+            attendees: attendees,
+            conferenceLinks: ([item["hangoutLink"] as? String].compactMap { $0 }
+                + ((item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? [])
+                    .compactMap { $0["uri"] as? String }),
+            location: item["location"] as? String
         )
     }
 

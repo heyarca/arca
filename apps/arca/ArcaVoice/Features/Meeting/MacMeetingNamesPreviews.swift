@@ -5,7 +5,7 @@ import AppKit
 import ArcaVoiceKit
 
 /// A fictional Meet call run through the real merge and the real roster
-/// mapper (caption sightings → names), shown in the note page before and
+/// mapper (active-speaker sightings → names), shown in the note page before and
 /// after. The merge keeps every microphone line, so the echoed lines stay.
 /// No call, account or network involved.
 @MainActor
@@ -30,6 +30,7 @@ enum MacMeetingNamesPreviews {
     ]
 
     static func render(to directory: URL) {
+        RecordingCoordinator.assertCalendarLookupLifetime()
         let startedAt = Calendar.current.date(bySettingHour: 15, minute: 0, second: 0, of: .now)!
         let turns = lines.map { text, start, end, channel in
             SpeakerTurn(speakerKey: channel == .microphone ? "owner" : "systemAudio:S1", text: text,
@@ -40,7 +41,7 @@ enum MacMeetingNamesPreviews {
         let before = make("before", startedAt: startedAt, segments: turns.map {
             ($0.text, $0.start, $0.end, $0.channel, $0.channel == .microphone ? "Me" : "Other")
         })
-        // After: Meet's caption sightings name the voices.
+        // After: synthetic active-speaker sightings name the voices.
         let merged = TranscriptMerger.merge(ownerName: "Me", channelTurns: Dictionary(grouping: turns, by: \.channel))
         let keyed = merged.turns.map { turn -> SpeakerTurn in
             var turn = turn

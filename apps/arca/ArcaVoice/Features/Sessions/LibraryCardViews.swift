@@ -109,8 +109,13 @@ extension LibraryCard {
         for segment in session.segments.sorted(by: { $0.start < $1.start }) {
             if let key = segment.speakerKey, !speakers.contains(key) { speakers.append(key) }
         }
-        return people(participants: session.participants, speakerKeys: speakers,
-                      ownerName: RecordingCoordinator.ownerName, known: known)
+        let allPeople = people(participants: session.participants, speakerKeys: speakers,
+                               ownerName: RecordingCoordinator.ownerName, known: known)
+        let spokenIDs = Set(people(participants: [], speakerKeys: speakers,
+                                   ownerName: RecordingCoordinator.ownerName, known: known).map(\.id))
+        // Keep invitees, but let the people named in the transcript lead the card.
+        return allPeople.filter { spokenIDs.contains($0.id) }
+            + allPeople.filter { !spokenIDs.contains($0.id) }
     }
 }
 #endif

@@ -6,6 +6,14 @@ struct SessionParticipant: Identifiable, Hashable {
     var name: String
     var email: String?
     var isSegmentSpeaker: Bool
+    #if os(macOS)
+    var origin: MeetingParticipant.Origin? = nil
+    var calendarParticipantIDs: Set<String> = []
+
+    var isInitiallySelectedForEmail: Bool {
+        MeetingParticipant(name: name, email: email, origin: origin ?? .typed).isInitiallySelectedForEmail
+    }
+    #endif
 }
 
 struct SpeakerEditRequest: Identifiable, Equatable {
@@ -28,6 +36,9 @@ struct ParticipantsCard: View {
     let sessionEnd: Date
     let onSaveSpeaker: (String, String, String?) -> Void
     let onAddParticipantOnly: (String, String) -> Void
+    #if os(macOS)
+    var onRemoveCalendarParticipant: (Set<String>) -> Void = { _ in }
+    #endif
 
     @State private var editRequest: SpeakerEditRequest?
     @State private var isFetching = false
@@ -98,6 +109,27 @@ struct ParticipantsCard: View {
                             participantChip(participant)
                         }
                         .buttonStyle(.arcaPress)
+                        #if os(macOS)
+                        .contentShape(Capsule())
+                        .arcaInteractiveCursor()
+                        #endif
+                        #if os(macOS)
+                        if !participant.calendarParticipantIDs.isEmpty {
+                            Button {
+                                onRemoveCalendarParticipant(participant.calendarParticipantIDs)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                                    .foregroundStyle(ArcaTheme.dim)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .arcaInteractiveCursor()
+                            .help(L("캘린더 참가자 빼기", "Remove calendar participant"))
+                            .accessibilityLabel(L("캘린더 참가자 \(participant.name) 빼기", "Remove calendar participant \(participant.name)"))
+                        }
+                        #endif
                     }
                 }
             }
@@ -175,6 +207,7 @@ struct ParticipantsCard: View {
         }
         #if os(macOS)
         .buttonStyle(.plain)
+        .contentShape(Capsule())
         .arcaInteractiveCursor()
         #endif
         .disabled(isFetching)
@@ -187,8 +220,15 @@ struct ParticipantsCard: View {
                 Circle()
                     .fill(SessionSpeakerStyle.color(for: participant.name))
                     .frame(width: 8, height: 8)
-                Text(participant.name)
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(participant.name)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    if participant.origin == .calendar {
+                        Label(L("캘린더에서 불러옴", "From calendar"), systemImage: "calendar")
+                            .arcaTypography(size: 11, lineHeight: 14)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                }
                 if participant.email != nil {
                     Image(systemName: "envelope.fill")
                         .font(.system(size: 12))
