@@ -21,25 +21,35 @@ public final class LibraryPhotoCache {
         loading.insert(address)
         defer { loading.remove(address) }
         do {
-            let (bytes, response) = try await session.bytes(from: url, delegate: HTTPSRedirects())
-            guard let response = response as? HTTPURLResponse else { return }
-            if (400..<500).contains(response.statusCode) {
-                rejected.insert(address)
-                return
-            }
-            guard (200..<300).contains(response.statusCode), response.expectedContentLength <= Self.maxBytes else { return }
-            var data = Data()
-            for try await byte in bytes {
+            switch try await Self.download(url, session: session) {
+            case .data(let data):
                 try Task.checkCancellation()
-                guard data.count < Self.maxBytes else { return }
-                data.append(byte)
+                if let image = Self.thumbnail(data) { images[address] = image }
+                else { rejected.insert(address) }
+            case .rejected: rejected.insert(address)
+            case .retry: break
             }
-            try Task.checkCancellation()
-            if let image = Self.thumbnail(data) { images[address] = image }
-            else { rejected.insert(address) }
         } catch {
             // Cancellation, offline responses and server errors may succeed on a later appearance.
         }
+    }
+
+    private enum Download: Sendable {
+        case data(Data), rejected, retry
+    }
+
+    private nonisolated static func download(_ url: URL, session: URLSession) async throws -> Download {
+        let (bytes, response) = try await session.bytes(from: url, delegate: HTTPSRedirects())
+        guard let response = response as? HTTPURLResponse else { return .retry }
+        if (400..<500).contains(response.statusCode) { return .rejected }
+        guard (200..<300).contains(response.statusCode), response.expectedContentLength <= maxBytes else { return .retry }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            guard data.count < maxBytes else { return .retry }
+            data.append(byte)
+        }
+        return .data(data)
     }
 
     private static func thumbnail(_ data: Data) -> NSImage? {
