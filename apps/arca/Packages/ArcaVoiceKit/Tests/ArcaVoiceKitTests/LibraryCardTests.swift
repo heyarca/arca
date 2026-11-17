@@ -172,7 +172,6 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(people[0].photoURL, "https://example.com/kim.jpg", "matched by email")
         XCTAssertEqual(people[1].photoURL, "https://example.com/park.jpg", "unique given-name match")
         XCTAssertNil(people[2].photoURL, "unknown person falls back to initials")
-        XCTAssertEqual(people[2].initials, "준")
     }
 
     func testShortNamesDoNotMatchInsideAnotherName() {
@@ -204,9 +203,4 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(LibraryCard.match(name: "김민성", email: nil, in: known)?.id, "b")
     }
 
-    func testInitials() {
-        XCTAssertEqual(LibraryCard.initials("Min Sung Park"), "MP")
-        XCTAssertEqual(LibraryCard.initials("rowan"), "R")
-        XCTAssertEqual(LibraryCard.initials("박민성"), "박")
-    }
 }

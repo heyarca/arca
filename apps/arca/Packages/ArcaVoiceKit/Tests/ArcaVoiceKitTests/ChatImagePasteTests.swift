@@ -2,6 +2,7 @@
 import XCTest
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 @testable import ArcaVoiceCore
 @testable import Intelligence
 
@@ -54,6 +55,43 @@ final class ChatImagePasteTests: XCTestCase {
         let contents = ChatImagePaste.Contents(imageData: [tiff])
         XCTAssertTrue(contents.hasImage)
         XCTAssertEqual(contents.jpeg.flatMap(pixelSize)?.0, 200, "small images are not upscaled")
+    }
+
+    func testHEICAndGIFDecodeAndMetadataDoesNotSurvive() throws {
+        let input = try XCTUnwrap(CGImageSourceCreateWithData(png(width: 120, height: 80) as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(input, 0, nil))
+        for type in [UTType.heic.identifier, UTType.gif.identifier, UTType.jpeg.identifier] {
+            let encoded = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(encoded, type as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, [
+                kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFArtist: "Synthetic artist"],
+                kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 1.0, kCGImagePropertyGPSLatitudeRef: "N"],
+            ] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            let jpeg = try XCTUnwrap(ChatImagePaste.jpeg(fromImageData: encoded as Data), type)
+            XCTAssertEqual(pixelSize(jpeg)?.0, 120)
+            let output = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+            let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(output, 0, nil) as? [CFString: Any])
+            XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
+            let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+            XCTAssertNil(tiff?[kCGImagePropertyTIFFArtist])
+        }
+    }
+
+    func testPDFFileOnClipboardDoesNotBecomeAnAttachment() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 120, height: 80)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data))
+        let context = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+        context.closePDF()
+        try (data as Data).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let contents = ChatImagePaste.Contents(fileURLs: [url], imageData: [png(width: 10, height: 10)])
+        XCTAssertFalse(contents.hasImage)
+        XCTAssertNil(contents.jpeg)
     }
 
     func testCopiedImageFileAttachesAndANonImageFileDoesNot() throws {

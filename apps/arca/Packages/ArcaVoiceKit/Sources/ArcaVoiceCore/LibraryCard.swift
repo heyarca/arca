@@ -237,7 +237,6 @@ public enum LibraryCard {
         public var colorKey: String
         public var id: String { colorKey }
 
-        public var initials: String { LibraryCard.initials(name) }
     }
 
     /// The minimum the card needs from a known person (people notes, Connect).
@@ -322,20 +321,6 @@ public enum LibraryCard {
 
     public static func match(name: String, email: String?, in known: [KnownPerson]) -> KnownPerson? {
         PeopleIndex(known).match(name: name, email: email)
-    }
-
-    /// "Min Sung Park" → "MP"; a Korean name gets its first syllable
-    /// ("박민성" → "박"), the convention on a small circle.
-    public static func initials(_ name: String) -> String {
-        let words = name.split(whereSeparator: { $0.isWhitespace }).filter { !$0.isEmpty }
-        guard let first = words.first?.first else { return "?" }
-        if first.unicodeScalars.first.map({ (0xAC00...0xD7A3).contains($0.value) }) == true {
-            return String(first)
-        }
-        if words.count > 1, let last = words.last?.first, last.isLetter {
-            return (String(first) + String(last)).uppercased()
-        }
-        return String(first).uppercased()
     }
 
     static func isGenericSpeaker(_ name: String) -> Bool {
