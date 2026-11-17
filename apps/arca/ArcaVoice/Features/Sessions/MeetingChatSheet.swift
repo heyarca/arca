@@ -56,7 +56,7 @@ struct MeetingChatSheet: View {
             if !stored.isEmpty {
                 chat.restore(from: stored)
             }
-            chat.attachContext({ MeetingChatContext.block(for: session) },
+            chat.attachContext({ MeetingChatContext.block(for: session, tagged: $0) },
                                noteStore: RecordingNoteStore(record: session))
             inputFocused = true
         }
@@ -253,11 +253,18 @@ struct MeetingNoteEditRow: View {
                 Text(title)
                     .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
                     .foregroundStyle(ArcaTheme.ink)
-                if let detail {
-                    Text(detail)
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        .foregroundStyle(ArcaTheme.dim)
-                        .textSelection(.enabled)
+                if let changes {
+                    let (rows, more) = changes.receiptRows()
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        Text(row)
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                    if more > 0 {
+                        Text(L("외 \(more)줄", "and \(more) more"))
+                            .arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.mute)
+                    }
                 }
                 if changedSince {
                     Text(L("그 뒤로 노트가 바뀌어서 지금은 되돌릴 수 없어요", "The note changed after this, so Undo isn't available now"))
@@ -266,6 +273,7 @@ struct MeetingNoteEditRow: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if canUndo {
                 Button(action: onUndo) {
@@ -276,6 +284,7 @@ struct MeetingNoteEditRow: View {
                         .contentShape(Rectangle())
                         #endif
                 }
+                .accessibilityLabel(L("되돌리기", "Undo"))
                 .buttonStyle(.plain)
                 #if os(macOS)
                 .arcaInteractiveCursor()
@@ -285,7 +294,6 @@ struct MeetingNoteEditRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
     private var symbol: String {
@@ -306,53 +314,41 @@ struct MeetingNoteEditRow: View {
 
     private var title: String {
         switch receipt.state {
-        case .applied(let counts):
-            return L("노트를 고쳤어요 · \(places(counts, korean: true))", "Updated the note · \(places(counts, korean: false))")
+        case .applied(let changes):
+            return L("노트를 고쳤어요 · \(MeetingNoteEditTool.lineCounts(changes))",
+                     "Updated the note · \(MeetingNoteEditTool.lineCounts(changes))")
         case .undone:
             return L("되돌렸어요. 고치기 전 노트로 돌아갔어요.", "Undone. The note is back as it was before.")
-        case .refused(.ambiguous(_, let count)):
-            return L("노트의 \(count)곳에 있어서 바꾸지 않았어요", "Found in \(count) places, so nothing changed")
-        case .refused(.tooManyReplacements), .refused(.findTooLong), .refused(.replaceTooLong), .refused(.findsTooLong):
-            return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
-        case .refused(.findHasNoWords):
-            return L("찾을 글자가 없어서 바꾸지 않았어요", "No letters to match, so nothing changed")
+        case .refused(.tagMismatch):
+            return L("가리킨 줄이 지금 노트와 달라서 바꾸지 않았어요", "A line tag didn't match the note, so nothing changed")
+        case .refused(.outOfRange):
+            return L("노트에 없는 줄이라 바꾸지 않았어요", "That line isn't in the note, so nothing changed")
+        case .refused(.invalidEdit):
+            return L("고칠 위치가 맞지 않아서 바꾸지 않았어요", "The edit didn't fit the note, so nothing changed")
+        case .refused(.notAllowed):
+            return L("결정과 할 일은 한 줄씩 고치기만 할 수 있어요", "Decisions and action items can only be changed line by line")
         case .refused(.turnLimit):
             return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
-        case .refused(.noChange):
-            return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
-        case .refused(.emptyFind), .refused(.notFound):
-            return L("노트에서 찾지 못해서 바꾸지 않았어요", "Not found in the note, so nothing changed")
+        case .refused(.tooManyEdits), .refused(.tooLarge), .refused(.tooManyReplacedLines):
+            return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
+        case .refused(let refusal):
+            return MeetingNoteEditTool.refusalSummary(refusal)
         }
     }
 
-    private var detail: String? {
+    private var changes: MeetingNoteEdit.Changes? {
         switch receipt.state {
-        case .refused(.notFound(let find, _)), .refused(.ambiguous(let find, _)),
-             .refused(.noChange(let find)), .refused(.replaceTooLong(let find)):
-            return find
-        case .refused(.emptyFind), .refused(.tooManyReplacements), .refused(.findTooLong),
-             .refused(.findHasNoWords), .refused(.findsTooLong), .refused(.turnLimit):
-            return nil
-        case .applied, .undone:
-            return receipt.replacements.map { "\($0.find) → \($0.replace)" }.joined(separator: "\n")
+        case .applied(let changes), .undone(let changes): return changes
+        case .refused: return nil
         }
-    }
-
-    private func places(_ counts: MeetingNoteEdit.Counts, korean: Bool) -> String {
-        let parts: [(Int, String, String)] = [
-            (counts.summary, "요약", "in the summary"),
-            (counts.decisions, "결정", "in decisions"),
-            (counts.actionItems, "할 일", "in action items"),
-        ]
-        return parts.filter { $0.0 > 0 }
-            .map { korean ? "\($0.1) \($0.0)곳" : "\($0.0) \($0.2)" }
-            .joined(separator: ", ")
     }
 }
 
 /// Builds the system-prompt grounding block for a meeting-scoped chat.
 enum MeetingChatContext {
-    static func block(for session: RecordingSession, transcriptCap: Int = 24_000) -> String {
+    /// `tagged`: the reply can call `edit_meeting_note`, so the note is shown
+    /// as tagged lines; otherwise as plain text.
+    static func block(for session: RecordingSession, tagged: Bool, transcriptCap: Int = 24_000) -> String {
         var lines: [String] = []
         lines.append("## The user is chatting about this meeting record")
         lines.append("Title: \(session.title)")
@@ -365,24 +361,22 @@ enum MeetingChatContext {
         }
 
         if let note = session.note {
-            if let summary = note.summaryMarkdown, !summary.isEmpty {
-                lines.append("\n### Summary\n\(summary)")
-            }
-            if let data = note.decisionsJSON,
-               let decisions = try? JSONDecoder().decode([String].self, from: data),
-               !decisions.isEmpty {
-                lines.append("\n### Decisions\n" + decisions.map { "- \($0)" }.joined(separator: "\n"))
-            }
-            if let data = note.actionItemsJSON,
-               let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
-               !items.isEmpty {
-                let rendered = items.map { item -> String in
-                    var line = "- \(item.text)"
-                    if let assignee = item.assigneeName { line += " (담당: \(assignee))" }
-                    if let due = item.due { line += " (마감: \(due.formatted(.dateTime.month().day())))" }
-                    return line
+            let snapshot = MeetingNoteSnapshot(summaryMarkdown: note.summaryMarkdown, decisionsJSON: note.decisionsJSON,
+                                               actionItemsJSON: note.actionItemsJSON)
+            let items = snapshot.actionItems
+            if tagged {
+                lines.append(contentsOf: taggedNote(snapshot))
+            } else {
+                if let summary = note.summaryMarkdown, !summary.isEmpty {
+                    lines.append("\n### Summary\n\(summary)")
                 }
-                lines.append("\n### Action Items\n" + rendered.joined(separator: "\n"))
+                let decisions = snapshot.lines(.decisions)
+                if !decisions.isEmpty {
+                    lines.append("\n### Decisions\n" + decisions.map { "- \($0)" }.joined(separator: "\n"))
+                }
+                if !items.isEmpty {
+                    lines.append("\n### Action Items\n" + items.map { "- \($0.text)" + details($0) }.joined(separator: "\n"))
+                }
             }
             if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
                 lines.append("\n### User's Notes\n\(enhanced)")
@@ -413,5 +407,38 @@ enum MeetingChatContext {
 
         lines.append("\nGround every answer in this record. Reply in the user's language.")
         return lines.joined(separator: "\n")
+    }
+
+    /// The note's three sections as `N#ID|text` lines, each numbered from 1,
+    /// for the reply that can call `edit_meeting_note`.
+    private static func taggedNote(_ note: MeetingNoteSnapshot) -> [String] {
+        var lines = ["\nThe note below is shown as tagged lines `N#ID|text`. The `N#ID` tags are references for "
+            + "\(MeetingNoteEditTool.name) only: never show them to the user, and quote the note without them."]
+        let summary = note.lines(.summary)
+        lines.append("\n### Summary (section \"summary\")\n" + (summary.isEmpty ? "(empty)" : Hashline.format(summary)))
+        let decisions = note.lines(.decisions)
+        if !decisions.isEmpty {
+            lines.append("\n### Decisions (section \"decisions\")\n" + Hashline.format(decisions))
+        }
+        let items = note.actionItems
+        if !items.isEmpty {
+            lines.append("\n### Action Items (section \"action_items\")\n" + note.taggedLines(.actionItems))
+            let details = items.enumerated().compactMap { index, item -> String? in
+                let text = Self.details(item)
+                return text.isEmpty ? nil : "\(index + 1):\(text)"
+            }
+            if !details.isEmpty {
+                lines.append("Assignees and due dates by action item line (not editable here):\n"
+                    + details.joined(separator: "\n"))
+            }
+        }
+        return lines
+    }
+
+    private static func details(_ item: MeetingNotes.ActionItem) -> String {
+        var text = ""
+        if let assignee = item.assigneeName { text += " (담당: \(assignee))" }
+        if let due = item.due { text += " (마감: \(due.formatted(.dateTime.month().day())))" }
+        return text
     }
 }
