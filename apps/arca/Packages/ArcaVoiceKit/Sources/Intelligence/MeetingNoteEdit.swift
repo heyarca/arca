@@ -749,7 +749,8 @@ public enum MeetingNoteEditTool {
             case is NSNull:
                 lines = []
             case let text as String:
-                lines = Hashline.lines(of: text)
+                // As in the reference: an empty string is one blank line, not a delete.
+                lines = text.isEmpty ? [""] : Hashline.lines(of: text)
             case let list as [Any]:
                 guard let strings = list as? [String] else {
                     return .failure(ParseProblem(message: "edit \(number) has lines that are not all strings."))

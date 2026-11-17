@@ -31,6 +31,20 @@ import Testing
         String(decoding: try! JSONSerialization.data(withJSONObject: ["edits": edits]), as: UTF8.self)
     }
 
+    /// As in the canonical engine: `lines: ""` is one blank line, `null` or
+    /// `[]` deletes.
+    @Test func anEmptyStringIsABlankLineAndNullDeletes() {
+        let before = MeetingNoteSnapshot(summaryMarkdown: "One\nTwo\nThree", decisionsJSON: nil, actionItemsJSON: nil)
+        let blank = FakeStore(before)
+        _ = MeetingNoteEditTool.run(inputJSON: json([["section": "summary", "op": "replace",
+                                                       "pos": tag(before, .summary, 2), "lines": ""]]), store: blank)
+        #expect(blank.note?.summaryMarkdown == "One\n\nThree")
+        let deleted = FakeStore(before)
+        _ = MeetingNoteEditTool.run(inputJSON: json([["section": "summary", "op": "replace",
+                                                       "pos": tag(before, .summary, 2), "lines": NSNull()]]), store: deleted)
+        #expect(deleted.note?.summaryMarkdown == "One\nThree")
+    }
+
     // MARK: - Sections
 
     @Test func sectionsAreNumberedSeparately() {
