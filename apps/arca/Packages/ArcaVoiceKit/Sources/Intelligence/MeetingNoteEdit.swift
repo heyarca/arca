@@ -394,6 +394,8 @@ public enum MeetingNoteEditTool {
         stay. Do NOT repeat them in lines, or they appear twice.
         - Tags MUST be copied exactly from the meeting record, a \(name) result or a >>> mismatch message. NEVER guess tags.
         - lines holds plain note text only: no LINE#ID prefixes, no diff + markers.
+        - Change each line once per call: no two replaces of one line, and no append/prepend anchored to a line \
+        inside a range that the same call replaces (put those lines into the replacement instead).
         - The tags are references for this tool only. Never show them to the user.
         </must>
 
