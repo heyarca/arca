@@ -18,7 +18,8 @@ async function fixtures() {
       organization_id uuid NOT NULL REFERENCES organizations(id), google_id text UNIQUE,
       created_at timestamptz NOT NULL DEFAULT now(), digest_opt_out boolean NOT NULL DEFAULT false);
     CREATE TABLE devices (id text PRIMARY KEY, user_id uuid REFERENCES users(id),
-      organization_id uuid REFERENCES organizations(id), claimed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+      organization_id uuid REFERENCES organizations(id), claimed_at timestamptz, max_claim_epoch uuid NOT NULL DEFAULT gen_random_uuid(),
+      created_at timestamptz NOT NULL DEFAULT now());
 `);
     return pg;
   } catch (error) {
