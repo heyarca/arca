@@ -376,7 +376,6 @@ struct ActionsAskRow: View {
                 arcaImpact(.rigid)
                 #endif
                 BrainClient.track("proposal_rejected")
-                Self.report("rejected", task)
                 task.actionKind = .manual
                 task.autonomyRationale = L("직접 하기로 했어요.", "You're handling this one.")
                 task.touch()
@@ -398,7 +397,6 @@ struct ActionsAskRow: View {
                 arcaImpact(.medium)
                 #endif
                 BrainClient.track("proposal_approved")
-                Self.report("approved", task)
                 TaskEngine.shared.toss(task, approved: true)
             } label: {
                 Text(L("맡길게요", "Go ahead"))
@@ -422,12 +420,6 @@ struct ActionsAskRow: View {
         guard asked.insert(task.uid.uuidString).inserted else { return }
         UserDefaults.standard.set(Array(asked.suffix(500)), forKey: key)
         BrainClient.track("proposal_shown")
-        report("shown", task)
-    }
-
-    static func report(_ phase: String, _ task: TodoTask) {
-        Analytics.proposal(phase, id: task.uid, kind: task.actionKindRaw, title: task.title,
-                           source: task.sourceRaw, since: task.createdAt)
     }
 }
 
