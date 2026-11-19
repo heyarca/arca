@@ -2,8 +2,8 @@ import Foundation
 
 /// The user's name, photo, one-liner and company, kept on ARCA Cloud
 /// (`app/api/arca/profile`). Authenticated with the install's device token, so
-/// it works with or without a Google account: a claimed device edits its
-/// Google account's profile, an unclaimed one gets a device-owned profile.
+/// it works with an existing linked account or an explicitly created device
+/// identity. Visiting or editing a profile never creates that identity.
 ///
 /// Fails soft like the rest of `ArcaCloudAccount`: offline or an undeployed
 /// route is `nil`, and the UI keeps what the user typed.
@@ -29,7 +29,8 @@ public enum ArcaProfileClient {
     /// nil when the cloud can't be reached. A user with no profile yet is an
     /// empty `Profile`, not nil.
     public static func fetch() async -> Profile? {
-        guard let (data, status) = await send("GET", body: nil), status == 200 else { return nil }
+        guard let token = ArcaCloudAccount.storedToken,
+              let (data, status) = await send("GET", body: nil, token: token), status == 200 else { return nil }
         return decode(data)
     }
 
@@ -44,14 +45,14 @@ public enum ArcaProfileClient {
             "sources": sources,
         ]
         guard let payload = try? JSONSerialization.data(withJSONObject: body),
-              let (data, status) = await send("PUT", body: payload), status == 200 else { return nil }
+              let token = ArcaCloudAccount.storedToken,
+              let (data, status) = await send("PUT", body: payload, token: token), status == 200 else { return nil }
         return decode(data)
     }
 
     // MARK: - Wire
 
-    private static func send(_ method: String, body: Data?) async -> (Data, Int)? {
-        guard let token = await ArcaCloudAccount.linkCode() else { return nil }
+    private static func send(_ method: String, body: Data?, token: String) async -> (Data, Int)? {
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/profile"))
         request.httpMethod = method
         request.timeoutInterval = 15
@@ -61,7 +62,8 @@ public enum ArcaProfileClient {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
         }
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+              let status = (response as? HTTPURLResponse)?.statusCode,
+              token == ArcaCloudAccount.storedToken else { return nil }
         return (data, status)
     }
 

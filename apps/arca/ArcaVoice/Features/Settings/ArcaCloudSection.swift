@@ -158,6 +158,7 @@ struct ArcaCloudSection: View {
     }
 
     private func load() async {
+        guard !SidebarFixtureMode.isActive else { loading = false; return }
         loading = true
         code = await ArcaCloudAccount.linkCode()
         status = await ArcaCloudAccount.refreshLinkStatus()

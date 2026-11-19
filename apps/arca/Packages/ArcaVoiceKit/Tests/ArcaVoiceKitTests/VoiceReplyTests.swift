@@ -37,6 +37,23 @@ struct VoiceReplyTests {
         #expect(VoiceReply.reply(after: [.init(text: VoiceReply.approvalAck, hasTask: true)]) == VoiceReply.approvalAck)
     }
 
+    @Test func cancelledWaitDoesNotPollAgain() async {
+        let (polls, continuation) = AsyncStream<Void>.makeStream()
+        let task = Task {
+            var remaining = 1
+            return await VoiceReply.waitFor(timeout: .seconds(1), every: .seconds(30)) {
+                continuation.yield(())
+                defer { remaining -= 1 }
+                return remaining == 0 ? "polled after cancellation" : nil
+            }
+        }
+        var iterator = polls.makeAsyncIterator()
+        _ = await iterator.next()
+        task.cancel()
+        #expect(await task.value == nil)
+        continuation.finish()
+    }
+
     @Test func waitForTimesOutWithNil() async {
         let start = Date()
         let r: String? = await VoiceReply.waitFor(timeout: .milliseconds(200), every: .milliseconds(20)) { nil }

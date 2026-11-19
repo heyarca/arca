@@ -1,51 +1,40 @@
 #if os(iOS)
-import AppIntents
 import SwiftUI
+import ArcaVoiceKit
 
-/// "동작 버튼에 연결" — one card above the chat. The "Arca에게 말하기" shortcut
-/// is registered by `ArcaShortcuts` on install with no user action; Apple has
-/// no API to assign the Action Button itself, so this is the shortest way
-/// there: a two-step guide, a jump to Settings, and the Shortcuts link.
+/// The first-run shortcut guide on the empty chat.
 struct ActionButtonCard: View {
     @AppStorage("arca.actionButtonCard.dismissed") private var dismissed = false
+    @AppStorage(ActionButtonSetup.doneKey) private var setupDone = false
     @State private var showGuide = false
-    @State private var siriTip = true
 
     var body: some View {
-        VStack(spacing: 8) {
-            if !dismissed {
-                HStack(spacing: 12) {
-                    Image(systemName: "button.programmable")
-                        .font(.title3)
-                        .foregroundStyle(ArcaTheme.ember)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("동작 버튼에 연결")
+        VStack {
+            if !dismissed, !setupDone {
+                HStack(spacing: 8) {
+                    Button { showGuide = true } label: {
+                        Label(L("동작 버튼에 연결", "Set up the Action Button"), systemImage: "button.programmable")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(ArcaTheme.ink)
-                        Text("누르고 말하면 앱을 열지 않아도 Arca가 대답해요")
-                            .font(.caption)
-                            .foregroundStyle(ArcaTheme.mute)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 4)
-                    Button("연결") { showGuide = true }
-                        .buttonStyle(.borderedProminent)
-                        .tint(ArcaTheme.emberDeep)
-                        .controlSize(.small)
-                    Button {
-                        dismissed = true
-                    } label: {
+                    .accessibilityIdentifier("action-button-setup")
+                    Button { dismissed = true } label: {
                         Image(systemName: "xmark").font(.caption.weight(.semibold))
+                            .foregroundStyle(ArcaTheme.faint)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .foregroundStyle(ArcaTheme.faint)
-                    .accessibilityLabel("닫기")
+                    .accessibilityLabel(L("동작 버튼 설정 카드 닫기", "Dismiss Action Button setup"))
                 }
-                .padding(12)
-                .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(ArcaTheme.line))
             }
-            SiriTipView(intent: AskArcaIntent(), isVisible: $siriTip)
-                .siriTipViewStyle(.dark)
         }
-        .sheet(isPresented: $showGuide) { ActionButtonSheet(onDone: { dismissed = true }) }
+        .sheet(isPresented: $showGuide) { ActionButtonSheet() }
     }
 }
 #endif

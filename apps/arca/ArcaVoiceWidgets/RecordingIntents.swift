@@ -35,11 +35,11 @@ enum RecordingIntentBridge {
     static func run(_ command: ArcaIntentCommand) async -> Bool {
         if let handler { return await handler(command) }
         switch command {
-        case .start, .stop:
+        case .stop:
             NotificationCenter.default.post(name: .arcaRecordingCommand, object: nil,
-                                            userInfo: ["command": command == .stop ? "stop" : "start"])
+                                            userInfo: ["command": "stop"])
             return true
-        case .toggle, .talk:
+        case .start, .toggle, .talk:
             return false
         }
     }
@@ -65,10 +65,12 @@ struct ArcaStopRecordingIntent: LiveActivityIntent {
 struct ArcaStartRecordingIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Start Arca recording"
     static let description = IntentDescription("Start an Arca recording.")
-    static let openAppWhenRun = false
+    static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        if await RecordingIntentBridge.run(.start) { return .result() }
+        try await continueInForeground(IntentDialog("Open Arca to start recording."), alwaysConfirm: false)
         await RecordingIntentBridge.run(.start)
         return .result()
     }

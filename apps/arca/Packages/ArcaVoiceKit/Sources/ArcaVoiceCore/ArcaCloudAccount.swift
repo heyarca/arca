@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// This install's identity with ARCA Cloud (`app/api/arca/*` in the Next.js
 /// repo).
@@ -102,7 +105,14 @@ public enum ArcaCloudAccount {
     /// fresh one — which is a *different* device to the backend, so the account
     /// link is left behind with the old id.
     public static func forget() {
-        if let token = storedToken { SharedAccountBridge.withdraw(ifMatching: token) }
+        if let token = storedToken {
+            SharedAccountBridge.withdraw(ifMatching: token)
+            #if os(iOS)
+            if NowCardStore.shared?.withdrawToken(ifMatching: token) == true {
+                WidgetCenter.shared.reloadTimelines(ofKind: NowCardStore.widgetKind)
+            }
+            #endif
+        }
         KeychainStore.delete(.arcaDevice)
     }
 
@@ -136,16 +146,15 @@ public enum ArcaCloudAccount {
 
     // MARK: - Link status
 
-    /// Asks `/api/arca/me` who, if anyone, this device belongs to. Mints a
-    /// token first if there isn't one, so a fresh install has a code to show
-    /// the moment the section is opened.
+    /// Asks `/api/arca/me` who the existing device identity belongs to.
+    /// Passive status checks never mint a new identity.
     public static func refreshLinkStatus() async -> LinkStatus? {
-        guard let token = await linkCode() else { return nil }
+        guard let token = storedToken else { return nil }
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/me"))
         request.setValue(token, forHTTPHeaderField: "x-arca-device")
         request.timeoutInterval = timeout
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200
+              (response as? HTTPURLResponse)?.statusCode == 200, token == storedToken
         else { return nil }
         return decodeLinkStatus(from: data)
     }

@@ -66,15 +66,19 @@ public enum VoiceReply {
                     : now.timeIntervalSince(startedAt) >= silence
     }
 
-    /// Polls `check` until it returns a value or `timeout` passes (then nil).
+    /// Polls `check` until it returns a value, the caller is canceled or `timeout` passes.
     public static func waitFor<T>(timeout: Duration, every step: Duration,
                                   _ check: () async -> T?) async -> T? {
         let clock = ContinuousClock()
         let end = clock.now + timeout
-        while true {
-            if let value = await check() { return value }
+        while !Task.isCancelled {
+            let value = await check()
+            guard !Task.isCancelled else { return nil }
+            if let value { return value }
             if clock.now >= end { return nil }
-            try? await Task.sleep(for: step)
+            do { try await clock.sleep(until: min(end, clock.now + step)) }
+            catch { return nil }
         }
+        return nil
     }
 }

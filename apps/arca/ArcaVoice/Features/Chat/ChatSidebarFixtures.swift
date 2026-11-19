@@ -12,21 +12,8 @@ enum ChatSidebarFixtures {
     private static var seededThisLaunch = false
 
     static func seed(context: ModelContext) {
-        guard !seededThisLaunch else { return }
+        guard SidebarFixtureMode.isActive, !seededThisLaunch else { return }
         seededThisLaunch = true
-        // Each UI test starts from the same fixture: only rows this file wrote
-        // are removed, and only on a debug build launched with the flag.
-        if ProcessInfo.processInfo.arguments.contains("-arcaSidebarFixture") {
-            let fixtures = (try? context.fetch(FetchDescriptor<ChatLogEntry>(
-                predicate: #Predicate { $0.conversationId.starts(with: "sidebar-fixture") }))) ?? []
-            for entry in fixtures { context.delete(entry) }
-            try? context.save()
-            ChatProjectsStore.shared.resetForFixtures()
-        }
-        let marker = "sidebar-fixture-air-1"
-        let existing = (try? context.fetchCount(FetchDescriptor<ChatLogEntry>(
-            predicate: #Predicate { $0.conversationId == marker }))) ?? 0
-        guard existing == 0 else { return }
         let korean = ArcaLanguage.isKorean
         let koreanRows: [(String, String, String, Double)] = [
             ("sidebar-fixture-air-1", "제주항공 무료취소 문의해줘", "무료취소는 출발 24시간 전까지 가능해요. 예약번호를 알려주시면 바로 확인할게요.", -3_600),
@@ -64,6 +51,8 @@ enum ChatSidebarFixtures {
     static let suggestionConversationId = "sidebar-fixture-suggest"
 
     static func seedSuggestion(context: ModelContext) -> [ChatLogEntry] {
+        guard SidebarFixtureMode.isActive else { return [] }
+        seed(context: context)
         let id = suggestionConversationId
         let existing = (try? context.fetch(FetchDescriptor<ChatLogEntry>(
             predicate: #Predicate { $0.conversationId == id }, sortBy: [SortDescriptor(\.createdAt)]))) ?? []

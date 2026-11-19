@@ -73,6 +73,7 @@ targets:
     platform: iOS
     sources:
       - path: ArcaSidebarUITests
+      - path: ArcaUITests
     dependencies:
       - target: ARCA
     settings:

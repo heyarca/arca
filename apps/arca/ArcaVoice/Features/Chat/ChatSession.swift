@@ -39,8 +39,12 @@ final class ChatSession {
     /// open chat only; the reply text is what persists.
     private(set) var noteEdits: [UUID: [MeetingNoteEditReceipt]] = [:]
 
-    init(conversationId: String = UUID().uuidString) {
+    @ObservationIgnored private let isFixture: Bool
+
+    init(conversationId: String = UUID().uuidString, isFixture: Bool = SidebarFixtureMode.isActive) {
         self.conversationId = conversationId
+        self.isFixture = isFixture
+        guard !isFixture else { return }
         // Server memory is fetched once per conversation, off the turn path;
         // turns read the cache so a slow network never delays a reply.
         if BrainClient.isAvailable {
@@ -158,6 +162,7 @@ final class ChatSession {
 
     /// Seeds the conversation with an image (a dragged or captured screenshot).
     func begin(withImage data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
+        guard !isFixture else { return }
         messages = []
         var parts: [ChatMessage.Part] = [.image(data, mediaType: mediaType)]
         parts.append(.text(prompt ?? "I'm looking at this screen. Tell me what you see and what I should do. I'll ask follow-up questions after this."))
@@ -170,6 +175,7 @@ final class ChatSession {
 
     /// A picked photo carries only the user's own draft, or no text at all.
     func send(image: Data) {
+        guard !isFixture else { return }
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         draftText = ""
         var parts: [ChatMessage.Part] = [.image(image)]
@@ -195,6 +201,7 @@ final class ChatSession {
     /// from there — it becomes a desk task forced to `.send`, which the desk
     /// only ever drafts and parks at 확인 필요 until the user taps 승인.
     func submit(_ text: String, voice: Bool = false) {
+        guard !isFixture else { return }
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
@@ -312,6 +319,7 @@ final class ChatSession {
     /// Call when the chat surface closes — distills the conversation into
     /// durable memories (skips trivial exchanges; needs an Anthropic key).
     func endConversation() {
+        guard !isFixture else { return }
         guard !memoriesExtracted else { return }
         guard hasNewTurns else { return }
         // Nothing worth remembering in a one-sided or empty exchange.

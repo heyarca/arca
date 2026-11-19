@@ -1,3 +1,4 @@
+#if DEBUG && targetEnvironment(simulator)
 import XCTest
 
 /// Drives the iPhone chat drawer by real taps and swipes on a simulator.
@@ -15,17 +16,6 @@ final class ChatSidebarUITests: XCTestCase {
                                 "-AppleLocale", korean ? "ko_KR" : "en_US",
                                 "-appLanguage", korean ? "korean" : "english"] + extra
         app.launch()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let alert = springboard.alerts.firstMatch
-        if alert.waitForExistence(timeout: 4) {
-            alert.buttons.element(boundBy: alert.buttons.count - 1).tap()
-        }
-        // A fresh install opens onboarding once even with -onboarded; relaunch past it
-        // (same as ArcaTapSweepTests).
-        if !app.tabBars.firstMatch.waitForExistence(timeout: 6) {
-            app.terminate()
-            app.launch()
-        }
     }
 
     private func shot(_ name: String) {
@@ -129,3 +119,4 @@ final class ChatSidebarUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Add"].exists, "× dismisses the prompt")
     }
 }
+#endif

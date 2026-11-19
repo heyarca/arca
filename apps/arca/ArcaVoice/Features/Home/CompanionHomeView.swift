@@ -81,7 +81,7 @@ struct CompanionHomeView: View {
     @State private var projectDialogConversationId: String?
     @State private var newProjectName = ""
     /// The post-hatch walk-through, shown once per account until skipped or finished.
-    @State private var showTour = AccountDefaults.bool(MacOnboarding.onboardedKey) == true
+    @State private var showTour = !SidebarFixtureMode.isActive && AccountDefaults.bool(MacOnboarding.onboardedKey) == true
         && AccountDefaults.bool(CompanionTour.doneKey) != true
     @State private var tourFocus: ArcaSection?
     @State private var sidebarFrames: [ArcaSection: CGRect] = [:]
@@ -378,7 +378,9 @@ struct CompanionHomeView: View {
         }
         .focusedSceneValue(\.macShellCommand, handle)
         .focusedSceneValue(\.macInspectorEnabled, mode != .tasks)
-        .onAppear { StorageJanitor.shared.runIfDue(context: modelContext) }
+        .onAppear {
+            if !SidebarFixtureMode.isActive { StorageJanitor.shared.runIfDue(context: modelContext) }
+        }
         .sheet(isPresented: $showPasteMessage) {
             MacPasteMessageView(pasted: $pastedMessage)
         }
@@ -400,7 +402,9 @@ struct CompanionHomeView: View {
             }
         }
         .onAppear {
-            remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
+            if !SidebarFixtureMode.isActive {
+                remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
+            }
             #if DEBUG
             // `-openLatestSession`: land on the newest note, for scripted
             // screenshots of the note page (before/after on UI fixes).
@@ -439,6 +443,7 @@ struct CompanionHomeView: View {
             #endif
         }
         .onChange(of: facts.count) {
+            guard !SidebarFixtureMode.isActive else { return }
             remark.load(ownerName: ownerName, facts: facts, sessions: sessions, chatEntries: chatLog)
         }
         .onChange(of: services.sessionToOpen) { _, session in

@@ -137,6 +137,7 @@ struct ProfileTabView: View {
                     .onDisappear { Task { await connect.load() } }
             }
             .task {
+                guard !SidebarFixtureMode.isActive else { return }
                 #if DEBUG
                 if let scene = UserDefaults.standard.string(forKey: "arcaProfileScene"), scene != "unpaired", previewPath.isEmpty {
                     previewPath = [scene]

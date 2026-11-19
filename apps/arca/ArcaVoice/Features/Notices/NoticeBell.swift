@@ -16,6 +16,7 @@ final class NoticeCenter {
     private var fetchedAt: Date?
 
     private init() {
+        guard !SidebarFixtureMode.isActive else { return }
         if let data = UserDefaults.standard.data(forKey: Self.cacheKey) {
             announcements = NoticeFeed.decode(data)
         }
@@ -26,7 +27,8 @@ final class NoticeCenter {
 
     /// The first notice, created once: when this build first showed the bell.
     var shortcutNotice: ArcaNotice {
-        let created = UserDefaults.standard.double(forKey: Self.shortcutDateKey)
+        let created = SidebarFixtureMode.isActive ? Date.now.timeIntervalSince1970
+            : UserDefaults.standard.double(forKey: Self.shortcutDateKey)
         return ArcaNotice(id: "shortcut", kind: .shortcut,
                           title: L("단축어를 설정할 수 있어요", "Set up the Arca shortcut"),
                           body: L("동작 버튼을 누르고 말하면 앱을 열지 않아도 대답해요.",
@@ -36,6 +38,7 @@ final class NoticeCenter {
 
     /// At most every 10 minutes; a failed fetch keeps the cached list.
     func refresh() async {
+        guard !SidebarFixtureMode.isActive else { return }
         if let fetchedAt, Date.now.timeIntervalSince(fetchedAt) < 600 { return }
         fetchedAt = .now
         var request = URLRequest(url: NoticeFeed.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
@@ -108,7 +111,7 @@ struct NoticeBellButton: View {
         if let newest = replies.first {
             out.append(NoticeRow(notice: ArcaNotice(
                 id: "replies", kind: .needsYou,
-                title: L("보낼 답장 \(replies.count)건", "\(replies.count) replies to approve"),
+                title: L("보낼 답장 \(replies.count)건", replies.count == 1 ? "1 reply to approve" : "\(replies.count) replies to approve"),
                 body: newest.question ?? L("보내기 전에 확인해 주세요.", "Check them before they go out."),
                 date: newest.createdAt), target: .replies))
         }
@@ -152,10 +155,11 @@ struct NoticeBellButton: View {
         }
         .accessibilityLabel(L("알림", "Notifications"))
         .accessibilityValue(unread ? L("새 알림 있음", "New") : "")
-        .task { await center.refresh() }
+        .accessibilityIdentifier("notices-button")
         .sheet(isPresented: $open) {
             NoticeSheet(rows: rows, seenAtOpen: Date(timeIntervalSince1970: lastSeen))
-                .onAppear { lastSeen = Date.now.timeIntervalSince1970 }
+                .onAppear { if !SidebarFixtureMode.isActive { lastSeen = Date.now.timeIntervalSince1970 } }
+                .task { await center.refresh() }
         }
     }
 }
