@@ -7,13 +7,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
+            "value": "Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "회의와 음성 메모를 녹음하고, Arca와 말로 대화할 때 마이크를 써요. 녹음은 누를 때만 시작해요."
+            "value": "회의와 음성 메모를 녹음하고 음성 대화를 할 때 마이크를 써요. 클라우드 받아쓰기를 쓰면 녹음 음성이 Arca와 받아쓰기 제공업체로 전송될 수 있어요."
           }
         }
       }
@@ -24,13 +24,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arca turns what you recorded or said into text."
+            "value": "Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "녹음하거나 말한 내용을 글로 받아적어요."
+            "value": "Apple 음성 인식으로 녹음과 음성 대화를 받아써요. 아이폰에서 기기 안 음성 인식을 쓸 수 없으면 음성 대화의 소리가 인식을 위해 Apple 서버로 전송될 수 있어요."
           }
         }
       }
@@ -109,13 +109,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device."
+            "value": "Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "수면·심박·HRV·활동을 읽고 언제 집중이 잘 되고 언제 쉬어야 하는지 알려드려요. 기기 밖으로 나가지 않아요."
+            "value": "수면, 심박, 심박 변이도, 활동과 영양 정보를 읽어 컨디션을 보여드려요. 설정에서 바이탈 동기화를 별도로 켠 경우에만 건강 요약을 GitHub로 동기화해요."
           }
         }
       }

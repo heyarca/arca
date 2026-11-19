@@ -42,8 +42,8 @@
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>Arca adds events from your email to your calendar.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record.</string>
+	<string>Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Arca turns what you recorded or said into text.</string>
+	<string>Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable.</string>
 </dict>
 </plist>

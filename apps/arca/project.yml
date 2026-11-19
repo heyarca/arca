@@ -35,8 +35,8 @@ targets:
       path: ArcaMax/Support/Info.plist
       properties:
         CFBundleDisplayName: Arca Max
-        NSMicrophoneUsageDescription: "말로 Arca에게 일을 맡길 때 마이크를 써요. 소리는 이 Mac에서 바로 글자로 바뀌고, 녹음 파일은 어디에도 보내지 않아요."
-        NSSpeechRecognitionUsageDescription: "말한 내용을 이 Mac 안에서 글자로 바꿔 Arca에게 보내요."
+        NSMicrophoneUsageDescription: "Arca Max uses the microphone when you speak a request. Audio is transcribed on this Mac; Arca Max sends the request as text."
+        NSSpeechRecognitionUsageDescription: "Arca Max turns speech into text on this Mac before sending the text to the Arca service."
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "15.0"
@@ -123,8 +123,8 @@ targets:
           - PlusJakartaSans-Bold.ttf
         # Encryption is provided solely by Apple OS frameworks (CryptoKit/TLS).
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
-        NSSpeechRecognitionUsageDescription: "Arca turns what you recorded or said into text."
+        NSMicrophoneUsageDescription: "Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers."
+        NSSpeechRecognitionUsageDescription: "Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable."
         NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
         NSSupportsLiveActivities: true
         NSPhotoLibraryUsageDescription: "Arca reads the screenshot you just took and turns it into to-dos."
@@ -132,7 +132,7 @@ targets:
         NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
         # Declared here, not hand-added to Info.plist — `xcodegen generate`
         # rewrites the plist from these properties and drops anything missing.
-        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device."
+        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync."
         NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.voice
@@ -181,8 +181,8 @@ targets:
       path: ArcaVoice/Support/Info-Beta.plist
       properties:
         CFBundleDisplayName: Arca Beta
-        NSMicrophoneUsageDescription: "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
-        NSSpeechRecognitionUsageDescription: "Arca turns what you recorded or said into text."
+        NSMicrophoneUsageDescription: "Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers."
+        NSSpeechRecognitionUsageDescription: "Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable."
         NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
         NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
         NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
@@ -224,13 +224,13 @@ targets:
       path: ArcaVoice/Support/Info-Test.plist
       properties:
         CFBundleDisplayName: Arca Test
-        NSMicrophoneUsageDescription: "Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record."
-        NSSpeechRecognitionUsageDescription: "Arca turns what you recorded or said into text."
+        NSMicrophoneUsageDescription: "Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers."
+        NSSpeechRecognitionUsageDescription: "Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable."
         NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
         NSPhotoLibraryUsageDescription: "Arca reads the screenshot you just took and turns it into to-dos."
         NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
         NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
-        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device."
+        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync."
         NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.voice.test

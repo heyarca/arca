@@ -23,8 +23,8 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>말로 Arca에게 일을 맡길 때 마이크를 써요. 소리는 이 Mac에서 바로 글자로 바뀌고, 녹음 파일은 어디에도 보내지 않아요.</string>
+	<string>Arca Max uses the microphone when you speak a request. Audio is transcribed on this Mac; Arca Max sends the request as text.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>말한 내용을 이 Mac 안에서 글자로 바꿔 Arca에게 보내요.</string>
+	<string>Arca Max turns speech into text on this Mac before sending the text to the Arca service.</string>
 </dict>
 </plist>

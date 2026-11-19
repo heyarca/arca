@@ -198,7 +198,6 @@ final class ChatSession {
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
-        IntentTagger.tag(text, surface: voice ? "voice" : "chat")
         if voice, VoiceReply.isOutward(text) {
             startTask(title: String(text.prefix(60)), kind: .send, ack: VoiceReply.approvalAck,
                       request: text, sibling: nil)

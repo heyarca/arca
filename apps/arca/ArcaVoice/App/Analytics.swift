@@ -16,9 +16,14 @@ enum Analytics {
         if ProcessInfo.processInfo.arguments.contains("-noAnalytics") { return }
         #endif
         #if canImport(PostHog)
+        // `beforeSend` runs before queueing, not before uploading records left
+        // by an old app version. A failed purge must not start the SDK.
+        guard discardLegacyQueueIfNeeded() else { return }
         let config = PostHogConfig(projectToken: projectToken, host: "https://us.i.posthog.com")
         config.captureApplicationLifecycleEvents = true
         config.captureScreenViews = false
+        config.enableSwizzling = false
+        config.preloadFeatureFlags = false
         config.errorTrackingConfig.autoCapture = false
         #if os(iOS)
         config.capturePushNotificationSubscriptions = false
@@ -38,6 +43,23 @@ enum Analytics {
         identify()
         #endif
     }
+
+    #if canImport(PostHog)
+    private static func discardLegacyQueueIfNeeded() -> Bool {
+        let defaults = UserDefaults.standard
+        let key = "didDiscardLegacyContentAnalyticsQueue"
+        guard !defaults.bool(forKey: key) else { return true }
+        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+              let bundleID = Bundle.main.bundleIdentifier else { return false }
+        do {
+            try LegacyAnalyticsQueue.discard(in: support.appendingPathComponent(bundleID), projectToken: projectToken)
+            defaults.set(true, forKey: key)
+            return true
+        } catch {
+            return false
+        }
+    }
+    #endif
 
     /// The device id — the same one inside the free-tier grant
     /// (`dev-<id>@arca.device`), so PostHog people join ARCA Cloud's rows.

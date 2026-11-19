@@ -449,7 +449,6 @@ struct ActionsQuickAddSheet: View {
         let task = TodoTask(title: title)
         context.insert(task)
         try? context.save()
-        IntentTagger.tag(title, surface: "todo")
         Task { await TaskEngine.shared.classify(task) }
         dismiss()
     }

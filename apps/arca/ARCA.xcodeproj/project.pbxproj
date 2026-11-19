@@ -332,6 +332,7 @@
 		78B2A27FA869953D0BC23C39 /* MacShellRestPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4674891122B9AB130C573B09 /* MacShellRestPreviews.swift */; };
 		78C0B474574959A7AFB0E3E6 /* LiveActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 639AF413AD3B18F420354954 /* LiveActivityViews.swift */; };
 		79100E3B9D8189CB91B099EC /* HatchOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1E8C4B355B25B526FC2496 /* HatchOnboardingView.swift */; };
+		7B28AD882F64343BC95DA32E /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B00732E142B5C750B6DE4022 /* InfoPlist.xcstrings */; };
 		7B5194BFEF0F620A717CA485 /* NightlyDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5544B905C9F4B84834415444 /* NightlyDigest.swift */; };
 		7B5670C87B0619CD9D0A6C2A /* MacConnectCardPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB80B3015AAF73F316891F85 /* MacConnectCardPreviews.swift */; };
 		7B7BF3007706C25DFD0755FE /* ChatTaskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E366469C6C6BCAA53861FB3 /* ChatTaskCard.swift */; };
@@ -646,7 +647,6 @@
 		DF56AB598550BED3F30CD892 /* MacProfileEditorPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 687ECF048BDB699916B6DA47 /* MacProfileEditorPreviews.swift */; };
 		DF6017CBB997D00A88012188 /* MemoryRemarkProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4C00383FB29966B078A2AF /* MemoryRemarkProvider.swift */; };
 		E0F239F804DFEF4CC35CBDBA /* MacConnectorsSkinsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3C041FE33CC6A370AA6DB06 /* MacConnectorsSkinsPreviews.swift */; };
-		E11A400F82C0DDB084BFD6FC /* IntentTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 080812F94A60EA101F0EB2BB /* IntentTagger.swift */; };
 		E19C450617B87E3941822AA2 /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C83D49E48C2C908912BF5 /* NotchView.swift */; };
 		E1A087B9944780C11FB0D391 /* ActionsReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADEED071EA76B501A60D9EE0 /* ActionsReceipt.swift */; };
 		E1F046C638824AC6BA10690D /* DevicePresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EBEE9A689B49D10CF39B8AC /* DevicePresence.swift */; };
@@ -693,9 +693,7 @@
 		F336100BAB08C31DD593C25F /* AmbientOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6374B4731CD9794ADC3D1902 /* AmbientOps.swift */; };
 		F345F3C28C12ABC4645035E8 /* ConnectProfileCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C22639444525C3035F66D9 /* ConnectProfileCard.swift */; };
 		F3E745C6272817671239CF28 /* SkinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785C78DA8EA61A38047E7465 /* SkinsView.swift */; };
-		F457979AD1DB2F9EC52DE621 /* IntentTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 080812F94A60EA101F0EB2BB /* IntentTagger.swift */; };
 		F4DE08FA7A3AA67AA81E677D /* SharedInboxProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE87B57917E47D51D3017668 /* SharedInboxProcessor.swift */; };
-		F4FD65445C7EE688A485781E /* IntentTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 080812F94A60EA101F0EB2BB /* IntentTagger.swift */; };
 		F51B46572C742DCE0BFCD72A /* MacDayLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E37FFAF21C6347CB6D4E9 /* MacDayLogView.swift */; };
 		F5A711151F5B285CB3F7CC40 /* Info-Test.plist in Resources */ = {isa = PBXBuildFile; fileRef = 5C85B6787FFA1E9297B85F5A /* Info-Test.plist */; };
 		F5DD0AF91D01F97D3C400975 /* ShopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CAC9D8D176F80F0CFD86D7B /* ShopView.swift */; };
@@ -799,7 +797,6 @@
 		0141182B1EC364988D1301EE /* ImageDownscaler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageDownscaler.swift; sourceTree = "<group>"; };
 		0573ECA9B3866ACA5804292D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		06D332B736B216C92F9A7082 /* ArcaShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaShortcuts.swift; sourceTree = "<group>"; };
-		080812F94A60EA101F0EB2BB /* IntentTagger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentTagger.swift; sourceTree = "<group>"; };
 		081ACFF31D1E38D75F7443B5 /* NotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWindowController.swift; sourceTree = "<group>"; };
 		08C67787A4026B8F5719B5BB /* WatchRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRecorder.swift; sourceTree = "<group>"; };
 		092B9CE991C2EFEC7706BE43 /* ArcaManual.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaManual.swift; sourceTree = "<group>"; };
@@ -980,6 +977,7 @@
 		AD1E8C4B355B25B526FC2496 /* HatchOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HatchOnboardingView.swift; sourceTree = "<group>"; };
 		AD204029AF2329934E3322BD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		ADEED071EA76B501A60D9EE0 /* ActionsReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionsReceipt.swift; sourceTree = "<group>"; };
+		B00732E142B5C750B6DE4022 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		B1289C9072AE7AD831AD864A /* NowWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowWidget.swift; sourceTree = "<group>"; };
 		B3032A2E637E47889988C282 /* GoogleSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleSignIn.swift; sourceTree = "<group>"; };
 		B3C041FE33CC6A370AA6DB06 /* MacConnectorsSkinsPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacConnectorsSkinsPreviews.swift; sourceTree = "<group>"; };
@@ -1529,6 +1527,7 @@
 			isa = PBXGroup;
 			children = (
 				0A81B2803484EA6F551E9AEB /* Info.plist */,
+				B00732E142B5C750B6DE4022 /* InfoPlist.xcstrings */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -1601,7 +1600,6 @@
 				4EBEE9A689B49D10CF39B8AC /* DevicePresence.swift */,
 				D1E297C0A34F32907C8096A8 /* EngineFactory.swift */,
 				3A791969313C6DC8730BABA5 /* FinalPassRunner.swift */,
-				080812F94A60EA101F0EB2BB /* IntentTagger.swift */,
 				8BF47E70D6A9D033917E8025 /* NowCardSync.swift */,
 				59E1551A8B3072F0E9D0ED7F /* OrphanRecovery.swift */,
 				D3D28C36173C5BEC1625F471 /* PassRetryScheduler.swift */,
@@ -2121,6 +2119,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				34359451914259F9779FDB53 /* Assets.xcassets in Resources */,
+				7B28AD882F64343BC95DA32E /* InfoPlist.xcstrings in Resources */,
 				D1A6E9D33B4F6C6E5112B2C0 /* Pretendard-Medium.otf in Resources */,
 				7D7BE973A15457AB23C0F426 /* Pretendard-OFL.txt in Resources */,
 				093C7461340D3A2F0435EFF3 /* Pretendard-Regular.otf in Resources */,
@@ -2268,7 +2267,6 @@
 				1BB78D5658CB29EA71E55CA2 /* HomeView.swift in Sources */,
 				BB5CA82891A149C3948D205E /* HotkeyMonitor.swift in Sources */,
 				7BD8DE659AF6152FC713481B /* ImageDownscaler.swift in Sources */,
-				F4FD65445C7EE688A485781E /* IntentTagger.swift in Sources */,
 				D7BFAAF74A408346AC723C6C /* IslandTalk.swift in Sources */,
 				1E77E2C791B1361E36C36E0C /* LibraryCardViews.swift in Sources */,
 				DDF3733F3344AA1A379DC0E2 /* LibraryTabView.swift in Sources */,
@@ -2513,7 +2511,6 @@
 				0E61F03040CE628507AAEE87 /* HomeView.swift in Sources */,
 				21912877959F3E63A51EF6C0 /* HotkeyMonitor.swift in Sources */,
 				5A3B52C0E69C23F0A08D5095 /* ImageDownscaler.swift in Sources */,
-				E11A400F82C0DDB084BFD6FC /* IntentTagger.swift in Sources */,
 				0D814F54EA5382FF7619DCE9 /* IslandTalk.swift in Sources */,
 				97466B9FF8FE5A3CF77BD7F6 /* LibraryCardViews.swift in Sources */,
 				369539F55BCB2121A550B6FE /* LibraryTabView.swift in Sources */,
@@ -2735,7 +2732,6 @@
 				9CE932E265749D75EC5C8903 /* HomeView.swift in Sources */,
 				A3707929DDDD31434A6F6191 /* HotkeyMonitor.swift in Sources */,
 				3A4166CF0B0BF34BED219BB2 /* ImageDownscaler.swift in Sources */,
-				F457979AD1DB2F9EC52DE621 /* IntentTagger.swift in Sources */,
 				3C31D04622B0DB6D0C24A7E7 /* IslandTalk.swift in Sources */,
 				0C45D2998828E37C36409E4C /* LibraryCardViews.swift in Sources */,
 				D87F4E6464CA99B367615412 /* LibraryTabView.swift in Sources */,
