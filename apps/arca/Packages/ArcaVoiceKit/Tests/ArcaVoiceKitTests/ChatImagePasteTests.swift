@@ -136,7 +136,9 @@ final class ChatImagePasteTests: XCTestCase {
     func testPasteboardReadsOnlyTheChosenRepresentation() throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        let provider = ImageDataProvider(data: png(width: 12, height: 8))
+        let png = png(width: 12, height: 8)
+        let tiff = try XCTUnwrap(NSImage(data: png)?.tiffRepresentation)
+        let provider = ImageDataProvider(data: [.png: png, .tiff: tiff])
         func publish(text: Bool) throws {
             pasteboard.clearContents()
             let item = NSPasteboardItem()
@@ -152,8 +154,48 @@ final class ChatImagePasteTests: XCTestCase {
         try publish(text: false)
         let screenshot = ChatImagePaste.Contents(pasteboard)
         XCTAssertTrue(screenshot.hasImage)
+        XCTAssertEqual(screenshot.jpeg.flatMap(pixelSize)?.0, 12)
         XCTAssertEqual(provider.reads, [.png])
-        XCTAssertEqual(screenshot.imageData.count, 1)
+    }
+
+    func testPasteboardTriesTheNextFormatOnlyAfterMissingOrInvalidData() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let tiff = try XCTUnwrap(NSImage(data: png(width: 24, height: 12))?.tiffRepresentation)
+        let jpeg = try XCTUnwrap(ChatImagePaste.jpeg(fromImageData: png(width: 48, height: 24)))
+        let jpegType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+        for preferred in [nil, Data("invalid PNG".utf8)] {
+            pasteboard.clearContents()
+            var images: [NSPasteboard.PasteboardType: Data] = [.tiff: tiff, jpegType: jpeg]
+            images[.png] = preferred
+            let provider = ImageDataProvider(data: images)
+            let item = NSPasteboardItem()
+            item.setDataProvider(provider, forTypes: [.png, .tiff, jpegType])
+            guard pasteboard.writeObjects([item]) else { throw XCTSkip("No pasteboard server") }
+            let contents = ChatImagePaste.Contents(pasteboard)
+            XCTAssertTrue(contents.hasImage)
+            XCTAssertEqual(contents.jpeg.flatMap(pixelSize)?.0, 24)
+            XCTAssertEqual(provider.reads, [.png, .tiff])
+        }
+    }
+
+    func testPasteboardFileURLSkipsAdvertisedImageData() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try png(width: 36, height: 18).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let provider = ImageDataProvider(data: [.png: png(width: 12, height: 8)])
+        let item = NSPasteboardItem()
+        item.setDataProvider(provider, forTypes: [.png])
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString(url.lastPathComponent, forType: .string)
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else { throw XCTSkip("No pasteboard server") }
+        let contents = ChatImagePaste.Contents(pasteboard)
+        XCTAssertEqual(contents.fileURLs, [url])
+        XCTAssertEqual(contents.jpeg.flatMap(pixelSize)?.0, 36)
+        XCTAssertTrue(provider.reads.isEmpty)
     }
 
     func testReadsARealPasteboard() throws {
@@ -170,12 +212,12 @@ final class ChatImagePasteTests: XCTestCase {
 }
 
 private final class ImageDataProvider: NSObject, NSPasteboardItemDataProvider {
-    let data: Data
+    let data: [NSPasteboard.PasteboardType: Data]
     var reads: [NSPasteboard.PasteboardType] = []
-    init(data: Data) { self.data = data }
+    init(data: [NSPasteboard.PasteboardType: Data]) { self.data = data }
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
         reads.append(type)
-        item.setData(data, forType: type)
+        if let data = data[type] { item.setData(data, forType: type) }
     }
 }
 #endif
