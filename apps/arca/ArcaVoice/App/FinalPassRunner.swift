@@ -102,6 +102,7 @@ enum FinalPassRunner {
         urgent: Bool = false
     ) {
         let dir = record.directoryName
+        let accountId = AccountStore.currentAccountId()
         guard inFlight[dir] == nil else {
             DebugTrace.log("final pass: already running for \(dir), skipping")
             return
@@ -141,7 +142,8 @@ enum FinalPassRunner {
             // and the retries piled on more.
             guard await acquireSlot(dir, urgent: urgent) else { return }
             defer { releaseSlot() }
-            guard !Task.isCancelled, inFlight[dir] == token else { return }
+            guard !Task.isCancelled, inFlight[dir] == token,
+                  AccountStore.currentAccountId() == accountId else { return }
             lastProgress[dir] = .now
             FinalPassStatus.shared.set(dir, .preparing)
             #if os(iOS)
@@ -159,7 +161,8 @@ enum FinalPassRunner {
                 return
             }
             let files = await compactRecordingFiles(record: record, files: files)
-            guard !Task.isCancelled, inFlight[dir] == token else { return }
+            guard !Task.isCancelled, inFlight[dir] == token,
+                  AccountStore.currentAccountId() == accountId else { return }
             // Audio that can't even be opened (a recording killed mid-write
             // months ago, before crash-safe capture) never transcribes, and
             // retrying it on every launch is what filled the lock screen with
@@ -282,7 +285,8 @@ enum FinalPassRunner {
         recordingStartedAt: Date?,
         engine: TranscriptionEngine?,
         announceFailure: Bool,
-        token: UUID
+        token: UUID,
+        accountId: String
     ) async {
         // Nothing to transcribe if nothing was captured. A meeting recorded off
         // a virtual input (BlackHole, a Zoom/Teams audio device) is exact
@@ -331,13 +335,15 @@ enum FinalPassRunner {
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback,
                 onTranscribed: { transcript in
                     await MainActor.run {
-                        guard inFlight[pending.directoryName] == token else { return }
+                        guard inFlight[pending.directoryName] == token,
+                              AccountStore.currentAccountId() == accountId else { return }
                         saveEarlyTranscript(transcript, to: pending)
                     }
                 })
             // Replaced by a fresh pass while this one was waiting: whatever it
             // got back is from a torn-down upload and must not be written.
             try Task.checkCancellation()
+            guard AccountStore.currentAccountId() == accountId else { return }
 
             // The on-device transcript is the only copy of what was said.
             // Replace it ONLY once the cloud pass has actually produced

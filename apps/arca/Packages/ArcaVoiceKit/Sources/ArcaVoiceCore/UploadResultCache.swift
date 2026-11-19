@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 /// Durable copies of transcription responses, one per uploaded chunk.
 ///
@@ -10,44 +11,70 @@ import Foundation
 /// same chunks to ARCA Cloud up to 19 times over five days, every one answered
 /// 200, and none of those meetings ever got a transcript.
 ///
-/// Keyed by what was asked (engine, model, language, and the chunk's sample
-/// fingerprint), so a retry, or a pass started after a relaunch, picks up
-/// exactly where the last one got to. `BackgroundUploader` also writes here
-/// when an upload finishes after the pass that asked for it is gone, so work
-/// `nsurlsessiond` completed while ARCA was killed is kept rather than dropped.
-public enum UploadResultCache {
-    /// Old entries go; a week covers any realistic retry window.
+/// Scope and request are fixed before dispatch and contain only digests.
+/// An iOS background completion can store a result for the original account
+/// even when that account is no longer active.
+public final class UploadResultCache: Sendable {
     static let maxAge: TimeInterval = 7 * 86_400
 
-    static var directory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("ArcaUploadCache", isDirectory: true)
+    public struct Key: Equatable, Sendable {
+        private static let version = "v2"
+        private let account: String
+        private let request: String
+
+        public init(accountId: String, requestIdentity: Data) {
+            account = Self.digest(Data("arca-upload-account:\(accountId)".utf8))
+            request = Self.digest(requestIdentity)
+        }
+
+        init?(taskDescription: String?) {
+            guard let taskDescription else { return nil }
+            let parts = taskDescription.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 3, parts[0] == Self.version,
+                  Self.isDigest(parts[1]), Self.isDigest(parts[2]) else { return nil }
+            account = String(parts[1])
+            request = String(parts[2])
+        }
+
+        var taskDescription: String { "\(Self.version):\(account):\(request)" }
+        fileprivate var fileName: String { "\(account)-\(request).json" }
+
+        private static func digest(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+
+        private static func isDigest(_ text: Substring) -> Bool {
+            text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
     }
 
-    /// Overridable so tests never touch the real cache.
-    nonisolated(unsafe) public static var directoryOverride: URL?
+    public static let shared = UploadResultCache(directory: FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ArcaUploadCache", isDirectory: true))
 
-    private static var root: URL { directoryOverride ?? directory }
+    private let root: URL
+    private let pruned = Mutex(false)
 
-    static func fileURL(for key: String) -> URL {
-        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return root.appendingPathComponent(digest + ".json")
+    init(directory: URL) {
+        // Never look in the unscoped cache. A hit there has no proven owner.
+        root = directory.appendingPathComponent("v2", isDirectory: true)
     }
 
-    public static func load(_ key: String) -> Data? {
+    func fileURL(for key: Key) -> URL { root.appendingPathComponent(key.fileName) }
+
+    public func load(_ key: Key) -> Data? {
         let url = fileURL(for: key)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let modified = attributes[.modificationDate] as? Date,
-              Date.now.timeIntervalSince(modified) < maxAge else { return nil }
+              Date.now.timeIntervalSince(modified) < Self.maxAge else { return nil }
         return try? Data(contentsOf: url)
     }
 
-    public static func store(_ data: Data, for key: String) {
+    public func store(_ data: Data, for key: Key) {
         guard !data.isEmpty else { return }
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             #if os(iOS)
-            // A background relaunch can land while the phone is still locked.
             let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             #else
             let options: Data.WritingOptions = [.atomic]
@@ -59,23 +86,29 @@ public enum UploadResultCache {
         pruneIfDue()
     }
 
-    public static func remove(_ key: String) {
+    func storeRecoveredResponse(_ data: Data, taskDescription: String?, response: URLResponse?, error: Error?) {
+        guard error == nil, let key = Key(taskDescription: taskDescription),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+        store(data, for: key)
+    }
+
+    public func remove(_ key: Key) {
         try? FileManager.default.removeItem(at: fileURL(for: key))
     }
 
-    /// At most once per process: a directory listing per stored chunk would be
-    /// wasted work on a two-hour meeting.
-    nonisolated(unsafe) private static var pruned = false
-
-    private static func pruneIfDue() {
-        guard !pruned else { return }
-        pruned = true
+    private func pruneIfDue() {
+        let shouldPrune = pruned.withLock { didPrune in
+            guard !didPrune else { return false }
+            didPrune = true
+            return true
+        }
+        guard shouldPrune else { return }
         let files = (try? FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for file in files {
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
                 .contentModificationDate ?? .distantPast
-            if Date.now.timeIntervalSince(modified) > maxAge {
+            if Date.now.timeIntervalSince(modified) > Self.maxAge {
                 try? FileManager.default.removeItem(at: file)
             }
         }

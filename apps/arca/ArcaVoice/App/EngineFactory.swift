@@ -74,7 +74,8 @@ enum EngineFactory {
             openAIKey: KeychainStore.get(.openAI), elevenLabsKey: KeychainStore.get(.elevenLabs),
             inviteToken: ArcaCloud.inviteToken,
             arcaCloudURL: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
-            loopFallback: loopFallback)
+            loopFallback: loopFallback,
+            cacheAccountId: AccountStore.currentAccountId())
         guard let base = engines.scribe else { return engines.whisper }
         var scribe: any FinalTranscriber = base
         if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {

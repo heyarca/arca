@@ -25,7 +25,7 @@ public func uploadBody(_ session: URLSession, for request: URLRequest, body: Dat
 /// hundreds of megabytes, and iOS jetsam kills the app long before the upload
 /// finishes. The caller owns `bodyFile` and should delete it when done.
 public func uploadFile(_ session: URLSession, for request: URLRequest, bodyFile: URL,
-                       cacheKey: String? = nil) async throws -> (Data, URLResponse) {
+                       cacheKey: UploadResultCache.Key? = nil) async throws -> (Data, URLResponse) {
     #if os(macOS)
     return try await CurlTransport.send(request: request, bodyFile: bodyFile)
     #else
