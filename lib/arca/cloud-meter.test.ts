@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+
+import { enrollDevice } from "./enrollments.ts";
+import { checkChatCap, checkTranscribeCap } from "./monthly-limits.ts";
+import { reserveQuota } from "./quota.ts";
+import { finishUsageAttempt } from "./usage.ts";
+import { reserveCloudUsage } from "../cloud-meter.ts";
+import { db } from "../db/client.ts";
+import { withTransactionLock } from "../db/lock.ts";
+import * as schema from "../db/schema.ts";
+
+// Always create a private disposable cluster. Never accept an environment URL.
+const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C", NODE_ENV: "test" as const };
+const state = mkdtempSync("/tmp/arca-meter-");
+const data = join(state, "data");
+let started = false;
+let peer: ReturnType<typeof postgres> | undefined;
+let database: NonNullable<ReturnType<typeof db>>;
+let independent: typeof database;
+
+before(async () => {
+  // Process setup ignores provider/account secrets and all PG* settings.
+  for (const name of Object.keys(process.env)) {
+    if (/^(PG|ARCA_|DATABASE_URL)/.test(name)) delete process.env[name];
+  }
+  const missing = await reserveCloudUsage("no-db@example.test", "chat");
+  assert.equal("response" in missing && missing.response.status, 503);
+  const listener = createServer();
+  await new Promise<void>((resolve, reject) => listener.once("error", reject).listen(0, "127.0.0.1", resolve));
+  const address = listener.address();
+  assert.ok(address && typeof address === "object");
+  await new Promise<void>((resolve, reject) => listener.close((err) => err ? reject(err) : resolve()));
+  const pg = (command: string, args: string[]) => execFileSync(command, args, { env, cwd: state, stdio: "pipe" });
+  const passFile = join(state, "password");
+  const { writeFileSync } = await import("node:fs");
+  const { randomUUID } = await import("node:crypto");
+  const password = randomUUID();
+  writeFileSync(passFile, password + "\n", { mode: 0o600 });
+  pg("initdb", ["-D", data, "-U", "meter_test", "--auth-local=trust", "--auth-host=scram-sha-256", "--pwfile", passFile, "--no-locale"]);
+  pg("pg_ctl", ["-D", data, "-l", join(state, "pg.log"), "-o", `-h 127.0.0.1 -k ${state} -p ${address.port}`, "-w", "start"]);
+  started = true;
+  process.env.DATABASE_URL = `postgres://meter_test:${password}@127.0.0.1:${address.port}/postgres?connect_timeout=3`;
+  process.env.ARCA_CAP_CHAT_TURNS = "1";
+  process.env.ARCA_CAP_TRANSCRIBE_MINUTES = "1";
+  const raw = postgres(process.env.DATABASE_URL, { prepare: false, max: 1, onnotice() {} });
+  peer = raw;
+  independent = drizzle(raw, { schema });
+  database = db()!;
+  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0004_traction_events", "0007_kpi_events"]) {
+    const file = new URL(`../../drizzle/${name}.sql`, import.meta.url);
+    await raw.unsafe(readFileSync(file, "utf8")).simple();
+  }
+});
+
+after(async () => {
+  await database?.$client.end();
+  await peer?.end();
+  if (started) execFileSync("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"], { env, cwd: state, stdio: "pipe" });
+  rmSync(state, { recursive: true, force: true });
+});
+
+test("chat reservation is visible across independent postgres.js connections; failures release only the monthly turn", async () => {
+  const email = "chat@example.test";
+  const owner = `email:${email}`;
+  const model = "turn:synthetic";
+  const request = () => reserveCloudUsage(email, "chat", { model, checkMonthly: (tx, o, now) => checkChatCap(tx, o, now, true) });
+  let enteredLock!: () => void;
+  let releaseLock!: () => void;
+  const entered = new Promise<void>((resolve) => { enteredLock = resolve; });
+  const exiting = new Promise<void>((resolve) => { releaseLock = resolve; });
+  const peerWrite = withTransactionLock(independent, `arca:cloud-usage:chat:${owner}`, async (tx) => {
+    enteredLock();
+    await exiting;
+    await tx.insert(schema.usageEvents).values({ owner, kind: "chat", model, ok: true });
+  });
+  await entered;
+  const pending = request();
+  releaseLock();
+  await peerWrite;
+  const denied = await pending;
+  assert.ok("response" in denied);
+  assert.equal(denied.response.headers.get("x-arca-limit"), "chat_monthly_cap");
+  assert.match(await denied.response.text(), /message_stop/);
+
+  const fresh = "chat-failure@example.test";
+  const first = await reserveCloudUsage(fresh, "chat", { model });
+  assert.ok("attempt" in first);
+  const blocked = await reserveCloudUsage(fresh, "chat", { model, checkMonthly: (tx, o, now) => checkChatCap(tx, o, now, false) });
+  assert.ok("response" in blocked);
+  assert.equal(await finishUsageAttempt(first.attempt, { ok: false, error: "synthetic upstream failure" }), true);
+  assert.equal(await finishUsageAttempt(first.attempt, { ok: true }), false);
+  const next = await reserveCloudUsage(fresh, "chat", { model, checkMonthly: (tx, o, now) => checkChatCap(tx, o, now, false) });
+  assert.ok("attempt" in next);
+  assert.equal(await finishUsageAttempt(next.attempt, { ok: true }), true);
+  const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.owner, `email:${fresh}`));
+  assert.equal(rows.length, 2);
+  assert.equal(rows.filter((row) => row.ok).length, 1);
+});
+
+test("failed transcription attempts count toward the short-window brake and do not accrue duration", async () => {
+  const email = "stt@example.test";
+  const submissions = await Promise.all(Array.from({ length: 45 }, () => reserveCloudUsage(email, "transcribe")));
+  const admitted = submissions.filter((entry) => "attempt" in entry);
+  const rejected = submissions.filter((entry) => "response" in entry);
+  assert.equal(admitted.length, 40);
+  assert.ok(rejected.every(({ response }) => response.status === 429));
+  await Promise.all(admitted.map(({ attempt }) => finishUsageAttempt(attempt, { ok: false, error: "Studio HTTP 503" })));
+  const next = await reserveCloudUsage(email, "transcribe");
+  assert.equal("response" in next && next.response.status, 429);
+  const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.owner, `email:${email}`));
+  assert.equal(rows.length, 40);
+  assert.ok(rows.every((row) => !row.ok && row.audioSeconds == null));
+});
+
+test("monthly transcribe cap includes finalized measured usage and preserves 402 fallback", async () => {
+  const email = "duration@example.test";
+  const one = await reserveCloudUsage(email, "transcribe");
+  assert.ok("attempt" in one);
+  await finishUsageAttempt(one.attempt, { ok: true, audioSeconds: 60 });
+  const denied = await reserveCloudUsage(email, "transcribe", { checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now) });
+  assert.ok("response" in denied);
+  assert.equal(denied.response.status, 402);
+  assert.equal((await denied.response.json()).error.code, "transcribe_monthly_cap");
+});
+
+test("each enrollment cap is enforced during concurrent admissions", async () => {
+  const make = (deviceId: string, ip: string) => enrollDevice({ deviceId, ip, ipPepper: "synthetic", platform: "test", perDayLimit: 3, perIpLimit: 2 });
+  const byIp = await Promise.all(Array.from({ length: 5 }, (_, i) => make(`example-a-${i}`, "192.0.2.1")));
+  assert.equal(byIp.filter((entry) => entry === "admit").length, 2);
+  assert.equal(byIp.filter((entry) => entry === "ip_limited").length, 3);
+  const global = await Promise.all(Array.from({ length: 5 }, (_, i) => make(`example-b-${i}`, `192.0.2.${20 + i}`)));
+  assert.equal(global.filter((entry) => entry === "admit").length, 1);
+  assert.equal(global.filter((entry) => entry === "day_limited").length, 4);
+});
+
+test("chat, transcribe and delegate share one device allowance", async () => {
+  const identity = { kind: "device" as const, deviceId: "mixed-routes" };
+  const kinds = ["chat", "transcribe", "delegate"] as const;
+  const requests = await Promise.all(Array.from({ length: 15 }, (_, i) => reserveQuota(identity, { kind: kinds[i % kinds.length] })));
+  assert.equal(requests.filter((entry) => "attempt" in entry).length, 10);
+  assert.ok(requests.filter((entry) => "response" in entry).every(({ response }) => response.status === 429));
+  const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.deviceId, identity.deviceId));
+  assert.deepEqual(new Set(rows.map(({ kind }) => kind)), new Set(kinds));
+  assert.ok(rows.every(({ owner, organizationId }) => owner === null && organizationId === null));
+});

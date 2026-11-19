@@ -9,10 +9,12 @@
  * drizzle/0010_cloud_enrollments.sql.
  */
 
-import { and, eq, gte, sql } from "drizzle-orm";
+import { eq, gte, sql } from "drizzle-orm";
 
+import { decideEnrollment, enrollIpHash, utcDayStart, type EnrollDecision } from "@/lib/arca/enroll-logic";
 import { FREE_TIER_DOMAIN } from "@/lib/cloud";
 import { db } from "@/lib/db/client";
+import { transactionNow, withTransactionLock } from "@/lib/db/lock";
 import { cloudEnrollments, usageEvents } from "@/lib/db/schema";
 
 const STATEMENTS = [
@@ -28,75 +30,60 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS "cloud_enrollments_created_idx" ON "cloud_enrollments" USING btree ("created_at");`,
 ];
 
-let ready: Promise<void> | null = null;
+const LOCK_KEY = "arca:cloud-enroll";
+let ready: Promise<void> | undefined;
 
-export function ensureEnrollmentSchema(): Promise<void> {
-  if (ready) return ready;
-  ready = (async () => {
-    const database = db();
-    if (!database) return;
-    for (const statement of STATEMENTS) {
-      try {
-        await database.execute(sql.raw(statement));
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (!/already exists|duplicate/i.test(message)) {
-          ready = null;
-          throw err;
-        }
-      }
-    }
-  })();
+function ensureEnrollmentSchema(database: NonNullable<ReturnType<typeof db>>): Promise<void> {
+  ready ??= withTransactionLock(database, LOCK_KEY, async (tx) => {
+    for (const statement of STATEMENTS) await tx.execute(sql.raw(statement));
+  }).catch((err: unknown) => {
+    ready = undefined;
+    throw err;
+  });
   return ready;
 }
 
-/**
- * A device counts as known if it enrolled through this table before, or if
- * its free-tier grant has already been used (installs that enrolled before
- * the table existed) — those re-enroll without touching the new-device limits.
- */
-export async function isKnownDevice(deviceId: string): Promise<boolean> {
+export async function enrollDevice({ deviceId, platform, ip, ipPepper, perIpLimit, perDayLimit }: {
+  deviceId: string;
+  platform: string | null;
+  ip: string | null;
+  ipPepper: string;
+  perIpLimit: number;
+  perDayLimit: number;
+}): Promise<EnrollDecision> {
   const database = db();
-  if (!database) return false;
-  const [row] = await database
-    .select({ id: cloudEnrollments.deviceId })
-    .from(cloudEnrollments)
-    .where(eq(cloudEnrollments.deviceId, deviceId))
-    .limit(1);
-  if (row) return true;
-  const [used] = await database
-    .select({ id: usageEvents.id })
-    .from(usageEvents)
-    .where(eq(usageEvents.owner, `email:dev-${deviceId}${FREE_TIER_DOMAIN}`))
-    .limit(1);
-  return Boolean(used);
-}
-
-export async function newEnrollmentCounts(ipHash: string | null, since: Date): Promise<{ perIp: number; total: number }> {
-  const database = db();
-  if (!database) return { perIp: 0, total: 0 };
-  const [{ total }] = await database
-    .select({ total: sql<number>`count(*)::int` })
-    .from(cloudEnrollments)
-    .where(gte(cloudEnrollments.createdAt, since));
-  let perIp = 0;
-  if (ipHash) {
-    [{ perIp }] = await database
-      .select({ perIp: sql<number>`count(*)::int` })
+  if (!database) throw new Error("database unavailable");
+  await ensureEnrollmentSchema(database);
+  return withTransactionLock(database, LOCK_KEY, async (tx) => {
+    const now = await transactionNow(tx);
+    const ipHash = enrollIpHash(ip, ipPepper, now);
+    const [existing] = await tx
+      .select({ id: cloudEnrollments.deviceId })
       .from(cloudEnrollments)
-      .where(and(eq(cloudEnrollments.ipHash, ipHash), gte(cloudEnrollments.createdAt, since)));
-  }
-  return { perIp, total };
-}
+      .where(eq(cloudEnrollments.deviceId, deviceId));
+    if (existing) {
+      await tx.update(cloudEnrollments)
+        .set({ lastEnrolledAt: now, enrollCount: sql`${cloudEnrollments.enrollCount} + 1` })
+        .where(eq(cloudEnrollments.deviceId, deviceId));
+      return "admit";
+    }
 
-export async function recordEnrollment(deviceId: string, ipHash: string | null, platform: string | null): Promise<void> {
-  const database = db();
-  if (!database) return;
-  await database
-    .insert(cloudEnrollments)
-    .values({ deviceId, ipHash, platform })
-    .onConflictDoUpdate({
-      target: cloudEnrollments.deviceId,
-      set: { lastEnrolledAt: new Date(), enrollCount: sql`${cloudEnrollments.enrollCount} + 1` },
+    // A legacy grant already in use is a renewal. Preserve the historic
+    // first-seen time, not today's time, so renewals don't use today's slots.
+    const [legacy] = await tx.select({ at: usageEvents.at }).from(usageEvents)
+      .where(eq(usageEvents.owner, `email:dev-${deviceId}${FREE_TIER_DOMAIN}`))
+      .orderBy(usageEvents.at).limit(1);
+    if (!legacy) {
+      const [{ perIp, total }] = await tx.select({
+        perIp: sql<number>`count(*) filter (where ${cloudEnrollments.ipHash} = ${ipHash})::int`,
+        total: sql<number>`count(*)::int`,
+      }).from(cloudEnrollments).where(gte(cloudEnrollments.createdAt, utcDayStart(now)));
+      const decision = decideEnrollment({ known: false, perIpToday: perIp, totalToday: total, perIpLimit, perDayLimit });
+      if (decision !== "admit") return decision;
+    }
+    await tx.insert(cloudEnrollments).values({
+      deviceId, ipHash: legacy ? null : ipHash, platform, createdAt: legacy?.at ?? now, lastEnrolledAt: now,
     });
+    return "admit";
+  });
 }

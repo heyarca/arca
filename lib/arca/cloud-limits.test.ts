@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  CHERIE_ACCOUNTS,
-  OWNER_EXEMPT,
   anthropicTextStream,
   chatCapText,
   isChatTurn,
@@ -40,33 +38,19 @@ test("over means used >= cap, and a 0 cap never denies", () => {
   assert.equal(over(999, 0), false);
 });
 
-test("exempt: Min always; Cherie by default, capped when the flag is 0", () => {
-  const def = limitConfigFrom({}).exempt;
-  assert.equal(isExemptEmail("me@thezonebio.com", def), true);
-  assert.equal(isExemptEmail("ME@TheZoneBio.com", def), true);
-  assert.equal(isExemptEmail("dev-e4e9742e-1c5d-45ad-8b9f-4f7bd57670b4@arca.device", def), true);
-  assert.equal(isExemptEmail("lilyloves@cheriexx.com", def), true);
-  assert.equal(isExemptEmail("dev-a232b89b-b085-42e9-a296-62d8b9df4b6a@arca.device", def), true);
-  assert.equal(isExemptEmail("dev-0e34c5e5-eba1-43b1-b06a-1ce55bfc475f@arca.device", def), false);
-  assert.equal(isExemptEmail("hkson0826@gmail.com", def), false);
-  assert.equal(isExemptEmail("x@notcheriexx.com", def), false);
-  assert.equal(isExemptEmail("", def), false);
-
-  const cfg = limitConfigFrom({ ARCA_CAP_CHERIE_EXEMPT: "0" });
-  assert.equal(cfg.cherieExempt, false);
-  assert.equal(isExemptEmail("lilyloves@cheriexx.com", cfg.exempt), false);
-  assert.equal(isExemptEmail("dev-8fd99012-5968-4102-8178-4d82d2c4dfe3@arca.device", cfg.exempt), false);
-  assert.equal(isExemptEmail("me@thezonebio.com", cfg.exempt), true);
-  assert.equal(cfg.exempt.length, OWNER_EXEMPT.length);
-  assert.equal(def.length, OWNER_EXEMPT.length + CHERIE_ACCOUNTS.length);
+test("account invite exemptions never grant an exemption to a free device ID", () => {
+  const cfg = limitConfigFrom({ ARCA_CAP_EXEMPT: " @partner.test, Friend@Example.test, @arca.device " });
+  assert.equal(isExemptEmail("friend@example.test", cfg.exempt), true);
+  assert.equal(isExemptEmail("SOMEONE@Partner.test", cfg.exempt), true);
+  assert.equal(isExemptEmail("sample@notpartner.test", cfg.exempt), false);
+  assert.equal(isExemptEmail("dev-example123@arca.device", cfg.exempt), false);
+  assert.equal(isExemptEmail("", cfg.exempt), false);
+  assert.deepEqual(limitConfigFrom({}).exempt, []);
 });
 
-test("exempt: env adds entries (both knobs) without dropping defaults", () => {
-  const cfg = limitConfigFrom({ ARCA_CAP_EXEMPT: " Friend@Example.com, @partner.io ,", ARCA_TRANSCRIBE_CAP_EXEMPT: "old@x.com" });
-  assert.equal(isExemptEmail("friend@example.com", cfg.exempt), true);
-  assert.equal(isExemptEmail("a@partner.io", cfg.exempt), true);
-  assert.equal(isExemptEmail("old@x.com", cfg.exempt), true);
-  assert.equal(isExemptEmail("me@thezonebio.com", cfg.exempt), true);
+test("existing extra invite email settings are merged", () => {
+  const cfg = limitConfigFrom({ ARCA_CAP_EXEMPT: "@example.test", ARCA_TRANSCRIBE_CAP_EXEMPT: "old@example.test" });
+  assert.deepEqual(cfg.exempt, ["@example.test", "old@example.test"]);
 });
 
 test("month window starts at KST midnight on the 1st; reset date is next 1st", () => {
