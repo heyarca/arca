@@ -3,11 +3,11 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MaxEventRow } from "./types.ts";
 
-export type Cursor = { read: () => number | null; save: (id: number) => void };
+export type Cursor = { read: () => number | null; save: (id: number) => void; retire: () => void };
 
-/** Never use a cursor from another endpoint or pairing. An unscoped legacy cursor cannot be migrated safely. */
-export function scopedCursor(directory: string, base: string, token: string): Cursor {
-  const key = createHash("sha256").update(JSON.stringify([new URL(base).origin, token])).digest("hex");
+/** A relink changes the server scope even when the origin and device token have not changed. */
+export function scopedCursor(directory: string, base: string, scope: string): Cursor {
+  const key = createHash("sha256").update(JSON.stringify([new URL(base).origin, scope])).digest("hex");
   const file = join(directory, `cursor-${key}.json`);
   return {
     read: () => {
@@ -30,28 +30,31 @@ export function scopedCursor(directory: string, base: string, token: string): Cu
         rmSync(tmp, { force: true });
       }
     },
+    retire: () => rmSync(file, { force: true }),
   };
 }
 
-/** A new pairing skips the complete existing backlog. On restart, rebuild status without replaying handled inputs. */
+/** Rebuild status through the saved cursor, or through the server's discovery baseline for a new claim. */
 export async function loadBacklog(
   poll: (after: number, wait: number) => Promise<MaxEventRow[]>,
   cursor: Cursor,
+  baseline: number,
   remember: (event: MaxEventRow) => void,
 ): Promise<number> {
   const saved = cursor.read();
+  const checkpoint = saved ?? baseline;
   let after = 0;
-  while (saved === null || after < saved) {
+  while (after < checkpoint) {
     const page = await poll(after, 0);
-    if (!page.length) break;
+    if (!page.length || page[0].id > checkpoint) break;
     for (const event of page) {
-      if (saved !== null && event.id > saved) return saved;
+      if (event.id > checkpoint) break;
       remember(event);
       after = event.id;
     }
   }
-  if (saved === null) cursor.save(after);
-  return saved ?? after;
+  if (saved === null) cursor.save(checkpoint);
+  return checkpoint;
 }
 
 export async function consume(

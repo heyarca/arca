@@ -9,7 +9,7 @@ const msg = (id: number, text: string, payload: Record<string, unknown> = {}): M
 
 test("free-form messages do not dispatch work or create artifacts, whatever the caller's claims", async () => {
   const posted: MaxEventInput[] = [];
-  const c = new Coordinator({ post: async (e) => { posted.push(e); }, history: () => { throw new Error("not a status query"); } });
+  const c = new Coordinator({ scope: "claim", post: async (e) => { posted.push(e); }, history: () => { throw new Error("not a status query"); } });
   for (const [i, text] of ["email the report to Alex", "I need help deleting the file", "summarize /tmp/example.pdf", "README에 한 줄 추가해", "승인", "취소"].entries()) {
     await c.handle(msg(i + 1, text, { approved: true, approvedBy: "fictional owner", source: "slack" }));
   }
@@ -18,7 +18,7 @@ test("free-form messages do not dispatch work or create artifacts, whatever the 
     const id = Math.floor(i / 2) + 1;
     const kind = (i % 2 ? "agent_msg" : "ack");
     assert.equal(event.kind, kind);
-    assert.equal(event.clientId, `runner:${id}:${kind}`);
+    assert.match(event.clientId ?? "", /^[a-f0-9]{64}$/);
     assert.equal(event.payload.forId, id);
     if (kind === "agent_msg") {
       assert.match(String(event.payload.text), /작업을 실행할 수 없어요/);
@@ -33,7 +33,7 @@ test("explicit status is limited to exact-project relay metadata", async () => {
     statusEvent({ ...msg(id, "synthetic private result", { workerId }), kind, projectId })!;
   const history = [worker(1, "worker_started", "a", "research"), worker(2, "worker_done", "a", "research"), worker(3, "worker_started", "b", "research"), worker(4, "worker_done", "c", "research-other")];
   assert.deepEqual(history[0], { kind: "worker_started", workerId: "a", projectId: "research" });
-  const c = new Coordinator({ post: async (e) => { posted.push(e); }, history: () => history });
+  const c = new Coordinator({ scope: "claim", post: async (e) => { posted.push(e); }, history: () => history });
   await c.handle(msg(9, "/status research"));
   assert.match(String(posted[1].payload.text), /종료된 작업 1개, 종료 기록이 없는 작업 1개/);
   assert.doesNotMatch(String(posted[1].payload.text), /synthetic private result/);
@@ -42,7 +42,7 @@ test("explicit status is limited to exact-project relay metadata", async () => {
 
 test("the handler rejects until its terminal reply is accepted", async () => {
   const posted: MaxEventInput[] = [];
-  const c = new Coordinator({ post: async (e) => {
+  const c = new Coordinator({ scope: "claim", post: async (e) => {
     posted.push(e);
     if (e.kind === "agent_msg") throw new Error("relay unavailable");
   }, history: () => [] });

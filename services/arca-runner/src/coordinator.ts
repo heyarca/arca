@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { relayStatus, type StatusEvent } from "./status.ts";
 import type { MaxEventInput, MaxEventRow } from "./types.ts";
 
-type Deps = { post: (e: MaxEventInput) => Promise<unknown>; history: () => readonly StatusEvent[] };
+type Deps = { scope: string; post: (e: MaxEventInput) => Promise<unknown>; history: () => readonly StatusEvent[] };
 const PROJECT_STATUS = /^\/status[ \t]+([a-z0-9][a-z0-9_-]{0,63})$/;
 
 export class Coordinator {
@@ -11,7 +12,7 @@ export class Coordinator {
   async handle(e: MaxEventRow): Promise<void> {
     if (e.kind !== "user_msg") return;
     const respond = (kind: "ack" | "agent_msg", payload: Record<string, unknown>, projectId?: string) =>
-      this.d.post({ kind, actor: "coordinator", projectId, payload: { forId: e.id, ...payload }, clientId: `runner:${e.id}:${kind}` });
+      this.d.post({ kind, actor: "coordinator", projectId, payload: { forId: e.id, ...payload }, clientId: createHash("sha256").update(JSON.stringify([this.d.scope, e.id, kind])).digest("hex") });
     await respond("ack", {});
 
     const text = typeof e.payload.text === "string" ? e.payload.text.trim() : "";
