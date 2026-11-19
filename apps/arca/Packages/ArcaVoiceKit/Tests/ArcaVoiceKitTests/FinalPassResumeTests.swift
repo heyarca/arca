@@ -8,14 +8,10 @@ import AVFoundation
 /// back. One tester's phone re-sent the same seven chunks up to 19 times over
 /// five days because every attempt started from chunk 0.
 @Suite(.serialized) struct FinalPassResumeTests {
-    private func withCache<T>(_ body: () async throws -> T) async rethrows -> T {
+    private func withCache<T>(_ body: (UploadResultCache, URL) async throws -> T) async rethrows -> T {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("arca-upload-cache-\(UUID().uuidString)")
-        UploadResultCache.directoryOverride = dir
-        defer {
-            UploadResultCache.directoryOverride = nil
-            try? FileManager.default.removeItem(at: dir)
-        }
-        return try await body()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        return try await body(UploadResultCache(directory: dir), dir)
     }
 
     private func tone(seconds: Double, silences: [ClosedRange<Double>] = []) throws -> URL {
@@ -49,26 +45,28 @@ import AVFoundation
     }
 
     @Test func cacheRoundTripsAndExpires() async throws {
-        try await withCache {
-            #expect(UploadResultCache.load("k") == nil)
-            UploadResultCache.store(Data("{\"segments\":[]}".utf8), for: "k")
-            #expect(UploadResultCache.load("k") == Data("{\"segments\":[]}".utf8))
+        try await withCache { cache, _ in
+            let key = UploadResultCache.Key(accountId: "fictional-a", requestIdentity: Data("fixture".utf8))
+            #expect(cache.load(key) == nil)
+            let body = Data(#"{"segments":[]}"#.utf8)
+            cache.store(body, for: key)
+            #expect(cache.load(key) == body)
             let old = Date.now.addingTimeInterval(-UploadResultCache.maxAge - 60)
-            try FileManager.default.setAttributes([.modificationDate: old],
-                                                  ofItemAtPath: UploadResultCache.fileURL(for: "k").path)
-            #expect(UploadResultCache.load("k") == nil)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: cache.fileURL(for: key).path)
+            #expect(cache.load(key) == nil)
         }
     }
 
     /// The whole point: chunks with a cached answer never reach the network.
     /// The endpoint is unroutable, so any real upload would throw.
     @Test func cachedChunksAreNotUploadedAgain() async throws {
-        try await withCache {
+        try await withCache { cache, _ in
             let source = try tone(seconds: 25, silences: [11.5...12.5])
             defer { try? FileManager.default.removeItem(at: source) }
             let transcriber = OpenAIDiarizedTranscriber(
-                apiKey: "test", endpoint: URL(string: "http://127.0.0.1:9/api/arca/transcribe")!,
-                auth: .arcaCloud, urlSession: URLSession(configuration: .ephemeral))
+                apiKey: "test", endpoint: URL(string: "https://127.0.0.1:9/api/arca/transcribe")!,
+                auth: .arcaCloud, urlSession: URLSession(configuration: .ephemeral),
+                cacheAccountId: "fictional-a", uploadResultCache: cache)
             let hints = TranscriptHints(languageCodes: ["ko"])
 
             // What an earlier attempt got back for each chunk.
@@ -77,9 +75,11 @@ import AVFoundation
             let chunks = try SpeechChunker.export(source, into: dir, target: 300, maxExtension: 30)
             #expect(chunks.count == 1)
             for chunk in chunks {
-                let key = try #require(transcriber.cacheKey(chunk: chunk, channel: .microphone, language: "ko"))
+                let fields = transcriber.requestFields(language: "ko", prompt: OpenAIDiarizedTranscriber.promptHint(hints),
+                                                       keyterms: [], seconds: chunk.duration)
+                let key = try #require(transcriber.cacheKey(channel: .microphone, fingerprint: chunk.fingerprint, fields: fields))
                 let body = #"{"text":"안녕하세요 회의 시작할게요","segments":[{"text":"안녕하세요 회의 시작할게요","start":0.5,"end":3.0}]}"#
-                UploadResultCache.store(Data(body.utf8), for: key)
+                cache.store(Data(body.utf8), for: key)
             }
 
             let transcript = try await transcriber.transcribe(fileURL: source, channel: .microphone, hints: hints)
@@ -88,7 +88,7 @@ import AVFoundation
     }
 
     @Test func withoutTheCacheTheSameRunHitsTheNetwork() async throws {
-        try await withCache {
+        try await withCache { _, _ in
             let source = try tone(seconds: 5)
             defer { try? FileManager.default.removeItem(at: source) }
             let transcriber = OpenAIDiarizedTranscriber(
@@ -101,19 +101,82 @@ import AVFoundation
         }
     }
 
-    @Test func keyChangesWithLanguageAndEngine() throws {
-        let chunk = SpeechChunker.Chunk(index: 0, start: 0, duration: 300,
-                                        url: URL(fileURLWithPath: "/dev/null"), fingerprint: "abc")
-        let whisper = OpenAIDiarizedTranscriber(apiKey: "k", endpoint: URL(string: "https://x.test/t")!, auth: .arcaCloud)
-        let scribe = OpenAIDiarizedTranscriber(apiKey: "k", endpoint: URL(string: "https://x.test/t")!,
-                                               auth: .arcaCloud, backend: .scribe)
-        let ko = whisper.cacheKey(chunk: chunk, channel: .microphone, language: "ko")
-        #expect(ko != whisper.cacheKey(chunk: chunk, channel: .microphone, language: "en"))
-        #expect(ko != scribe.cacheKey(chunk: chunk, channel: .microphone, language: nil))
-        #expect(ko != whisper.cacheKey(chunk: chunk, channel: .systemAudio, language: "ko"))
-        let blank = SpeechChunker.Chunk(index: 0, start: 0, duration: 1, url: URL(fileURLWithPath: "/dev/null"))
-        #expect(whisper.cacheKey(chunk: blank, channel: .microphone, language: "ko") == nil)
+    @Test func cacheIdentityTracksTheActualTranscriptionRequest() throws {
+        let endpoint = URL(string: "https://fixture.invalid/transcribe?mode=one")!
+        func client(model: String = "whisper-1", url: URL? = nil,
+                    auth: OpenAIDiarizedTranscriber.Auth = .arcaCloud,
+                    backend: OpenAIDiarizedTranscriber.Backend = .whisper,
+                    account: String? = "fictional-account") -> OpenAIDiarizedTranscriber {
+            .init(apiKey: "fixture-secret", model: model, endpoint: url ?? endpoint,
+                  auth: auth, backend: backend, cacheAccountId: account)
+        }
+        func key(_ client: OpenAIDiarizedTranscriber, language: String? = "ko", prompt: String? = "private prompt",
+                 terms: [String] = [], channel: CaptureChannel = .microphone,
+                 audio: String = "content-hash-a") -> UploadResultCache.Key? {
+            let fields = client.requestFields(language: language, prompt: prompt, keyterms: terms, seconds: 5)
+            return client.cacheKey(channel: channel, fingerprint: audio, fields: fields)
+        }
+        let baseline = try #require(key(client()))
+        #expect(baseline == key(client()))
+        #expect(baseline != key(client(account: "another-fictional-account")))
+        #expect(baseline != key(client(), language: "en"))
+        #expect(baseline != key(client(), prompt: "other private prompt"))
+        #expect(baseline != key(client(), channel: .systemAudio))
+        #expect(baseline != key(client(), audio: "content-hash-b"))
+        #expect(baseline != key(client(model: "different-model")))
+        #expect(baseline != key(client(url: URL(string: "https://fixture.invalid/transcribe?mode=two")!)))
+        #expect(baseline != key(client(url: URL(string: "https://fixture.invalid/other?mode=one")!)))
+        #expect(baseline != key(client(auth: .openAIKey)))
+        #expect(key(client(account: nil)) == nil)
+        #expect(key(client(), audio: "") == nil)
+        #expect(key(client(url: URL(string: "https://fake:password@fixture.invalid/transcribe")!)) == nil)
+        let scribe = client(backend: .scribe)
+        let scribeKey = try #require(key(scribe, language: nil, prompt: nil, terms: ["private glossary A"]))
+        #expect(scribeKey != baseline)
+        #expect(scribeKey != key(scribe, language: nil, prompt: nil, terms: ["private glossary B"]))
+        #expect(!scribeKey.taskDescription.contains("private glossary"))
+        #expect(!scribeKey.taskDescription.contains("fictional-account"))
+        #expect(!scribeKey.taskDescription.contains("fixture-secret"))
     }
+
+    @Test func recoveredResponseRemainsWithRequestAccountAfterSwitch() async throws {
+        try await withCache { cache, directory in
+            let endpoint = URL(string: "https://fixture.invalid/transcribe")!
+            let http = try #require(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
+            let audio = try tone(seconds: 1)
+            defer { try? FileManager.default.removeItem(at: audio) }
+            let exportDir = directory.appendingPathComponent("chunks", isDirectory: true)
+            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            let chunks = try SpeechChunker.export(audio, into: exportDir)
+            let chunk = try #require(chunks.first)
+            func key(_ account: String) throws -> UploadResultCache.Key {
+                let client = OpenAIDiarizedTranscriber(apiKey: "fixture", endpoint: endpoint, auth: .arcaCloud,
+                                                       cacheAccountId: account, uploadResultCache: cache)
+                let fields = client.requestFields(language: "ko", prompt: "fixture prompt", keyterms: [], seconds: chunk.duration)
+                return try #require(client.cacheKey(channel: .microphone, fingerprint: chunk.fingerprint, fields: fields))
+            }
+            let uploadKey = try key("fictional-a")
+            let savedTaskDescription = uploadKey.taskDescription
+            let activeAccountAfterRelaunch = try key("fictional-b")
+            let answer = Data("fixture private response for A".utf8)
+
+            // Legacy task callbacks and on-disk entries are never adopted by an account.
+            let legacyLabel = "fixture.invalid|whisper-1|whisper|ko|microphone|\(chunk.fingerprint)"
+            try answer.write(to: directory.appendingPathComponent("legacy.json"))
+            cache.storeRecoveredResponse(answer, taskDescription: legacyLabel, response: http, error: nil)
+            #expect(cache.load(uploadKey) == nil)
+            #expect(cache.load(activeAccountAfterRelaunch) == nil)
+            #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("legacy.json").path))
+
+            cache.storeRecoveredResponse(answer, taskDescription: savedTaskDescription, response: http,
+                                         error: URLError(.cancelled))
+            #expect(cache.load(uploadKey) == nil)
+            cache.storeRecoveredResponse(answer, taskDescription: savedTaskDescription, response: http, error: nil)
+            #expect(cache.load(activeAccountAfterRelaunch) == nil)
+            #expect(cache.load(try key("fictional-a")) == answer)
+        }
+    }
+
 }
 
 @Suite struct FailureEventTests {

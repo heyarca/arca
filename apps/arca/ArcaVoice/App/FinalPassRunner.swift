@@ -101,6 +101,9 @@ enum FinalPassRunner {
         announceFailure: Bool = false,
         urgent: Bool = false
     ) {
+        let accountId = ArcaVoiceApp.activeAccountId
+        // A selection change does not reopen the recording store until relaunch.
+        guard AccountStore.currentAccountId() == accountId else { return }
         let dir = record.directoryName
         guard inFlight[dir] == nil else {
             DebugTrace.log("final pass: already running for \(dir), skipping")
@@ -141,7 +144,8 @@ enum FinalPassRunner {
             // and the retries piled on more.
             guard await acquireSlot(dir, urgent: urgent) else { return }
             defer { releaseSlot() }
-            guard !Task.isCancelled, inFlight[dir] == token else { return }
+            guard !Task.isCancelled, inFlight[dir] == token,
+                  AccountStore.currentAccountId() == accountId else { return }
             lastProgress[dir] = .now
             FinalPassStatus.shared.set(dir, .preparing)
             #if os(iOS)
@@ -159,7 +163,8 @@ enum FinalPassRunner {
                 return
             }
             let files = await compactRecordingFiles(record: record, files: files)
-            guard !Task.isCancelled, inFlight[dir] == token else { return }
+            guard !Task.isCancelled, inFlight[dir] == token,
+                  AccountStore.currentAccountId() == accountId else { return }
             // Audio that can't even be opened (a recording killed mid-write
             // months ago, before crash-safe capture) never transcribes, and
             // retrying it on every launch is what filled the lock screen with
@@ -173,7 +178,7 @@ enum FinalPassRunner {
                           ownerName: ownerName, languageHints: languageHints,
                           rosterSnapshots: rosterSnapshots,
                           recordingStartedAt: recordingStartedAt, engine: engine,
-                          announceFailure: announceFailure, token: token)
+                          announceFailure: announceFailure, token: token, accountId: accountId)
         }
     }
 
@@ -282,7 +287,8 @@ enum FinalPassRunner {
         recordingStartedAt: Date?,
         engine: TranscriptionEngine?,
         announceFailure: Bool,
-        token: UUID
+        token: UUID,
+        accountId: String
     ) async {
         // Nothing to transcribe if nothing was captured. A meeting recorded off
         // a virtual input (BlackHole, a Zoom/Teams audio device) is exact
@@ -311,7 +317,7 @@ enum FinalPassRunner {
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         guard let pipeline = EngineFactory.processingPipeline(
-            engine: engine, includeOnDeviceFallback: !hasUsableLive) else {
+            engine: engine, includeOnDeviceFallback: !hasUsableLive, accountId: accountId) else {
             await summarizeLiveTranscriptOnly(record: record, ownerName: ownerName)
             return
         }
@@ -338,13 +344,15 @@ enum FinalPassRunner {
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback,
                 onTranscribed: { transcript in
                     await MainActor.run {
-                        guard inFlight[pending.directoryName] == token else { return }
+                        guard inFlight[pending.directoryName] == token,
+                              AccountStore.currentAccountId() == accountId else { return }
                         saveEarlyTranscript(transcript, to: pending)
                     }
                 })
             // Replaced by a fresh pass while this one was waiting: whatever it
             // got back is from a torn-down upload and must not be written.
             try Task.checkCancellation()
+            guard AccountStore.currentAccountId() == accountId else { return }
 
             // The on-device transcript is the only copy of what was said.
             // Replace it ONLY once the cloud pass has actually produced
@@ -945,7 +953,8 @@ enum FinalPassRunner {
                       languageHints: [String],
                       engine: TranscriptionEngine? = nil,
                       userInitiated: Bool = false) -> Bool {
-        guard record.state != .recording,
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              record.state != .recording,
               record.directoryName != AppServices.shared.coordinator.activeDirectoryName else { return false }
         // Running, unless it has stopped moving: a pass suspended mid-upload
         // never resumes on its own, and it used to hold the slot forever, so

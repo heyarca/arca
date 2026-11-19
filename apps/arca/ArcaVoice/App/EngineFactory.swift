@@ -69,12 +69,14 @@ enum EngineFactory {
     /// on the invite), then whisper (the user's own OpenAI key, else ARCA
     /// Cloud) when Scribe fails. Scribe leads even with an OpenAI key — see
     /// `OpenAIDiarizedTranscriber.cloudEngines`. nil when no engine can run.
-    static func cloudTranscriber(loopFallback: (any FinalTranscriber)? = nil) -> (any FinalTranscriber)? {
+    static func cloudTranscriber(loopFallback: (any FinalTranscriber)? = nil,
+                                 cacheAccountId: String? = nil) -> (any FinalTranscriber)? {
         let engines = OpenAIDiarizedTranscriber.cloudEngines(
             openAIKey: KeychainStore.get(.openAI), elevenLabsKey: KeychainStore.get(.elevenLabs),
             inviteToken: ArcaCloud.inviteToken,
             arcaCloudURL: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
-            loopFallback: loopFallback)
+            loopFallback: loopFallback,
+            cacheAccountId: cacheAccountId)
         guard let base = engines.scribe else { return engines.whisper }
         var scribe: any FinalTranscriber = base
         if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {
@@ -148,7 +150,8 @@ enum EngineFactory {
     ///   duplicated work; promoting the stored segments is free. See
     ///   `FinalPassRunner`, which makes that call per session.
     static func processingPipeline(engine: TranscriptionEngine? = nil,
-                                   includeOnDeviceFallback: Bool = true) -> ProcessingPipeline? {
+                                   includeOnDeviceFallback: Bool = true,
+                                   accountId: String) -> ProcessingPipeline? {
         let finalTranscriber: any FinalTranscriber
         switch (engine ?? transcriptionEngine, includeOnDeviceFallback) {
         case (.localFree, true):
@@ -161,7 +164,10 @@ enum EngineFactory {
         case let (.cloudDiarized, includeFallback):
             // A looped whisper chunk goes on-device on its own; without the
             // on-device engine it fails the pass and the live transcript stays.
-            guard let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil)
+            // ARCA, ARCA Beta and ARCA-Test do not share the launch store.
+            let cacheAccountId = "\(ArcaEdition.dataFolderName):\(accountId)"
+            guard let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
+                                               cacheAccountId: cacheAccountId)
             else { return nil }
             finalTranscriber = includeFallback
                 ? FallbackTranscriber(primary: cloud,

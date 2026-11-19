@@ -82,11 +82,11 @@ public final class BackgroundUploader: NSObject, @unchecked Sendable {
     ///   the task's `taskDescription`, which `nsurlsessiond` keeps across a
     ///   relaunch, so the result of a transfer iOS finished while ARCA was dead
     ///   is kept for the next pass instead of thrown away.
-    public func upload(_ request: URLRequest, bodyFile: URL, cacheKey: String? = nil) async throws -> (Data, URLResponse) {
+    public func upload(_ request: URLRequest, bodyFile: URL, cacheKey: UploadResultCache.Key? = nil) async throws -> (Data, URLResponse) {
         let task = session.uploadTask(with: request, fromFile: bodyFile)
         // Always set, so the launch sweep below can tell this build's tasks
         // from the unlabeled leftovers of older ones.
-        task.taskDescription = cacheKey ?? Self.uncachedMarker
+        task.taskDescription = cacheKey?.taskDescription ?? Self.uncachedMarker
         let waiter = Waiter()
         bodies.withLock { $0[task.taskIdentifier] = Data() }
         return try await withTaskCancellationHandler {
@@ -145,10 +145,8 @@ extension BackgroundUploader: URLSessionDataDelegate {
             // No waiter: this task finished while the app was not running (or
             // after its pass was cancelled). Keep a good answer for the next
             // pass — it was paid for — instead of re-uploading the chunk.
-            if error == nil, let key = task.taskDescription, !key.isEmpty, key != Self.uncachedMarker,
-               let status = (task.response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) {
-                UploadResultCache.store(body, for: key)
-            }
+            UploadResultCache.shared.storeRecoveredResponse(
+                body, taskDescription: task.taskDescription, response: task.response, error: error)
             return
         }
         waiter.continuation = nil

@@ -72,6 +72,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     let auth: Auth
     let backend: Backend
     private let urlSession: URLSession
+    private let cacheAccountId: String?
+    private let uploadResultCache: UploadResultCache
     /// Runs over one chunk whose whisper result was a repetition loop (see
     /// `isRepetitionLoop`). Without it that chunk fails the whole pass.
     private let loopFallback: (any FinalTranscriber)?
@@ -83,7 +85,9 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         auth: Auth = .openAIKey,
         backend: Backend = .whisper,
         urlSession: URLSession = .shared,
-        loopFallback: (any FinalTranscriber)? = nil
+        loopFallback: (any FinalTranscriber)? = nil,
+        cacheAccountId: String? = nil,
+        uploadResultCache: UploadResultCache = .shared
     ) {
         self.apiKey = apiKey
         self.model = backend == .scribe ? "scribe_v2" : model
@@ -92,6 +96,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         self.backend = backend
         self.urlSession = urlSession
         self.loopFallback = loopFallback
+        self.cacheAccountId = cacheAccountId
+        self.uploadResultCache = uploadResultCache
     }
 
     public func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
@@ -118,6 +124,10 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             throw OpenAITranscriptionError.chunking(error.localizedDescription)
         }
 
+        let scribe = backend == .scribe
+        let language = scribe ? nil : Self.resolvedLanguage(hints)
+        let prompt = scribe ? nil : Self.promptHint(hints)
+        let keyterms = scribe ? Self.keyterms(hints) : []
         var pieces: [(chunk: SpeechChunker.Chunk, transcript: Transcript)] = []
         TranscriptionProgress.report(file: fileURL, done: 0, total: chunks.count)
         for batchStart in stride(from: 0, to: chunks.count, by: Self.maxConcurrentUploads) {
@@ -125,18 +135,14 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             let done = try await withThrowingTaskGroup(of: (SpeechChunker.Chunk, Transcript).self) { group in
                 for chunk in batch {
                     group.addTask {
-                        let scribe = backend == .scribe
                         var transcript: Transcript
                         do {
-                            let language = scribe ? nil : Self.resolvedLanguage(hints)
-                            let key = cacheKey(chunk: chunk, channel: channel, language: language)
                             transcript = try await withTransientRetry(delays: Self.retryDelays) {
                                 try await transcribeSingle(fileURL: chunk.url, channel: channel,
                                                            language: language,
-                                                           prompt: scribe ? nil : Self.promptHint(hints),
-                                                           keyterms: scribe ? Self.keyterms(hints) : [],
+                                                           prompt: prompt, keyterms: keyterms,
                                                            seconds: chunk.duration,
-                                                           cacheKey: key)
+                                                           fingerprint: chunk.fingerprint)
                             }
                         } catch OpenAITranscriptionError.repetitionLoop where loopFallback != nil {
                             // Only this chunk goes to the next engine; its
@@ -176,7 +182,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                     speakerLabel: segment.speakerLabel.map { "\(piece.chunk.index + 1)/\($0)" }))
             }
         }
-        let language = pieces.first { !($0.transcript.languageCode ?? "").isEmpty }?.transcript.languageCode
+        let outputLanguage = pieces.first { !($0.transcript.languageCode ?? "").isEmpty }?.transcript.languageCode
         // Logged once per channel with the whole duration, not per chunk —
         // billing follows the audio, so counting chunks would inflate it.
         let provider = switch auth {
@@ -187,7 +193,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         AIUsageLog.appendAudio(provider: provider, model: model,
                                source: "transcribe-\(channel.rawValue)",
                                seconds: chunks.reduce(0) { $0 + $1.duration })
-        return Transcript(channel: channel, segments: segments, languageCode: language)
+        return Transcript(channel: channel, segments: segments, languageCode: outputLanguage)
     }
 
     /// Re-transcribes, with no language hint, the stretches of `chunk` where
@@ -234,26 +240,56 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         return result.sorted { $0.start < $1.start }
     }
 
-    /// Identifies one chunk's request for `UploadResultCache`: same audio, same
-    /// engine, same language → same answer. Nil for a chunk with no fingerprint
-    /// (nothing to match on).
-    func cacheKey(chunk: SpeechChunker.Chunk, channel: CaptureChannel, language: String?) -> String? {
-        guard !chunk.fingerprint.isEmpty else { return nil }
-        return [endpoint.host ?? "", model, backend == .scribe ? "scribe" : "whisper",
-                language ?? "auto", channel.rawValue, chunk.fingerprint].joined(separator: "|")
+    // The cache follows the effective form, not the raw hints. Both the
+    // multipart encoder and this identity use the same resolved fields.
+    struct ChunkRequestIdentity: Encodable {
+        let endpoint: String
+        let provider: String
+        let channel: String
+        let fingerprint: String
+        let fields: [[String]]
+    }
+
+    func cacheKey(channel: CaptureChannel, fingerprint: String,
+                  fields: [(String, String)]) -> UploadResultCache.Key? {
+        guard let cacheAccountId, !cacheAccountId.isEmpty, !fingerprint.isEmpty,
+              var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: true),
+              url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else { return nil }
+        url.fragment = nil
+        guard let endpointIdentity = url.string else { return nil }
+        let provider = switch auth {
+        case .arcaCloud: "arca-cloud"
+        case .elevenLabsKey: "elevenlabs"
+        case .openAIKey: "openai"
+        }
+        let identity = ChunkRequestIdentity(endpoint: endpointIdentity, provider: provider,
+            channel: channel.rawValue, fingerprint: fingerprint, fields: fields.map { [$0.0, $0.1] })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let encoded = try? encoder.encode(identity) else { return nil }
+        return UploadResultCache.Key(accountId: cacheAccountId, requestIdentity: encoded)
+    }
+
+    func requestFields(language: String?, prompt: String?, keyterms: [String],
+                       seconds: TimeInterval) -> [(String, String)] {
+        Self.formFields(model: model, language: language, prompt: prompt,
+            engine: backend == .scribe ? "scribe" : nil, scribeDirect: auth == .elevenLabsKey,
+            keyterms: keyterms, autoLanguageToken: auth == .arcaCloud && backend == .whisper ? "auto" : nil,
+            audioSeconds: auth == .arcaCloud ? seconds : nil)
     }
 
     private func transcribeSingle(fileURL: URL, channel: CaptureChannel,
                                   language: String?, prompt: String?, keyterms: [String],
-                                  seconds: TimeInterval, cacheKey: String? = nil) async throws -> Transcript {
-        // Done on an earlier attempt (or finished by the system while ARCA was
-        // killed): reuse it rather than paying to send the chunk again.
-        if let cacheKey, let cached = UploadResultCache.load(cacheKey) {
+                                  seconds: TimeInterval, fingerprint: String? = nil) async throws -> Transcript {
+        let fields = requestFields(language: language, prompt: prompt, keyterms: keyterms, seconds: seconds)
+        let cacheKey = fingerprint.flatMap { self.cacheKey(channel: channel, fingerprint: $0, fields: fields) }
+        if let cacheKey, let cached = uploadResultCache.load(cacheKey) {
             if let transcript = try? Self.decodeTranscript(from: cached, channel: channel,
                                                            rejectLoops: backend == .whisper) {
                 return transcript
             }
-            UploadResultCache.remove(cacheKey)
+            uploadResultCache.remove(cacheKey)
         }
         let boundary = "arca-\(UUID().uuidString)"
 
@@ -271,22 +307,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         // Streamed to disk, never assembled in memory — see writeMultipartFile.
-        let bodyFile = try Self.writeMultipartFile(
-            boundary: boundary,
-            audioURL: fileURL,
-            model: model,
-            language: language,
-            prompt: prompt,
-            engine: backend == .scribe ? "scribe" : nil,
-            scribeDirect: auth == .elevenLabsKey,
-            keyterms: keyterms,
-            // ARCA Cloud defaults a missing language to Korean; "auto" is how
-            // the gap pass asks it to detect instead.
-            autoLanguageToken: auth == .arcaCloud && backend == .whisper ? "auto" : nil,
-            // ARCA Cloud's usage record ("time spent with ARCA"); OpenAI
-            // itself rejects fields it doesn't know.
-            audioSeconds: auth == .arcaCloud ? seconds : nil
-        )
+        let bodyFile = try Self.writeMultipartFile(boundary: boundary, audioURL: fileURL, fields: fields)
         defer { try? FileManager.default.removeItem(at: bodyFile) }
 
         let (data, response): (Data, URLResponse)
@@ -316,7 +337,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         }
 
         let transcript = try Self.decodeTranscript(from: data, channel: channel, rejectLoops: backend == .whisper)
-        if let cacheKey { UploadResultCache.store(data, for: cacheKey) }
+        if let cacheKey { uploadResultCache.store(data, for: cacheKey) }
         return transcript
     }
 
@@ -430,11 +451,16 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         autoLanguageToken: String? = nil,
         audioSeconds: TimeInterval? = nil
     ) throws -> URL {
+        try writeMultipartFile(boundary: boundary, audioURL: audioURL,
+            fields: formFields(model: model, language: language, prompt: prompt,
+                engine: engine, scribeDirect: scribeDirect, keyterms: keyterms,
+                autoLanguageToken: autoLanguageToken, audioSeconds: audioSeconds))
+    }
+
+    private static func writeMultipartFile(boundary: String, audioURL: URL, fields: [(String, String)]) throws -> URL {
         let fileName = audioURL.lastPathComponent
         var prologue = Data()
-        for (name, value) in formFields(model: model, language: language, prompt: prompt,
-                                        engine: engine, scribeDirect: scribeDirect, keyterms: keyterms,
-                                        autoLanguageToken: autoLanguageToken, audioSeconds: audioSeconds) {
+        for (name, value) in fields {
             prologue.appendString("--\(boundary)\r\n")
             prologue.appendString("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
             prologue.appendString("\(value)\r\n")
@@ -734,25 +760,26 @@ extension OpenAIDiarizedTranscriber {
     /// key else the invite, is only the fallback, and a looped whisper chunk
     /// goes to `loopFallback`.
     public static func cloudEngines(openAIKey: String?, elevenLabsKey: String?, inviteToken: String?,
-                                    arcaCloudURL: URL, loopFallback: (any FinalTranscriber)? = nil)
+                                    arcaCloudURL: URL, loopFallback: (any FinalTranscriber)? = nil,
+                                    cacheAccountId: String? = nil)
         -> (scribe: OpenAIDiarizedTranscriber?, whisper: OpenAIDiarizedTranscriber?) {
         func present(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
         let scribe: OpenAIDiarizedTranscriber?
         if let key = present(elevenLabsKey) {
             scribe = OpenAIDiarizedTranscriber(apiKey: key, endpoint: elevenLabsURL, auth: .elevenLabsKey,
-                                               backend: .scribe)
+                                               backend: .scribe, cacheAccountId: cacheAccountId)
         } else if let invite = present(inviteToken) {
             scribe = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
-                                               backend: .scribe)
+                                               backend: .scribe, cacheAccountId: cacheAccountId)
         } else {
             scribe = nil
         }
         let whisper: OpenAIDiarizedTranscriber?
         if let key = present(openAIKey) {
-            whisper = OpenAIDiarizedTranscriber(apiKey: key, loopFallback: loopFallback)
+            whisper = OpenAIDiarizedTranscriber(apiKey: key, loopFallback: loopFallback, cacheAccountId: cacheAccountId)
         } else if let invite = present(inviteToken) {
             whisper = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
-                                                loopFallback: loopFallback)
+                                                loopFallback: loopFallback, cacheAccountId: cacheAccountId)
         } else {
             whisper = nil
         }
