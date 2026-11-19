@@ -35,6 +35,12 @@ public struct SessionWire: Codable, Sendable {
     public var decisionsJSON: Data?
     public var actionItemsJSON: Data?
 
+    /// Recording and processing rows stay local, even if they have words.
+    public static func forFinishedSession(_ session: RecordingSession) -> Self? {
+        guard session.state == .ready, !session.segments.isEmpty || session.note != nil else { return nil }
+        return Self(session)
+    }
+
     public init(_ session: RecordingSession) {
         uid = session.directoryName
         title = session.title

@@ -42,14 +42,14 @@
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device.</string>
+	<string>Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Arca saves the meals you mention and your focus measurements to Apple Health.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record.</string>
+	<string>Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Arca reads the screenshot you just took and turns it into to-dos.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Arca turns what you recorded or said into text.</string>
+	<string>Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable.</string>
 </dict>
 </plist>

@@ -19,26 +19,31 @@ enum IslandTalk {
         // recording's tap. The island shows the stop button in that state.
         guard !AudioSessionArbiter.isRecordingClaimed, !running else { return true }
         running = true
-        defer { running = false }
+        defer {
+            voice.onAutoFinish = nil
+            if voice.isListening { voice.stopListening() }
+            running = false
+        }
 
+        var heard = "", auto: String?
+        voice.onAutoFinish = { auto = $0 }
         await voice.startListening()
-        guard voice.isListening else {
+        guard !Task.isCancelled else { return true }
+        guard voice.isListening || auto != nil else {
             DebugTrace.log("island talk: listening refused — \(voice.permissionProblem ?? voice.notice ?? "unknown")")
             return false
         }
         island.note(L("Arca가 듣고 있어요!", "Arca is listening!"), for: 30, alert: true)
 
-        var heard = "", auto: String?
-        voice.onAutoFinish = { auto = $0 }
         let started = Date.now
         var changed = started
-        while voice.isListening, auto == nil,
+        while !Task.isCancelled, voice.isListening, auto == nil,
               !VoiceReply.listeningDone(heard: heard, startedAt: started, lastChangeAt: changed, now: .now) {
             try? await Task.sleep(for: .milliseconds(200))
             if voice.liveTranscript != heard { heard = voice.liveTranscript; changed = .now }
         }
-        voice.onAutoFinish = nil
-        let raw = auto ?? (voice.isListening ? voice.stopListening() : heard)
+        guard !Task.isCancelled else { return true }
+        let raw = auto ?? voice.stopListening()
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             island.note(L("못 들었어요. 다시 눌러 주세요.", "Didn't catch that. Tap again."), for: 6)
@@ -50,7 +55,10 @@ enum IslandTalk {
         voice.speak(reply)
         // Stay alive until the reply has been spoken (iOS may suspend us after).
         let deadline = Date.now.addingTimeInterval(30)
-        while voice.isSpeaking, Date.now < deadline { try? await Task.sleep(for: .milliseconds(250)) }
+        while !Task.isCancelled, voice.isSpeaking, Date.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        if Task.isCancelled { voice.stopSpeaking() }
         return true
     }
 }

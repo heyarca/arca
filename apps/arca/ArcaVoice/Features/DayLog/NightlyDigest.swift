@@ -180,8 +180,7 @@ final class NightlyDigest {
             do {
                 let insight = try await DailyInsightGenerator(apiKey: key, model: model)
                     .generate(dayMarkdown: sections,
-                              dayLabel: dayLabel,
-                              focusLine: focusLine())
+                              dayLabel: dayLabel)
                 if !insight.isEmpty || !insight.headline.isEmpty {
                     insightMarkdown = DailyInsightGenerator.markdown(insight)
                 }
@@ -253,23 +252,6 @@ final class NightlyDigest {
         lines.append("")
 
         return lines.joined(separator: "\n")
-    }
-
-    /// A line about how the day felt physically, when the phone has measured it.
-    private func focusLine() -> String? {
-        let vitals = VitalsEngine.shared
-        var parts: [String] = []
-        if let readiness = vitals.today?.scores.readiness {
-            parts.append("readiness \(readiness)/100")
-        }
-        if let sleep = vitals.today?.metrics.sleep, sleep.asleepMinutes > 0 {
-            parts.append("slept \(sleep.asleepMinutes) minutes")
-        }
-        let ledger = vitals.ledger.current
-        if ledger.zoneMinutes > 0 {
-            parts.append("\(ledger.zoneMinutes) minutes of focus, \(ledger.absorbed) interruptions absorbed")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     /// Never nil anymore: without a linked Obsidian vault the notes go to the

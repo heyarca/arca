@@ -57,15 +57,15 @@
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>Arca adds events from your email to your calendar.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device.</string>
+	<string>Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Arca saves the meals you mention and your focus measurements to Apple Health.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record.</string>
+	<string>Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Arca reads the screenshot you just took and turns it into to-dos.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Arca turns what you recorded or said into text.</string>
+	<string>Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIAppFonts</key>

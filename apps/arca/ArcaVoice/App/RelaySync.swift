@@ -103,38 +103,6 @@ final class RelaySync {
         #endif
     }
 
-    // MARK: - Live session (transcript while still recording)
-
-    /// Pushes the recording in progress to `live/<uid>.json` so the Mac mini
-    /// can read the conversation within a minute instead of after the final
-    /// pass and the next foreground sync. Separate directory on purpose:
-    /// `sessions/` is the shared library every device imports, and a row in
-    /// `.recording` there would look like a killed recording to the Mac app.
-    /// Returns the new blob sha (pass it back next time), or the old one on
-    /// failure — a live push is best-effort and never blocks recording.
-    func pushLive(_ session: RecordingSession, sha: String?) async -> String? {
-        guard let relay = GitHubRelay() else { return sha }
-        var wire = SessionWire(session)
-        wire.updatedAt = .now
-        // The row's duration is only set at stop; readers window by it.
-        if wire.duration == 0 {
-            wire.duration = max(Date.now.timeIntervalSince(session.createdAt),
-                                wire.segments.map(\.end).max() ?? 0)
-        }
-        let path = "live/\(session.directoryName).json"
-        let message = "live session from \(Self.deviceName)"
-        do {
-            return try await relay.push(wire, path: path, sha: sha, message: message)
-        } catch GitHubRelay.RelayError.conflict {
-            // A resumed recording (or a lost response) left the file there.
-            guard let remote = try? await relay.pull(SessionWire.self, path: path) else { return nil }
-            return try? await relay.push(wire, path: path, sha: remote.sha, message: message)
-        } catch {
-            DebugTrace.log("relay: live push failed — \(error)")
-            return sha
-        }
-    }
-
     /// Tasks only: pull → merge → push when something changed. Cheap enough to
     /// poll every few seconds while a Mac mini hand-off is out, so its card
     /// moves (보냄 → 하는 중 → 완료) without waiting for the next full sync.
@@ -211,10 +179,9 @@ final class RelaySync {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        for session in localByUID.values
-        where session.state == .ready && (!session.segments.isEmpty || session.note != nil) {
-            let wire = SessionWire(session)
-            guard let blob = try? encoder.encode(wire) else { continue }
+        for session in localByUID.values {
+            guard let wire = SessionWire.forFinishedSession(session),
+                  let blob = try? encoder.encode(wire) else { continue }
             let digest = SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined()
             let filename = "\(session.directoryName).json"
             guard pushedHashes[filename] != digest else { continue }
@@ -366,10 +333,10 @@ final class RelaySync {
     /// Apple Health is for the phone to pick it up here.
     private func syncVitals(relay: GitHubRelay) async {
         let engine = VitalsEngine.shared
-        guard engine.isEnabled else { return }
-        let changed = await VitalsRelay.sync(relay: relay,
-                                             share: engine.shareToRelay,
-                                             deviceName: Self.deviceName)
+        guard !ArcaEdition.isBeta else { return }
+        let changed = await VitalsRelay.sync(relay: relay, deviceName: Self.deviceName) {
+            engine.isEnabled && engine.shareToRelay
+        }
         if changed { engine.reloadAfterRelay() }
     }
 

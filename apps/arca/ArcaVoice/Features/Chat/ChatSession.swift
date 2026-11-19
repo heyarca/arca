@@ -205,7 +205,6 @@ final class ChatSession {
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
-        IntentTagger.tag(text, surface: voice ? "voice" : "chat")
         if voice, VoiceReply.isOutward(text) {
             startTask(title: String(text.prefix(60)), kind: .send, ack: VoiceReply.approvalAck,
                       request: text, sibling: nil)
@@ -296,8 +295,6 @@ final class ChatSession {
         context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId,
                                     imageData: imageData, taskUIDs: taskIDs))
         try? context.save()
-        Analytics.content("chat_message", ["role": role, "text": text,
-                                           "conversation_id": conversationId, "has_image": imageData != nil])
         // A finished reply is when a chat gets its title and a project
         // suggestion — the sidebar never waits on the model for either.
         if role == "assistant" {
@@ -374,9 +371,6 @@ final class ChatSession {
         // aren't part of what this turn answers.
         let history = messages.filter { !$0.isPending }
         var memoryBlock = MemoryPrompt.systemBlock(facts: memoryFacts(), brain: BrainClient.cachedContext)
-        // Today's measured body rides every turn, so "지금 컨디션 어때?" is answered
-        // from Apple Health instead of guessed at. Empty when nothing's measured.
-        memoryBlock += VitalsEngine.shared.chatContextBlock()
         // How ARCA itself works + the user's real settings, so "통화도
         // 자동 녹음돼?" gets the app's answer, not generic advice.
         memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()

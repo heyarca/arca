@@ -717,8 +717,8 @@ struct VitalsView: View {
                         .foregroundStyle(.white.opacity(0.3))
                         #endif
                 } else {
-                    Text(L("며칠 기록이 쌓이면 수면과 몰입 시간에 대한 조언을 받을 수 있어요.",
-                           "After a few days of records, you can get advice on sleep and focus time."))
+                    Text(L("건강 기록은 일반 채팅이나 AI 조언 요청에 자동으로 첨부되지 않아요.",
+                           "Arca no longer sends health records to generate AI advice or with regular chats."))
                         #if os(macOS)
                         .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim)
@@ -729,27 +729,6 @@ struct VitalsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Button {
-                    Task { await vitals.runCoach() }
-                } label: {
-                    Label(vitals.isCoaching ? L("기록을 읽는 중이에요", "Reading your records")
-                                            : L("조언 받기", "Get advice"),
-                          systemImage: vitals.isCoaching ? "hourglass" : "wand.and.stars")
-                        #if os(macOS)
-                        .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
-                        #else
-                        .font(.system(.caption, design: .rounded, weight: .bold))
-                        #endif
-                        .padding(.horizontal, ArcaSpacing.lg)
-                        .padding(.vertical, 8)
-                        #if os(macOS)
-                        .background(ArcaTheme.surface3, in: Capsule())
-                        #else
-                        .background(.white.opacity(0.10), in: Capsule())
-                        #endif
-                }
-                .buttonStyle(.arcaPress)
-                .disabled(vitals.isCoaching)
             }
         }
     }
@@ -800,8 +779,8 @@ struct VitalsView: View {
                 #else
                 .font(.system(.callout, design: .rounded, weight: .bold))
                 #endif
-            Text(L("수면, 심박, HRV, 활동으로 몰입 준비도와 스트레스를 계산해요. 데이터는 이 기기에만 있고, 맥에는 요약만 보내요.",
-                   "Arca uses sleep, heart rate, HRV and activity to work out readiness and stress. Your data stays on this device. Only a summary goes to your Mac."))
+            Text(L("수면, 심박, HRV, 활동으로 기기에서 몰입 준비도와 스트레스를 계산해요. GitHub 동기화 권한은 설정에서 별도로 선택할 수 있어요.",
+                   "Arca uses sleep, heart rate, HRV and activity to work out readiness and stress on-device. You can allow GitHub sync separately in Settings."))
                 #if os(macOS)
                 .arcaTypography(size: 13, lineHeight: 18)
                 .foregroundStyle(ArcaTheme.dim)
@@ -914,8 +893,8 @@ struct VitalsView: View {
                     stepRow(2, L("아이폰 Arca › 컨디션에서 Apple 건강 허용하기", "In iPhone Arca › Condition, allow Apple Health"), done: false, link: nil)
                     stepRow(3, L("설정 › 계정에서 같은 계정인지 확인하기", "Check both use the same account in Settings › Account"), done: false, link: nil)
                 }
-                Text(L("허용하면 1분 안에 수면, 심박, HRV, 걸음, 운동 기록이 여기에 보여요.",
-                       "Once allowed, sleep, heart rate, HRV, steps and workouts show up here within a minute."))
+                Text(L("두 기기에 같은 비공개 GitHub 저장소가 설정되어 있으면 각 기기의 설정에서 바이탈 동기화를 켤 수 있어요.",
+                       "If both devices are configured with the same private GitHub repository, enable vitals sync in Settings on each device."))
                     .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
             }
         }

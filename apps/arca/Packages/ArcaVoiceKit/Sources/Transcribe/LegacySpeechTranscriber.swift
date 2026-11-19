@@ -3,12 +3,9 @@ import Speech
 import AVFoundation
 import ArcaVoiceCore
 
-/// Live transcription for Macs that predate SpeechAnalyzer (macOS 15 and
-/// earlier): `SFSpeechRecognizer` fed from the capture stream. On-device when
-/// the locale supports it, otherwise Apple's server, whose one-minute cap per
-/// request is why the request is rotated every ~50 seconds of audio. Each
-/// rotation is one segment window; partials inside a window share an id so
-/// the UI animates them in place, exactly as with the newer engine.
+/// On-device live transcription through `SFSpeechRecognizer` for systems or
+/// locales without SpeechAnalyzer. Rotation gives each partial segment a
+/// bounded window while preserving its ID across updates.
 public final class LegacyLiveTranscriber: LiveTranscriber, @unchecked Sendable {
     private let vocabulary: [String]
     static let windowSeconds: TimeInterval = 50
@@ -18,7 +15,7 @@ public final class LegacyLiveTranscriber: LiveTranscriber, @unchecked Sendable {
     }
 
     public static func isLocaleSupported(_ locale: Locale) -> Bool {
-        SFSpeechRecognizer.supportedLocales().contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
+        SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true
     }
 
     public func transcribe(_ buffers: AsyncStream<CapturedBuffer>, channel: CaptureChannel, locale: Locale)
@@ -31,8 +28,10 @@ public final class LegacyLiveTranscriber: LiveTranscriber, @unchecked Sendable {
                         throw TranscribeError.localeNotSupported(locale.identifier)
                     }
                     try await LegacySpeech.ensureAuthorized()
-                    let onDevice = recognizer.supportsOnDeviceRecognition
-                    var window = RecognitionWindow(recognizer: recognizer, onDevice: onDevice,
+                    guard recognizer.supportsOnDeviceRecognition else {
+                        throw TranscribeError.localeNotSupported(locale.identifier)
+                    }
+                    var window = RecognitionWindow(recognizer: recognizer,
                                                    vocabulary: vocabulary, channel: channel,
                                                    baseOffset: 0, continuation: continuation)
                     var fed: TimeInterval = 0
@@ -43,7 +42,7 @@ public final class LegacyLiveTranscriber: LiveTranscriber, @unchecked Sendable {
                         fed += TimeInterval(buffer.frameLength) / buffer.format.sampleRate
                         if window.isClosed || fed - window.baseOffset >= Self.windowSeconds {
                             window.finish()
-                            window = RecognitionWindow(recognizer: recognizer, onDevice: onDevice,
+                            window = RecognitionWindow(recognizer: recognizer,
                                                        vocabulary: vocabulary, channel: channel,
                                                        baseOffset: fed, continuation: continuation)
                         }
@@ -72,11 +71,11 @@ public final class LegacyLiveTranscriber: LiveTranscriber, @unchecked Sendable {
 
         var isClosed: Bool { lock.withLock { closed } }
 
-        init(recognizer: SFSpeechRecognizer, onDevice: Bool, vocabulary: [String], channel: CaptureChannel,
+        init(recognizer: SFSpeechRecognizer, vocabulary: [String], channel: CaptureChannel,
              baseOffset: TimeInterval, continuation: AsyncThrowingStream<LiveSegment, Error>.Continuation) {
             self.baseOffset = baseOffset
             request.shouldReportPartialResults = true
-            request.requiresOnDeviceRecognition = onDevice
+            request.requiresOnDeviceRecognition = true
             request.taskHint = .dictation
             if !vocabulary.isEmpty { request.contextualStrings = vocabulary }
             task = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -125,10 +124,8 @@ public final class LegacyLiveTranscriber: LiveTranscriber, @unchecked Sendable {
     }
 }
 
-/// File transcription on `SFSpeechRecognizer` for Macs without SpeechAnalyzer.
-/// The file is cut into ~50 s windows (the server path caps a request at one
-/// minute; on-device has no cap but the same cut keeps memory flat) and each
-/// window is recognized in turn with its time offset added back.
+/// On-device file transcription with `SFSpeechRecognizer`. Splits long files
+/// into windows to limit memory use, then adds the time offset back.
 public struct LegacyFileTranscriber: FinalTranscriber {
     private let locale: Locale?
     static let windowSeconds: TimeInterval = 50
@@ -144,7 +141,9 @@ public struct LegacyFileTranscriber: FinalTranscriber {
             throw TranscribeError.localeNotSupported(resolved.identifier)
         }
         try await LegacySpeech.ensureAuthorized()
-        let onDevice = recognizer.supportsOnDeviceRecognition
+        guard recognizer.supportsOnDeviceRecognition else {
+            throw TranscribeError.localeNotSupported(resolved.identifier)
+        }
 
         let file = try AVAudioFile(forReading: fileURL)
         let format = file.processingFormat
@@ -166,7 +165,7 @@ public struct LegacyFileTranscriber: FinalTranscriber {
                                          commonFormat: format.commonFormat, interleaved: format.isInterleaved)
             try writer.write(from: buffer)
             let words = try await Self.recognize(url: chunkURL, recognizer: recognizer,
-                                                 onDevice: onDevice, vocabulary: hints.vocabulary)
+                                                 vocabulary: hints.vocabulary)
             if let words {
                 segments += Self.group(words, offset: offset)
             }
@@ -205,11 +204,11 @@ public struct LegacyFileTranscriber: FinalTranscriber {
         }
     }
 
-    private static func recognize(url: URL, recognizer: SFSpeechRecognizer, onDevice: Bool,
+    private static func recognize(url: URL, recognizer: SFSpeechRecognizer,
                                   vocabulary: [String]) async throws -> [Word]? {
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
-        request.requiresOnDeviceRecognition = onDevice
+        request.requiresOnDeviceRecognition = true
         request.taskHint = .dictation
         if !vocabulary.isEmpty { request.contextualStrings = vocabulary }
         return try await withCheckedThrowingContinuation { continuation in

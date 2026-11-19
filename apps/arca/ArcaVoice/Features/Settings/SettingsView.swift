@@ -28,7 +28,7 @@ struct SettingsView: View {
     @AppStorage("vitalsEnabled") private var vitalsEnabled = true
     @AppStorage("vitalsPollMinutes") private var vitalsPollMinutes = 10
     @AppStorage("vitalsWriteToHealth") private var vitalsWriteToHealth = true
-    @AppStorage("vitalsShareToRelay") private var vitalsShareToRelay = true
+    @AppStorage(VitalsEngine.relayConsentKey) private var vitalsShareToRelay = false
     @AppStorage(MorningNotifier.enabledKey) private var morningBriefEnabled = false
     @AppStorage(MorningNotifier.hourKey) private var morningBriefHour = 8
     @AppStorage("nightlyObsidianDigest") private var nightlyDigest = true
@@ -496,7 +496,7 @@ struct SettingsView: View {
             }
             .disabled(!vitalsEnabled)
             #endif
-            Toggle(L("내 기기끼리 공유 (맥에서도 보기)", "Share across my devices"),
+            Toggle(L("GitHub로 기기 간 바이탈 동기화", "Sync vitals across devices through GitHub"),
                    isOn: $vitalsShareToRelay)
                 .disabled(!vitalsEnabled)
             Toggle(L("아침 브리핑 알림", "Morning brief notification"), isOn: $morningBriefEnabled)
@@ -523,30 +523,8 @@ struct SettingsView: View {
     }
 
     private var vitalsFooterText: String {
-        #if os(macOS)
-        return L("""
-        맥에는 애플 건강이 없어요. 여기 보이는 수치는 아이폰이 측정해서 내 릴레이 저장소(arca-brain)로 \
-        보낸 거예요. 회의 기록이 오가는 경로와 같아요. '기기끼리 공유'를 끄면 맥으로 바이탈을 받지 않아요. \
-        몰입 시간대는 이 맥의 앱 전환 기록과 ZONE 세션으로 만들어요.
-        """, """
-        Macs don't have Apple Health. These numbers come from your iPhone, sent through your own \
-        relay store (arca-brain), the same path your meeting notes use. Turn off \
-        'Share across my devices' and the Mac stops getting vitals. Your focus windows are built \
-        from this Mac's app switches and your ZONE sessions.
-        """)
-        #else
-        return L("""
-        애플워치가 이미 기록한 값만 읽어요. 센서를 따로 켜지 않아서 배터리를 쓰지 않아요. \
-        실시간 측정은 워치에서 직접 누를 때만 몇 분 동안 돌아가요. 데이터는 이 기기에 남아요. \
-        '기기끼리 공유'를 켜면 내 릴레이 저장소를 거쳐 맥에서도 볼 수 있어요. \
-        ARCA는 의료 기기가 아니라서 진단하지 않아요.
-        """, """
-        ARCA only reads what your Apple Watch already recorded. It never turns on a sensor, so it \
-        uses no battery. A live reading runs for a few minutes only when you start it on the Watch. \
-        Your data stays on this device. With 'Share across my devices' on, you can also see it on your Mac \
-        through your own relay store. ARCA isn't a medical device and doesn't diagnose.
-        """)
-        #endif
+        L("이 옵션은 기기마다 기본으로 꺼져 있어요. 켜면 심박 변이도 측정값, 수면 요약, 집중 기록, 식사 기록 등 최근 건강 기록을 이 앱에 설정한 GitHub 저장소로 보내고 받아요. 저장소가 비공개이고 본인이 관리하는 경우에만 켜 주세요. 옵션을 꺼도 이미 보낸 기록은 저장소의 변경 이력에 남을 수 있어요.",
+          "This is off by default on each device. If you turn it on, Arca sends and receives recent health records, including individual HRV readings, sleep summaries, focus records and meal entries through the GitHub repository configured for this app. Enable it only for a private repository you control. Turning it off does not remove previously synced data from the repository's history.")
     }
 
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.

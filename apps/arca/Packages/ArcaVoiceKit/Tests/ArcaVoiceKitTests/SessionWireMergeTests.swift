@@ -35,6 +35,20 @@ import Testing
         return record
     }
 
+    @Test func onlyReadySessionsWithContentCanBeSent() throws {
+        let context = try makeContext()
+        let record = session(context, segments: [("fixture phrase", false)])
+        for state in [SessionState.recording, .processing, .failed] {
+            record.state = state
+            #expect(SessionWire.forFinishedSession(record) == nil)
+        }
+        record.state = .ready
+        let wire = try #require(SessionWire.forFinishedSession(record))
+        #expect(wire.segments.map(\.text) == ["fixture phrase"])
+        let empty = session(context, uid: "empty", segments: [])
+        #expect(SessionWire.forFinishedSession(empty) == nil)
+    }
+
     @Test func emptyRemoteNeverErasesALocalTranscript() throws {
         let context = try makeContext()
         let local = session(context, segments: [("여기 중요한 얘기가 있었어요", false)])
