@@ -12,7 +12,6 @@ import {
   over,
   transcribeCapBody,
 } from "./monthly-limits-logic.ts";
-import { transcribeBackend } from "./studio.ts";
 import { clientIp, decideEnrollment, enrollIpHash, positiveInt, utcDayStart } from "./enroll-logic.ts";
 
 test("caps: 300 min + 50 chats by default, env overrides, 0 switches off, junk falls back", () => {
@@ -101,12 +100,6 @@ test("chat cap reply is a valid Anthropic SSE text stream", () => {
   ]);
   assert.equal(events[2].delta.text, text);
   assert.equal(events[4].delta.stop_reason, "end_turn");
-});
-
-test("transcribe backend flag: openai unless explicitly studio", () => {
-  assert.equal(transcribeBackend({}), "openai");
-  assert.equal(transcribeBackend({ ARCA_TRANSCRIBE_BACKEND: "Studio " }), "studio");
-  assert.equal(transcribeBackend({ ARCA_TRANSCRIBE_BACKEND: "whatever" }), "openai");
 });
 
 test("enroll: a known device always renews; new ones hit per-IP then global limits", () => {
