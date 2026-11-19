@@ -1,19 +1,16 @@
 import SwiftUI
 import ArcaVoiceKit
 
+#if os(macOS)
+typealias SessionParticipant = MacSessionParticipant
+#else
 struct SessionParticipant: Identifiable, Hashable {
     var id: String { email?.lowercased() ?? name.lowercased() }
     var name: String
     var email: String?
     var isSegmentSpeaker: Bool
-    #if os(macOS)
-    var origin: MeetingParticipant.Origin? = nil
-    var emailOrigin: MeetingParticipant.Origin? = nil
-    var plannedParticipantID: String? = nil
-
-    var hasCalendarFields: Bool { origin == .calendar || emailOrigin == .calendar }
-    #endif
 }
+#endif
 
 struct SpeakerEditRequest: Identifiable, Equatable {
     enum Mode: Equatable {
@@ -108,11 +105,14 @@ struct ParticipantsCard: View {
                             var mode = SpeakerEditRequest.Mode.existing(oldName: participant.name)
                             #if os(macOS)
                             if let id = participant.plannedParticipantID { mode = .planned(id: id) }
+                            let email = participant.emailForEditing
+                            #else
+                            let email = participant.email
                             #endif
                             editRequest = SpeakerEditRequest(
                                 mode: mode,
                                 name: participant.name,
-                                email: participant.email ?? "",
+                                email: email ?? "",
                                 selectedSpeakerName: participant.name
                             )
                         } label: {

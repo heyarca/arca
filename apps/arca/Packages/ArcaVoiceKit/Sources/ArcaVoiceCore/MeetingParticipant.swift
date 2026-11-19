@@ -150,6 +150,72 @@ extension Array where Element == MeetingParticipant {
 }
 
 #if os(macOS)
+/// Display rows for the Participants card, not inputs to recipient selection.
+public struct MacSessionParticipant: Identifiable, Hashable {
+    public var id: String { plannedParticipantID.map { "planned:\($0)" } ?? "speaker:\(name)" }
+    public var name: String
+    public var email: String?
+    public var isSegmentSpeaker: Bool
+    public var origin: MeetingParticipant.Origin?
+    public var emailOrigin: MeetingParticipant.Origin?
+    public var plannedParticipantID: String?
+
+    public var hasCalendarFields: Bool { origin == .calendar || emailOrigin == .calendar }
+
+    /// A remembered address can appear on a planned row without becoming a stored field.
+    public var emailForEditing: String? {
+        plannedParticipantID != nil && emailOrigin == nil ? nil : email
+    }
+
+    public init(name: String, email: String?, isSegmentSpeaker: Bool, origin: MeetingParticipant.Origin? = nil,
+                emailOrigin: MeetingParticipant.Origin? = nil, plannedParticipantID: String? = nil) {
+        self.name = name
+        self.email = email
+        self.isSegmentSpeaker = isSegmentSpeaker
+        self.origin = origin
+        self.emailOrigin = emailOrigin
+        self.plannedParticipantID = plannedParticipantID
+    }
+
+    public static func rows(speakerNames: [String], planned: [MeetingParticipant],
+                            remembered: [(name: String, email: String?)]) -> [Self] {
+        func nameKey(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        var addressesByName: [String: [String: String]] = [:]
+        for record in remembered {
+            guard let email = record.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty else { continue }
+            addressesByName[nameKey(record.name), default: [:]][email.lowercased()] = email
+        }
+        let plannedByName = Dictionary(grouping: planned) { nameKey($0.name) }
+        let speakersByName = Dictionary(grouping: speakerNames.indices) { nameKey(speakerNames[$0]) }
+        var rows = speakerNames.map { name in
+            let addresses = addressesByName[nameKey(name)]
+            // SpeakerRecord has no stored address provenance. Do not relabel a remembered address as typed.
+            return Self(name: name, email: addresses?.count == 1 ? addresses?.values.first : nil, isSegmentSpeaker: true)
+        }
+        for participant in planned {
+            let key = nameKey(participant.name)
+            let exact = participant.email.map { email in
+                speakerNames.indices.filter {
+                    rows[$0].plannedParticipantID == nil && rows[$0].email?.caseInsensitiveCompare(email) == .orderedSame
+                }
+            } ?? []
+            var match = exact.count == 1 ? exact.first : nil
+            if exact.isEmpty, plannedByName[key]?.count == 1, let speakers = speakersByName[key], speakers.count == 1,
+               let index = speakers.first, rows[index].plannedParticipantID == nil,
+               (addressesByName[key]?.count ?? 0) <= 1, participant.email == nil || rows[index].email == nil {
+                match = index
+            }
+            let row = Self(name: participant.name, email: participant.email ?? match.flatMap { rows[$0].email },
+                           isSegmentSpeaker: match != nil, origin: participant.origin,
+                           emailOrigin: participant.email.map { _ in participant.emailOrigin ?? participant.origin },
+                           plannedParticipantID: participant.id)
+            if let match { rows[match] = row }
+            else { rows.append(row) }
+        }
+        return rows
+    }
+}
+
 /// Options for the Mac email sheet. A remembered speaker address is a name-based
 /// suggestion, not confirmation that its owner is the person in this meeting.
 public struct MeetingEmailRecipient: Identifiable {

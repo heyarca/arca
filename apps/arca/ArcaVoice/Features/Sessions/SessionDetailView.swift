@@ -96,26 +96,13 @@ struct SessionDetailView: View {
     }
 
     private func participants(names: [String], emails: [String: String]) -> [SessionParticipant] {
+        #if os(macOS)
+        return MacSessionParticipant.rows(speakerNames: names, planned: session.participants,
+                                          remembered: speakerRecords.map { ($0.name, $0.email) })
+        #else
         var output = names.map {
             SessionParticipant(name: $0, email: emails[$0.lowercased()], isSegmentSpeaker: true)
         }
-        #if os(macOS)
-        for planned in session.participants {
-            let exactAddress = planned.email.flatMap { address in
-                output.firstIndex { $0.email?.caseInsensitiveCompare(address) == .orderedSame }
-            }
-            let index = exactAddress ?? output.firstIndex { existing in
-                existing.plannedParticipantID == nil && (existing.email == nil || planned.email == nil)
-                    && existing.name.caseInsensitiveCompare(planned.name) == .orderedSame
-            }
-            let participant = SessionParticipant(name: planned.name, email: planned.email,
-                isSegmentSpeaker: index.map { output[$0].isSegmentSpeaker } ?? false,
-                origin: planned.origin, emailOrigin: planned.email.map { _ in planned.emailOrigin ?? planned.origin },
-                plannedParticipantID: planned.id)
-            if let index { output[index] = participant }
-            else { output.append(participant) }
-        }
-        #else
         var existingKeys = Set(output.map(\.id))
         for planned in session.participants {
             let participant = SessionParticipant(
@@ -127,8 +114,8 @@ struct SessionDetailView: View {
             let participant = SessionParticipant(name: name, email: attendee.email, isSegmentSpeaker: false)
             if !existingKeys.contains(participant.id) { output.append(participant) }
         }
-        #endif
         return output
+        #endif
     }
 
     #if os(macOS)

@@ -77,6 +77,43 @@ final class ParticipantEmailSelectionTests: XCTestCase {
         XCTAssertEqual(options.filter(\.isCalendar).map(\.id), ["rowan.new@example.invalid"])
     }
 
+    func testPlannedNameOnlyRowDisplaysUnambiguousRememberedAddressWithoutAdoptingIt() throws {
+        let planned = MeetingParticipant(name: "Rowan", origin: .typed)
+        let rows = MacSessionParticipant.rows(speakerNames: ["ROWAN"], planned: [planned],
+                                              remembered: [("Rowan", "rowan@example.invalid")])
+        XCTAssertEqual(rows.count, 1)
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertEqual(row.email, "rowan@example.invalid")
+        XCTAssertEqual(row.origin, .typed)
+        XCTAssertNil(row.emailOrigin, "The speaker record has no stored address provenance")
+        XCTAssertNil(row.emailForEditing, "Saving an unchanged planned row must not adopt a remembered address")
+        XCTAssertEqual(row.plannedParticipantID, planned.id)
+        XCTAssertTrue(row.isSegmentSpeaker)
+        XCTAssertNil(planned.email)
+    }
+
+    func testParticipantDisplayDoesNotJoinAmbiguousOrConflictingSameNameRows() throws {
+        let noAddress = MeetingParticipant(name: "Rowan")
+        let planned = MeetingParticipant(name: "Rowan", email: "new@example.invalid", origin: .calendar)
+        let remembered = [("Rowan", Optional("old@example.invalid"))]
+        let rows = MacSessionParticipant.rows(speakerNames: ["Rowan"], planned: [noAddress, planned], remembered: remembered)
+        XCTAssertEqual(rows.map(\.email), ["old@example.invalid", nil, "new@example.invalid"])
+        XCTAssertEqual(rows.map(\.isSegmentSpeaker), [true, false, false])
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+        XCTAssertEqual(rows.last?.emailOrigin, .calendar)
+        XCTAssertEqual(rows.last?.emailForEditing, "new@example.invalid")
+
+        let ambiguous = MacSessionParticipant.rows(speakerNames: ["Rowan"], planned: [noAddress],
+            remembered: remembered + [("ROWAN", "second@example.invalid")])
+        XCTAssertEqual(ambiguous.count, 2)
+        XCTAssertTrue(ambiguous.allSatisfy { $0.email == nil })
+        let sameAddress = MacSessionParticipant.rows(speakerNames: ["Alias"], planned: [planned],
+            remembered: [("Alias", "NEW@example.invalid")])
+        XCTAssertEqual(sameAddress.count, 1)
+        XCTAssertTrue(try XCTUnwrap(sameAddress.first).isSegmentSpeaker)
+        XCTAssertEqual(sameAddress.first?.emailOrigin, .calendar)
+    }
+
     func testLegacyTypedAddressKeepsExistingDefault() throws {
         let data = Data(#"{"name":"Rowan","email":"rowan@example.com","origin":"typed"}"#.utf8)
         let legacy = try JSONDecoder().decode(MeetingParticipant.self, from: data)
