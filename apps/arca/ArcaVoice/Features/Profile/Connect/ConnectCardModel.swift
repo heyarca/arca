@@ -79,6 +79,11 @@ final class ConnectCardModel {
         #if DEBUG
         if fixed { return }
         #endif
+        guard BrainClient.isAvailable else {
+            phase = .notSignedIn
+            pairings = []
+            return
+        }
         let client = client
         let started = generation
         // A state already on screen stays while it reloads; only a first load shows "checking".

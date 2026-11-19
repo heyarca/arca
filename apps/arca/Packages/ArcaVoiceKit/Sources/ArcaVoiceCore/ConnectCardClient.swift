@@ -112,10 +112,7 @@ public actor ConnectCardClient {
     public static func live() -> ConnectCardClient {
         ConnectCardClient(transport: .live,
                           serverRequest: { path, method in
-                              if let request = BrainClient.request(path, method: method) { return request }
-                              // A fresh install mints its device token first, as `ArcaProfileClient` does.
-                              guard await ArcaCloudAccount.linkCode() != nil else { return nil }
-                              return BrainClient.request(path, method: method)
+                              BrainClient.request(path, method: method)
                           },
                           storeOwner: { ConnectOwnerStore.save($0) },
                           storedOwner: { ConnectOwnerStore.load(ownerId: $0) })

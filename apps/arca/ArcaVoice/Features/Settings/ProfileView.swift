@@ -154,7 +154,11 @@ struct ProfileView: View {
         if profile.displayName.isEmpty {
             profile.displayName = AccountDefaults.string("cloudAccountName") ?? ""
         }
-        if remote == nil { notice = L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach Arca right now. Try saving again later.") }
+        if remote == nil {
+            notice = ArcaCloudAccount.storedToken == nil
+                ? L("프로필을 저장하려면 Arca 계정을 연결하세요.", "Link your Arca account to save a profile.")
+                : L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach Arca right now. Try saving again later.")
+        }
         loaded = true
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-profileDemo") {
@@ -165,6 +169,7 @@ struct ProfileView: View {
     }
 
     private func save() {
+        guard ArcaCloudAccount.storedToken != nil else { return }
         saving = true
         notice = nil
         Task { @MainActor in
