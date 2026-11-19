@@ -1,41 +1,68 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EventEmitter } from "node:events";
-import { Readable } from "node:stream";
-import { DirectEngine } from "../src/engine.ts";
+import { approvedArtifactEvents } from "../src/engine.ts";
 
-test("creates a worktree, streams steps, returns result", async () => {
-  // worktrees live at <repo>/../.arca-max-wt, so give the repo its own parent dir to keep runs isolated
-  const repo = join(mkdtempSync(join(tmpdir(), "maxparent-")), "repo"); mkdirSync(repo);
-  execSync("git init -q && git commit -q --allow-empty -m init", { cwd: repo });
-  const fixture = readFileSync(new URL("./fixtures/stream.jsonl", import.meta.url), "utf8");
-  const fakeSpawn = ((cmd: string, args: string[], opts: { cwd: string }) => {
-    assert.equal(cmd, "claude"); assert.ok(args.includes("stream-json")); assert.ok(opts.cwd.includes(".arca-max-wt"));
-    const p = new EventEmitter() as any; p.stdout = Readable.from([fixture]); p.stderr = Readable.from([]);
-    p.stdout.on("end", () => setImmediate(() => p.emit("close", 0)));
-    return p;
-  }) as any;
-  const steps: string[] = [];
-  const r = await new DirectEngine(fakeSpawn).start({ id: "t1", repo, prompt: "x", model: "sonnet" }, (s) => steps.push(s.kind));
-  assert.equal(r.ok, true); assert.equal(r.branch, "max/t1");
-  assert.deepEqual(steps, ["init", "text", "tool", "tool", "result"]);
-  assert.ok(execSync("git worktree list", { cwd: repo }).toString().includes(".arca-max-wt/t1"));
+function repository(t: { after: (cleanup: () => void) => void }) {
+  const home = mkdtempSync(join(tmpdir(), "arca-artifacts-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const repo = join(home, "repo");
+  mkdirSync(repo);
+  const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" };
+  const run = (args: string[], input?: string) => execFileSync("git", ["-C", repo, ...args], { env, input }).toString().trim();
+  const git = (...args: string[]) => run(args);
+  let previous: string | undefined;
+  const commit = (message: string) => {
+    git("add", "--all");
+    const identity = "Synthetic Fixture <fixture@example.invalid> 0 +0000";
+    const object = [`tree ${git("write-tree")}`, ...(previous ? [`parent ${previous}`] : []), `author ${identity}`, `committer ${identity}`, "", message, ""].join("\n");
+    const commitId = run(["hash-object", "-t", "commit", "-w", "--stdin"], object);
+    git("update-ref", "HEAD", commitId);
+    previous = commitId;
+    return commitId;
+  };
+  git("init", "-q");
+  return { repo, commit, write: (rel: string, text: string | Buffer) => writeFileSync(join(repo, rel), text) };
+}
+
+test("exports only selected new regular UTF-8 blobs from the approved commit", (t) => {
+  const r = repository(t);
+  r.write("unchanged.md", "unchanged");
+  r.write("deleted.md", "deleted");
+  const fromCommit = r.commit("base");
+  mkdirSync(join(r.repo, "notes"));
+  r.write("notes/[draft] 한글.md", "approved text\n");
+  r.write("unreviewed.md", "not in the approved path list");
+  r.write("binary", Buffer.from([0, 255]));
+  r.write("invalid.txt", Buffer.from([255, 1]));
+  writeFileSync(join(r.repo, "..", "outside.md"), "synthetic outside contents");
+  symlinkSync("../outside.md", join(r.repo, "link.md"));
+  rmSync(join(r.repo, "deleted.md"));
+  const commit = r.commit("reviewed");
+  r.write("notes/[draft] 한글.md", "later commit\n");
+  r.commit("later HEAD");
+  r.write("notes/[draft] 한글.md", "post-commit local edit\n");
+
+  const approval = { repo: r.repo, fromCommit, commit, projectId: "research", workerId: "fixture", paths: ["notes/[draft] 한글.md", "notes", "unchanged.md", "deleted.md", "binary", "invalid.txt", "link.md"] };
+  const events = approvedArtifactEvents(approval);
+  assert.deepEqual(events, [{ kind: "artifact", actor: "worker:fixture", projectId: "research", payload: { workerId: "fixture", commit, path: "notes/[draft] 한글.md", content: "approved text\n" } }]);
+  assert.throws(() => approvedArtifactEvents({ ...approval, paths: ["../outside.md"] }), /repository-relative/);
+  assert.throws(() => approvedArtifactEvents({ ...approval, commit: "HEAD" }), /exact commit/);
 });
 
-test("returns the new commit and the files it changed (small text inlined)", async () => {
-  const repo = join(mkdtempSync(join(tmpdir(), "maxparent-")), "repo"); mkdirSync(repo);
-  execSync("git init -q && git commit -q --allow-empty -m init", { cwd: repo });
-  const fakeSpawn = ((_cmd: string, _args: string[], opts: { cwd: string }) => {
-    execSync("mkdir -p research && printf 'hi\\n' > research/t.md && git add -A && git commit -q -m t", { cwd: opts.cwd });
-    const p = new EventEmitter() as any; p.stdout = Readable.from(['{"type":"result","is_error":false,"result":"ok"}\n']); p.stderr = Readable.from([]);
-    p.stdout.on("end", () => setImmediate(() => p.emit("close", 0)));
-    return p;
-  }) as any;
-  const r = await new DirectEngine(fakeSpawn).start({ id: "t2", repo, prompt: "x", model: "sonnet" }, () => {});
-  assert.match(r.commit ?? "", /^[0-9a-f]{7,}$/);
-  assert.deepEqual(r.files?.map((f) => [f.path.endsWith("/research/t.md"), f.content]), [[true, "hi\n"]]);
+test("bounds bytes read and the full serialized event, including JSON escaping", (t) => {
+  const r = repository(t);
+  r.write("base.md", "base");
+  const fromCommit = r.commit("base");
+  r.write("large.txt", "x".repeat(40_001));
+  r.write("escapes.txt", "\n".repeat(35_000));
+  r.write("limit.txt", "a".repeat(40_000));
+  const commit = r.commit("reviewed");
+  const events = approvedArtifactEvents({ repo: r.repo, fromCommit, commit, projectId: "research", workerId: "fixture", paths: ["large.txt", "escapes.txt", "limit.txt"] });
+  assert.deepEqual(events.map((e) => e.payload.path), ["limit.txt"]);
+  assert.equal(String(events[0].payload.content).length, 40_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(events[0])) <= 64_000);
 });
