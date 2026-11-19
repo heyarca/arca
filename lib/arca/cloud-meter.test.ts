@@ -59,7 +59,7 @@ before(async () => {
   peer = raw;
   independent = drizzle(raw, { schema });
   database = db()!;
-  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0004_traction_events", "0007_kpi_events"]) {
+  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0004_traction_events", "0007_kpi_events", "0009_arca_max"]) {
     const file = new URL(`../../drizzle/${name}.sql`, import.meta.url);
     await raw.unsafe(readFileSync(file, "utf8")).simple();
   }
@@ -70,6 +70,22 @@ after(async () => {
   await peer?.end();
   if (started) execFileSync("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"], { env, cwd: state, stdio: "pipe" });
   rmSync(state, { recursive: true, force: true });
+});
+
+test("scoped provider issuance and admission require migration 0013", async () => {
+  process.env.ARCA_DEVICE_SECRET = "local-synthetic-d1";
+  process.env.ARCA_BETA_SIGNING_SECRET = "local-synthetic-grant";
+  const caller = issueDeviceToken();
+  const wire = `m1-${Buffer.from(caller.deviceId).toString("hex")}-free@arca.device`;
+  const grant = signGrant(wire, 1, "metered-provider");
+  const header = { "x-api-key": inviteCode(grant.email, grant.exp, grant.sig) };
+  const auth = authorizeProvider(new Request("http://localhost", { headers: header }));
+  assert.ok(auth?.binding);
+  await assert.rejects(() => issueProviderGrant(caller.deviceId, 1));
+  const unavailable = await reserveCloudUsage(auth, "transcribe");
+  assert.equal("response" in unavailable && unavailable.response.status, 503);
+  const file = new URL("../../drizzle/0013_max_runner_credentials.sql", import.meta.url);
+  await peer!.unsafe(readFileSync(file, "utf8")).simple();
 });
 
 test("chat reservation is visible across independent postgres.js connections; failures release only the monthly turn", async () => {
@@ -188,7 +204,11 @@ test("scoped paid grants bind current claim and plan, and renewal preserves one 
   const caller = issueDeviceToken();
   const [{ id: orgId }] = await peer!`insert into organizations (name, plan) values ('synthetic', 'pro') returning id`;
   const [{ id: userId, email }] = await peer!`insert into users (email, organization_id) values ('paid@example.test', ${orgId}) returning id, email`;
-  await peer!`insert into devices (id, user_id, organization_id, claimed_at) values (${caller.deviceId}, ${userId}, ${orgId}, now())`;
+  const [{ id: otherOrg }] = await peer!`insert into organizations (name, plan) values ('other synthetic', 'pro') returning id`;
+  const [{ id: otherUser }] = await peer!`insert into users (email, organization_id) values ('other@example.test', ${otherOrg}) returning id`;
+  const sameClaimTime = "2026-11-18T00:00:00Z";
+  await peer!`insert into devices (id, user_id, organization_id, claimed_at)
+    values (${caller.deviceId}, ${userId}, ${orgId}, ${sameClaimTime}::timestamptz)`;
   const encode = async () => {
     const grant = await issueProviderGrant(caller.deviceId, 1);
     return new Request("http://localhost", { headers: { "x-api-key": inviteCode(grant.email, grant.exp, grant.sig) } });
@@ -205,14 +225,20 @@ test("scoped paid grants bind current claim and plan, and renewal preserves one 
   assert.ok("response" in await request(legacy));
   assert.ok("attempt" in await request(bound));
   assert.ok("attempt" in await request(email));
-  await peer!`update organizations set plan = 'free' where id = ${orgId}`;
-  const downgraded = await request(bound);
-  assert.equal("response" in downgraded && downgraded.response.status, 402);
-  await peer!`update devices set claimed_at = now() + interval '1 second' where id = ${caller.deviceId}`;
+  await peer!`update devices set user_id = ${otherUser}, organization_id = ${otherOrg}, claimed_at = ${sameClaimTime}::timestamptz where id = ${caller.deviceId}`;
   const stale = await request(bound);
   assert.equal("response" in stale && stale.response.status, 401);
+  await peer!`update devices set user_id = ${userId}, organization_id = ${orgId}, claimed_at = ${sameClaimTime}::timestamptz where id = ${caller.deviceId}`;
+  const stillStale = await request(bound);
+  assert.equal("response" in stillStale && stillStale.response.status, 401, "A → B → A must not restore the first A grant");
   const renewed = authorizeProvider(await encode());
-  assert.ok(renewed && renewed.email === bound.email);
-  const stillCapped = await request(renewed);
-  assert.equal("response" in stillCapped && stillCapped.response.status, 402);
+  assert.ok(renewed?.binding && renewed.email === bound.email);
+  assert.notEqual(renewed.binding.tag, bound.binding.tag);
+  assert.ok("attempt" in await request(renewed));
+  const rows = await database.select({ owner: schema.usageEvents.owner }).from(schema.usageEvents)
+    .where(eq(schema.usageEvents.owner, `email:${bound.email}`));
+  assert.equal(rows.length, 3, "original and renewed grants share the same ledger, and denials add no rows");
+  await peer!`update organizations set plan = 'free' where id = ${orgId}`;
+  const downgraded = await request(renewed);
+  assert.equal("response" in downgraded && downgraded.response.status, 402);
 });
