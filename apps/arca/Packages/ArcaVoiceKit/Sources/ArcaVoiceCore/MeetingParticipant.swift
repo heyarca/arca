@@ -234,26 +234,37 @@ public struct MeetingEmailRecipient: Identifiable {
                 addressesByName[participant.name.lowercased(), default: []].insert(email.lowercased())
             }
         }
-        var results: [Self] = []
+        enum Source { case remembered, planned, fallback }
+        // A calendar address always requires consent. An explicitly entered planned address
+        // can override a remembered suggestion; a default can only add a new option.
+        enum Priority: Int { case fallback, recommendation, explicit, calendarVeto }
+        var results: [(option: Self, priority: Priority)] = []
         var indices: [String: Int] = [:]
-        func append(_ participant: MeetingParticipant, remembered: Bool, fallback: Bool = false) {
+        func append(_ participant: MeetingParticipant, source: Source) {
             guard let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !email.isEmpty else { return }
             let option = Self(name: participant.name, email: email, isCalendar: participant.isCalendarAddress,
-                              isFallback: fallback, isInitiallySelected: participant.isInitiallySelectedForEmail
-                                  && (!remembered || addressesByName[participant.name.lowercased()]?.count == 1))
+                              isFallback: source == .fallback, isInitiallySelected: participant.isInitiallySelectedForEmail
+                                  && (source != .remembered || addressesByName[participant.name.lowercased()]?.count == 1))
+            let priority: Priority
+            if option.isCalendar { priority = .calendarVeto }
+            else if source == .planned, (participant.emailOrigin ?? participant.origin) == .typed { priority = .explicit }
+            else { priority = source == .fallback ? .fallback : .recommendation }
             if let index = indices[option.id] {
-                if option.isCalendar { results[index] = option }
-                else if !option.isInitiallySelected { results[index].isInitiallySelected = false }
+                if priority.rawValue > results[index].priority.rawValue {
+                    results[index] = (option, priority)
+                } else if priority == results[index].priority, !option.isInitiallySelected {
+                    results[index].option.isInitiallySelected = false
+                }
             } else {
                 indices[option.id] = results.count
-                results.append(option)
+                results.append((option, priority))
             }
         }
-        for participant in remembered { append(participant, remembered: true) }
-        for participant in planned { append(participant, remembered: false) }
-        append(MeetingParticipant(name: fallbackName, email: fallback), remembered: false, fallback: true)
-        return results
+        for participant in remembered { append(participant, source: .remembered) }
+        for participant in planned { append(participant, source: .planned) }
+        append(MeetingParticipant(name: fallbackName, email: fallback), source: .fallback)
+        return results.map(\.option)
     }
 }
 #endif

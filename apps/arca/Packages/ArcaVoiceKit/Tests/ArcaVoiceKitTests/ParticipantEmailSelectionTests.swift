@@ -114,6 +114,46 @@ final class ParticipantEmailSelectionTests: XCTestCase {
         XCTAssertEqual(sameAddress.first?.emailOrigin, .calendar)
     }
 
+    func testExplicitPlannedAddressWinsOverUnselectedRememberedRecommendation() throws {
+        let typed = MeetingParticipant(name: "Typed contact", email: "ADDRESS@example.invalid")
+        let remembered = [MeetingParticipant(name: "Rowan", email: "address@example.invalid"),
+                          MeetingParticipant(name: "ROWAN", email: "different@example.invalid")]
+        for order in [remembered, Array(remembered.reversed())] {
+            let options = MeetingEmailRecipient.options(planned: [typed], remembered: order,
+                fallback: "address@example.invalid", fallbackName: "Default")
+            let result = try XCTUnwrap(options.first { $0.id == "address@example.invalid" })
+            XCTAssertEqual(result.name, typed.name)
+            XCTAssertTrue(result.isInitiallySelected)
+            XCTAssertFalse(result.isFallback)
+            XCTAssertFalse(try XCTUnwrap(options.first { $0.id == "different@example.invalid" }).isInitiallySelected)
+        }
+    }
+
+    func testCalendarVetoWinsInBothOrdersAndFallbackCannotReenableConflictedAddress() throws {
+        let typed = MeetingParticipant(name: "Typed contact", email: "ADDRESS@example.invalid")
+        let calendar = MeetingParticipant(name: "Calendar contact", email: "address@example.invalid", origin: .calendar)
+        let remembered = [MeetingParticipant(name: "Rowan", email: "address@example.invalid"),
+                          MeetingParticipant(name: "ROWAN", email: "different@example.invalid"),
+                          MeetingParticipant(name: "Unconflicted label", email: "ADDRESS@example.invalid")]
+        for order in [remembered, Array(remembered.reversed())] {
+            let fallbackOnly = MeetingEmailRecipient.options(planned: [], remembered: order,
+                fallback: "ADDRESS@example.invalid", fallbackName: "Default")
+            XCTAssertTrue(fallbackOnly.allSatisfy { !$0.isInitiallySelected })
+            XCTAssertTrue(fallbackOnly.allSatisfy { !$0.isFallback })
+            for planned in [[typed, calendar], [calendar, typed]] {
+                let options = MeetingEmailRecipient.options(planned: planned, remembered: order,
+                    fallback: "address@example.invalid", fallbackName: "Default")
+                let result = try XCTUnwrap(options.first { $0.id == "address@example.invalid" })
+                XCTAssertTrue(result.isCalendar)
+                XCTAssertFalse(result.isInitiallySelected)
+            }
+        }
+        let soleDefault = MeetingEmailRecipient.options(planned: [], remembered: [],
+            fallback: "address@example.invalid", fallbackName: "Default")
+        XCTAssertTrue(try XCTUnwrap(soleDefault.first).isInitiallySelected)
+        XCTAssertTrue(try XCTUnwrap(soleDefault.first).isFallback)
+    }
+
     func testLegacyTypedAddressKeepsExistingDefault() throws {
         let data = Data(#"{"name":"Rowan","email":"rowan@example.com","origin":"typed"}"#.utf8)
         let legacy = try JSONDecoder().decode(MeetingParticipant.self, from: data)
