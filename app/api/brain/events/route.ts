@@ -11,7 +11,7 @@ interface EventInput { kind?: unknown; at?: unknown; ok?: unknown }
 // each event becomes one usage_events row scoped by Brain owner.
 export async function POST(req: Request): Promise<Response> {
   const owner = await resolveOwner(req);
-  if (!owner) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (owner instanceof Response) return owner;
 
   let body: { events?: unknown };
   try {

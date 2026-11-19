@@ -17,9 +17,8 @@ const newReq = (path: string[], args?: Record<string, unknown>) => new Request(o
 function harness({ invite, device, session }: { invite?: string; device?: string; session?: string } = {}) {
   const calls: { url: URL; init: RequestInit }[] = [];
   const handle = createConnectorHandler({
-    sessionEmail: async () => session ?? null,
+    credentials: async () => ({ sessionEmail: session ?? null, deviceEmail: device ?? null }),
     inviteEmail: () => invite ?? null,
-    deviceEmail: async () => device ?? null,
     apiKey: () => "synthetic-provider-key",
     meter: async () => null,
     fetch: async (input, init) => {

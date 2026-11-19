@@ -18,7 +18,7 @@ export async function GET(req: Request): Promise<Response> {
   if (!client) return Response.json({ error: "ARCA Brain has no database configured" }, { status: 503 });
 
   const owner = await resolveOwner(req);
-  if (!owner) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (owner instanceof Response) return owner;
 
   let latest: Date | null = null;
   const track = (d: Date) => {

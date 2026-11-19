@@ -15,7 +15,7 @@ export async function GET(req: Request, ctx: Ctx): Promise<Response> {
   if (!client) return Response.json({ error: "ARCA Brain has no database configured" }, { status: 503 });
 
   const owner = await resolveOwner(req);
-  if (!owner) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (owner instanceof Response) return owner;
 
   const { slug: segments } = await ctx.params;
   const slug = segments.join("/");

@@ -4,7 +4,7 @@ import { MaxRelayError, RUNNER_SCOPE_HEADER, runnerRequest } from "./runner-scop
 import type { MaxOwner, createMaxStore } from "./store.ts";
 
 type MaxRoutesDeps = {
-  owner(request: Request): Promise<MaxOwner | null>;
+  owner(request: Request): Promise<MaxOwner | null | Response>;
   store(): ReturnType<typeof createMaxStore>;
 };
 
@@ -16,6 +16,7 @@ const json = (value: unknown, status = 200, scope?: string) => Response.json(val
 export function createMaxRoutes(deps: MaxRoutesDeps) {
   const verified = (handler: (request: Request, who: MaxOwner) => Promise<Response>) => async (request: Request) => {
     const who = await deps.owner(request);
+    if (who instanceof Response) return who;
     if (!who) return jsonError("unauthorized", 401);
     try {
       return await handler(request, who);

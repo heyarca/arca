@@ -11,9 +11,8 @@ const TOOLS = new Set([
 const EMAIL_ATTACHMENT_TOOLS = new Set(["GMAIL_SEND_EMAIL", "GMAIL_REPLY_TO_THREAD"]);
 
 type Deps = {
-  sessionEmail(req: Request): Promise<string | null>;
+  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null } | Response>;
   inviteEmail(req: Request): string | null;
-  deviceEmail(req: Request): Promise<string | null>;
   apiKey(): string | undefined;
   meter(email: string): Promise<Response | null>;
   fetch: typeof fetch;
@@ -29,7 +28,9 @@ export function createConnectorHandler(deps: Deps) {
   return async (req: Request, path: string[]) => {
     // Prefer a verified account or linked device. A personal invite is separately
     // authorized for its own existing connector entity, never for an account from the request body.
-    const email = realEmail(await deps.sessionEmail(req)) ?? realEmail(await deps.deviceEmail(req)) ?? realEmail(deps.inviteEmail(req));
+    const identity = await deps.credentials(req);
+    if (identity instanceof Response) return identity;
+    const email = realEmail(identity.sessionEmail) ?? realEmail(identity.deviceEmail) ?? realEmail(deps.inviteEmail(req));
     if (!email) return error("connector_sign_in_required", 401);
 
     const op = path.join("/");
