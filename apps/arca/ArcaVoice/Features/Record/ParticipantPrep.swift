@@ -193,6 +193,9 @@ final class ParticipantPrep {
 struct ParticipantPrepView: View {
     @Bindable var prep: ParticipantPrep
     let meetingLabel: String?
+    #if os(macOS)
+    var meetingApp: String? = nil
+    #endif
     let ownerName: String
     let onStart: () -> Void
     let onCancel: () -> Void
@@ -251,7 +254,7 @@ struct ParticipantPrepView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    Task { await prep.pullFromCalendar(ownerName: ownerName, meetingApp: meetingLabel) }
+                    Task { await prep.pullFromCalendar(ownerName: ownerName, meetingApp: meetingApp) }
                 } label: {
                     Label(L("캘린더에서 불러오기", "From calendar"), systemImage: "calendar.badge.plus")
                 }

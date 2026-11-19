@@ -42,6 +42,19 @@ final class CalendarRecordingSelectionTests: XCTestCase {
         XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [fake, meet], at: now, meetingApp: "Zoom"))
     }
 
+    func testDetectedBrowserMeetProviderIsSharedByPrepAndRecording() {
+        let zoom = event("zoom", links: ["https://zoom.us/j/123"])
+        let meet = event("meet", links: ["https://meet.google.com/abc-defg-hij"])
+        for label in ["Chrome meeting (Meet)", "Arc meeting (Meet)"] {
+            let provider = CalendarOverlapScorer.recordingApp(forDetectionLabel: label)
+            XCTAssertEqual(provider, "Google Meet")
+            XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [zoom], at: now, meetingApp: provider))
+            XCTAssertEqual(CalendarOverlapScorer.meetingForRecording(in: [zoom, meet], at: now, meetingApp: provider)?.id, "meet")
+        }
+        XCTAssertNil(CalendarOverlapScorer.recordingApp(forDetectionLabel: "Safari meeting"))
+        XCTAssertEqual(CalendarOverlapScorer.recordingApp(forDetectionLabel: "Slack Huddle"), "Slack")
+    }
+
     func testKnownProviderMismatchIsNotAValidFallback() {
         let meet = event("meet", links: ["https://meet.google.com/synthetic"])
         let unmarked = event("unmarked", location: "Fictional room")

@@ -34,13 +34,14 @@ public struct CalendarEventInfo: Sendable, Codable, Equatable, Identifiable {
 
 public enum CalendarOverlapScorer {
     #if os(macOS)
-    private enum ConferenceProvider: Hashable {
-        case zoom, meet, teams, facetime, webex, slack, discord
+    private enum ConferenceProvider: String {
+        case zoom = "Zoom", meet = "Google Meet", teams = "Teams", facetime = "FaceTime"
+        case webex = "Webex", slack = "Slack", discord = "Discord"
 
         init?(app: String) {
             switch app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
             case "zoom": self = .zoom
-            case "google meet": self = .meet
+            case "google meet", "chrome meeting (meet)", "arc meeting (meet)": self = .meet
             case "teams", "microsoft teams": self = .teams
             case "facetime": self = .facetime
             case "webex", "cisco webex": self = .webex
@@ -63,6 +64,10 @@ public enum CalendarOverlapScorer {
             else if host == "discord.com" || host == "discord.gg" { self = .discord }
             else { return nil }
         }
+    }
+
+    public static func recordingApp(forDetectionLabel label: String) -> String? {
+        ConferenceProvider(app: label)?.rawValue
     }
 
     private static func providers(for event: CalendarEventInfo) -> Set<ConferenceProvider> {
