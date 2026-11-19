@@ -14,27 +14,37 @@ struct ArcaCloudProofTransportTests {
     }
 
     @Test func proofOnlyAttachesToExactFirstPartyRoute() throws {
-        let request = try Self.request("https://\(Self.host)/api/arca/cloud/messages")
-        let result = try ArcaCloudProofTransport.authorized(request, scope: .messages, proof: Self.proof)
+        let request = try Self.request("https://\(Self.host)/api/arca/cloud/enroll")
+        let result = try ArcaCloudProofTransport.authorized(request, scope: .enroll, proof: Self.proof)
         let authorized = try #require(result)
         #expect(authorized.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.proof)")
         #expect(authorized.value(forHTTPHeaderField: "x-api-key") == "synthetic-invite")
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
-        #expect(try ArcaCloudProofTransport.authorized(request, scope: .enroll, proof: Self.proof) == nil)
+        #expect(try ArcaCloudProofTransport.authorized(request, scope: .messages, proof: Self.proof) == nil)
         #expect(try ArcaCloudProofTransport.authorized(request, scope: .messages, proof: nil) == nil)
     }
 
     @Test(arguments: [
-        "http://arca-the-zone-bio.vercel.app/api/arca/transcribe",
-        "https://arca-the-zone-bio.vercel.app.example.test/api/arca/transcribe",
-        "https://arca-the-zone-bio.vercel.app:8443/api/arca/transcribe",
-        "https://user@arca-the-zone-bio.vercel.app/api/arca/transcribe",
-        "https://arca-the-zone-bio.vercel.app/api/arca/transcribe?anything",
-        "https://arca-the-zone-bio.vercel.app/api/arca/transcribe#anything",
-        "https://arca-the-zone-bio.vercel.app/api/arca/transcribe/anything",
+        "http://arca-the-zone-bio.vercel.app/api/arca/cloud/enroll",
+        "https://arca-the-zone-bio.vercel.app.example.test/api/arca/cloud/enroll",
+        "https://arca-the-zone-bio.vercel.app:8443/api/arca/cloud/enroll",
+        "https://user@arca-the-zone-bio.vercel.app/api/arca/cloud/enroll",
+        "https://arca-the-zone-bio.vercel.app/api/arca/cloud/enroll?anything",
+        "https://arca-the-zone-bio.vercel.app/api/arca/cloud/enroll#anything",
+        "https://arca-the-zone-bio.vercel.app/api/arca/cloud/enroll/anything",
     ]) func rejectsOtherOriginsAndPaths(url: String) throws {
         let request = try Self.request(url)
-        #expect(try ArcaCloudProofTransport.authorized(request, scope: .transcribe, proof: Self.proof) == nil)
+        #expect(try ArcaCloudProofTransport.authorized(request, scope: .enroll, proof: Self.proof) == nil)
+    }
+
+    @Test func providerRequestDoesNotForwardDeviceProof() throws {
+        var request = try Self.request("https://\(Self.host)/api/arca/transcribe")
+        request.setValue("Bearer \(Self.proof)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.proof, forHTTPHeaderField: "x-arca-device")
+        let providerRequest = try #require(ArcaCloudProofTransport.providerRequest(request, scope: .transcribe))
+        #expect(providerRequest.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(providerRequest.value(forHTTPHeaderField: "x-arca-device") == nil)
+        #expect(providerRequest.value(forHTTPHeaderField: "x-api-key") == "synthetic-invite")
     }
 
     @Test func authorizationTransportRefusesRedirects() async throws {

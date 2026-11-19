@@ -118,11 +118,11 @@ public enum ArcaCloud {
     /// may mint a device credential; passive startup or reads must not call it.
     /// An unavailable renewal never erases an existing grant.
     @discardableResult
-    public static func enrollIfNeeded() async -> Bool {
+    public static func enrollIfNeeded(refreshProviderGrant: Bool = false) async -> Bool {
         // A personal invite is never touched. Sending the existing free grant
         // lets the server distinguish a renewal from a fresh enrollment.
         if let token = inviteToken {
-            guard isFreeTier, freeGrantNeedsRenewal(token) else { return true }
+            guard isFreeTier, refreshProviderGrant || freeGrantNeedsRenewal(token) else { return true }
             if await enroll() { return true }
             return !freeGrantExpired(token)
         }
@@ -149,12 +149,15 @@ public enum ArcaCloud {
     }
 
     private static func enroll() async -> Bool {
+        let accountId = AccountStore.currentAccountId()
+        let existing = inviteToken
         let url = baseURL.appendingPathComponent("enroll")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         guard ArcaCloudProofTransport.matches(request, scope: .enroll),
-              let proof = await ArcaCloudAccount.linkCode() else { return false }
-        if let existing = inviteToken {
+              let proof = await ArcaCloudAccount.linkCode(),
+              AccountStore.currentAccountId() == accountId, inviteToken == existing else { return false }
+        if let existing {
             request.setValue(existing, forHTTPHeaderField: "x-arca-token")
         }
         request.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -173,8 +176,12 @@ public enum ArcaCloud {
             let (data, response) = try await ArcaCloudProofTransport.enroll(request, body: payload, proof: proof)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let code = json["code"] as? String else { return false }
-            return setInviteToken(code) != nil
+                  let code = json["code"] as? String,
+                  let email = email(fromInvite: code), email.hasSuffix("@arca.device"),
+                  AccountStore.currentAccountId() == accountId, inviteToken == existing
+            else { return false }
+            UserDefaults.standard.set(code, forKey: AccountDefaults.key(inviteKey, accountId: accountId))
+            return true
         } catch {
             return false
         }
