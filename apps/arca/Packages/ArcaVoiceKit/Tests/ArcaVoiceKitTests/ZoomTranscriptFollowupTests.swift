@@ -212,6 +212,45 @@ final class ZoomTranscriptFollowupTests: XCTestCase {
         XCTAssertEqual(retry.offset, first.offset)
     }
 
+    func testLocalNamesStillAcceptsOrdinaryNearMatches() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write(syntheticVTT(), root: root)
+        let input = sentences.enumerated().map { index, sentence in
+            let start = Double(index * 10)
+            return remote(String(sentence.dropLast()), start, start + 5)
+        }
+        let match = ZoomTranscript.localNames(for: input, recordingStart: startedAt, duration: 60, root: root, ownerName: "Me")
+        XCTAssertEqual(match.offset, 0)
+        XCTAssertEqual(match.names, ["Rowan Kim", "Rowan Kim", "Rowan Kim"])
+    }
+
+    func testLocalNamesSharesTextBudgetAndDoesNotReturnPartialNames() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+        let pairs = alphabet.flatMap { first in alphabet.map { "\(first)\($0)" } }.joined(separator: " ")
+        // The long pairs agree in both passes but cost more than a short exact match.
+        let words = sentences + Array(repeating: pairs, count: 130)
+        func stamp(_ seconds: Int) -> String {
+            String(format: "00:%02d:%02d.000", seconds / 60, seconds % 60)
+        }
+        let vtt = words.enumerated().map { index, text in
+            "\(stamp(index)) --> \(stamp(index + 1))\nRowan Kim: \(text)"
+        }.joined(separator: "\n\n")
+        try write(vtt, root: root, filename: "GMT20261117-060000_Recording.transcript.vtt")
+        let input = words.enumerated().map { index, text in
+            remote(index < sentences.count ? text : String(text.dropLast()) + "x", Double(index), Double(index + 1))
+        }
+        let cues = ZoomTranscript.parse(vtt)
+        XCTAssertEqual(ZoomTranscript.alignedOffset(cues: cues, remote: input, proposed: 0), 0)
+        XCTAssertEqual(ZoomTranscript.names(for: input, cues: cues), Array(repeating: "Rowan Kim", count: words.count))
+        let match = ZoomTranscript.localNames(for: input, recordingStart: startedAt, duration: Double(input.count), root: root, ownerName: "Me")
+        XCTAssertNil(match.offset)
+        XCTAssertEqual(match.reason, "text work limit")
+        XCTAssertEqual(match.names, Array(repeating: nil, count: input.count))
+    }
+
     func testClockTwoSecondsLateCannotShiftNamesToTheNextSpeaker() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

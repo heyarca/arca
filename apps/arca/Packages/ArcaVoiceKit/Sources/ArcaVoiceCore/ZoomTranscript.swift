@@ -16,6 +16,7 @@ public enum ZoomTranscript {
     static let maximumTurns = 20_000
     static let maximumComparisons = 250_000
     static let maximumDirectoryEntries = 4_096
+    private static let maximumTextWork = 4 * 1024 * 1024
 
     public static func parse(_ vtt: String) -> [Cue] {
         guard vtt.utf8.count <= maximumFileBytes else { return [] }
@@ -113,6 +114,13 @@ public enum ZoomTranscript {
     /// Each rename needs one corroborating cue and no conflicting cue or turn.
     static func names(for turns: [SpeakerTurn], cues: [Cue], offset: TimeInterval = 0,
                       ownerName: String = "") -> [String?] {
+        var budget = TextWorkBudget()
+        return (try? names(for: turns, cues: cues, offset: offset, ownerName: ownerName, budget: &budget))
+            ?? [String?](repeating: nil, count: turns.count)
+    }
+
+    private static func names(for turns: [SpeakerTurn], cues: [Cue], offset: TimeInterval,
+                              ownerName: String, budget: inout TextWorkBudget) throws(TextWorkLimit) -> [String?] {
         let unnamed = [String?](repeating: nil, count: turns.count)
         guard offset.isFinite, turns.count <= maximumTurns, cues.count <= maximumCues else { return unnamed }
         func valid(_ start: TimeInterval, _ end: TimeInterval) -> Bool {
@@ -190,7 +198,8 @@ public enum ZoomTranscript {
                 if cue.end > turn.start {
                     guard let name = cue.speaker, speaker == nil || speaker == name else { ambiguous = true; break }
                     speaker = name
-                    if let cueText = cue.text, overlapsEnough(turn.start, turn.end, cue.start, cue.end), similar(text, cueText) {
+                    if let cueText = cue.text, overlapsEnough(turn.start, turn.end, cue.start, cue.end),
+                       try similar(text, cueText, budget: &budget) {
                         guard candidate == nil else { ambiguous = true; break }
                         candidate = cueIndex
                     }
@@ -316,17 +325,37 @@ public enum ZoomTranscript {
         }
         let cues = parse(vtt)
         let remote = turns.filter { $0.channel == .systemAudio }
-        guard let offset = alignedOffset(cues: cues, remote: remote,
-                                         proposed: candidate.origin?.timeIntervalSince(recordingStart)) else {
-            return LocalMatch(file: file, names: unnamed, offset: nil, reason: "text alignment rejected")
+        var budget = TextWorkBudget()
+        do {
+            guard let offset = try alignedOffset(cues: cues, remote: remote,
+                                                 proposed: candidate.origin?.timeIntervalSince(recordingStart),
+                                                 budget: &budget) else {
+                return LocalMatch(file: file, names: unnamed, offset: nil, reason: "text alignment rejected")
+            }
+            let names = try names(for: turns, cues: cues, offset: offset, ownerName: ownerName, budget: &budget)
+            return LocalMatch(file: file, names: names, offset: offset, reason: "text alignment verified")
+        } catch {
+            return LocalMatch(file: file, names: unnamed, offset: nil, reason: "text work limit")
         }
-        let names = names(for: turns, cues: cues, offset: offset, ownerName: ownerName)
-        return LocalMatch(file: file, names: names, offset: offset, reason: "text alignment verified")
+    }
+
+    private struct TextWorkLimit: Error {}
+
+    private struct TextWorkBudget {
+        // Shared by alignment and naming; units are byte visits plus pair steps.
+        private var remaining = maximumTextWork
+
+        mutating func charge(_ work: Int) throws(TextWorkLimit) {
+            guard work <= remaining else { throw TextWorkLimit() }
+            remaining -= work
+        }
     }
 
     private struct TextSpan {
         let text: String
-        let pairs: Set<String>
+        let byteCount: Int
+        let pairs: [String]
+        let pairWork: Int
         let length: Int
         let start: TimeInterval
         let end: TimeInterval
@@ -334,24 +363,57 @@ public enum ZoomTranscript {
 
     private static func textSpan(_ text: String, start: TimeInterval, end: TimeInterval) -> TextSpan? {
         guard start.isFinite, end.isFinite, end > start, text.utf8.count <= 16_384 else { return nil }
+        // Canonicalize once so ordered byte comparisons preserve Swift String equality.
         let normalized = String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
-        guard normalized.count >= 8 else { return nil }
+            .precomposedStringWithCanonicalMapping
         let chars = Array(normalized)
+        guard chars.count >= 8 else { return nil }
         let pairs = Set(zip(chars, chars.dropFirst()).map { String([$0, $1]) })
-        return TextSpan(text: normalized, pairs: pairs, length: chars.count, start: start, end: end)
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let pairWork = pairs.reduce(0) { $0 + $1.utf8.count + 1 }
+        return TextSpan(text: normalized, byteCount: normalized.utf8.count, pairs: pairs, pairWork: pairWork,
+                        length: chars.count, start: start, end: end)
     }
 
-    private static func similar(_ lhs: TextSpan, _ rhs: TextSpan) -> Bool {
-        if lhs.text == rhs.text { return true }
-        guard Double(min(lhs.length, rhs.length)) >= 0.85 * Double(max(lhs.length, rhs.length)) else { return false }
-        let intersection = lhs.pairs.intersection(rhs.pairs).count
-        return Double(intersection) >= 0.85 * Double(max(lhs.pairs.count, rhs.pairs.count))
+    private static func similar(_ lhs: TextSpan, _ rhs: TextSpan,
+                                budget: inout TextWorkBudget) throws(TextWorkLimit) -> Bool {
+        let threshold = 0.85
+        guard Double(min(lhs.length, rhs.length)) >= threshold * Double(max(lhs.length, rhs.length)) else { return false }
+        if lhs.byteCount == rhs.byteCount {
+            try budget.charge(lhs.byteCount + rhs.byteCount)
+            if lhs.text.utf8.elementsEqual(rhs.text.utf8) { return true }
+        }
+        let required = threshold * Double(max(lhs.pairs.count, rhs.pairs.count))
+        guard Double(min(lhs.pairs.count, rhs.pairs.count)) >= required else { return false }
+        // Each step advances at least one pair. Charge both inputs to both
+        // byte scans (equality and ordering) against the pair that advances.
+        try budget.charge(4 * (lhs.pairWork + rhs.pairWork))
+        var left = 0, right = 0, intersection = 0
+        while left < lhs.pairs.count && right < rhs.pairs.count {
+            let a = lhs.pairs[left].utf8, b = rhs.pairs[right].utf8
+            if a.elementsEqual(b) {
+                intersection += 1
+                left += 1
+                right += 1
+            } else if a.lexicographicallyPrecedes(b) {
+                left += 1
+            } else {
+                right += 1
+            }
+        }
+        return Double(intersection) >= required
     }
 
     /// At least three long cues and 30% of all long cues must have near-identical
     /// system text with substantial overlap. One median recovery is allowed;
     /// ambiguous repeated text does not vote for a recovered offset.
     static func alignedOffset(cues: [Cue], remote: [SpeakerTurn], proposed: TimeInterval?) -> TimeInterval? {
+        var budget = TextWorkBudget()
+        return try? alignedOffset(cues: cues, remote: remote, proposed: proposed, budget: &budget)
+    }
+
+    private static func alignedOffset(cues: [Cue], remote: [SpeakerTurn], proposed: TimeInterval?,
+                                      budget: inout TextWorkBudget) throws(TextWorkLimit) -> TimeInterval? {
         guard cues.count <= maximumCues, remote.count <= maximumTurns else { return nil }
         let cueTexts = cues.compactMap { textSpan($0.text, start: $0.start, end: $0.end) }
         let turnTexts = remote.filter { $0.channel == .systemAudio }
@@ -363,7 +425,7 @@ public enum ZoomTranscript {
             latest = max(latest, turn.end)
             return latest
         }
-        func verifies(_ offset: TimeInterval) -> Bool {
+        func verifies(_ offset: TimeInterval) throws(TextWorkLimit) -> Bool {
             guard offset.isFinite else { return false }
             var matchedTurns: Set<Int> = []
             for cue in cueTexts {
@@ -374,7 +436,8 @@ public enum ZoomTranscript {
                     comparisons += 1
                     guard comparisons <= maximumComparisons else { return false }
                     let turn = turnTexts[index]
-                    if !matchedTurns.contains(index), overlapsEnough(start, end, turn.start, turn.end), similar(cue, turn) {
+                    if !matchedTurns.contains(index), overlapsEnough(start, end, turn.start, turn.end),
+                       try similar(cue, turn, budget: &budget) {
                         matchedTurns.insert(index)
                         break
                     }
@@ -383,25 +446,28 @@ public enum ZoomTranscript {
             }
             return matchedTurns.count >= 3 && Double(matchedTurns.count) >= Double(cueTexts.count) * 0.3
         }
-        if let proposed, verifies(proposed) { return proposed }
+        if let proposed, try verifies(proposed) { return proposed }
         guard comparisons < maximumComparisons else { return nil }
+        // Charge exact recovery keys for building both indexes and for each
+        // cue's possible lookup in both indexes.
+        for turn in turnTexts { try budget.charge(turn.byteCount + 1) }
+        for cue in cueTexts { try budget.charge(3 * (cue.byteCount + 1)) }
         let exact = Dictionary(grouping: turnTexts, by: \.text)
         let cueCounts = Dictionary(grouping: cueTexts, by: \.text).mapValues(\.count)
         var differences: [TimeInterval] = []
         for cue in cueTexts {
             guard cueCounts[cue.text] == 1 else { continue }
-            if let same = exact[cue.text], same.count == 1 {
-                differences.append(same[0].start - cue.start)
+            if let same = exact[cue.text] {
+                // Repeated identical text has no unique time anchor.
+                if same.count == 1 { differences.append(same[0].start - cue.start) }
                 continue
             }
-            // Repeated identical text has no unique time anchor.
-            if exact[cue.text] != nil { continue }
             var matching: TextSpan?
             var ambiguous = false
             for turn in turnTexts {
                 comparisons += 1
                 guard comparisons <= maximumComparisons else { return nil }
-                if similar(cue, turn) {
+                if try similar(cue, turn, budget: &budget) {
                     if matching != nil { ambiguous = true; break }
                     matching = turn
                 }
@@ -411,6 +477,6 @@ public enum ZoomTranscript {
         guard differences.count >= 3 else { return nil }
         differences.sort()
         let recovered = differences[differences.count / 2]
-        return verifies(recovered) ? recovered : nil
+        return try verifies(recovered) ? recovered : nil
     }
 }
