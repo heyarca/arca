@@ -236,7 +236,7 @@ private struct Fixtures {
             SessionParticipant(name: "Fictional Rowan", email: "rowan@example.com", isSegmentSpeaker: true,
                                origin: .typed),
             SessionParticipant(name: "Fictional Juniper", email: "juniper@example.com", isSegmentSpeaker: false,
-                               origin: .calendar, calendarParticipantIDs: ["juniper@example.com"])
+                               origin: .calendar, emailOrigin: .calendar, plannedParticipantID: "juniper@example.com")
         ] : (state == "none" ? [] : participants)
         let results: [EmailSendResult] = state == "results" ? [
             EmailSendResult(recipient: "haneul@example.com", success: true),
