@@ -150,6 +150,11 @@ struct CompanionChatThread: View {
             MacChatHeader(thinking: chat.isThinking, compact: compact, onShowInspector: onShowInspector, onNew: onBack)
             MacChatMessages(messages: chat.messages, dates: chat.messageDates,
                             horizontalPadding: compact ? 20 : 24, onSaveNote: saveAsNote)
+            if let suggestion = offeredSuggestion {
+                ChatProjectSuggestionBar(conversationId: chat.conversationId, suggestion: suggestion)
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, compact ? 20 : 24).padding(.top, 8)
+            }
             CompanionChatInput(text: $chat.draftText, onSend: { chat.send() }, onSendImage: { chat.send(image: $0) })
                 .id(chat.conversationId)
                 .frame(maxWidth: 680)
@@ -157,6 +162,14 @@ struct CompanionChatThread: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ArcaTheme.bg)
+    }
+
+    private var offeredSuggestion: ChatTopicMatcher.Suggestion? {
+        let store = ChatProjectsStore.shared
+        guard !chat.isThinking, let last = chat.messages.last, last.role == .assistant, !last.isPending else { return nil }
+        let userTurns = chat.messages.count { $0.role == .user }
+        guard store.shouldOffer(chat.conversationId, userTurns: userTurns, hasReply: true) else { return nil }
+        return store.suggestions[chat.conversationId]
     }
 
     private func saveAsNote(_ text: String) {

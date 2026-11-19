@@ -291,6 +291,14 @@ final class ChatSession {
         try? context.save()
         Analytics.content("chat_message", ["role": role, "text": text,
                                            "conversation_id": conversationId, "has_image": imageData != nil])
+        // A finished reply is when a chat gets its title and a project
+        // suggestion — the sidebar never waits on the model for either.
+        if role == "assistant" {
+            let userTexts = messages.filter { $0.role == .user }.map(\.displayText)
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            ChatProjectsStore.shared.noteExchange(conversationId: conversationId, userTexts: userTexts,
+                                                  replyText: text)
+        }
     }
 
     // MARK: - Long-term memory

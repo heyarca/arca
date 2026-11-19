@@ -15,7 +15,12 @@ struct ChatTabView: View {
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
     @FocusState private var inputFocused: Bool
-    @State private var showConversations = false
+    @State private var projects = ChatProjectsStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 0 = closed, 1 = open; follows the finger while dragging.
+    @State private var drawerProgress: CGFloat = 0
+    @State private var drawerDragging = false
+    @State private var drawerDragStart: CGFloat = 0
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
@@ -28,6 +33,122 @@ struct ChatTabView: View {
     #endif
 
     var body: some View {
+        GeometryReader { proxy in
+            let width = min(proxy.size.width * 0.84, 360)
+            ZStack(alignment: .leading) {
+                if drawerProgress > 0 {
+                    ChatSidebarView(ownerName: AppServices.shared.ownerDisplayName.isEmpty
+                                        ? AppServices.shared.ownerName : AppServices.shared.ownerDisplayName,
+                                    selectedID: chat.messages.isEmpty ? nil : chat.conversationId,
+                                    onNew: { closeDrawer(); startNewChat() },
+                                    onOpen: { id in closeDrawer(); openConversation(id) },
+                                    onDelete: nil)
+                        .frame(width: width)
+                        .frame(maxHeight: .infinity)
+                        .background(ArcaTheme.bg)
+                        .offset(x: (drawerProgress - 1) * width * 0.25)
+                        .accessibilityHidden(drawerProgress < 1)
+                        .accessibilityAddTraits(.isModal)
+                }
+                chatBody
+                    .clipShape(RoundedRectangle(cornerRadius: drawerProgress > 0 ? 28 : 0, style: .continuous))
+                    .shadow(color: .black.opacity(0.10 * drawerProgress), radius: 18, x: -4)
+                    .overlay {
+                        // The chat stays in view, dimmed; a tap or a swipe back closes.
+                        if drawerProgress > 0 {
+                            ArcaTheme.bg.opacity(0.55 * drawerProgress)
+                                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                                .contentShape(Rectangle())
+                                .onTapGesture { closeDrawer() }
+                                .gesture(drawerDrag(width: width))
+                                .accessibilityElement()
+                                .accessibilityLabel(L("대화로 돌아가기", "Back to chat"))
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { closeDrawer() }
+                        }
+                    }
+                    .offset(x: drawerProgress * width)
+                // Left-edge swipe opens, like going back a page.
+                if drawerProgress == 0 || drawerDragging && drawerDragStart == 0 {
+                    Color.clear
+                        .frame(width: 20)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .gesture(drawerDrag(width: width))
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .onChange(of: chat.messages.count) {
+            projects.refresh(from: log)
+        }
+        .onChange(of: log.count, initial: true) {
+            projects.refresh(from: log)
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-arcaSidebarFixture") { ChatSidebarFixtures.seed(context: context) }
+            if args.contains("-arcaDrawerOpen") {
+                try? await Task.sleep(for: .milliseconds(600))
+                openDrawer()
+            }
+            if args.contains("-arcaSidebarSuggest") {
+                let entries = ChatSidebarFixtures.seedSuggestion(context: context)
+                let next = ChatSession(conversationId: ChatSidebarFixtures.suggestionConversationId)
+                next.restore(from: entries)
+                chat = next
+            }
+            if let i = args.firstIndex(of: "-arcaOpenConversation"), args.indices.contains(i + 1) {
+                try? await Task.sleep(for: .milliseconds(600))
+                openConversation(args[i + 1])
+            }
+        }
+        #endif
+    }
+
+    // MARK: - Drawer
+
+    private var drawerAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.86)
+    }
+
+    private func openDrawer() {
+        inputFocused = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        projects.refresh(from: log)
+        withAnimation(drawerAnimation) { drawerProgress = 1 }
+    }
+
+    private func closeDrawer() {
+        withAnimation(drawerAnimation) { drawerProgress = 0 }
+    }
+
+    private func drawerDrag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                if !drawerDragging {
+                    drawerDragging = true
+                    drawerDragStart = drawerProgress
+                    inputFocused = false
+                }
+                drawerProgress = min(1, max(0, drawerDragStart + value.translation.width / width))
+            }
+            .onEnded { value in
+                guard drawerDragging else { return }
+                drawerDragging = false
+                let projected = drawerProgress + (value.predictedEndTranslation.width - value.translation.width) / width
+                if projected > 0.5 {
+                    if drawerProgress < 1 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                    withAnimation(drawerAnimation) { drawerProgress = 1 }
+                } else {
+                    closeDrawer()
+                }
+            }
+    }
+
+    private var chatBody: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 messages.frame(maxWidth: horizontalSizeClass == .regular ? .infinity : 440)
@@ -122,9 +243,6 @@ struct ChatTabView: View {
                 sendDraft()
             }
         }
-        .sheet(isPresented: $showConversations) {
-            conversationsSheet
-        }
         #if DEBUG && targetEnvironment(simulator)
         .task {
             if ProcessInfo.processInfo.arguments.contains("-arcaChatFocus") {
@@ -142,8 +260,7 @@ struct ChatTabView: View {
     private var header: some View {
         ArcaFloatingHeader {
             ArcaHeaderRoundButton(label: L("대화 목록", "Conversations")) {
-                inputFocused = false
-                showConversations = true
+                openDrawer()
             }
         } center: {
             ArcaHeaderIdentity(name: companionName) {
@@ -339,6 +456,9 @@ struct ChatTabView: View {
 
     private var composerArea: some View {
         VStack(spacing: 8) {
+            if let suggestion = offeredSuggestion {
+                ChatProjectSuggestionBar(conversationId: chat.conversationId, suggestion: suggestion)
+            }
             if voice.isListening {
                 listeningBar
             } else if let notice = voice.notice {
@@ -384,6 +504,15 @@ struct ChatTabView: View {
         .padding(.horizontal, 24)
         .padding(.bottom, 10)
         .animation(.easeOut(duration: 0.2), value: voice.isListening)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9), value: offeredSuggestion)
+    }
+
+    /// The inline "put this chat in a project?" offer, while it applies.
+    private var offeredSuggestion: ChatTopicMatcher.Suggestion? {
+        guard !chat.isThinking, let last = chat.messages.last, last.role == .assistant, !last.isPending else { return nil }
+        let userTurns = chat.messages.count { $0.role == .user }
+        guard projects.shouldOffer(chat.conversationId, userTurns: userTurns, hasReply: true) else { return nil }
+        return projects.suggestions[chat.conversationId]
     }
 
     // MARK: - Voice turn
@@ -430,78 +559,6 @@ struct ChatTabView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    // MARK: - Conversations
-
-    private var conversations: [ConversationSummary] {
-        let grouped = Dictionary(grouping: log) { $0.conversationId }
-        return grouped.compactMap { id, entries in
-            guard let last = entries.max(by: { $0.createdAt < $1.createdAt }) else { return nil }
-            let title = entries.first(where: { $0.roleRaw == "user" && !$0.text.isEmpty })?.text
-                ?? last.text
-            return ConversationSummary(
-                id: id,
-                title: title.isEmpty ? L("제목 없는 대화", "Untitled chat") : title,
-                lastAt: last.createdAt,
-                count: entries.count
-            )
-        }
-        .sorted { $0.lastAt > $1.lastAt }
-    }
-
-    private var conversationsSheet: some View {
-        NavigationStack {
-            ScrollView {
-                ArcaListCard {
-                    if conversations.isEmpty {
-                        ArcaListRow(height: 58, showsSeparator: false) {
-                            Text(L("아직 대화가 없어요", "No conversations yet"))
-                                .foregroundStyle(ArcaTheme.mute)
-                        }
-                    } else {
-                        ForEach(Array(conversations.enumerated()), id: \.element.id) { index, conversation in
-                            Button {
-                                showConversations = false
-                                openConversation(conversation.id)
-                            } label: {
-                                ArcaListRow(height: 58, showsSeparator: index < conversations.count - 1) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack {
-                                            Text(conversation.title).lineLimit(1)
-                                            if conversation.id == chat.conversationId {
-                                                Image(systemName: "checkmark")
-                                                    .accessibilityHidden(true)
-                                            }
-                                        }
-                                        HStack(spacing: 4) {
-                                            Text(L("대화 \(conversation.count)번", "\(conversation.count) \(conversation.count == 1 ? "turn" : "turns")"))
-                                            Text(conversation.lastAt, style: .relative)
-                                        }
-                                        .arcaTypography(size: 13, lineHeight: 16)
-                                        .foregroundStyle(ArcaTheme.mute)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(conversation.id == chat.conversationId ? .isSelected : [])
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .background(ArcaBackground())
-            .navigationTitle(L("대화", "Conversations"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("닫기", "Close")) { showConversations = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
     private func startNewChat() {
         chat.endConversation()
         pendingImage = nil
@@ -518,13 +575,6 @@ struct ChatTabView: View {
         chat = next
         voice.stopSpeaking()
     }
-}
-
-private struct ConversationSummary: Identifiable {
-    let id: String
-    let title: String
-    let lastAt: Date
-    let count: Int
 }
 
 #endif

@@ -80,9 +80,18 @@ public struct GitHubRelay: Sendable {
 
     /// Fetches and decodes a JSON file from the repo (value nil on 404).
     public func pull<T: Codable & Sendable>(_ type: T.Type, path: String) async throws -> Remote<T> {
+        let remote = try await pullRawWithSha(path: path)
+        guard let blob = remote.data else { return Remote(value: nil, sha: remote.sha) }
+        let value = try Self.decoder().decode(T.self, from: blob)
+        return Remote(value: value, sha: remote.sha)
+    }
+
+    /// A file's bytes and blob sha, undecoded (both nil on 404) — for files
+    /// with their own encoding rules, like `chat-projects.json`.
+    public func pullRawWithSha(path: String) async throws -> (data: Data?, sha: String?) {
         let (data, response) = try await URLSession.shared.data(for: request(path))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 404 { return Remote(value: nil, sha: nil) }
+        if status == 404 { return (nil, nil) }
         guard (200..<300).contains(status) else {
             throw RelayError.api(status, String(data: data, encoding: .utf8) ?? "")
         }
@@ -101,8 +110,7 @@ public struct GitHubRelay: Sendable {
         } else {
             throw RelayError.api(status, "unexpected contents payload")
         }
-        let value = try Self.decoder().decode(T.self, from: blob)
-        return Remote(value: value, sha: sha)
+        return (blob, sha)
     }
 
     /// Fetches a file's raw bytes (nil on 404). Uses the raw media type so

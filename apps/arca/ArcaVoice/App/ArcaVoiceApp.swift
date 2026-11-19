@@ -24,6 +24,11 @@ struct ArcaVoiceApp: App {
             MainActor.assumeIsolated { ChatTaskPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
             exit(0)
         }
+        // `-arcaRenderChatSidebar <dir>`: the Mac chat column with projects, then quit.
+        if let flag = args.firstIndex(of: "-arcaRenderChatSidebar"), args.indices.contains(flag + 1) {
+            MainActor.assumeIsolated { MacChatSidebarPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
+            exit(0)
+        }
         #endif
         do {
             container = try Self.makeContainer()

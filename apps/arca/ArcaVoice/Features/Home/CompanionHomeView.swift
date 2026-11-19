@@ -407,6 +407,26 @@ struct CompanionHomeView: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-seedAuditMeeting") { Self.seedAuditMeeting(into: modelContext) }
             if args.contains("-openRightRail") { showRightRail = true }
+            if args.contains("-arcaSidebarFixture") {
+                ChatSidebarFixtures.seed(context: modelContext)
+                navigate(to: .chat)
+            }
+            if args.contains("-arcaSidebarSuggest") {
+                let entries = ChatSidebarFixtures.seedSuggestion(context: modelContext)
+                let next = ChatSession(conversationId: ChatSidebarFixtures.suggestionConversationId)
+                next.restore(from: entries)
+                chat = next
+                activeConversationId = next.conversationId
+                navigate(to: .chat)
+            }
+            if let i = args.firstIndex(of: "-arcaOpenConversation"), args.indices.contains(i + 1) {
+                navigate(to: .chat)
+                let id = args[i + 1]
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    openConversation(id)
+                }
+            }
             if args.contains("-openLatestSession"), let latest = sessions.first {
                 selectedSession = latest
                 mode = .library

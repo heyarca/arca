@@ -67,6 +67,25 @@ targets:
       testTargets:
         - MarkdownTests
 
+  # Drives the iPhone chat drawer on a simulator; fixtures are local-only.
+  ArcaSidebarUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: ArcaSidebarUITests
+    dependencies:
+      - target: ARCA
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.sidebaruitests
+        TEST_TARGET_NAME: ARCA
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - ArcaSidebarUITests
+
   ARCA:
     type: application
     supportedDestinations: [iOS, macOS]

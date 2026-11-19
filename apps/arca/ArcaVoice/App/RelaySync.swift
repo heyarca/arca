@@ -90,6 +90,7 @@ final class RelaySync {
         }
         await syncSessions(relay: relay, context: context)
         await syncChats(relay: relay, context: context)
+        await syncChatProjects(relay: relay)
         await syncVitals(relay: relay)
         await DevicePresenceRelay.sync(relay: relay)
         lastSyncAt = .now
@@ -289,15 +290,22 @@ final class RelaySync {
                 by: \.conversationId)
         }
 
-        // Push: recent conversations whose turn list actually changed.
+        // Push: recent conversations whose turn list actually changed, then a
+        // few older ones never pushed from here. The window keeps a busy day
+        // cheap; the backfill means the history on the other device ends up
+        // complete instead of stopping at 30 days.
         let cutoff = Date.now.addingTimeInterval(-Double(Self.chatWindowDays) * 86_400)
-        let recent = byConversation
-            .filter { _, entries in (entries.map(\.createdAt).max() ?? .distantPast) >= cutoff }
-            .sorted { ($0.value.map(\.createdAt).max() ?? .distantPast)
-                > ($1.value.map(\.createdAt).max() ?? .distantPast) }
-            .prefix(Self.chatConversationLimit)
+        let newestFirst = byConversation
+            .map { (id: $0.key, entries: $0.value, last: $0.value.map(\.createdAt).max() ?? .distantPast) }
+            .sorted { ($0.last, $0.id) > ($1.last, $1.id) }
+        let recent = newestFirst.filter { $0.last >= cutoff }.prefix(Self.chatConversationLimit)
+        let recentIds = Set(recent.map(\.id))
+        let backfill = newestFirst
+            .filter { !recentIds.contains($0.id) && pushedPrints["\($0.id).json"] == nil
+                && remoteShaByName["\($0.id).json"] == nil }
+            .prefix(Self.chatBackfillPerSync)
 
-        for (conversationId, entries) in recent {
+        for (conversationId, entries, _) in Array(recent) + Array(backfill) {
             guard !entries.isEmpty else { continue }
             let wire = ChatWire(conversationId: conversationId, entries: entries)
             let filename = "\(conversationId).json"
@@ -319,6 +327,37 @@ final class RelaySync {
 
     private static let chatWindowDays = 30
     private static let chatConversationLimit = 60
+    /// Older conversations pushed per cycle until the other side has them all.
+    private static let chatBackfillPerSync = 20
+
+    // MARK: - Chat projects (one shared file)
+
+    /// Projects, placements and titles: one small document every device
+    /// merges into (`ChatProjectsState.merged`), so a rename or a manual move
+    /// on one device lands on the other without either losing its own edits.
+    private func syncChatProjects(relay: GitHubRelay) async {
+        let store = ChatProjectsStore.shared
+        let path = "chat-projects.json"
+        for attempt in 0..<2 {
+            do {
+                let remote = try await relay.pullRawWithSha(path: path)
+                let remoteState = try remote.data.map(ChatProjectsState.decoded(from:))
+                if let remoteState { store.absorb(remoteState) }
+                let local = try store.state.encoded()
+                guard remote.data != local else { return }
+                // Merged bytes differ from the relay copy: theirs lacks ours.
+                if let remoteState, remoteState.merged(with: store.state) == remoteState { return }
+                try await relay.pushRaw(local, path: path, sha: remote.sha,
+                                        message: "chat projects from \(Self.deviceName)")
+                return
+            } catch GitHubRelay.RelayError.conflict where attempt == 0 {
+                continue
+            } catch {
+                DebugTrace.log("relay: chat projects sync failed — \(error)")
+                return
+            }
+        }
+    }
 
     // MARK: - Vitals (body + focus, one file per day)
 
