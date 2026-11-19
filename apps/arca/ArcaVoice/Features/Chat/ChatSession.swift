@@ -650,7 +650,7 @@ enum CloudModelSetup {
     static func authorize() async -> Bool {
         guard !SidebarFixtureMode.isActive,
               AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
-        guard await ArcaCloud.enrollIfNeeded(),
+        guard await ArcaCloud.enrollIfNeeded(refreshProviderGrant: true),
               AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
         AccountDefaults.set(true, for: key)
         PassRetryScheduler.shared.keysChanged()
