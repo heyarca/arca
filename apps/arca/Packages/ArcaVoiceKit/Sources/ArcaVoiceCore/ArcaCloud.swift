@@ -156,7 +156,8 @@ public enum ArcaCloud {
         request.httpMethod = "POST"
         guard ArcaCloudProofTransport.matches(request, scope: .enroll),
               let proof = await ArcaCloudAccount.linkCode(),
-              AccountStore.currentAccountId() == accountId, inviteToken == existing else { return false }
+              AccountStore.currentAccountId() == accountId, inviteToken == existing,
+              ArcaCloudAccount.storedToken == proof, !Task.isCancelled else { return false }
         if let existing {
             request.setValue(existing, forHTTPHeaderField: "x-arca-token")
         }
@@ -176,15 +177,26 @@ public enum ArcaCloud {
             let (data, response) = try await ArcaCloudProofTransport.enroll(request, body: payload, proof: proof)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let code = json["code"] as? String,
-                  let email = email(fromInvite: code), email.hasSuffix("@arca.device"),
-                  AccountStore.currentAccountId() == accountId, inviteToken == existing
-            else { return false }
-            UserDefaults.standard.set(code, forKey: AccountDefaults.key(inviteKey, accountId: accountId))
-            return true
+                  let code = json["code"] as? String else { return false }
+            return acceptEnrollmentCode(code, accountId: accountId, previousGrant: existing,
+                                        proof: proof, currentProof: ArcaCloudAccount.storedToken)
         } catch {
             return false
         }
+    }
+
+    /// Accept only if the initiating account and its prior grant are still active.
+    static func acceptEnrollmentCode(_ code: String, accountId: String, previousGrant: String?,
+                                     proof: String, currentProof: String?, defaults: UserDefaults = .standard) -> Bool {
+        let key = AccountDefaults.key(inviteKey, accountId: accountId)
+        let stored = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existing = stored?.isEmpty == false ? stored : nil
+        guard let email = email(fromInvite: code), email.hasSuffix("@arca.device"),
+              AccountStore.currentAccountId(defaults: defaults) == accountId,
+              existing == previousGrant, currentProof == proof, !Task.isCancelled
+        else { return false }
+        defaults.set(code, forKey: key)
+        return true
     }
 
     /// The same derivation the server uses: one connector identity per email.
