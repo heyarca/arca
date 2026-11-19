@@ -130,6 +130,13 @@ export const usageEvents = pgTable(
   ],
 );
 
+// A device may have one active Sign in with Apple challenge. Only the hash is stored.
+export const appleSignInChallenges = pgTable("apple_sign_in_challenges", {
+  deviceId: text("device_id").primaryKey(),
+  nonceHash: text("nonce_hash").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (t) => [index("apple_sign_in_challenges_expires_at_idx").on(t.expiresAt)]);
+
 /** Single-use magic-link sign-in tokens (Phase 2). Only the hash is stored. */
 export const magicLinks = pgTable("magic_links", {
   id: uuid("id").defaultRandom().primaryKey(),

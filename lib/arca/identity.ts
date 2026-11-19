@@ -41,31 +41,28 @@ export async function resolveIdentity(request: Request): Promise<Identity | null
   return null;
 }
 
-/**
- * The exchange `device.ts`'s comment describes: attaches a previously
- * anonymous device to an account. Idempotent — claiming an already-claimed
- * device just re-points it (covers a user signing into a second account,
- * which quietly re-attributes future usage rather than erroring).
- */
-export async function claimDevice(
+/** Persists the current device owner; callers may include this write in their transaction. */
+export async function writeDeviceClaim(
+  database: Pick<NonNullable<ReturnType<typeof db>>, "insert">,
   deviceId: string,
   userId: string,
   organizationId: string,
 ): Promise<void> {
-  const database = db();
-  if (!database) return;
+  const claimedAt = new Date();
   await database
     .insert(devices)
-    .values({ id: deviceId, userId, organizationId, claimedAt: new Date() })
+    .values({ id: deviceId, userId, organizationId, claimedAt })
     .onConflictDoUpdate({
       target: devices.id,
-      set: { userId, organizationId, claimedAt: new Date() },
+      set: { userId, organizationId, claimedAt },
     });
+}
 
-  // docs/ARCA-PEOPLE.md §5.6: everything this device wrote to the brain
-  // before it had an account follows the user. Best-effort by design — the
-  // claim itself already succeeded, and a failed promotion is idempotent and
-  // retried on the next claim, so it must never turn a sign-in into an error.
+/** Promote anonymous People records after committing a device claim. */
+export async function promoteClaimedDevice(deviceId: string, userId: string): Promise<void> {
+  const database = db();
+  if (!database) return;
+  // docs/ARCA-PEOPLE.md §5.6: best effort and idempotent on the next claim.
   try {
     const { ensurePeopleSchema } = await import("@/lib/people/schema-bootstrap");
     const { promoteOwner } = await import("@/lib/people/promote");
@@ -74,6 +71,14 @@ export async function claimDevice(
   } catch (err) {
     console.error("arca.people.promote_failed", err instanceof Error ? err.message : err);
   }
+}
+
+/** Attaches an anonymous device to an account, or moves it to another account on sign-in. */
+export async function claimDevice(deviceId: string, userId: string, organizationId: string): Promise<void> {
+  const database = db();
+  if (!database) return;
+  await writeDeviceClaim(database, deviceId, userId, organizationId);
+  await promoteClaimedDevice(deviceId, userId);
 }
 
 export interface DeviceAccount {
