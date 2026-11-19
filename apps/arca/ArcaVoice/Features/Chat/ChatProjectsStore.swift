@@ -227,7 +227,7 @@ final class ChatProjectsStore {
 
     // MARK: - Relay
 
-    private(set) var projectSyncConsent: ChatProjectSyncConsent? = Self.loadConsent()
+    private(set) var projectSyncConsent: ChatProjectSyncConsent? = ChatProjectsStore.loadConsent()
 
     private static var consentKey: String {
         AccountDefaults.key("chatProjectSyncConsent", accountId: ArcaVoiceApp.activeAccountId)
