@@ -67,6 +67,25 @@ final class CalendarRecordingSelectionTests: XCTestCase {
         XCTAssertEqual(CalendarOverlapScorer.meetingForRecording(in: [unmarked], at: now, meetingApp: "Zoom")?.id, "unmarked")
     }
 
+    func testRecordedSessionRequiresAnUnambiguousInvitation() {
+        let zoom = event("zoom", links: ["https://zoom.us/j/123"])
+        let otherZoom = event("otherZoom", start: -30, links: ["https://zoom.us/j/456"])
+        let meet = event("meet", links: ["https://meet.google.com/abc-defg-hij"])
+        let unmarked = event("unmarked")
+        let outside = event("outside", start: 700, end: 900)
+        let end = now.addingTimeInterval(300)
+        func selected(_ events: [CalendarEventInfo], _ app: String?) -> String? {
+            CalendarOverlapScorer.meetingForRecordedSession(in: events, start: now, end: end, meetingApp: app)?.id
+        }
+        XCTAssertEqual(selected([zoom, unmarked, meet], "Zoom"), "zoom")
+        XCTAssertNil(selected([otherZoom, zoom, meet], "Zoom"))
+        XCTAssertNil(selected([meet, zoom, otherZoom], "Zoom"))
+        XCTAssertNil(selected([unmarked, meet], "Zoom"))
+        XCTAssertNil(selected([zoom, meet], nil))
+        XCTAssertEqual(selected([outside, unmarked], "Zoom"), "unmarked")
+        XCTAssertNil(selected([outside], nil))
+    }
+
     func testReaderDropsSelfResourcesAndAccountEmailAndRetainsConferenceData() {
         let item: [String: Any] = [
             "id": "meeting", "summary": "Synthetic meeting",

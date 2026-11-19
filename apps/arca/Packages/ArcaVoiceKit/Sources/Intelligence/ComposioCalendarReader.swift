@@ -87,6 +87,17 @@ public enum CalendarOverlapScorer {
         let candidates = events.filter {
             !$0.attendees.isEmpty && $0.end > now && $0.start <= now.addingTimeInterval(10 * 60)
         }
+        return uniqueCompatibleInvitation(in: candidates, meetingApp: meetingApp)
+    }
+
+    public static func meetingForRecordedSession(in events: [CalendarEventInfo], start: Date, end: Date,
+                                                  meetingApp: String?) -> CalendarEventInfo? {
+        let candidates = events.filter { overlapSeconds(event: $0, start: start, end: end) > 0 }
+        return uniqueCompatibleInvitation(in: candidates, meetingApp: meetingApp)
+    }
+
+    private static func uniqueCompatibleInvitation(in candidates: [CalendarEventInfo],
+                                                    meetingApp: String?) -> CalendarEventInfo? {
         if let meetingApp, let provider = ConferenceProvider(app: meetingApp) {
             let matches = candidates.filter { providers(for: $0).contains(provider) }
             if matches.count == 1 { return matches[0] }

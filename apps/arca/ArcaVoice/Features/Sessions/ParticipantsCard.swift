@@ -335,13 +335,21 @@ struct ParticipantsCard: View {
                 return
             }
             do {
-                var events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
+                let events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
                 #if os(macOS)
-                events = events.filter { CalendarOverlapScorer.isCompatible($0, with: meetingApp) }
+                let selected = CalendarOverlapScorer.meetingForRecordedSession(
+                    in: events, start: sessionStart, end: sessionEnd, meetingApp: meetingApp)
+                #else
+                let selected = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd)
                 #endif
-                guard let best = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd) else {
+                guard let best = selected else {
+                    #if os(macOS)
+                    calendarError = L("이 녹음과 겹치는 일정 하나를 확실히 고르지 못했어요.",
+                                      "Couldn't identify a single calendar event for this recording.")
+                    #else
                     calendarError = L("이 녹음과 겹치는 일정을 찾지 못했어요.",
                                       "Couldn't find a calendar event overlapping this recording.")
+                    #endif
                     return
                 }
                 suggestedEvent = best
