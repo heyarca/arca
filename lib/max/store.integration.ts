@@ -68,4 +68,16 @@ test("forward key migration keeps a populated project and scopes identical slugs
   await assert.rejects(pg.client`INSERT INTO max_projects (id, user_id, name) VALUES ('ring', ${U1}, 'Duplicate')`, /max_projects_pkey/);
 });
 
+test("a fresh Max schema applies the forward key migration before its first project", async (t) => {
+  const fresh = await startTestPostgres();
+  t.after(() => fresh.close());
+  await fresh.client.unsafe("CREATE TABLE users (id uuid PRIMARY KEY)");
+  await fresh.apply("0009_arca_max");
+  await fresh.apply("0011_max_project_keys");
+  await fresh.client`INSERT INTO users (id) VALUES (${U1}), (${U2})`;
+  await fresh.client`INSERT INTO max_projects (id, user_id, name) VALUES ('ring', ${U1}, 'First'), ('ring', ${U2}, 'Second')`;
+  const projects = await fresh.client`SELECT id FROM max_projects`;
+  assert.equal(projects.length, 2);
+});
+
 after(async () => { await pg?.close(); });
