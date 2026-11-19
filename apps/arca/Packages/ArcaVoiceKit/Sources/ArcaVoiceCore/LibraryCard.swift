@@ -320,6 +320,8 @@ public enum LibraryCard {
             self.emails = emails
             self.photoURL = photoURL
         }
+
+        fileprivate var hasEmail: Bool { emails.contains { emailKey($0) != nil } }
     }
 
     /// Who was in the meeting: the expected participants first (they carry
@@ -332,27 +334,80 @@ public enum LibraryCard {
     }
 
     public static func people(participants: [MeetingParticipant], speakerKeys: [String],
-                              ownerName: String, index: PeopleIndex, ownerEmails: [String] = []) -> [Person] {
-        let ownerEmails = Set(ownerEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
-        var seen = Set<String>()
-        var out: [Person] = []
-        func add(name rawName: String, email: String?) {
+                              ownerName: String, index: PeopleIndex, ownerEmails: [String] = [],
+                              speakersFirst: Bool = false) -> [Person] {
+        let ownerEmails = Set(ownerEmails.compactMap(emailKey))
+        func resolve(name rawName: String, email: String?) -> (name: String, match: KnownPerson?)? {
             let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !isGenericSpeaker(name), !sameName(name, ownerName) else { return }
+            guard !name.isEmpty, !isGenericSpeaker(name), !sameName(name, ownerName) else { return nil }
+            if let address = emailKey(email), ownerEmails.contains(address) { return nil }
             let match = index.match(name: name, email: email)
-            if let email, ownerEmails.contains(email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) { return }
-            if let match, match.emails.contains(where: { ownerEmails.contains($0.lowercased()) }) { return }
-            // A known person's id, so "Rowan Kim" from the invite and "Rowan"
-            // from the transcript are one face.
-            let key = match?.id ?? normalized(name)
-            guard !seen.contains(key), !seen.contains(normalized(name)) else { return }
-            if let email, out.contains(where: { $0.email?.lowercased() == email.lowercased() }) { return }
-            seen.formUnion([key, normalized(name)])
-            out.append(Person(name: name, email: email, photoURL: match?.photoURL, colorKey: key))
+            if let match, match.emails.compactMap(emailKey).contains(where: ownerEmails.contains) { return nil }
+            return (name, match)
         }
-        for participant in participants { add(name: participant.name, email: participant.email) }
-        for key in speakerKeys { add(name: key, email: nil) }
-        return out
+
+        let invitees = participants.compactMap { participant -> (name: String, email: String?, match: KnownPerson?)? in
+            guard let resolved = resolve(name: participant.name, email: participant.email) else { return nil }
+            return (resolved.name, participant.email, resolved.match)
+        }
+        var suggestedAddresses: [String: Set<String>] = [:]
+        for invitee in invitees {
+            if let address = emailKey(invitee.email), let match = invitee.match, !match.hasEmail {
+                suggestedAddresses[match.id, default: []].insert(address)
+            }
+        }
+        let addressedNames = Set(invitees.filter { emailKey($0.email) != nil }.map { normalized($0.name) })
+        var rows: [Person] = []
+        var positions: [String: Int] = [:]
+        var inviteIDsByName: [String: Set<String>] = [:]
+        var seenEmails = Set<String>()
+        var spokenIDs = Set<String>()
+        func add(name: String, email: String?, match: KnownPerson?, id: String) {
+            if let position = positions[id] {
+                if rows[position].email == nil { rows[position].email = email }
+                return
+            }
+            positions[id] = rows.count
+            rows.append(Person(name: name, email: email, photoURL: match?.photoURL, colorKey: id))
+        }
+        for invitee in invitees {
+            let nameKey = normalized(invitee.name)
+            let address = emailKey(invitee.email)
+            var match = invitee.match
+            // Competing addresses cannot both inherit a directory identity based only on its name.
+            if let hit = match, (suggestedAddresses[hit.id]?.count ?? 0) > 1 { match = nil }
+            if match == nil, address == nil, addressedNames.contains(nameKey) { continue }
+            if let address, !seenEmails.insert(address).inserted { continue }
+            let id = match?.id ?? address.map { "email:\($0)" } ?? "name:\(nameKey)"
+            add(name: invitee.name, email: invitee.email, match: match, id: id)
+            inviteIDsByName[nameKey, default: []].insert(id)
+        }
+        for key in speakerKeys {
+            guard let resolved = resolve(name: key, email: nil) else { continue }
+            let nameKey = normalized(resolved.name)
+            let inviteIDs = inviteIDsByName[nameKey] ?? []
+            var match = resolved.match
+            // A suggested portrait on an addressed invite is not evidence its address belongs to the speaker.
+            if let hit = match, suggestedAddresses[hit.id] != nil { match = nil }
+            let id: String
+            if let match {
+                id = match.id
+            } else if resolved.match == nil, index.isNameAmbiguous(nameKey) {
+                // Keep an ambiguous name as initials only when it is not already on the card.
+                if !inviteIDs.isEmpty { continue }
+                id = "name:\(nameKey)"
+            } else if resolved.match == nil, inviteIDs.count == 1, let inviteID = inviteIDs.first {
+                id = inviteID
+            } else {
+                id = "name:\(nameKey)"
+            }
+            add(name: resolved.name, email: nil, match: match, id: id)
+            spokenIDs.insert(id)
+        }
+        if speakersFirst {
+            return rows.filter { spokenIDs.contains($0.id) } + rows.filter { !spokenIDs.contains($0.id) }
+        }
+        return rows
     }
 
     public struct PeopleIndex: Sendable {
@@ -362,8 +417,8 @@ public enum LibraryCard {
 
         public init(_ known: [KnownPerson]) {
             for person in known {
-                for email in person.emails {
-                    if emails[email.lowercased()] == nil { emails[email.lowercased()] = person }
+                for email in person.emails.compactMap(emailKey) {
+                    if emails[email] == nil { emails[email] = person }
                 }
                 let name = normalized(person.name)
                 var keys = Set(person.name.split(whereSeparator: \.isWhitespace)
@@ -377,9 +432,15 @@ public enum LibraryCard {
         }
 
         public func match(name: String, email: String?) -> KnownPerson? {
-            if let email, let person = emails[email.lowercased()] { return person }
-            guard let matches = names[normalized(name)], matches.count == 1 else { return nil }
-            return matches[0]
+            let address = emailKey(email)
+            if let address, let person = emails[address] { return person }
+            guard let matches = names[normalized(name)], matches.count == 1, let candidate = matches.first,
+                  address == nil || !candidate.hasEmail else { return nil }
+            return candidate
+        }
+
+        fileprivate func isNameAmbiguous(_ normalizedName: String) -> Bool {
+            (names[normalizedName]?.count ?? 0) > 1
         }
     }
 
@@ -398,6 +459,11 @@ public enum LibraryCard {
     private static func sameName(_ a: String, _ b: String) -> Bool {
         let b = normalized(b)
         return !b.isEmpty && normalized(a) == b
+    }
+
+    private static func emailKey(_ email: String?) -> String? {
+        guard let address = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !address.isEmpty else { return nil }
+        return address
     }
 
     private static func normalized(_ name: String) -> String {

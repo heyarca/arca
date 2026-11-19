@@ -29,8 +29,8 @@ public final class LibraryCardCache {
     public func card(for session: RecordingSession, index: LibraryCard.PeopleIndex, ownerName: String, ownerEmails: [String] = []) -> Card {
         if var entry = entries[session.id], entry.updatedAt == session.updatedAt {
             if entry.directoryID != index.id || entry.ownerName != ownerName || entry.ownerEmails != ownerEmails {
-                entry.card.people = Self.speakerFirstPeople(participants: entry.participants, speakers: entry.speakers,
-                                                           index: index, ownerName: ownerName, ownerEmails: ownerEmails)
+                entry.card.people = LibraryCard.people(participants: entry.participants, speakerKeys: entry.speakers,
+                                                       ownerName: ownerName, index: index, ownerEmails: ownerEmails, speakersFirst: true)
                 entry.directoryID = index.id
                 entry.ownerName = ownerName
                 entry.ownerEmails = ownerEmails
@@ -52,21 +52,11 @@ public final class LibraryCardCache {
         }
         let participants = session.participants
         let card = Card(title: title, lead: lead, summary: summary, topic: LibraryCard.topic(title: title, gist: lead),
-                        people: Self.speakerFirstPeople(participants: participants, speakers: speakers,
-                                                        index: index, ownerName: ownerName, ownerEmails: ownerEmails))
+                        people: LibraryCard.people(participants: participants, speakerKeys: speakers,
+                                                   ownerName: ownerName, index: index, ownerEmails: ownerEmails, speakersFirst: true))
         entries[session.id] = Entry(updatedAt: session.updatedAt, speakers: speakers, participants: participants,
                                    directoryID: index.id, ownerName: ownerName, ownerEmails: ownerEmails, card: card)
         return card
-    }
-
-    private static func speakerFirstPeople(participants: [MeetingParticipant], speakers: [String],
-                                           index: LibraryCard.PeopleIndex, ownerName: String, ownerEmails: [String]) -> [LibraryCard.Person] {
-        let allPeople = LibraryCard.people(participants: participants, speakerKeys: speakers,
-                                           ownerName: ownerName, index: index, ownerEmails: ownerEmails)
-        let spokenIDs = Set(LibraryCard.people(participants: [], speakerKeys: speakers,
-                                               ownerName: ownerName, index: index, ownerEmails: ownerEmails).map(\.id))
-        // Reorder the merged rows, so an invite's email and portrait survive when its speaker is matched.
-        return allPeople.filter { spokenIDs.contains($0.id) } + allPeople.filter { !spokenIDs.contains($0.id) }
     }
 
     public func retain(sessionIDs: Set<PersistentIdentifier>) {
