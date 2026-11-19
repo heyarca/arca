@@ -76,13 +76,14 @@ public enum CalendarOverlapScorer {
                                            meetingApp: String?) -> CalendarEventInfo? {
         let candidates = events.filter {
             !$0.attendees.isEmpty && $0.end > now && $0.start <= now.addingTimeInterval(10 * 60)
-                && isCompatible($0, with: meetingApp)
         }
         if let meetingApp, let provider = ConferenceProvider(app: meetingApp) {
             let matches = candidates.filter { providers(for: $0).contains(provider) }
             if matches.count == 1 { return matches[0] }
         }
-        return candidates.count == 1 ? candidates[0] : nil
+        guard candidates.count == 1, let candidate = candidates.first,
+              isCompatible(candidate, with: meetingApp) else { return nil }
+        return candidate
     }
     #endif
 

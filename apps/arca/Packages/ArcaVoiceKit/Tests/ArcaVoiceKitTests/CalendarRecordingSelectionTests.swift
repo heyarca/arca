@@ -46,7 +46,8 @@ final class CalendarRecordingSelectionTests: XCTestCase {
         XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [meet], at: now, meetingApp: "Zoom"))
         XCTAssertFalse(CalendarOverlapScorer.isCompatible(meet, with: "FaceTime"))
         XCTAssertTrue(CalendarOverlapScorer.isCompatible(meet, with: nil))
-        XCTAssertEqual(CalendarOverlapScorer.meetingForRecording(in: [unmarked, meet], at: now, meetingApp: "Zoom")?.id, "unmarked")
+        XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [unmarked, meet], at: now, meetingApp: "Zoom"))
+        XCTAssertEqual(CalendarOverlapScorer.meetingForRecording(in: [unmarked], at: now, meetingApp: "Zoom")?.id, "unmarked")
     }
 
     func testReaderDropsSelfResourcesAndAccountEmailAndRetainsConferenceData() {
