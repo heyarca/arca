@@ -173,7 +173,7 @@ enum FinalPassRunner {
                           ownerName: ownerName, languageHints: languageHints,
                           rosterSnapshots: rosterSnapshots,
                           recordingStartedAt: recordingStartedAt, engine: engine,
-                          announceFailure: announceFailure)
+                          announceFailure: announceFailure, token: token)
         }
     }
 
