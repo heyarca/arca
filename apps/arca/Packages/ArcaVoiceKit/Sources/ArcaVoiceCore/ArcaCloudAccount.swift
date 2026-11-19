@@ -121,7 +121,7 @@ public enum ArcaCloudAccount {
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/device"))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await ArcaCloudProofTransport.mintDevice(request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let token = decodeMintedToken(from: data), AccountStore.currentAccountId() == accountId
         else { return nil }

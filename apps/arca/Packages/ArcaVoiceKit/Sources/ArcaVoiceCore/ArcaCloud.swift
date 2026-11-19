@@ -114,15 +114,13 @@ public enum ArcaCloud {
         return id
     }
 
-    /// True when the app can reach a model afterwards (own key, invite, or a
-    /// fresh free-tier grant). Safe to call on every launch — it's a no-op once
-    /// anything is configured, and a failure just leaves things as they were.
+    /// Use only after a user explicitly asks to use ARCA Cloud. Enrollment
+    /// may mint a device credential; passive startup or reads must not call it.
+    /// An unavailable renewal never erases an existing grant.
     @discardableResult
     public static func enrollIfNeeded() async -> Bool {
-        // A free-tier grant is renewed in its last 30 days (same device id,
-        // so the server sees a known device). A personal invite is never
-        // touched. Before this, an expired free grant stayed stored forever
-        // and every cloud call 401'd, so the server could not shorten grants.
+        // A personal invite is never touched. Sending the existing free grant
+        // lets the server distinguish a renewal from a fresh enrollment.
         if let token = inviteToken {
             guard isFreeTier, freeGrantNeedsRenewal(token) else { return true }
             if await enroll() { return true }
@@ -151,8 +149,14 @@ public enum ArcaCloud {
     }
 
     private static func enroll() async -> Bool {
-        var request = URLRequest(url: baseURL.appendingPathComponent("enroll"))
+        let url = baseURL.appendingPathComponent("enroll")
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        guard ArcaCloudProofTransport.matches(request, scope: .enroll),
+              let proof = await ArcaCloudAccount.linkCode() else { return false }
+        if let existing = inviteToken {
+            request.setValue(existing, forHTTPHeaderField: "x-arca-token")
+        }
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.timeoutInterval = 15
         #if os(macOS)
@@ -166,7 +170,7 @@ public enum ArcaCloud {
             return false
         }
         do {
-            let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+            let (data, response) = try await ArcaCloudProofTransport.enroll(request, body: payload, proof: proof)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let code = json["code"] as? String else { return false }
