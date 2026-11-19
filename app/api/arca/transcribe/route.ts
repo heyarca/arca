@@ -44,7 +44,9 @@ export async function POST(request: NextRequest) {
   // same credential the Anthropic and Composio proxies take — that is how the
   // cloud pass works for people who own no OpenAI key.
   const identity = await resolveIdentity(request);
-  const invite = identity ? null : authorizeInvite(request);
+  // A logged-in tenant keeps its organization quota. A device credential
+  // alongside a grant is optional entitlement proof, not a second meter.
+  const invite = identity?.kind === "tenant" ? null : authorizeInvite(request);
   if (!identity && !invite) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
@@ -77,12 +79,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const admission = identity
-    ? await reserveQuota(identity, { kind: "transcribe", model })
-    : await reserveCloudUsage(invite!.email, "transcribe", {
+  const admission = invite
+    ? await reserveCloudUsage(invite.email, "transcribe", {
       model,
-      checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now),
-    });
+      checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now, identity?.deviceId ?? undefined),
+    })
+    : await reserveQuota(identity!, { kind: "transcribe", model });
   if ("response" in admission) return admission.response;
   const { attempt } = admission;
 

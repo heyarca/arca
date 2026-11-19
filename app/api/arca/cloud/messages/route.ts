@@ -2,6 +2,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+import { deviceIdFromRequest } from "@/lib/arca/device";
 import { authorizeInvite, composioEntity } from "@/lib/cloud";
 import { reserveCloudUsage } from "@/lib/cloud-meter";
 import { callOpenAI, fromOpenAIResponse, needsUnsupportedTool, toAnthropicStream, toOpenAIRequest } from "@/lib/anthropic-compat";
@@ -45,7 +46,7 @@ export async function POST(req: Request): Promise<Response> {
   const admission = await reserveCloudUsage(auth.email, "chat", {
     model: chatTurn ? `${CHAT_TURN_MODEL_PREFIX}${model}` : undefined,
     checkMonthly: chatTurn || isChatRouter(body)
-      ? (tx, owner, now) => checkChatCap(tx, owner, now, chatTurn && body.stream === true)
+      ? (tx, owner, now) => checkChatCap(tx, owner, now, chatTurn && body.stream === true, deviceIdFromRequest(req) ?? undefined)
       : undefined,
   });
   if ("response" in admission) return admission.response;

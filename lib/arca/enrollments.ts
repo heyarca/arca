@@ -12,10 +12,9 @@
 import { eq, gte, sql } from "drizzle-orm";
 
 import { decideEnrollment, enrollIpHash, utcDayStart, type EnrollDecision } from "@/lib/arca/enroll-logic";
-import { FREE_TIER_DOMAIN } from "@/lib/cloud";
 import { db } from "@/lib/db/client";
 import { transactionNow, withTransactionLock } from "@/lib/db/lock";
-import { cloudEnrollments, usageEvents } from "@/lib/db/schema";
+import { cloudEnrollments } from "@/lib/db/schema";
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS "cloud_enrollments" (
@@ -68,22 +67,13 @@ export async function enrollDevice({ deviceId, platform, ip, ipPepper, perIpLimi
       return "admit";
     }
 
-    // A legacy grant already in use is a renewal. Preserve the historic
-    // first-seen time, not today's time, so renewals don't use today's slots.
-    const [legacy] = await tx.select({ at: usageEvents.at }).from(usageEvents)
-      .where(eq(usageEvents.owner, `email:dev-${deviceId}${FREE_TIER_DOMAIN}`))
-      .orderBy(usageEvents.at).limit(1);
-    if (!legacy) {
-      const [{ perIp, total }] = await tx.select({
-        perIp: sql<number>`count(*) filter (where ${cloudEnrollments.ipHash} = ${ipHash})::int`,
-        total: sql<number>`count(*)::int`,
-      }).from(cloudEnrollments).where(gte(cloudEnrollments.createdAt, utcDayStart(now)));
-      const decision = decideEnrollment({ known: false, perIpToday: perIp, totalToday: total, perIpLimit, perDayLimit });
-      if (decision !== "admit") return decision;
-    }
-    await tx.insert(cloudEnrollments).values({
-      deviceId, ipHash: legacy ? null : ipHash, platform, createdAt: legacy?.at ?? now, lastEnrolledAt: now,
-    });
+    const [{ perIp, total }] = await tx.select({
+      perIp: sql<number>`count(*) filter (where ${cloudEnrollments.ipHash} = ${ipHash})::int`,
+      total: sql<number>`count(*)::int`,
+    }).from(cloudEnrollments).where(gte(cloudEnrollments.createdAt, utcDayStart(now)));
+    const decision = decideEnrollment({ known: false, perIpToday: perIp, totalToday: total, perIpLimit, perDayLimit });
+    if (decision !== "admit") return decision;
+    await tx.insert(cloudEnrollments).values({ deviceId, ipHash, platform, createdAt: now, lastEnrolledAt: now });
     return "admit";
   });
 }

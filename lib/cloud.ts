@@ -36,6 +36,16 @@ export function composioEntity(email: string): string {
 /// per person — recognisable by this pseudo-domain.
 export const FREE_TIER_DOMAIN = "@arca.device";
 
+// An underscore separates proof-bound identities from all historical IDs
+// accepted by the UUID-only enrollment endpoint.
+export function enrollmentIdForDevice(deviceId: string): string {
+  return `d1_${createHash("sha256").update(deviceId).digest("hex")}`;
+}
+
+export function enrollmentEmail(deviceId: string): string {
+  return `dev-${enrollmentIdForDevice(deviceId)}${FREE_TIER_DOMAIN}`;
+}
+
 export function isFreeTier(email: string): boolean {
   return email.toLowerCase().endsWith(FREE_TIER_DOMAIN);
 }
