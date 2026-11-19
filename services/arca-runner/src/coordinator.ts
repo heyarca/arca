@@ -12,7 +12,7 @@ export class Coordinator {
   async handle(e: MaxEventRow): Promise<void> {
     if (e.kind !== "user_msg") return;
     const respond = (kind: "ack" | "agent_msg", payload: Record<string, unknown>, projectId?: string) =>
-      this.d.post({ kind, actor: "coordinator", projectId, payload: { forId: e.id, ...payload }, clientId: createHash("sha256").update(JSON.stringify([this.d.scope, e.id, kind])).digest("hex") });
+      this.d.post({ kind, actor: "coordinator", projectId, payload: { forId: e.id, ...payload }, clientId: `runner:${createHash("sha256").update(JSON.stringify([this.d.scope, e.id, kind])).digest("hex").slice(0, 57)}` });
     await respond("ack", {});
 
     const text = typeof e.payload.text === "string" ? e.payload.text.trim() : "";

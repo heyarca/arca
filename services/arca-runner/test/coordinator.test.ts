@@ -18,7 +18,7 @@ test("free-form messages do not dispatch work or create artifacts, whatever the 
     const id = Math.floor(i / 2) + 1;
     const kind = (i % 2 ? "agent_msg" : "ack");
     assert.equal(event.kind, kind);
-    assert.match(event.clientId ?? "", /^[a-f0-9]{64}$/);
+    assert.match(event.clientId ?? "", /^runner:[a-f0-9]{57}$/);
     assert.equal(event.payload.forId, id);
     if (kind === "agent_msg") {
       assert.match(String(event.payload.text), /작업을 실행할 수 없어요/);
