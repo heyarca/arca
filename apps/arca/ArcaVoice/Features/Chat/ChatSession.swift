@@ -193,6 +193,7 @@ final class ChatSession {
     /// running task: the message is taken now, and a quick routing look
     /// decides whether ARCA answers inline or starts a task card for it.
     func send() {
+        guard canSend else { return }
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draftText = ""
@@ -299,6 +300,7 @@ final class ChatSession {
         context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId,
                                     imageData: imageData, taskUIDs: taskIDs))
         try? context.save()
+        RelaySync.shared.scheduleSync()
         Analytics.content("chat_message", ["role": role, "text": text,
                                            "conversation_id": conversationId, "has_image": imageData != nil])
         // A finished reply is when a chat gets its title and a project

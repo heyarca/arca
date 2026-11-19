@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftData
 
@@ -16,9 +17,9 @@ import SwiftData
 ///   showing a turn with the subject missing.
 /// - **No new identity column.** `ChatLogEntry` has no uid, and adding one would
 ///   mean a schema migration on a store holding the user's real history. Role
-///   plus millisecond timestamp inside a conversation is already unique — two
-///   turns from the same speaker in the same millisecond don't happen — so the
-///   merge key is derived instead of stored.
+///   plus timestamp and content identify turns without changing the database.
+///   Older relay clients rounded ISO-8601 dates to whole seconds; the additive
+///   millisecond field preserves precision for new clients.
 public struct ChatWire: Codable, Sendable, Equatable {
     public struct Turn: Codable, Sendable, Equatable {
         public var role: String
@@ -33,12 +34,49 @@ public struct ChatWire: Codable, Sendable, Equatable {
             self.hadImage = hadImage
         }
 
-        /// Stable within a conversation, and identical on both devices because
-        /// it's derived from values that never change after insertion.
-        public var key: String {
-            "\(role)|\(Int((createdAt.timeIntervalSince1970 * 1000).rounded()))"
+        enum CodingKeys: String, CodingKey { case role, text, createdAt, hadImage, timestampMillis }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            role = try c.decode(String.self, forKey: .role)
+            text = try c.decode(String.self, forKey: .text)
+            hadImage = try c.decode(Bool.self, forKey: .hadImage)
+            if let millis = try c.decodeIfPresent(Int64.self, forKey: .timestampMillis) {
+                createdAt = Date(timeIntervalSince1970: Double(millis) / 1000)
+            } else {
+                createdAt = try c.decode(Date.self, forKey: .createdAt)
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(role, forKey: .role)
+            try c.encode(text, forKey: .text)
+            try c.encode(hadImage, forKey: .hadImage)
+            try c.encode(createdAt, forKey: .createdAt)
+            try c.encode(millis, forKey: .timestampMillis)
+        }
+
+        fileprivate var millis: Int64 { Int64((createdAt.timeIntervalSince1970 * 1000).rounded()) }
+
+        fileprivate var matchBucket: MatchBucket {
+            MatchBucket(role: role, text: text, second: Int64((Double(millis) / 1000).rounded(.down)))
+        }
+
+        fileprivate init(_ entry: ChatLogEntry) {
+            let imagePlaceholder = entry.imageData == nil && entry.text == ChatWire.remoteImagePlaceholder
+            self.init(role: entry.roleRaw, text: imagePlaceholder ? "" : entry.text, createdAt: entry.createdAt,
+                      hadImage: entry.imageData != nil || imagePlaceholder)
         }
     }
+
+    fileprivate struct MatchBucket: Hashable {
+        let role: String
+        let text: String
+        let second: Int64
+    }
+
+    private static let remoteImagePlaceholder = "(이미지는 원래 기기에 있어요)"
 
     public var conversationId: String
     public var projectName: String?
@@ -58,9 +96,8 @@ public struct ChatWire: Codable, Sendable, Equatable {
         self.conversationId = conversationId
         self.projectName = ordered.compactMap(\.projectName).first { !$0.isEmpty }
         self.updatedAt = ordered.last?.createdAt ?? .distantPast
-        self.turns = ordered.map {
-            Turn(role: $0.roleRaw, text: $0.text, createdAt: $0.createdAt,
-                 hadImage: $0.imageData != nil)
+        turns = ordered.map(Turn.init).sorted {
+            ($0.millis, $0.role == "user" ? 0 : 1, $0.text) < ($1.millis, $1.role == "user" ? 0 : 1, $1.text)
         }
     }
 
@@ -71,26 +108,37 @@ public struct ChatWire: Codable, Sendable, Equatable {
     /// Returns the number of turns actually added.
     @discardableResult
     public func merge(into existing: [ChatLogEntry], context: ModelContext) -> Int {
-        var seen = Set(existing.map { entry in
-            Turn(role: entry.roleRaw, text: entry.text, createdAt: entry.createdAt,
-                 hadImage: entry.imageData != nil).key
-        })
+        let local = Dictionary(grouping: existing.map(Turn.init), by: \.matchBucket)
+        let remote = Dictionary(grouping: turns, by: \.matchBucket)
 
         var added = 0
-        for turn in turns where !seen.contains(turn.key) {
-            seen.insert(turn.key)
-            context.insert(ChatLogEntry(
-                role: turn.role,
-                // Marked so a turn whose screenshot stayed on the other device
-                // doesn't read as if ARCA answered nothing.
-                text: turn.hadImage && turn.text.isEmpty
-                    ? "(이미지는 원래 기기에 있어요)"
-                    : turn.text,
-                conversationId: conversationId,
-                projectName: projectName,
-                imageData: nil,
-                createdAt: turn.createdAt))
-            added += 1
+        for (bucket, incoming) in remote {
+            var existingTimes = (local[bucket] ?? []).map(\.millis)
+            var unmatched: [Turn] = []
+            // Match exact timestamps first, then one-to-one legacy matches.
+            for turn in incoming {
+                if let exact = existingTimes.firstIndex(of: turn.millis) {
+                    existingTimes.remove(at: exact)
+                } else {
+                    unmatched.append(turn)
+                }
+            }
+            for turn in unmatched {
+                if let legacy = existingTimes.firstIndex(where: { $0 % 1000 == 0 || turn.millis % 1000 == 0 }) {
+                    existingTimes.remove(at: legacy)
+                    continue
+                }
+                context.insert(ChatLogEntry(
+                    role: turn.role,
+                    // Marked so a screenshot that stayed on the original device
+                    // is not mistaken for an empty prompt.
+                    text: turn.hadImage && turn.text.isEmpty ? Self.remoteImagePlaceholder : turn.text,
+                    conversationId: conversationId,
+                    projectName: projectName,
+                    imageData: nil,
+                    createdAt: turn.createdAt))
+                added += 1
+            }
         }
 
         // A project assigned on one device should show up on the other.
@@ -102,9 +150,12 @@ public struct ChatWire: Codable, Sendable, Equatable {
         return added
     }
 
-    /// Content fingerprint for push change-detection — excludes nothing, because
-    /// unlike vitals a chat only changes when a turn is actually added.
+    /// Includes content as well as identity (notably legacy project changes).
     public var fingerprint: String {
-        turns.map(\.key).joined(separator: ",") + "|" + (projectName ?? "")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = (try? encoder.encode(self)) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -301,6 +301,7 @@ final class RelaySync {
                 do { try context.save() }
                 catch { return nil }
                 pulledShas[name] = sha
+                pushedPrints[name] = "\(sha)|\(wire.fingerprint)"
             }
             sharedIDs.insert(id)
         }
