@@ -98,7 +98,7 @@ enum MacChatPreviews {
                             _ = chat.messages.isEmpty
                             _ = MacConversationSummary.summaries(probe.entries)
                         } else {
-                            _ = probe.entries.map(MacChatLogSnapshot.init)
+                            _ = probe.entries.map(ChatSidebarLogSnapshot.init)
                         }
                     } onChange: {
                         MainActor.assumeIsolated { probe.recompute() }
@@ -113,11 +113,11 @@ enum MacChatPreviews {
             let probe = SummaryProbe(count: count, turns: turns)
             for _ in 0..<30 { probe.recompute() }
             lines.append("resize-before conversations=\(count) entries=\(probe.entries.count) updates=30 summary-recomputations=\(probe.recomputations) ms-per-update=\(String(format: "%.3f", probe.seconds * 1000 / 30))")
-            let previous = probe.entries.map(MacChatLogSnapshot.init)
+            let previous = probe.entries.map(ChatSidebarLogSnapshot.init)
             let start = ProcessInfo.processInfo.systemUptime
             var reparses = 0
             for _ in 0..<30 {
-                let current = probe.entries.map(MacChatLogSnapshot.init)
+                let current = probe.entries.map(ChatSidebarLogSnapshot.init)
                 if current != previous {
                     _ = MacConversationSummary.summaries(probe.entries)
                     reparses += 1
