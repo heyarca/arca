@@ -1,20 +1,14 @@
-/**
- * Sign in with Apple — the native sheet on iPhone/Mac hands the app an
- * identity token; the app posts it here. Same accounts as Google and the
- * magic link: verified email is the join key, and a first sign-in creates
- * a user + organization.
- *
- * Apple sends the real email or a private-relay address. Either is verified
- * by Apple, so either works as the account email.
- */
-
+import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import { organizations, users } from "@/lib/db/schema";
+import { appleSignInChallenges, organizations, users } from "@/lib/db/schema";
+import { writeDeviceClaim } from "@/lib/arca/identity";
 
 const JWKS = createRemoteJWKSet(new URL("https://appleid.apple.com/auth/keys"));
+const CHALLENGE_TTL_SECONDS = 5 * 60;
+const NONCE_BYTES = 32;
 
 /** The apps that may present an Apple identity token (token `aud`). */
 export const APPLE_AUDIENCES = [
@@ -28,8 +22,13 @@ export interface AppleIdentity {
   appleId: string;
 }
 
-/** Pure claim check, split out so it can be tested without network. */
-export function identityFromClaims(payload: Record<string, unknown>): AppleIdentity {
+export function isAppleNonce(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
+/** Pure claim check for a payload whose Apple signature has already been verified. */
+export function identityFromClaims(payload: Record<string, unknown>, nonce: string): AppleIdentity {
+  if (payload.nonce !== nonce) throw new Error("Apple challenge does not match.");
   const email = typeof payload.email === "string" ? payload.email.toLowerCase().trim() : "";
   // Apple sends email_verified as a boolean or the string "true".
   const verified = payload.email_verified === true || payload.email_verified === "true";
@@ -38,25 +37,76 @@ export function identityFromClaims(payload: Record<string, unknown>): AppleIdent
   return { email, appleId: sub };
 }
 
-export async function verifyAppleIdentityToken(token: string): Promise<AppleIdentity> {
+export async function verifyAppleIdentityToken(token: string, nonce: string): Promise<AppleIdentity> {
   const { payload } = await jwtVerify(token, JWKS, {
     issuer: "https://appleid.apple.com",
     audience: APPLE_AUDIENCES,
+    algorithms: ["RS256"],
+    requiredClaims: ["exp"],
   });
-  return identityFromClaims(payload as Record<string, unknown>);
+  return identityFromClaims(payload, nonce);
 }
 
-export async function linkOrCreateAppleUser(identity: AppleIdentity) {
+const nonceHash = (nonce: string) => createHash("sha256").update(nonce).digest("hex");
+const accountFields = { userId: users.id, organizationId: users.organizationId, email: users.email };
+class EmailConflict extends Error {}
+
+export function createAppleSignInStore(database: NonNullable<ReturnType<typeof db>>) {
+  return {
+    async issueChallenge(deviceId: string): Promise<string> {
+      const nonce = randomBytes(NONCE_BYTES).toString("base64url");
+      const challenge = {
+        nonceHash: nonceHash(nonce),
+        expiresAt: sql`now() + make_interval(secs => ${CHALLENGE_TTL_SECONDS})`,
+      };
+      await database.delete(appleSignInChallenges).where(lte(appleSignInChallenges.expiresAt, sql`now()`));
+      await database.insert(appleSignInChallenges).values({ deviceId, ...challenge }).onConflictDoUpdate({
+        target: appleSignInChallenges.deviceId, set: challenge,
+      });
+      return nonce;
+    },
+
+    async linkDevice(deviceId: string, nonce: string, identity: AppleIdentity) {
+      return database.transaction(async (tx) => {
+        const [used] = await tx.delete(appleSignInChallenges).where(and(
+          eq(appleSignInChallenges.deviceId, deviceId),
+          eq(appleSignInChallenges.nonceHash, nonceHash(nonce)),
+          gt(appleSignInChallenges.expiresAt, sql`clock_timestamp()`),
+        )).returning({ deviceId: appleSignInChallenges.deviceId });
+        if (!used) return null;
+
+        // Match existing Google and magic-link accounts by their verified email.
+        const findUser = async () => {
+          const [user] = await tx.select(accountFields).from(users).where(eq(users.email, identity.email)).limit(1);
+          return user;
+        };
+        let account = await findUser();
+        if (!account) {
+          try {
+            account = await tx.transaction(async (savepoint) => {
+              const [org] = await savepoint.insert(organizations).values({ name: identity.email })
+                .returning({ id: organizations.id });
+              const [user] = await savepoint.insert(users).values({ email: identity.email, organizationId: org.id })
+                .onConflictDoNothing({ target: users.email }).returning(accountFields);
+              // Roll back the losing organization before reading the winning account.
+              if (!user) throw new EmailConflict();
+              return user;
+            });
+          } catch (error) {
+            if (!(error instanceof EmailConflict)) throw error;
+            account = await findUser();
+            if (!account) throw error;
+          }
+        }
+        await writeDeviceClaim(tx, deviceId, account.userId, account.organizationId);
+        return account;
+      });
+    },
+  };
+}
+
+export function appleSignInStore() {
   const database = db();
-  if (!database) throw new Error("DATABASE_URL is not set — sign-in is unavailable.");
-  const [existing] = await database.select().from(users).where(eq(users.email, identity.email)).limit(1);
-  if (existing) {
-    return { userId: existing.id, organizationId: existing.organizationId, email: existing.email };
-  }
-  const [org] = await database.insert(organizations).values({ name: identity.email }).returning();
-  const [user] = await database
-    .insert(users)
-    .values({ email: identity.email, organizationId: org.id })
-    .returning();
-  return { userId: user.id, organizationId: org.id, email: user.email };
+  if (!database) throw new Error("Sign-in database is unavailable.");
+  return createAppleSignInStore(database);
 }
