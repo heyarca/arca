@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The "Now" card: the one thing that matters most right now, ranked on the
@@ -74,69 +75,134 @@ public struct NowCard: Codable, Equatable, Sendable {
     }
 }
 
-public enum NowCardStore {
+/// App-group state used by the app and its widget. A credential change, logout,
+/// or access denial revokes the cache and any in-flight response from its generation.
+public struct NowCardStore: Sendable {
     public static let widgetKind = "ArcaNowWidget"
-    private static let cardFile = "now-card.json"
-    private static let tokenFile = "now-device-token"
 
-    private static func url(_ name: String) -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedInbox.appGroupID)?
-            .appendingPathComponent(name)
+    public static var shared: Self? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedInbox.appGroupID)
+            .map(Self.init(directory:))
     }
 
-    public static func write(_ card: NowCard) {
-        guard let url = url(cardFile) else { return }
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
-        guard let data = try? e.encode(card) else { return }
-        try? data.write(to: url, options: .atomic)
+    private let directory: URL
+
+    init(directory: URL) { self.directory = directory }
+
+    struct Authorization: Codable, Equatable, Sendable {
+        let token: String
+        let generation: UUID
     }
 
-    public static func read() -> NowCard? {
-        guard let url = url(cardFile), let data = try? Data(contentsOf: url) else { return nil }
-        return NowCard.decode(data)
+    private struct State: Codable {
+        var authorization: Authorization
+        var card: NowCard?
+        var denied = false
     }
 
-    /// The app's ARCA Cloud device token, mirrored for the widget extension
-    /// (which has no Keychain group). The App Group container is private to
-    /// this app and its own extensions.
-    public static func publishToken(_ token: String) {
-        guard let url = url(tokenFile), let data = token.data(using: .utf8) else { return }
-        if (try? String(contentsOf: url, encoding: .utf8)) == token { return }
+    private var stateURL: URL { directory.appendingPathComponent("now-state-v1.json") }
+
+    private func read() -> State? {
+        guard let data = try? Data(contentsOf: stateURL) else { return nil }
+        return try? JSONDecoder().decode(State.self, from: data)
+    }
+
+    private func write(_ state: State) throws {
+        let data = try JSONEncoder().encode(state)
         #if os(iOS)
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try data.write(to: stateURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
-        try? data.write(to: url, options: .atomic)
+        try data.write(to: stateURL, options: .atomic)
         #endif
     }
 
-    public static func storedToken() -> String? {
-        guard let url = url(tokenFile),
-              let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        return s
+    /// App and widget can finish requests at the same time. Updating the
+    /// authorization and its cached card must be one transaction across processes.
+    private func withLock<T>(_ body: () throws -> T) -> T? {
+        let path = directory.appendingPathComponent("now-state.lock").path
+        let fd = open(path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { return nil }
+        return try? body()
     }
 
-    public enum FetchResult: Sendable {
-        case card(NowCard)
-        /// 401/403: this device isn't linked to the owner account.
-        case notAllowed
-        case unavailable
+    /// Publishes an already-stored identity. A nil clears the widget on sign-out.
+    /// `reset` also invalidates the previous card when a token is relinked.
+    @discardableResult
+    public func publishToken(_ token: String?, reset: Bool = false) -> Bool {
+        withLock {
+            // Old caches have no established principal. Never import them.
+            for file in ["now-card.json", "now-device-token"] {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))
+            }
+            let previous = read()
+            guard previous?.authorization.token != token || reset else { return false }
+            try? FileManager.default.removeItem(at: stateURL)
+            if let token {
+                try write(State(authorization: Authorization(token: token, generation: UUID())))
+            }
+            return true
+        } ?? false
     }
 
-    /// `GET /api/arca/now` with the device token. Writes the card on success.
-    public static func fetch(token: String? = nil, timeout: TimeInterval = 12) async -> FetchResult {
-        guard let token = token ?? storedToken() else { return .notAllowed }
+    public func withdrawToken(ifMatching token: String) -> Bool {
+        withLock {
+            guard read()?.authorization.token == token else { return false }
+            try FileManager.default.removeItem(at: stateURL)
+            return true
+        } ?? false
+    }
+
+    public func presentation() -> (card: NowCard?, notLinked: Bool) {
+        guard let state = read() else { return (nil, true) }
+        return (state.card, state.denied)
+    }
+
+    func authorization() -> Authorization? { read()?.authorization }
+
+    /// Returns whether the rendered timeline should change. Network faults
+    /// do not clear a valid card; a checked authorization denial always does.
+    @discardableResult
+    func apply(status: Int, data: Data, for requested: Authorization) -> Bool {
+        withLock {
+            guard var state = read(), state.authorization == requested else { return false }
+            switch status {
+            case 401, 403, 404:
+                let denied = status != 404
+                let changed = state.card != nil || state.denied != denied
+                // Bump the generation even on a repeated denial so a success
+                // already in flight cannot repopulate the revoked cache.
+                state = State(authorization: Authorization(token: requested.token, generation: UUID()), denied: denied)
+                do { try write(state) }
+                catch {
+                    // If the new state cannot be saved, don't keep denied content.
+                    try FileManager.default.removeItem(at: stateURL)
+                    return true
+                }
+                return changed
+            case 200:
+                guard let card = NowCard.decode(data), state.card != card || state.denied else { return false }
+                state.card = card
+                state.denied = false
+                try write(state)
+                return true
+            default:
+                return false
+            }
+        } ?? false
+    }
+
+    /// Fetches only for the identity already published by the app. Never enrolls.
+    @discardableResult
+    public func refresh(timeout: TimeInterval = 12) async -> Bool {
+        guard let requested = authorization() else { return false }
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/now"))
-        request.setValue(token, forHTTPHeaderField: "x-arca-device")
+        request.setValue(requested.token, forHTTPHeaderField: "x-arca-device")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = timeout
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse else { return .unavailable }
-        if http.statusCode == 401 || http.statusCode == 403 { return .notAllowed }
-        guard http.statusCode == 200, let card = NowCard.decode(data) else { return .unavailable }
-        write(card)
-        return .card(card)
+              let http = response as? HTTPURLResponse else { return false }
+        return apply(status: http.statusCode, data: data, for: requested)
     }
 }

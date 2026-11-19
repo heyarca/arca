@@ -1132,6 +1132,9 @@ struct SettingsView: View {
     }
 
     private func switchAccount(_ account: ArcaAccount) {
+        #if os(iOS)
+        if AccountStore.currentAccountId() != account.id { NowCardSync.invalidate() }
+        #endif
         AccountStore.switchTo(id: account.id)
         reloadAccounts()
         loadScopedSettings()
@@ -1144,6 +1147,9 @@ struct SettingsView: View {
 
     private func addAccount() {
         let account = AccountStore.add(displayName: newAccountName, email: newAccountEmail)
+        #if os(iOS)
+        NowCardSync.invalidate()
+        #endif
         AccountStore.switchTo(id: account.id)
         reloadAccounts()
         loadScopedSettings()

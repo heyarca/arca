@@ -37,8 +37,9 @@ struct NowTimelineProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NowEntry) -> Void) {
-        completion(NowEntry(date: .now, card: NowCardStore.read() ?? placeholder(in: context).card,
-                            notLinked: false))
+        if context.isPreview { completion(placeholder(in: context)); return }
+        let current = NowCardStore.shared?.presentation()
+        completion(NowEntry(date: .now, card: current?.card, notLinked: current?.notLinked ?? true))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowEntry>) -> Void) {
@@ -46,13 +47,11 @@ struct NowTimelineProvider: TimelineProvider {
         // completion exactly once, from whatever thread; it isn't Sendable-typed.
         nonisolated(unsafe) let completion = completion
         Task {
-            var notLinked = false
-            var card = NowCardStore.read()
-            switch await NowCardStore.fetch() {
-            case .card(let fresh): card = fresh
-            case .notAllowed: notLinked = card == nil
-            case .unavailable: break
-            }
+            let store = NowCardStore.shared
+            await store?.refresh()
+            let current = store?.presentation()
+            let card = current?.card
+            let notLinked = current?.notLinked ?? true
             let now = Date.now
             var entries = [NowEntry(date: now, card: card, notLinked: notLinked)]
             // Flip the face the moment the deadline passes, not 15 min later.
@@ -105,7 +104,14 @@ struct NowWidgetView: View {
     @Environment(\.widgetFamily) private var family
 
     private var card: NowCard? { entry.card }
-    private var link: URL { URL(string: card?.deeplink ?? "") ?? URL(string: "arca://home")! }
+    private var link: URL {
+        if let raw = card?.deeplink, let url = URL(string: raw), url.scheme == "arca",
+           let host = url.host, ["chat", "actions", "tasks", "home", "library", "profile"].contains(host),
+           url.path.isEmpty, url.query == nil, url.fragment == nil {
+            return url
+        }
+        return URL(string: "arca://home")!
+    }
     private var isDue: Bool { (card?.dueAt).map { $0 <= entry.date } ?? false }
 
     var body: some View {
@@ -117,6 +123,7 @@ struct NowWidgetView: View {
             default: small
             }
         }
+        .privacySensitive(card != nil)
         .widgetURL(link)
         .environment(\.locale, Locale(identifier: WidgetCopy.isKorean ? "ko_KR" : "en_US"))
     }

@@ -95,6 +95,13 @@ struct RootView: View {
             await RelaySync.shared.syncNow()
             await AmbientOps.shared.harvest(context: modelContext)
         }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await NowCardSync.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
+            Task { await NowCardSync.refresh(reset: true) }
+        }
         .onReceive(NotificationCenter.default.publisher(
             for: UIApplication.userDidTakeScreenshotNotification)) { _ in
             guard coordinator.phase == .idle, !readingShot else { return }
