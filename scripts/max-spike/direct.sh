@@ -1,11 +1,15 @@
 #!/bin/sh
-# usage: direct.sh <repo> <task-id> "<prompt>"   (OUT=dir for logs, default /tmp)
+# Prepare a local worktree only. Start any agent yourself after reviewing the task and permissions.
 set -eu
-REPO=$1; ID=$2; PROMPT=$3; OUT=${OUT:-/tmp}
-WT="$REPO/../wt-$ID"
-git -C "$REPO" worktree add -q "$WT" -b "max/$ID"
-cd "$WT"
-start=$(date +%s)
-claude -p "$PROMPT" --model sonnet --output-format stream-json --verbose --permission-mode bypassPermissions > "$OUT/max-spike-$ID.jsonl"
-echo "elapsed=$(( $(date +%s) - start ))s lines=$(wc -l < "$OUT/max-spike-$ID.jsonl")"
-git log --oneline -1
+if [ "$#" -ne 2 ]; then
+  echo "usage: $0 <trusted-repository> <task-id>" >&2
+  exit 2
+fi
+REPO=$(cd "$1" && pwd -P)
+ID=$2
+case "$ID" in
+  ''|*[!a-zA-Z0-9_-]*) echo "invalid task id" >&2; exit 2 ;;
+esac
+WT="$(dirname "$REPO")/wt-$ID"
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q -b "max/$ID" "$WT"
+printf 'Worktree: %s\nReview the task, then start an interactive session there if needed.\n' "$WT"
