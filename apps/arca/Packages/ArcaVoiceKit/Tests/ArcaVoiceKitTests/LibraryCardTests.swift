@@ -222,6 +222,24 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(people.map(\.name), ["Avery"])
     }
 
+    func testAmbiguousFullNamesUseInitialsUnlessTheEmailMatches() {
+        let known: [LibraryCard.KnownPerson] = [
+            .init(id: "a", name: "김민수", emails: ["first@example.com"], photoURL: "https://example.com/first.jpg"),
+            .init(id: "b", name: "김 민수", emails: ["second@example.com"], photoURL: "https://example.com/second.jpg"),
+            .init(id: "c", name: "Kim Min"), .init(id: "d", name: "KIM.MIN"),
+            .init(id: "e", name: "Kim"),
+        ]
+        let index = LibraryCard.PeopleIndex(known)
+        XCTAssertNil(index.match(name: "김민수", email: nil))
+        XCTAssertNil(index.match(name: "김민수", email: "unknown@example.com"))
+        XCTAssertNil(index.match(name: "Kim Min", email: nil))
+        XCTAssertNil(index.match(name: "Kim", email: nil))
+        XCTAssertEqual(index.match(name: "김민수", email: "SECOND@example.com")?.id, "b")
+        let people = LibraryCard.people(participants: [], speakerKeys: ["김민수"], ownerName: "Owner", index: index)
+        XCTAssertEqual(people.map(\.name), ["김민수"])
+        XCTAssertNil(people.first?.photoURL)
+    }
+
     func testAmbiguousGivenNameDoesNotGuess() {
         let known = [LibraryCard.KnownPerson(id: "a", name: "박민성"), LibraryCard.KnownPerson(id: "b", name: "김민성")]
         XCTAssertNil(LibraryCard.match(name: "민성", email: nil, in: known))

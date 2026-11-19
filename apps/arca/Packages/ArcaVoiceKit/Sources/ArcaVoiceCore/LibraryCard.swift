@@ -355,8 +355,7 @@ public enum LibraryCard {
     public struct PeopleIndex: Sendable {
         public let id = UUID()
         private var emails: [String: KnownPerson] = [:]
-        private var names: [String: KnownPerson] = [:]
-        private var shortNames: [String: [KnownPerson]] = [:]
+        private var names: [String: [KnownPerson]] = [:]
 
         public init(_ known: [KnownPerson]) {
             for person in known {
@@ -364,22 +363,19 @@ public enum LibraryCard {
                     if emails[email.lowercased()] == nil { emails[email.lowercased()] = person }
                 }
                 let name = normalized(person.name)
-                if names[name] == nil { names[name] = person }
-                var short = Set(person.name.split(whereSeparator: \.isWhitespace).map { normalized(String($0)) })
+                var keys = Set(person.name.split(whereSeparator: \.isWhitespace)
+                    .map { normalized(String($0)) }.filter { $0.count >= 2 })
                 if name.count >= 3, name.unicodeScalars.allSatisfy({ (0xAC00...0xD7A3).contains($0.value) }) {
-                    short.insert(String(name.dropFirst()))
+                    keys.insert(String(name.dropFirst()))
                 }
-                for key in short where key.count >= 2 { shortNames[key, default: []].append(person) }
+                if !name.isEmpty { keys.insert(name) }
+                for key in keys { names[key, default: []].append(person) }
             }
         }
 
         public func match(name: String, email: String?) -> KnownPerson? {
             if let email, let person = emails[email.lowercased()] { return person }
-            let key = normalized(name)
-            guard !key.isEmpty else { return nil }
-            if let person = names[key] { return person }
-            guard key.count >= 2 else { return nil }
-            guard let matches = shortNames[key], matches.count == 1 else { return nil }
+            guard let matches = names[normalized(name)], matches.count == 1 else { return nil }
             return matches[0]
         }
     }
