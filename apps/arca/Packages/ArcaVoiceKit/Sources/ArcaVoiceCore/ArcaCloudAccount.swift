@@ -22,8 +22,8 @@ import WidgetKit
 /// hasn't shipped these routes, the device may be offline, or the deployment
 /// may have no `ARCA_DEVICE_SECRET` (503) — all three are ordinary, and all
 /// three surface as `nil`, which the UI renders as "연결 안 됨". Nothing on this
-/// path runs at launch: a token is only minted when the user actually opens the
-/// ARCA Cloud section, so a cold start never waits on the network.
+/// path mints at launch: a token is only minted from a deliberate Cloud setup
+/// or sign-in action.
 public enum ArcaCloudAccount {
     /// Whether this device is attached to an account, plus what the backend
     /// knows about that account. Absent fields simply weren't returned —
@@ -86,11 +86,12 @@ public enum ArcaCloudAccount {
     /// The code the user pastes into web onboarding, minting one on first use.
     /// nil when the cloud is unreachable or doesn't serve these routes.
     public static func linkCode() async -> String? {
-        if let existing = storedToken {
+        let accountId = AccountStore.currentAccountId()
+        if let existing = KeychainStore.get(.arcaDevice, accountId: accountId), isWellFormed(existing) {
             SharedAccountBridge.publish(existing)
             return existing
         }
-        return await mint()
+        return await mint(accountId: accountId)
     }
 
     /// Re-publishes the token this install already holds for ARCA Connect.
@@ -116,15 +117,16 @@ public enum ArcaCloudAccount {
         KeychainStore.delete(.arcaDevice)
     }
 
-    private static func mint() async -> String? {
+    private static func mint(accountId: String) async -> String? {
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/device"))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let token = decodeMintedToken(from: data)
+              let token = decodeMintedToken(from: data), AccountStore.currentAccountId() == accountId
         else { return nil }
-        try? KeychainStore.set(token, for: .arcaDevice)
+        do { try KeychainStore.set(token, for: .arcaDevice, accountId: accountId) }
+        catch { return nil }
         SharedAccountBridge.publish(token)
         return token
     }

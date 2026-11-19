@@ -292,6 +292,7 @@ final class RelaySync {
             let remoteSha = remoteShaByName[filename]
             guard remoteSha == nil || sharedIDs.contains(id) else { continue }
             var wire = ChatWire(conversationId: id, entries: entries)
+            if let remoteSha, pushedPrints[filename] == "\(remoteSha)|\(wire.fingerprint)" { continue }
             if wire.projectName == nil, let remoteSha {
                 // A cached pull stamp doesn't contain the wire's old group
                 // label. Read it before updating a previously shared chat.
@@ -307,6 +308,7 @@ final class RelaySync {
             // file has been removed or replaced since our last successful push.
             let fingerprint = wire.fingerprint
             if let remoteSha, pushedPrints[filename] == "\(remoteSha)|\(fingerprint)" { continue }
+            guard AccountStore.currentAccountId() == accountId, !Task.isCancelled else { break }
             do {
                 let sha = try await relay.push(wire, path: "chats/\(filename)", sha: remoteSha,
                                                message: "chat sync from \(Self.deviceName)")

@@ -556,6 +556,11 @@ struct SettingsView: View {
             accountSection
             chatProjectSyncSection
             #if os(macOS)
+            Section {
+                NavigationLink { AIAccountView().macProfileDestination() } label: {
+                    MacSettingsNavigationLabel(title: L("AI 계정", "AI account"), symbol: "sparkles")
+                }
+            }
 
             Section(L("외관", "Appearance")) {
                 Picker(L("외관", "Appearance"), selection: $appearance) {
