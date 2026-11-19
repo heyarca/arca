@@ -26,3 +26,26 @@ test("rejects payloads that look like secrets", () => {
 test("kinds list is exact", () => {
   assert.deepEqual(MAX_KINDS, ["user_msg","agent_msg","ack","route","worker_started","worker_step","worker_done","artifact","error"]);
 });
+
+test("rejects payload arrays before persisting data Swift must decode as an object", () => {
+  for (const payload of [[], ["item"], null]) {
+    assert.deepEqual(validateEvent({ kind: "agent_msg", actor: "coordinator", payload }), { ok: false, error: "payload" });
+  }
+});
+
+test("counts serialized UTF-8 bytes, including JSON overhead", () => {
+  const text = "한".repeat(21_329) + "aa";
+  assert.equal(Buffer.byteLength(JSON.stringify({ text }), "utf8"), 64_000);
+  const e = { kind: "agent_msg", actor: "coordinator", payload: { text } };
+  assert.equal(validateEvent(e).ok, true);
+  assert.deepEqual(validateEvent({ ...e, payload: { text: text + "a" } }), { ok: false, error: "size" });
+});
+
+test("checks the metadata that will actually be stored", () => {
+  const synthetic = "sk-ant-" + "A".repeat(16);
+  const e = { kind: "agent_msg", actor: "coordinator", payload: {} };
+  for (const field of [{ actor: synthetic }, { projectId: synthetic }, { refs: [synthetic] }, { clientId: synthetic }]) {
+    assert.deepEqual(validateEvent({ ...e, ...field }), { ok: false, error: "secret" });
+  }
+  assert.equal(validateEvent({ ...e, extra: synthetic }).ok, true);
+});
