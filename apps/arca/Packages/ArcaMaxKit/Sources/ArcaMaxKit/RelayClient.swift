@@ -8,10 +8,13 @@ public actor RelayClient {
     return r
   }
   /// `source: "voice"` marks a dictated message (transcript only — audio never leaves the Mac).
-  public func send(text: String, source: String? = nil) async throws -> MaxEvent {
+  public func send(text: String, source: String? = nil, clientId: UUID = UUID()) async throws -> MaxEvent {
     var payload = ["text": text]; if let source { payload["source"] = source }
-    let body = try JSONSerialization.data(withJSONObject: ["kind": "user_msg", "actor": "user", "payload": payload, "clientId": UUID().uuidString])
-    let (d, _) = try await URLSession.shared.data(for: req("api/arca/max/events", "POST", body: body))
+    let body = try JSONSerialization.data(withJSONObject: ["kind": "user_msg", "actor": "user", "payload": payload, "clientId": clientId.uuidString])
+    let (d, response) = try await URLSession.shared.data(for: req("api/arca/max/events", "POST", body: body))
+    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+      throw URLError(.badServerResponse)
+    }
     struct R: Decodable { let event: MaxEvent }; return try JSONDecoder().decode(R.self, from: d).event
   }
   public nonisolated func stream(after start: Int) -> AsyncStream<MaxEvent> {

@@ -6,7 +6,7 @@ import ArcaVoiceKit
 /// Live listening: mic → on-device transcriber (ArcaVoiceKit) → transcript lines on screen.
 /// Audio stays in memory on this Mac; only the final text is sent, as a user_msg.
 @MainActor @Observable final class LiveListener {
-  enum Phase: Equatable { case off, listening, finishing }
+  enum Phase: Equatable { case off, starting, listening, finishing }
   private(set) var phase: Phase = .off
   /// true = hold-to-talk (talk button), false = toggled from the mic button.
   private(set) var held = false
@@ -26,6 +26,11 @@ import ArcaVoiceKit
 
   func start(held: Bool) async {
     guard phase == .off else { return }
+    phase = .starting
+    self.held = held
+    segments = []
+    levels = Array(repeating: 0, count: levels.count)
+    defer { if phase == .starting { phase = .off; self.held = false } }
     error = nil
     NSLog("arca-max listen: start (held=%d)", held ? 1 : 0)
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
@@ -38,15 +43,20 @@ import ArcaVoiceKit
       NSLog("arca-max listen: speech denied")
       error = "시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 Arca Max를 켜 주세요."; return
     }
+    guard !Task.isCancelled else { return }
     let engine = AVAudioEngine()
+    let format = engine.inputNode.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      error = "사용할 수 있는 마이크가 없어요."; return
+    }
     let (stream, feed) = AsyncStream<CapturedBuffer>.makeStream()
     Self.tap(engine.inputNode, feed: feed) { [weak self] l in Task { @MainActor in self?.push(level: l) } }
     do { try engine.start() } catch {
       engine.inputNode.removeTap(onBus: 0); feed.finish()
       self.error = "마이크를 열지 못했어요."; return
     }
-    self.engine = engine; self.feed = feed; self.held = held
-    segments = []; levels = Array(repeating: 0, count: levels.count); startedAt = .now; phase = .listening
+    self.engine = engine; self.feed = feed
+    startedAt = .now; phase = .listening
 
     let transcriber: any LiveTranscriber
     if #available(macOS 26.0, *) { transcriber = AppleLiveTranscriber() } else { transcriber = LegacyLiveTranscriber() }
@@ -68,7 +78,7 @@ import ArcaVoiceKit
     _ = await transcribing?.value
     transcribing = nil
     let text = transcript
-    phase = .off; level = 0; startedAt = nil
+    phase = .off; held = false; level = 0; startedAt = nil
     return text
   }
 

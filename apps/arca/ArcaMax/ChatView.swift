@@ -2,7 +2,16 @@ import SwiftUI
 import ArcaMaxKit
 
 @MainActor @Observable final class ChatModel {
-  var timeline = Timeline(); var draft = ""; var pending: [String] = []; var runnerOnline = false
+  struct PendingMessage: Identifiable {
+    enum Delivery { case sending, sent, failed }
+    let id = UUID()
+    let text: String
+    let source: String?
+    var delivery: Delivery = .sending
+  }
+
+  var timeline = Timeline(); var draft = ""; var runnerOnline = false
+  private(set) var pending: [PendingMessage] = []
   var runnerLastSeen: Date?
   /// A short happy beat after an answer or a finished job lands (live events only, not history).
   var celebrating = false
@@ -28,7 +37,9 @@ import ArcaMaxKit
         let at = parseRelayDate(e.createdAt)
         if let since, (at ?? .distantPast) < since { continue }
         timeline.apply(e)
-        if e.kind == "user_msg", let i = pending.firstIndex(of: e.payload["text"]?.string ?? "") { pending.remove(at: i) }
+        if e.kind == "user_msg", let id = e.clientId.flatMap(UUID.init(uuidString:)) {
+          pending.removeAll { $0.id == id }
+        }
         if (e.kind == "agent_msg" || e.kind == "worker_done"), (at ?? .distantPast) > launched { celebrate() }
       }
     }
@@ -49,21 +60,56 @@ import ArcaMaxKit
     draft = ""; post(text, source: nil)
   }
   private func post(_ text: String, source: String?) {
-    pending.append(text)   // shows instantly (spec N1), confirmed when the relay echoes it
+    let message = PendingMessage(text: text, source: source)
+    pending.append(message)
+    deliver(message)
+  }
+
+  func retry(_ id: UUID) {
+    guard let i = pending.firstIndex(where: { $0.id == id }), pending[i].delivery == .failed else { return }
+    pending[i].delivery = .sending
+    deliver(pending[i])
+  }
+
+  private func deliver(_ message: PendingMessage) {
     let client = self.client
-    Task { _ = try? await client.send(text: text, source: source) }
+    Task { [weak self] in
+      let delivery: PendingMessage.Delivery
+      do {
+        _ = try await client.send(text: message.text, source: message.source, clientId: message.id)
+        delivery = .sent
+      } catch {
+        delivery = .failed
+      }
+      guard let self, let i = pending.firstIndex(where: { $0.id == message.id }) else { return }
+      pending[i].delivery = delivery
+    }
   }
 
   /// Mic button: start, or stop and send the transcript.
   func toggleListening() {
     Task {
-      if listener.active { await finishVoice() } else { await listener.start(held: false) }
+      switch listener.phase {
+      case .off: await listener.start(held: false)
+      case .listening where !listener.held: await finishVoice()
+      default: break
+      }
     }
   }
   @ObservationIgnored private var holdTask: Task<Void, Never>?
-  func holdStart() { holdTask = Task { await listener.start(held: true) } }
+  func holdStart() {
+    guard holdTask == nil, listener.phase == .off else { return }
+    holdTask = Task { await listener.start(held: true) }
+  }
   /// Waits for start to finish first, so a quick press can't leave the mic open.
-  func holdEnd() { let t = holdTask; Task { await t?.value; await finishVoice() } }
+  func holdEnd() {
+    guard let task = holdTask else { return }
+    Task {
+      await task.value
+      if listener.held { await finishVoice() }
+      holdTask = nil
+    }
+  }
   private func finishVoice() async {
     let text = await listener.stop()
     if !text.isEmpty { post(text, source: "voice") }
@@ -74,22 +120,15 @@ import ArcaMaxKit
     Task { [weak self] in try? await Task.sleep(for: .seconds(3.5)); self?.celebrating = false }
   }
 
-  /// Workers that are still going. ponytail: a worker with no done event for 30 min counts as stale, not running.
-  var running: Int {
-    timeline.items.reduce(0) { n, it in
-      guard case let .worker(id, _, _, _, false, _, _) = it else { return n }
-      return Date.now.timeIntervalSince(timeline.workerStart[id] ?? .distantPast) < 1800 ? n + 1 : n
-    }
-  }
   var thinking: Bool {
     if let last = timeline.items.last, case .user(_, _, true, _) = last, pending.isEmpty { return true }
     return false
   }
-  var mood: PetMood {
+  func mood(at now: Date) -> PetMood {
     if listener.active { return .listening }
     if celebrating { return .done }
     if thinking { return .thinking }
-    if running > 0 { return .working }
+    if timeline.runningCount(at: now) > 0 { return .working }
     return .idle
   }
 }
@@ -117,7 +156,9 @@ struct RootView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .safeAreaInset(edge: .top, spacing: 0) {
-        Header(mood: m.mood, level: m.listener.level, online: m.runnerOnline, title: tab == .chat ? nil : tab.title, hidden: tab == .chat && empty)
+        TimelineView(.periodic(from: .now, by: 15)) { tick in
+          Header(mood: m.mood(at: tick.date), level: m.listener.level, online: m.runnerOnline, title: tab == .chat ? nil : tab.title, hidden: tab == .chat && empty)
+        }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
         VStack(spacing: 12) {
@@ -201,7 +242,20 @@ struct ChatView: View {
           ForEach(Array(m.timeline.items.enumerated()), id: \.offset) { _, item in
             CardView(item: item, start: start(item), end: end(item)).transition(.slideIn)
           }
-          ForEach(m.pending, id: \.self) { CardView(item: .user(id: -1, text: $0, acked: false, project: nil), start: nil, end: nil).transition(.slideIn) }
+          ForEach(m.pending) { message in
+            UserMessageCard(text: message.text, project: nil) {
+              switch message.delivery {
+              case .sending:
+                Text("보내는 중").font(MaxFont.body(11)).foregroundStyle(MaxTheme.muted)
+              case .sent:
+                Text("보냄").font(MaxFont.body(11)).foregroundStyle(MaxTheme.muted)
+              case .failed:
+                Text("전송을 확인하지 못했어요").font(MaxFont.body(11)).foregroundStyle(MaxTheme.bad)
+                Button("다시 시도") { m.retry(message.id) }.buttonStyle(.plain)
+                  .font(MaxFont.body(11, .semibold)).foregroundStyle(MaxTheme.emberText)
+              }
+            }.transition(.slideIn)
+          }
           if m.thinking { ThinkingBubble().transition(.slideIn) }
           if m.listener.active { ListeningCard(l: m.listener).transition(.slideIn) }
           Color.clear.frame(height: 1).id("end")
@@ -211,7 +265,7 @@ struct ChatView: View {
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
       }
       .scrollIndicators(.hidden).defaultScrollAnchor(.bottom)
-      .overlay { if empty { EmptyState(mood: m.mood) { m.draft = $0; m.send() }.transition(.opacity.combined(with: .scale(scale: 0.96))) } }
+      .overlay { if empty { EmptyState(mood: m.mood(at: .now)) { m.draft = $0; m.send() }.transition(.opacity.combined(with: .scale(scale: 0.96))) } }
       .onChange(of: tick) {
         withAnimation(reduce ? nil : .smooth(duration: 0.4)) { proxy.scrollTo("end", anchor: .bottom) }
         // settle after the entrance spring has laid out the new row

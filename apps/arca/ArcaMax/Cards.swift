@@ -86,21 +86,33 @@ struct StatusDot: View {
   }
 }
 
+struct UserMessageCard<Status: View>: View {
+  let text: String
+  let project: String?
+  @ViewBuilder var status: Status
+
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 5) {
+      Text(text).font(MaxFont.body(15)).lineSpacing(3).foregroundStyle(MaxTheme.userText).textSelection(.enabled)
+        .padding(.horizontal, 16).padding(.vertical, 11).background(MaxTheme.userBubble, in: .rect(cornerRadius: 20))
+        .frame(maxWidth: 460, alignment: .trailing)
+      HStack(spacing: 6) {
+        if let project { Chip(text: project, icon: "arrow.turn.down.right") }
+        status
+      }.padding(.trailing, 4)
+    }.frame(maxWidth: .infinity, alignment: .trailing)
+  }
+}
+
 struct CardView: View {
   let item: Item
   let start: Date?; let end: Date?
   var body: some View {
     switch item {
     case let .user(_, text, acked, project):
-      VStack(alignment: .trailing, spacing: 5) {
-        Text(text).font(MaxFont.body(15)).lineSpacing(3).foregroundStyle(MaxTheme.userText).textSelection(.enabled)
-          .padding(.horizontal, 16).padding(.vertical, 11).background(MaxTheme.userBubble, in: .rect(cornerRadius: 20))
-          .frame(maxWidth: 460, alignment: .trailing)
-        HStack(spacing: 6) {
-          if let project { Chip(text: project, icon: "arrow.turn.down.right") }
-          if !acked { Text("보내는 중").font(MaxFont.body(11)).foregroundStyle(MaxTheme.muted).transition(.opacity) }
-        }.padding(.trailing, 4)
-      }.frame(maxWidth: .infinity, alignment: .trailing)
+      UserMessageCard(text: text, project: project) {
+        if !acked { Text("보냄").font(MaxFont.body(11)).foregroundStyle(MaxTheme.muted) }
+      }
     case let .agent(_, text, refs):
       if refs.isEmpty {
         MarkdownText(text: text).padding(.horizontal, 16).padding(.vertical, 11)
@@ -267,24 +279,12 @@ struct StatusCard: View {
 /// File result: real Finder icon, name, black 열기 (QuickLook).
 struct ArtifactCard: View {
   let path: String
-  @State private var preview: URL?
   var body: some View {
-    TaskShell {
-      HStack(spacing: 12) {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 40, height: 40)
-        VStack(alignment: .leading, spacing: 2) {
-          Text((path as NSString).lastPathComponent).font(MaxFont.body(15, .semibold)).lineLimit(1)
-          Text(((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath).font(MaxFont.body(12)).foregroundStyle(MaxTheme.muted).lineLimit(1).truncationMode(.middle)
-        }
-        Spacer(minLength: 8)
-      }
-    } content: {
-      Button { preview = URL(fileURLWithPath: path) } label: {
-        Text("열기").font(MaxFont.body(14, .semibold)).foregroundStyle(MaxTheme.onInk)
-          .frame(maxWidth: .infinity).frame(height: 40).background(MaxTheme.ink, in: .capsule)
-      }.buttonStyle(PressStyle()).padding(.horizontal, 4).padding(.bottom, 2)
-    }
-    .quickLookPreview($preview)
+    Label((path as NSString).lastPathComponent, systemImage: "doc.richtext.fill")
+      .font(MaxFont.body(15, .semibold)).textSelection(.enabled)
+      .padding(.horizontal, 16).padding(.vertical, 11)
+      .background(MaxTheme.card, in: .rect(cornerRadius: 20))
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
@@ -310,7 +310,7 @@ struct ListeningCard: View {
       HStack(spacing: 11) {
         IconTile(symbol: "mic.fill", tint: MaxTheme.ember)
         VStack(alignment: .leading, spacing: 2) {
-          Text(l.phase == .finishing ? "정리하는 중…" : "듣는 중…").font(MaxFont.body(15, .semibold))
+          Text(l.phase == .starting ? "마이크 준비 중…" : l.phase == .finishing ? "정리하는 중…" : "듣는 중…").font(MaxFont.body(15, .semibold))
           Text(l.held ? "손을 떼면 보내요" : "다시 누르면 보내요").font(MaxFont.body(12)).foregroundStyle(MaxTheme.muted)
         }
         Spacer(minLength: 8)
