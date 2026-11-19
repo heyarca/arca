@@ -33,16 +33,20 @@ final class ChatProjectsStore {
 
     @ObservationIgnored private var sources: [ChatSidebarIndex.Source] = []
     @ObservationIgnored private var historySnapshot: [ChatSidebarLogSnapshot]?
-    @ObservationIgnored private var naming: Set<String> = []
     /// Previews and simulator fixtures keep everything in memory.
     @ObservationIgnored private let fileURL: URL?
     @ObservationIgnored private let deviceId: String
 
-    init(state: ChatProjectsState? = nil, persists: Bool = true) {
-        let url = persists ? Self.fileURL(accountId: ArcaVoiceApp.activeAccountId) : nil
-        fileURL = url
-        deviceId = persists ? Self.persistentDeviceId : "fixture"
-        self.state = state ?? url.map(Self.load(at:)) ?? ChatProjectsState()
+    convenience init(state: ChatProjectsState? = nil, persists: Bool = true) {
+        self.init(state: state,
+                  fileURL: persists ? Self.fileURL(accountId: ArcaVoiceApp.activeAccountId) : nil,
+                  deviceId: persists ? Self.persistentDeviceId : "fixture")
+    }
+
+    init(state: ChatProjectsState? = nil, fileURL: URL?, deviceId: String) {
+        self.fileURL = fileURL
+        self.deviceId = deviceId
+        self.state = state ?? fileURL.map(Self.load(at:)) ?? ChatProjectsState()
     }
 
     // MARK: - Device identity
@@ -162,12 +166,10 @@ final class ChatProjectsStore {
 
     // MARK: - After an exchange
 
-    /// Called when a reply lands. Titles the chat (instantly offline, then by
-    /// the fast model when there's a key) and works out what to suggest.
-    /// Past the prompt window, a confident match is filed automatically —
-    /// as an `.auto` decision any manual one replaces.
-    func noteExchange(conversationId: String, userTexts: [String], replyText: String,
-                      allowModel: Bool = true) {
+    /// Titles and matches the exchange on-device. Project names and prior chat
+    /// content are never sent to a provider for sidebar metadata.
+    /// Past the prompt window, a confident local match is filed automatically.
+    func noteExchange(conversationId: String, userTexts: [String], replyText: String) {
         guard let first = userTexts.first else { return }
         let previous = state
         let offline = ChatTitleMaker.title(firstUserText: first)
@@ -186,31 +188,6 @@ final class ChatProjectsStore {
         }
         if state != previous { commit() }
 
-        guard allowModel, userTexts.count <= ChatProjectPrompt.lastTurn, !naming.contains(conversationId),
-              fileURL != nil, AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
-              let key = ArcaCloud.anthropicKey, !key.isEmpty else { return }
-        naming.insert(conversationId)
-        let projects = state.liveProjects
-        let transcript = "User: \(userTexts.joined(separator: "\nUser: "))\nArca: \(replyText.prefix(400))"
-        Task { @MainActor [weak self] in
-            defer { self?.naming.remove(conversationId) }
-            guard let result = try? await ChatTopicNamer(apiKey: key)
-                .name(conversation: transcript, projects: projects.map(\.name)),
-                  let self else { return }
-            let titleChanged = self.state.setTitle(conversationId, to: result.title, source: .auto, device: self.deviceId)
-            // The model only overrides the matcher's guess, never a decision.
-            if !self.state.hasManualPlacement(conversationId) {
-                if let index = result.projectIndex, projects.indices.contains(index) {
-                    self.suggestions[conversationId] = .existing(projectId: projects[index].id,
-                                                                 name: projects[index].name, score: 1)
-                } else if case .existing = self.suggestions[conversationId] {
-                    // Matcher was confident enough; keep it.
-                } else if let name = result.newProjectName {
-                    self.suggestions[conversationId] = .newProject(name: name)
-                }
-            }
-            if titleChanged { self.commit() }
-        }
     }
 
     private func profiles(excluding conversationId: String) -> [ChatTopicMatcher.ProjectProfile] {

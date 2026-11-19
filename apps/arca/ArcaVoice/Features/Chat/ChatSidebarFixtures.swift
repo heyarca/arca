@@ -62,7 +62,7 @@ enum ChatSidebarFixtures {
             : "Domestic flights charge per kg over 15 kg; buying ahead is cheaper."
         if !existing.isEmpty {
             // Match again against the projects as they are now.
-            ChatProjectsStore.shared.noteExchange(conversationId: id, userTexts: [ask], replyText: reply, allowModel: false)
+            ChatProjectsStore.shared.noteExchange(conversationId: id, userTexts: [ask], replyText: reply)
             return existing
         }
         let user = ChatLogEntry(role: "user", text: ask, conversationId: id, createdAt: .now.addingTimeInterval(-20))
@@ -70,7 +70,7 @@ enum ChatSidebarFixtures {
         context.insert(user)
         context.insert(assistant)
         try? context.save()
-        ChatProjectsStore.shared.noteExchange(conversationId: id, userTexts: [ask], replyText: reply, allowModel: false)
+        ChatProjectsStore.shared.noteExchange(conversationId: id, userTexts: [ask], replyText: reply)
         return [user, assistant]
     }
 }

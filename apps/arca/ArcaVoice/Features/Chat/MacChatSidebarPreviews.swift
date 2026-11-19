@@ -51,7 +51,7 @@ enum MacChatSidebarPreviews {
             store.createProject(named: project, placing: id)
         }
         store.refresh(from: all)
-        store.noteExchange(conversationId: "suggest", userTexts: [suggestAsk], replyText: suggestReply, allowModel: false)
+        store.noteExchange(conversationId: "suggest", userTexts: [suggestAsk], replyText: suggestReply)
 
         func chat(_ id: String) -> ChatSession {
             let session = ChatSession(conversationId: id, isFixture: true)

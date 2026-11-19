@@ -300,8 +300,7 @@ final class ChatSession {
                                     imageData: imageData, taskUIDs: taskIDs))
         try? context.save()
         RelaySync.shared.scheduleSync()
-        // A finished reply is when a chat gets its title and a project
-        // suggestion — the sidebar never waits on the model for either.
+        // Sidebar titles and project suggestions are computed locally.
         if role == "assistant" {
             let userTexts = messages.filter { $0.role == .user }.map(\.displayText)
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
