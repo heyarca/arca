@@ -53,18 +53,24 @@ export default function PrivacyPage() {
         <ul>
           <li>원본 녹음과 전체 받아쓰기는 기본적으로 이용자 기기에 저장됩니다.</li>
           <li>
-            클라우드 받아쓰기를 쓰면 녹음 오디오를 약 5분 단위로 나눠 회사 서버(Vercel)를 거쳐 OpenAI(미국)로
-            보냅니다. 회사 서버는 오디오와 받아쓴 글을 저장하지 않고 결과를 앱에 돌려줍니다. 서버에는 요청
-            시각, 오디오 길이, 성공 여부 같은 이용 기록만 남습니다.
+            회의와 음성 메모를 기기에서 받아쓰도록 선택하면 녹음 음성을 받아쓰기 서버로 보내지 않습니다.
+            아이폰 음성 대화는 별도 기능입니다. 기기 안 음성 인식을 쓸 수 없으면 음성이 인식을 위해 Apple로
+            전송될 수 있습니다.
           </li>
+          <li>
+            클라우드 받아쓰기를 선택했거나 앱에서 이 방식이 기본으로 적용되는 경우, 녹음 음성을 여러 조각으로
+            나눠 Arca 서버(Vercel)로 보냅니다. 서버 설정에 따라 ElevenLabs, OpenAI 또는 Arca가 운영하는 받아쓰기
+            장비로 전달합니다. ElevenLabs 받아쓰기에는 인식에 필요한 이름과 용어가 같이 갈 수 있습니다. 본인
+            API 키로 받아쓰기를 쓰면 해당 제공업체로 바로 보냅니다. 앱의 설정에서 기기 받아쓰기를 선택할 수 있습니다.
+          </li>
+          <li>Arca Max는 Mac에서 음성을 받아쓴 뒤, 요청을 음성이 아닌 글로 설정된 Arca 서비스에 보냅니다.</li>
         </ul>
 
         <h3>요약, 채팅, 음성 대화</h3>
         <ul>
           <li>
-            회의록 작성, 채팅, 코칭 답변에 필요한 글(받아쓴 내용, 보낸 메시지, 첨부한 이미지, 저장된 기억, 아래의
-            건강 요약 수치)을 회사 서버를 거쳐 OpenAI(미국)로 보냅니다. 회사 서버는 이 요청 내용을 저장하지
-            않습니다.
+            회의록 작성과 채팅 답변에 필요한 내용(받아쓴 내용, 보낸 메시지, 첨부한 이미지, 저장된 기억)을
+            회사 서버를 거쳐 OpenAI(미국)로 보냅니다.
           </li>
           <li>
             실시간 음성 대화는 회사 서버가 발급한 임시 키로 앱이 OpenAI에 직접 연결해 음성을 주고받습니다.
@@ -118,12 +124,13 @@ export default function PrivacyPage() {
         <h3>Apple 건강</h3>
         <ul>
           <li>
-            이용자가 허용한 경우 앱이 기기에서 수면, 심박, HRV 등을 읽습니다. 건강 데이터는 회사 서버에 저장하지
-            않습니다.
+            이용자가 허용한 경우 iPhone 앱이 수면, 심박, 심박 변이도, 활동, 영양 정보를 읽고 기기에서 컨디션을
+            계산합니다. 현재 버전은 읽어 온 건강 수치를 채팅, AI 조언, 하루 정리 요청에 보내지 않습니다.
           </li>
           <li>
-            채팅이나 코칭을 요청하면 수면 시간, 평균 HRV, 안정 심박 같은 요약 수치가 답변 생성을 위해 OpenAI로
-            전송됩니다.
+            GitHub 저장소를 설정한 뒤 설정에서 바이탈 동기화를 별도로 켜면 최근 건강 기록을 해당 저장소로 보내고
+            받습니다. 여기에는 측정 시각이 포함된 심박 변이도 측정값, 수면과 활동 요약, 집중 및 식사 기록이 들어갑니다. 기기마다 기본으로 꺼져 있습니다. Apple 건강 접근을 허용해도 이 설정은
+            켜지지 않습니다. 끄면 이후 동기화는 멈추지만 이미 보낸 자료는 GitHub 변경 이력이나 받은 기기에 남을 수 있습니다.
           </li>
         </ul>
 
@@ -142,33 +149,30 @@ export default function PrivacyPage() {
         <h3>앱 사용 통계(PostHog)</h3>
         <ul>
           <li>
-            어떤 화면을 열었는지, 어떤 버튼을 눌렀는지, 오류 정보, 기기 ID, 그리고 로그인한 경우 이메일과 이름을
-            PostHog(미국)로 보냅니다. iPhone에서는 화면 기록(세션 리플레이)을 보내며, 입력칸·이미지·회의록·채팅
-            화면은 가린 상태로 보냅니다.
+            앱 설치, 실행, 백그라운드 전환 등 앱 상태, 정해진 화면 이름과 기능 이용 이벤트, 기기 ID, 로그인한 경우 이메일과
+            이름을 PostHog(미국)로 보냅니다. 현재 버전은 채팅, 회의 기록과 요약, 할 일 내용이나 화면 녹화를
+            PostHog로 보내지 않습니다.
           </li>
           <li>
-            <b>베타 기간에는 서비스 품질 개선을 위해 대화 내용도 PostHog로 보냅니다.</b> 채팅 메시지 원문, 회의
-            요약과 할 일, 회의 받아쓰기 원문(최대 20만 자), 직접 추가한 할 일 제목이 해당합니다. 이 기능은
-            기본으로 켜져 있고, 앱 안에서 끄는 설정은 아직 없습니다. 원하지 않으시면{" "}
-            <a href={`mailto:${MAIL}`}>{MAIL}</a>로 알려 주세요. PostHog에 쌓인 해당 기록을 삭제합니다.
+            이전 앱 버전에서는 화면 녹화와 채팅, 회의 기록, 할 일 내용이 전송될 수 있었습니다. 앱을 업데이트해도
+            이미 전송된 기록은 자동으로 삭제되지 않습니다. 삭제는 <a href={`mailto:${MAIL}`}>{MAIL}</a>로 요청해 주세요.
           </li>
           <li>광고나 맞춤형 광고 추적에 쓰지 않고, 다른 회사에 팔지 않습니다.</li>
         </ul>
 
-        <h3>운영자 본인 기기 동기화</h3>
+        <h3>GitHub 기기 동기화</h3>
         <p>
-          회사 대표가 쓰는 개인 빌드에는 할 일, 회의 기록과 받아쓰기, 채팅, 건강 요약을 본인 기기끼리 맞추기 위해
-          회사가 관리하는 GitHub 비공개 저장소를 쓰는 기능이 켜져 있습니다. TestFlight와 App Store로 배포되는
-          일반 이용자 앱에는 이 저장소가 설정되어 있지 않아, 일반 이용자의 데이터는 이 경로로 전송되지 않습니다.
-          다만 대표가 이용자와 함께한 회의를 녹음한 경우, 그 기록은 이 저장소에 보관될 수 있습니다.
+          GitHub 저장소와 접근 권한이 설정된 설치에서는 할 일, 처리된 회의 기록과 받아쓰기, 채팅을 해당 저장소를
+          통해 기기 간에 동기화할 수 있습니다. 현재 버전은 녹음 중인 회의의 받아쓰기를 이 경로로 보내지 않습니다.
+          건강 요약 동기화는 위의 별도 설정을 켠 경우에만 실행됩니다.
         </p>
 
         <h2>3. 운영자의 접근</h2>
         <p>
           서버에 저장된 기억, 회의록, Slack 메시지 등은 데이터베이스 접근 권한을 받은 회사 운영 인력이 볼 수
           있습니다. 회사는 서비스 운영과 장애 대응, 이용자 문의 처리, 비용과 남용 방지, 법령상 요구 대응에
-          필요한 경우에만 접근합니다. PostHog로 보낸 대화 내용은 서비스 품질 개선을 위해 운영 인력이 읽을 수
-          있습니다.
+          필요한 경우에만 접근합니다. 이전 버전에서 PostHog로 보낸 내용은 삭제되기 전까지 권한을 받은 운영 인력이
+          볼 수 있습니다.
         </p>
 
         <h2>4. 보유 기간과 파기</h2>
@@ -192,8 +196,8 @@ export default function PrivacyPage() {
 
         <h2>5. 제3자 제공</h2>
         <p>
-          회사는 이용자의 개인정보를 다른 회사에 팔거나 제공하지 않습니다. 법령에 근거가 있거나 수사기관이
-          적법한 절차로 요구하는 경우에는 예외로 합니다. ARCA for Teams에서 기록한 회의록은 같은 조직 구성원에게
+          회사는 이용자의 개인정보를 판매하지 않습니다. 아래에 적은 처리업체가 서비스 제공에 필요한 정보를
+          처리합니다. 법에 따르거나 수사기관의 적법한 요청에 응하기 위해 정보를 제공할 수 있습니다. ARCA for Teams에서 기록한 회의록은 같은 조직 구성원에게
           보입니다.
         </p>
 
@@ -204,8 +208,8 @@ export default function PrivacyPage() {
         </p>
         <ul>
           <li>
-            <b>OpenAI, L.L.C.</b> (미국, privacy.openai.com): 녹음 오디오, 받아쓰기, 메시지, 이미지, 기억, 건강
-            요약 수치. 받아쓰기, 회의록 작성, 대화 답변 생성. 요청 시마다 전송, OpenAI 정책에 따른 기간 보관.
+            <b>OpenAI, L.L.C.</b> (미국, privacy.openai.com): 녹음 오디오, 받아쓰기, 메시지, 이미지, 기억.
+            받아쓰기, 회의록 작성, 대화 답변 생성. OpenAI 정책에 따른 기간 보관.
           </li>
           <li>
             <b>Supabase, Inc.</b> (미국 법인, 데이터 저장 위치 대한민국 서울): 계정, 기억, 회의록, 사람 정보,
@@ -216,8 +220,8 @@ export default function PrivacyPage() {
             요청과 접속 로그. 서비스 호스팅. 요청 처리 중, 로그는 Vercel 정책에 따른 기간.
           </li>
           <li>
-            <b>PostHog, Inc.</b> (미국, posthog.com/privacy): 앱 사용 기록, 화면 기록, 기기 ID, 이메일, 이름,
-            베타 기간의 대화 내용. 사용 분석과 품질 개선. 삭제 요청 시까지.
+            <b>PostHog, Inc.</b> (미국, posthog.com/privacy): 앱 사용 기록, 기기 ID, 이메일, 이름. 사용 분석.
+            이전 버전에서 이미 전송한 내용은 위 앱 사용 통계 항목을 참고해 주세요.
           </li>
           <li>
             <b>Composio</b> (미국, composio.dev/privacy): 연결한 서비스의 인증 정보, 요청한 작업 내용. 외부 서비스
@@ -237,17 +241,22 @@ export default function PrivacyPage() {
             <b>Gravatar(Automattic Inc.)</b> (미국): 이메일 주소의 해시값. 프로필 작성 시 공개 프로필 후보 조회.
           </li>
           <li>
-            <b>ElevenLabs</b> (미국): ARCA 하드웨어 시제품의 음성 답변 문장. 음성 합성. 하드웨어를 쓰는 경우에만.
+            <b>ElevenLabs</b> (미국): 클라우드 받아쓰기의 녹음 음성과 인식에 필요한 용어, ARCA 하드웨어 시제품의
+            음성 답변 문장. 각 기능을 이용할 때 전송하며, ElevenLabs 정책이 적용됩니다.
           </li>
           <li>
-            <b>GitHub, Inc.</b> (미국): 위 &ldquo;운영자 본인 기기 동기화&rdquo;에 적은 데이터. 대표 본인 기기 간
-            동기화에만.
+            <b>Apple Inc.</b> (미국): iPhone에서 기기 안 음성 인식을 쓸 수 없는 경우 음성 대화의 소리.
+            음성 인식에 사용하며, Apple의 개인정보 보호 정책이 적용됩니다.
+          </li>
+          <li>
+            <b>GitHub, Inc.</b> (미국): GitHub 저장소를 설정한 설치에서 위 &ldquo;GitHub 기기 동기화&rdquo;에 적은 자료.
+            보낸 자료는 저장소의 변경 이력에 남을 수 있습니다.
           </li>
         </ul>
         <p>
           국외 이전을 원하지 않으시면 해당 기능을 쓰지 않거나 이용을 중단하고 삭제를 요청하실 수 있습니다. 다만
-          받아쓰기, 회의록, 대화 기능은 OpenAI 없이 제공되지 않습니다. PostHog로의 대화 내용 전송은 요청 시
-          중단하고 삭제합니다.
+          회사가 제공하는 회의록 작성과 대화 기능은 클라우드 처리가 필요합니다. 회의 녹음은 기기 받아쓰기를
+          선택할 수 있습니다.
         </p>
 
         <h2>7. 이용자의 권리와 행사 방법</h2>
@@ -299,12 +308,8 @@ export default function PrivacyPage() {
           방침을 바꾸면 시행 7일 전까지 이 페이지에 알립니다. 이용자 권리에 중요한 변경은 30일 전까지 알립니다.
         </p>
         <p>
-          2026년 11월 11일 변경 내용: 이전 방침(2026년 9월 10일 시행)에는 &ldquo;회의 음성, 전사본, 노트는 기기에서
-          처리되며 서버로 업로드되지 않는다&rdquo;는 등 실제 동작과 다른 내용이 있었습니다. 실제로는 클라우드
-          받아쓰기를 위해 오디오가 OpenAI로 전송되고, 회의에서 뽑은 요약과 사실이 서버에 저장되며, 베타 기간에는
-          대화 내용이 PostHog로 전송됩니다. 이번 개정에서 이를 바로잡고, 처리 위탁과 국외 이전, 운영자 접근,
-          보유 기간, 보호책임자 정보를 추가했습니다. 응답 생성에 Anthropic을 쓴다는 내용은 현재 사실이 아니어서
-          뺐습니다.
+          이번 개정에서는 기기와 클라우드 받아쓰기의 차이, Apple 음성 인식, 기기 간 동기화와 이전 앱 버전에서
+          수집한 사용 통계의 삭제 요청 방법을 설명합니다.
         </p>
 
         <hr className="legal-divider" />
@@ -329,15 +334,19 @@ export default function PrivacyPage() {
             version, device model, install ID, error type) are also forwarded to our internal Slack channel.
           </li>
           <li>
-            <b>Recordings and transcripts.</b> Original audio and full transcripts are stored on your device. With
-            cloud transcription, audio is sent in roughly 5-minute chunks through our server (Vercel) to OpenAI
-            (US). Our server does not store the audio or the transcript text; it keeps only a usage record (time,
-            audio length, success).
+            <b>Recordings and transcripts.</b> Original audio and full transcripts are stored on your device.
+            When you choose on-device transcription, meeting and voice note audio does not go to a transcription
+            server. With cloud transcription, including when it is the app default, audio chunks go through our
+            server (Vercel) to ElevenLabs, OpenAI, or Arca-operated transcription equipment, depending on the
+            server configuration. ElevenLabs may also receive names and terms to recognize. With your own API
+            key, the audio goes straight to that provider. iPhone voice chat uses Apple Speech and may send audio
+            to Apple if on-device recognition is unavailable. Arca Max transcribes speech on your Mac and sends
+            the request as text to the configured Arca service.
           </li>
           <li>
-            <b>Summaries, chat and voice.</b> Text needed for meeting notes, chat and coaching (transcripts, your
-            messages, attached images, stored memories, and the health summary below) is sent through our server
-            to OpenAI. Our server does not store these requests. Live voice chat connects your app directly to
+            <b>Summaries, chat and voice.</b> Content needed for meeting notes and chat (transcripts, messages,
+            attached images and stored memories) is sent through our server to OpenAI. Real-time cloud voice
+            connects your app directly to
             OpenAI with a short-lived key our server issues. If you enter your own OpenAI or Anthropic API key, those
             requests go straight to that company under your own terms with them.
           </li>
@@ -366,9 +375,12 @@ export default function PrivacyPage() {
             Limited Use requirements.
           </li>
           <li>
-            <b>Apple Health.</b> If you allow it, the app reads sleep, heart rate, HRV and similar data on your
-            device. It is not stored on our server. When you chat or ask for coaching, summary numbers such as sleep
-            duration, average HRV and resting heart rate are sent to OpenAI to generate the answer.
+            <b>Apple Health.</b> With your permission, Arca reads sleep, heart rate, heart rate variability,
+            activity and nutrition on your iPhone to calculate your condition there. The current app does not send
+            measurements it reads to AI providers in chat, advice or daily digests. If you configure a GitHub
+            repository and separately enable vitals sync, the app exchanges recent health records through that
+            repository, including timestamped HRV readings, sleep and activity summaries, focus and meal records. This is off by default on each device. Turning it off
+            stops future sync; existing records may remain in GitHub history or on devices that received them.
           </li>
           <li>
             <b>Usage records.</b> Request type, time, model, token counts, audio length, success, device ID and
@@ -377,19 +389,16 @@ export default function PrivacyPage() {
             (Vercel) access logs.
           </li>
           <li>
-            <b>App analytics (PostHog, US).</b> Screens viewed, buttons tapped, errors, device ID, and your email and
-            name if signed in. On iPhone, a session replay with text fields, images, meeting notes and chat screens
-            masked. <b>During the beta we also send conversation content to PostHog to improve quality:</b> chat
-            messages, meeting summaries and action items, full meeting transcripts (up to 200,000 characters), and
-            to-do titles you add. This is on by default and there is no in-app switch yet. Email us to opt out and we
-            will delete those records from PostHog. Never used for advertising or ad tracking, never sold.
+            <b>App analytics (PostHog, US).</b> App lifecycle events, predefined screen and feature events,
+            device ID, and your email and name if signed in. The current app does not send chats, meeting transcripts
+            and summaries, task contents or screen recordings to PostHog. Older versions could send these. Updating
+            the app does not delete data already sent; contact us to request deletion. Never used for advertising or sold.
           </li>
           <li>
-            <b>Founder&apos;s own device sync.</b> The founder&apos;s personal build syncs tasks, meeting records and
-            transcripts, chats and health summaries between his own devices through a private GitHub repository the
-            company controls. This is not configured in apps distributed through TestFlight or the App Store, so
-            other users&apos; data does not travel this path. A meeting the founder records with you may be stored
-            there.
+            <b>GitHub device sync.</b> On installations configured with repository access, tasks, completed meeting
+            records and transcripts, and chats can be synced through the configured GitHub repository. The current app
+            does not sync transcripts while a recording is in progress. The separate vitals setting above controls
+            health sync.
           </li>
         </ul>
 
@@ -398,7 +407,7 @@ export default function PrivacyPage() {
           Data stored on our server, including memories, meeting notes and stored Slack messages, can be accessed by
           authorized company staff with database access. We access it only for running the service and fixing
           incidents, answering your support requests, preventing abuse and runaway costs, and meeting legal
-          requirements. Conversation content sent to PostHog during the beta may be read by staff to improve quality.
+          requirements. Authorized staff may be able to access previously sent PostHog content until it is deleted.
         </p>
 
         <h2>Retention and deletion</h2>
@@ -418,8 +427,9 @@ export default function PrivacyPage() {
 
         <h2>Sharing</h2>
         <p>
-          We do not sell or hand your personal information to other companies, except where required by law or a
-          lawful request from authorities. ARCA for Teams meeting notes are visible to your organization.
+          We do not sell personal information. The processors listed below handle information needed to provide the
+          service. We may disclose information as required by law or a lawful request from authorities. ARCA for Teams
+          meeting notes are visible to your organization.
         </p>
 
         <h2>Processors and international transfers</h2>
@@ -428,21 +438,23 @@ export default function PrivacyPage() {
           use the related feature.
         </p>
         <ul>
-          <li>OpenAI, L.L.C. (US): audio, transcripts, messages, images, memories, health summaries; transcription, notes and replies.</li>
+          <li>OpenAI, L.L.C. (US): audio, transcripts, messages, images and memories for transcription, notes and replies.</li>
           <li>Supabase, Inc. (US company, data stored in Seoul): our database.</li>
           <li>Vercel Inc. (US company, functions run in Seoul): hosting and access logs.</li>
-          <li>PostHog, Inc. (US): app analytics and, during the beta, conversation content.</li>
+          <li>PostHog, Inc. (US): app analytics. Older app versions could also send the content described above.</li>
           <li>Composio (US): connector authentication and the actions you request.</li>
           <li>Google LLC (US): sign-in and the Gmail/Calendar actions you connect.</li>
           <li>Slack Technologies, LLC (US): your connected Slack data; our internal crash-report channel.</li>
           <li>Resend (US): email address, for sign-in links and notification mail.</li>
           <li>Gravatar / Automattic Inc. (US): a hash of your email, to look up a public profile during onboarding.</li>
-          <li>ElevenLabs (US): reply text for voice output, only on the ARCA hardware prototype.</li>
-          <li>GitHub, Inc. (US): only the founder&apos;s own device sync described above.</li>
+          <li>ElevenLabs (US): cloud transcription audio and recognition terms; reply text for voice output on the ARCA hardware prototype.</li>
+          <li>Apple Inc. (US): iPhone voice chat audio sent for recognition when on-device recognition is unavailable.</li>
+          <li>GitHub, Inc. (US): the device sync described above. Synced data may remain in repository history.</li>
         </ul>
         <p>
           If you do not want a transfer, you can stop using the related feature or stop using ARCA and ask us to
-          delete your data. Transcription, notes and chat do not work without OpenAI.
+          delete your data. You can select on-device transcription for recordings. Our cloud notes and chat features
+          require cloud processing.
         </p>
 
         <h2>Your rights</h2>
@@ -470,11 +482,8 @@ export default function PrivacyPage() {
         <h2>Changes</h2>
         <p>
           We post changes here at least 7 days before they take effect, and 30 days before for changes that
-          materially affect your rights. This November 11, 2026 revision corrects the previous version, which said
-          meeting audio, transcripts and notes stay on your device and that usage metering never includes content.
-          In fact audio is sent to OpenAI for cloud transcription, summaries and facts from meetings are stored on
-          our server, and during the beta conversation content is sent to PostHog. We also removed Anthropic as a
-          processor, since our servers no longer use it.
+          materially affect your rights. This revision explains on-device and cloud transcription, Apple Speech,
+          device sync, and how to request deletion of analytics content sent by earlier app versions.
         </p>
       </div>
     </div>

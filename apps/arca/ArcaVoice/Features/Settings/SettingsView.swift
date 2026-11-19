@@ -523,8 +523,8 @@ struct SettingsView: View {
     }
 
     private var vitalsFooterText: String {
-        L("이 옵션은 기기마다 기본으로 꺼져 있어요. 켜면 최근 건강 요약, 집중 기록, 식사 기록을 이 앱에 설정한 GitHub 저장소로 보내고 받아요. 저장소가 비공개이고 본인이 관리하는 경우에만 켜 주세요. 옵션을 꺼도 이미 보낸 기록은 저장소의 변경 이력에 남을 수 있어요.",
-          "This is off by default on each device. If you turn it on, Arca sends and receives recent health summaries, focus records, and meal entries through the GitHub repository configured for this app. Enable it only for a private repository you control. Turning it off does not remove previously synced data from the repository's history.")
+        L("이 옵션은 기기마다 기본으로 꺼져 있어요. 켜면 심박 변이도 측정값, 수면 요약, 집중 기록, 식사 기록 등 최근 건강 기록을 이 앱에 설정한 GitHub 저장소로 보내고 받아요. 저장소가 비공개이고 본인이 관리하는 경우에만 켜 주세요. 옵션을 꺼도 이미 보낸 기록은 저장소의 변경 이력에 남을 수 있어요.",
+          "This is off by default on each device. If you turn it on, Arca sends and receives recent health records, including individual HRV readings, sleep summaries, focus records and meal entries through the GitHub repository configured for this app. Enable it only for a private repository you control. Turning it off does not remove previously synced data from the repository's history.")
     }
 
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.
