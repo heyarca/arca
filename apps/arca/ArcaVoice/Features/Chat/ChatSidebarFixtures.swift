@@ -7,7 +7,13 @@ import ArcaVoiceKit
 /// no request sent. Only runs with `-arcaSidebarFixture` on a debug build.
 @MainActor
 enum ChatSidebarFixtures {
+    /// Home and the chat tab both ask for the fixture on launch; a second
+    /// reset would wipe the projects the suggestion was matched against.
+    private static var seededThisLaunch = false
+
     static func seed(context: ModelContext) {
+        guard !seededThisLaunch else { return }
+        seededThisLaunch = true
         // Each UI test starts from the same fixture: only rows this file wrote
         // are removed, and only on a debug build launched with the flag.
         if ProcessInfo.processInfo.arguments.contains("-arcaSidebarFixture") {
@@ -61,11 +67,15 @@ enum ChatSidebarFixtures {
         let id = suggestionConversationId
         let existing = (try? context.fetch(FetchDescriptor<ChatLogEntry>(
             predicate: #Predicate { $0.conversationId == id }, sortBy: [SortDescriptor(\.createdAt)]))) ?? []
-        if !existing.isEmpty { return existing }
         let korean = ArcaLanguage.isKorean
         let ask = korean ? "제주항공 수하물 추가 요금 알려줘" : "What does Jeju Air charge for extra baggage?"
         let reply = korean ? "국내선은 15kg 초과 시 kg당 2,000원이에요. 사전 구매하면 더 싸요."
             : "Domestic flights charge per kg over 15 kg; buying ahead is cheaper."
+        if !existing.isEmpty {
+            // Match again against the projects as they are now.
+            ChatProjectsStore.shared.noteExchange(conversationId: id, userTexts: [ask], replyText: reply, allowModel: false)
+            return existing
+        }
         let user = ChatLogEntry(role: "user", text: ask, conversationId: id, createdAt: .now.addingTimeInterval(-20))
         let assistant = ChatLogEntry(role: "assistant", text: reply, conversationId: id, createdAt: .now)
         context.insert(user)

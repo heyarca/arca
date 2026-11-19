@@ -296,8 +296,10 @@ private func at(_ seconds: Double) -> Date { t0.addingTimeInterval(seconds) }
 
     @Test func promptCopyInBothLanguages() {
         let s = ChatTopicMatcher.Suggestion.existing(projectId: "p", name: "제주항공", score: 0.5)
-        #expect(ChatProjectPrompt.question(for: s, korean: true) == "이 대화 «제주항공»에 넣을까요?")
-        #expect(ChatProjectPrompt.question(for: s, korean: false) == "Put this chat in «제주항공»?")
+        #expect(ChatProjectPrompt.question(for: s, korean: true) == "이 대화 제주항공 프로젝트에 넣을까요?")
+        #expect(ChatProjectPrompt.question(for: s, korean: false) == "Add this chat to the 제주항공 project?")
+        let parts = ChatProjectPrompt.questionParts(for: s, korean: true)
+        #expect(parts.name == "제주항공" && !(parts.lead + parts.trail).contains("«"))
     }
 }
 

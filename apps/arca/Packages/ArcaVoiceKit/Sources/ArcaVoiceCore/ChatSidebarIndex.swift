@@ -129,7 +129,7 @@ public struct ChatSidebarIndex: Sendable, Equatable {
     }
 }
 
-/// When to offer "이 대화 «project»에 넣을까요?" — the first one or two
+/// When to offer "이 대화 <project> 프로젝트에 넣을까요?" — the first one or two
 /// exchanges, once, and never after the user decided anything.
 public enum ChatProjectPrompt {
     /// Asked after this many user turns, and not past `lastTurn`.
@@ -146,11 +146,19 @@ public enum ChatProjectPrompt {
 
     /// The question, in the app's language.
     public static func question(for suggestion: ChatTopicMatcher.Suggestion, korean: Bool) -> String {
+        let parts = questionParts(for: suggestion, korean: korean)
+        return parts.lead + parts.name + parts.trail
+    }
+
+    /// The question split around the project name, so the name can be set
+    /// bold instead of quoted.
+    public static func questionParts(for suggestion: ChatTopicMatcher.Suggestion,
+                                     korean: Bool) -> (lead: String, name: String, trail: String) {
         switch suggestion {
         case .existing(_, let name, _):
-            return korean ? "이 대화 «\(name)»에 넣을까요?" : "Put this chat in «\(name)»?"
+            return korean ? ("이 대화 ", name, " 프로젝트에 넣을까요?") : ("Add this chat to the ", name, " project?")
         case .newProject(let name):
-            return korean ? "이 대화로 «\(name)» 프로젝트를 만들까요?" : "Start a «\(name)» project with this chat?"
+            return korean ? ("이 대화로 ", name, " 프로젝트를 만들까요?") : ("Start a ", name, " project with this chat?")
         }
     }
 }

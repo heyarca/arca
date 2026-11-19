@@ -457,7 +457,10 @@ struct ChatTabView: View {
     private var composerArea: some View {
         VStack(spacing: 8) {
             if let suggestion = offeredSuggestion {
+                // Messages sit 16 pt in, the composer 24: line the card up
+                // with the bubbles above it.
                 ChatProjectSuggestionBar(conversationId: chat.conversationId, suggestion: suggestion)
+                    .padding(.horizontal, -8)
             }
             if voice.isListening {
                 listeningBar

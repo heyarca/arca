@@ -99,10 +99,10 @@ final class ChatSidebarUITests: XCTestCase {
         launch(["-arcaSidebarSuggest"])
         let add = app.buttons["넣기"]
         XCTAssertTrue(add.waitForExistence(timeout: 15), "inline project suggestion")
-        XCTAssertTrue(app.staticTexts["이 대화 «제주항공»에 넣을까요?"].exists)
+        XCTAssertTrue(app.staticTexts["이 대화 제주항공 프로젝트에 넣을까요?"].exists)
         XCTAssertTrue(app.buttons["다른 프로젝트"].exists)
         XCTAssertTrue(app.buttons["새로 만들기"].exists)
-        XCTAssertTrue(app.buttons["그냥 두기"].exists)
+        XCTAssertTrue(app.buttons["그냥 두기"].exists, "× in the corner")
         shot("ios-09-suggestion-prompt")
         add.tap(); settle()
         XCTAssertFalse(app.buttons["넣기"].exists, "prompt goes away after a decision")
@@ -117,9 +117,15 @@ final class ChatSidebarUITests: XCTestCase {
         let add = app.buttons["Add"]
         XCTAssertTrue(add.waitForExistence(timeout: 15), "English Add chip")
         shot("ios-11-suggestion-prompt-en")
-        let question = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Put this chat in")).firstMatch
+        let question = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Add this chat to")).firstMatch
         XCTAssertTrue(question.exists, "English question")
-        XCTAssertEqual(question.label, "Put this chat in «Jeju Air»?")
-        XCTAssertTrue(app.buttons["Leave it"].exists)
+        XCTAssertEqual(question.label, "Add this chat to the Jeju Air project?")
+        // × leaves the chat where it is, and the offer goes away.
+        let leave = app.buttons["Leave it"]
+        XCTAssertTrue(leave.exists)
+        XCTAssertGreaterThanOrEqual(leave.frame.width, 44, "× hit area")
+        XCTAssertGreaterThanOrEqual(leave.frame.height, 44, "× hit area")
+        leave.tap(); settle()
+        XCTAssertFalse(app.buttons["Add"].exists, "× dismisses the prompt")
     }
 }

@@ -187,6 +187,9 @@ struct ChatSidebarView: View {
             Spacer()
             trailing
         }
+        // Fixed height so the "+" on 프로젝트 doesn't push its first row lower
+        // than 최근 대화's.
+        .frame(minHeight: 28)
         .padding(.leading, 20).padding(.trailing, 12)
         .padding(.top, 18).padding(.bottom, 4)
     }
@@ -209,6 +212,7 @@ struct ChatSidebarView: View {
                         .frame(width: 14)
                     Image(systemName: "folder").font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ArcaTheme.dim)
+                        .frame(width: 18)
                     Text(section.name)
                         .arcaTypography(size: desktop ? 14 : 16, lineHeight: 21, weight: .semibold)
                         .lineLimit(1)
@@ -234,12 +238,17 @@ struct ChatSidebarView: View {
                     Text(L("아직 대화가 없어요", "No chats yet"))
                         .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.mute)
-                        .padding(.leading, 56).padding(.vertical, 6)
+                        .padding(.leading, Self.childIndent).padding(.vertical, 6)
                 }
                 ForEach(section.conversations) { conversation in row(conversation, indented: true) }
             }
         }
     }
+
+    /// Where a project's chats start: their icon sits under the project
+    /// name (16 + chevron 14 + 10 + folder 18 + 10), so the titles read as
+    /// clearly inside it.
+    private static let childIndent: CGFloat = 68
 
     private func meta(_ section: ChatSidebarIndex.ProjectSection) -> String {
         let count = L("\(section.count)개", "\(section.count)")
@@ -265,8 +274,8 @@ struct ChatSidebarView: View {
                     .arcaTypography(size: 12, lineHeight: 16)
                     .foregroundStyle(ArcaTheme.mute).fixedSize()
             }
-            .padding(.leading, indented ? 40 : 18).padding(.trailing, 16)
-            .frame(minHeight: desktop ? 32 : 42)
+            .padding(.leading, indented ? Self.childIndent : 18).padding(.trailing, 16)
+            .frame(minHeight: desktop ? 34 : 44)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ArcaTheme.surface)
@@ -378,16 +387,18 @@ struct ChatSidebarView: View {
         if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
         if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
                                               to: calendar.startOfDay(for: now)).day, days < 7 {
-            return days == 1 ? L("어제", "Yesterday") : date.formatted(.dateTime.weekday(.abbreviated))
+            return days == 1 ? L("어제", "Yesterday") : date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
 }
 
-/// "이 대화 «project»에 넣을까요?" — under the first reply or two, never again
-/// once the user picked anything.
+/// "이 대화 제주항공 프로젝트에 넣을까요?" — under the first reply or two,
+/// never again once the user picked anything. × in the corner leaves the chat
+/// where it is.
 struct ChatProjectSuggestionBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var chipHeight = 34.0
     var store = ChatProjectsStore.shared
     let conversationId: String
     let suggestion: ChatTopicMatcher.Suggestion
@@ -397,31 +408,30 @@ struct ChatProjectSuggestionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "folder.badge.plus").font(.system(size: 13, weight: .medium))
                     .foregroundStyle(ArcaTheme.o1).accessibilityHidden(true)
-                Text(ChatProjectPrompt.question(for: suggestion, korean: ArcaLanguage.isKorean))
+                question
                     .arcaTypography(size: 14, lineHeight: 19, weight: .medium)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    chip(L("넣기", "Add"), primary: true) {
-                        store.accept(suggestion, for: conversationId)
-                    }
-                    if !store.state.liveProjects.isEmpty {
-                        chip(L("다른 프로젝트", "Other project")) { picking = true }
-                    }
-                    chip(L("새로 만들기", "New project")) {
-                        if case .newProject(let name) = suggestion { newName = name } else { newName = "" }
-                        naming = true
-                    }
-                    chip(L("그냥 두기", "Leave it")) { store.ignore(conversationId) }
+            .padding(.trailing, 26)
+            // Three chips on one line when they fit; otherwise two lines,
+            // then one per line at the largest text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { addChip; otherChip; newChip }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) { addChip; otherChip }
+                    newChip
                 }
+                VStack(alignment: .leading, spacing: 6) { addChip; otherChip; newChip }
             }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .topTrailing) { dismissButton }
         .accessibilityElement(children: .contain)
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         .confirmationDialog(L("프로젝트 고르기", "Choose a project"), isPresented: $picking) {
@@ -436,6 +446,52 @@ struct ChatProjectSuggestionBar: View {
         }
     }
 
+    /// The project name in bold instead of quotes.
+    private var question: Text {
+        let parts = ChatProjectPrompt.questionParts(for: suggestion, korean: ArcaLanguage.isKorean)
+        return Text(parts.lead) + Text(parts.name).font(ArcaFont.font(14, weight: .bold)) + Text(parts.trail)
+    }
+
+    private var addChip: some View {
+        chip(L("넣기", "Add"), primary: true) { store.accept(suggestion, for: conversationId) }
+    }
+
+    @ViewBuilder private var otherChip: some View {
+        if !store.state.liveProjects.isEmpty {
+            chip(L("다른 프로젝트", "Other project")) { picking = true }
+        }
+    }
+
+    private var newChip: some View {
+        chip(L("새로 만들기", "New project")) {
+            if case .newProject(let name) = suggestion { newName = name } else { newName = "" }
+            naming = true
+        }
+    }
+
+    /// Same as the old "그냥 두기" chip: the chat stays where it is and the
+    /// offer never comes back. 44 pt target around a small glyph.
+    private var dismissButton: some View {
+        Button {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            store.ignore(conversationId)
+        } label: {
+            Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ArcaTheme.mute)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2).padding(.trailing, 2)
+        .accessibilityLabel(L("그냥 두기", "Leave it"))
+        #if os(macOS)
+        .help(L("그냥 두기", "Leave it"))
+        .arcaInteractiveCursor()
+        #endif
+    }
+
     private func chip(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             #if os(iOS)
@@ -444,7 +500,8 @@ struct ChatProjectSuggestionBar: View {
             action()
         } label: {
             Text(title).arcaTypography(size: 14, lineHeight: 18, weight: .medium)
-                .padding(.horizontal, 13).frame(height: 34)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 13).frame(minHeight: chipHeight)
                 .foregroundStyle(primary ? ArcaTheme.primaryGlyph : ArcaTheme.ink)
                 .background(primary ? ArcaTheme.primaryButton : ArcaTheme.surface2, in: Capsule())
                 .overlay { if !primary { Capsule().strokeBorder(ArcaTheme.line, lineWidth: 1) } }
