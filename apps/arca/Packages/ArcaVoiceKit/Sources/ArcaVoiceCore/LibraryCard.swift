@@ -117,9 +117,9 @@ public enum LibraryCard {
 
         init(_ keyword: String) {
             guard keyword.allSatisfy(\.isASCII) else { self = .substring(keyword); return }
-            // Latin keywords match complete words, including a simple plural "s".
+            // A Latin keyword can have a plural "s" and an attached Korean particle.
             let pattern = #"(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: keyword)
-                + #"s?(?![\p{L}\p{N}_])"#
+                + #"s?(?:에서|에게|으로|까지|부터|[을를이가은는의에와과로도만])?(?![\p{L}\p{N}_])"#
             self = .word(try! NSRegularExpression(pattern: pattern))
         }
 
@@ -151,8 +151,7 @@ public enum LibraryCard {
         guard let paragraph else { return nil }
         let sentences = splitSentences(paragraph)
         guard var line = sentences.first else { return nil }
-        // The opener usually says who met and about what; the next sentence
-        // says where it landed. Keep both when they fit the card's lines.
+        // Take the first two sentences, then truncate the combined text to the card's limit.
         if sentences.count > 1 { line += " " + sentences[1] }
         if line.count > maxLength {
             line = String(line.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "…"

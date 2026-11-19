@@ -19,30 +19,36 @@ public enum ChatImagePaste {
     /// Longest side of the attached JPEG — matches the + button's downscale.
     public static let maxPixels = 1600
 
-    /// What a pasteboard holds that matters here — read once, so the decision
-    /// below is plain data and testable without a window server.
+    /// A snapshot that needs no further reads from the pasteboard.
     public struct Contents: Sendable {
         public var fileURLs: [URL]
         public var hasText: Bool
-        /// Raw image bytes in pasteboard preference order (PNG, TIFF, JPEG, HEIC).
-        public var imageData: [Data]
+        private var image: Image?
+
+        private enum Image: Sendable {
+            case raw([Data])
+            case decoded(Data?)
+        }
 
         public init(fileURLs: [URL] = [], hasText: Bool = false, imageData: [Data] = []) {
             self.fileURLs = fileURLs
             self.hasText = hasText
-            self.imageData = imageData
+            image = imageData.isEmpty ? nil : .raw(imageData)
         }
 
         public init(_ pasteboard: NSPasteboard) {
             let types = pasteboard.types ?? []
-            fileURLs = types.contains(.fileURL)
+            let hasFileURL = types.contains(.fileURL)
+            fileURLs = hasFileURL
                 ? (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
                 : []
             hasText = types.contains(.string)
-            imageData = []
-            if fileURLs.isEmpty, !types.contains(.fileURL), !hasText,
-               let type = imageTypes.first(where: types.contains), let data = pasteboard.data(forType: type) {
-                imageData = [data]
+            guard !hasFileURL, !hasText else { return }
+            for type in imageTypes where types.contains(type) {
+                guard let data = pasteboard.data(forType: type) else { continue }
+                let jpeg = ChatImagePaste.jpeg(fromImageData: data)
+                image = .decoded(jpeg)
+                if jpeg != nil { break }
             }
         }
 
@@ -53,7 +59,7 @@ public enum ChatImagePaste {
             if !fileURLs.isEmpty {
                 return fileURLs.contains { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
             }
-            return !hasText && !imageData.isEmpty
+            return !hasText && image != nil
         }
 
         /// A copied file wins over raw bytes: Finder puts the file's icon on the
@@ -62,7 +68,11 @@ public enum ChatImagePaste {
         public var jpeg: Data? {
             guard hasImage else { return nil }
             if !fileURLs.isEmpty { return fileURLs.lazy.compactMap(ChatImagePaste.jpeg(fromFile:)).first }
-            return imageData.lazy.compactMap(ChatImagePaste.jpeg(fromImageData:)).first
+            switch image {
+            case .raw(let data): return data.lazy.compactMap(ChatImagePaste.jpeg(fromImageData:)).first
+            case .decoded(let jpeg): return jpeg
+            case nil: return nil
+            }
         }
     }
 
