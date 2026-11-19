@@ -181,8 +181,7 @@ public enum LibraryCard {
     // Match escapes, code spans and link destinations before looking at prose delimiters.
     private static let inlinePreviewTokens = try! NSRegularExpression(pattern:
         #"\\.|(`++).*?(?<!`)\1(?!`)|`++|<[^\s>]+>|\]\((?:\\.|[^()\s\\]|\([^()\s]*\))*"#
-        + #"|(?<=\d(?:\h?(?:[%만억조원년월일주분초명개건회]|개월|시간|[만억조]원))?)\h*~(?!~)\h*(?=[+-]?\d)"#
-        + #"|(?<!\*)\*{2,3}(?!\*)|(?<!_)_{2,3}(?!_)"#)
+        + #"|(?<!~)~(?!~)(?=\h*[+-]?\d)|(?<!\*)\*{2,3}(?!\*)|(?<!_)_{2,3}(?!_)"#)
 
     private static func plainMarkdown(_ source: String) -> String {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -192,9 +191,9 @@ public enum LibraryCard {
         for match in inlinePreviewTokens.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
             guard let range = Range(match.range, in: source) else { continue }
             let token = source[range]
-            if token.trimmingCharacters(in: .whitespaces).hasPrefix("~") {
-                // Foundation can pair two single range separators as strikethrough.
-                edits.append((match.range, token.replacingOccurrences(of: "~", with: #"\~"#)))
+            if token == "~" {
+                // A single tilde before a number denotes a range or approximation in the gist.
+                edits.append((match.range, #"\~"#))
             } else if token.hasPrefix("**") || token.hasPrefix("__") {
                 let before = source[..<range.lowerBound].last ?? " "
                 let after = source[range.upperBound...].first ?? " "
