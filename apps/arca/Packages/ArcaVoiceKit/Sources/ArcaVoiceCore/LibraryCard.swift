@@ -97,24 +97,42 @@ public enum LibraryCard {
     public static func topic(title: String, gist: String?) -> Topic {
         let title = title.lowercased()
         let summary = (gist ?? "").lowercased()
+        let titleRange = NSRange(title.startIndex..., in: title)
+        let summaryRange = NSRange(summary.startIndex..., in: summary)
         var best: (topic: Topic, score: Int) = (.general, 0)
-        for topic in Topic.allCases where topic != .general {
+        for (topic, matchers) in topicMatchers {
             var score = 0
-            for keyword in topic.keywords {
-                if contains(title, keyword) { score += 2 }
-                if contains(summary, keyword) { score += 1 }
+            for matcher in matchers {
+                if matcher.matches(title, in: titleRange) { score += 2 }
+                if matcher.matches(summary, in: summaryRange) { score += 1 }
             }
             if score > best.score { best = (topic, score) }
         }
         return best.score >= 2 ? best.topic : .general
     }
 
-    /// Latin keywords match complete words, including a simple plural "s".
-    private static func contains(_ text: String, _ keyword: String) -> Bool {
-        guard keyword.allSatisfy({ $0.isASCII }) else { return text.contains(keyword) }
-        let pattern = #"(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: keyword)
-            + #"s?(?![\p{L}\p{N}_])"#
-        return text.range(of: pattern, options: .regularExpression) != nil
+    private enum KeywordMatcher: Sendable {
+        case substring(String)
+        case word(NSRegularExpression)
+
+        init(_ keyword: String) {
+            guard keyword.allSatisfy(\.isASCII) else { self = .substring(keyword); return }
+            // Latin keywords match complete words, including a simple plural "s".
+            let pattern = #"(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: keyword)
+                + #"s?(?![\p{L}\p{N}_])"#
+            self = .word(try! NSRegularExpression(pattern: pattern))
+        }
+
+        func matches(_ text: String, in range: NSRange) -> Bool {
+            switch self {
+            case .substring(let keyword): text.contains(keyword)
+            case .word(let regex): regex.firstMatch(in: text, range: range) != nil
+            }
+        }
+    }
+
+    private static let topicMatchers = Topic.allCases.filter { $0 != .general }.map { topic in
+        (topic, topic.keywords.map(KeywordMatcher.init))
     }
 
     // MARK: - Summary line

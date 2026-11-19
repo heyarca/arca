@@ -87,6 +87,10 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(LibraryCard.topic(title: "Reviewed the APIs.", summary: nil), .engineering)
         XCTAssertEqual(LibraryCard.topic(title: "Weekly check-in", summary: "Fixed bugs and reviewed APIs."), .engineering)
         XCTAssertEqual(LibraryCard.topic(title: "Weekly check-in", summary: "A customer joined."), .general)
+        for title in ["가API나", "API2", "API_spec"] {
+            XCTAssertEqual(LibraryCard.topic(title: title, summary: nil), .general, title)
+        }
+        XCTAssertEqual(LibraryCard.topic(title: "[BUG] (FIGMA)", summary: nil), .engineering) // Tie goes to engineering.
     }
 
     // MARK: Summary line
