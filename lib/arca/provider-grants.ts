@@ -16,14 +16,14 @@ type ClaimReader = DbTransaction | NonNullable<ReturnType<typeof db>>;
 
 async function currentClaim(database: ClaimReader, deviceId: string) {
   const [claim] = await database
-    .select({ user: users.id, org: organizations.id, since: devices.claimedAt, plan: organizations.plan })
+    .select({ user: users.id, org: organizations.id, epoch: devices.maxClaimEpoch, since: devices.claimedAt, plan: organizations.plan })
     .from(devices)
     .innerJoin(users, and(eq(devices.userId, users.id), eq(devices.organizationId, users.organizationId)))
     .innerJoin(organizations, eq(users.organizationId, organizations.id))
     .where(eq(devices.id, deviceId))
     .limit(1);
   if (!claim?.since) return null;
-  const tag = createHash("sha256").update(JSON.stringify([claim.user, claim.org, claim.since.toISOString()])).digest("hex").slice(0, 24);
+  const tag = createHash("sha256").update(JSON.stringify([claim.user, claim.org, claim.epoch])).digest("hex").slice(0, 24);
   return { tag, paid: claim.plan === "pro" || claim.plan === "team" };
 }
 
@@ -62,8 +62,8 @@ export function existingProviderDevice(email: string): string | null {
 }
 
 export async function checkProviderBinding(tx: DbTransaction, binding: Claim): Promise<"free" | "paid" | "stale"> {
-  if (binding.tag === "free") return "free";
   const claim = await currentClaim(tx, binding.deviceId);
+  if (binding.tag === "free") return "free";
   if (claim?.tag !== binding.tag) return "stale";
   return claim.paid ? "paid" : "free";
 }
