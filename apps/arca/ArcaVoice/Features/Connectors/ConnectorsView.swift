@@ -1025,8 +1025,8 @@ private struct AppleHealthConnectorRow: View {
                     #endif
                     .fixedSize(horizontal: false, vertical: true)
             case .awaitingPhone:
-                Text(L("아이폰 Arca에서 Apple 건강을 연결하면 이 맥에서도 볼 수 있어요.",
-                       "Connect Apple Health in Arca on your iPhone to see it on this Mac too."))
+                Text(L("아이폰에서 Apple 건강을 연결하고, 두 기기 설정에서 GitHub 바이탈 동기화를 켜면 이 맥에서도 볼 수 있어요.",
+                       "Connect Apple Health on your iPhone and turn on GitHub vitals sync in Settings on both devices to see it on this Mac."))
                     #if os(macOS)
                     .arcaTypography(size: 13, lineHeight: 18, weight: .regular)
                     #else

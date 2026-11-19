@@ -364,9 +364,6 @@ final class ChatSession {
         // aren't part of what this turn answers.
         let history = messages.filter { !$0.isPending }
         var memoryBlock = MemoryPrompt.systemBlock(facts: memoryFacts(), brain: BrainClient.cachedContext)
-        // Today's measured body rides every turn, so "지금 컨디션 어때?" is answered
-        // from Apple Health instead of guessed at. Empty when nothing's measured.
-        memoryBlock += VitalsEngine.shared.chatContextBlock()
         // How ARCA itself works + the user's real settings, so "통화도
         // 자동 녹음돼?" gets the app's answer, not generic advice.
         memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()

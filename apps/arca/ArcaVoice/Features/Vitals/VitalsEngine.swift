@@ -38,7 +38,6 @@ final class VitalsEngine {
     private(set) var ledger = FocusLedgerTrend(current: .empty, previous: .empty)
     private(set) var coach: VitalsCoachResult?
     private(set) var isRefreshing = false
-    private(set) var isCoaching = false
     private(set) var isMeasuring = false
     private(set) var statusMessage: String?
     private(set) var lastRefreshAt: Date?
@@ -50,7 +49,8 @@ final class VitalsEngine {
     private(set) var isEnabled = true
     private(set) var pollMinutes = 10
     private(set) var writeToHealth = true
-    private(set) var shareToRelay = true
+    private(set) var shareToRelay = false
+    static let relayConsentKey = "vitalsGitHubSyncConsent"
 
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -59,7 +59,6 @@ final class VitalsEngine {
         static let enabled = "vitalsEnabled"
         static let pollMinutes = "vitalsPollMinutes"
         static let writeToHealth = "vitalsWriteToHealth"
-        static let shareToRelay = "vitalsShareToRelay"
     }
 
     // MARK: - Lifecycle
@@ -92,7 +91,7 @@ final class VitalsEngine {
         isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
         pollMinutes = defaults.object(forKey: Keys.pollMinutes) as? Int ?? 10
         writeToHealth = defaults.object(forKey: Keys.writeToHealth) as? Bool ?? true
-        shareToRelay = defaults.object(forKey: Keys.shareToRelay) as? Bool ?? true
+        shareToRelay = defaults.bool(forKey: Self.relayConsentKey)
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -418,36 +417,6 @@ final class VitalsEngine {
         if shareToRelay { RelaySync.shared.scheduleSync() }
     }
 
-    // MARK: - Coach
-
-    func runCoach() async {
-        guard !isCoaching else { return }
-        guard let key = ArcaCloud.anthropicKey, !key.isEmpty else {
-            statusMessage = L("Anthropic API 키가 필요해요. 설정에서 넣어주세요.",
-                              "An Anthropic API key is needed. Add one in Settings.")
-            return
-        }
-        let measured = history.filter { !$0.metrics.isEmpty }
-        guard measured.count >= 3 else {
-            statusMessage = L("조언을 받으려면 3일 이상 기록이 필요해요. 워치를 차고 며칠 지내주세요.",
-                              "Advice needs at least three days of records. Wear your watch for a few days.")
-            return
-        }
-
-        isCoaching = true
-        defer { isCoaching = false }
-        let model = UserDefaults.standard.string(forKey: "chatModel") ?? "claude-sonnet-5"
-        do {
-            let result = try await VitalsCoach(apiKey: key, model: model)
-                .advise(days: history, windows: focusWindows)
-            coach = result
-            VitalsStore.save(coach: result)
-            statusMessage = nil
-        } catch {
-            statusMessage = UserFacingError.message(for: error)
-        }
-    }
-
     // MARK: - Relay
 
     /// Applies a day pulled from the relay. `nonisolated` so the sync loop can
@@ -508,12 +477,6 @@ final class VitalsEngine {
     /// The measured answer to the chronotype question onboarding already asked.
     var focusBucket: ChronotypeProfile.FocusBucket? {
         ChronotypeProfile.dominantBucket(focusWindows)
-    }
-
-    /// The block that rides the chat system prompt so ARCA answers condition
-    /// questions from measurements instead of vibes.
-    func chatContextBlock(now: Date = .now) -> String {
-        VitalsPrompt.chatBlock(today: today, windows: focusWindows, now: now)
     }
 
     // MARK: - Apple Health link state (for the Connectors screen)

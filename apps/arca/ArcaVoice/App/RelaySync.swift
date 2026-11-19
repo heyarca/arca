@@ -366,10 +366,10 @@ final class RelaySync {
     /// Apple Health is for the phone to pick it up here.
     private func syncVitals(relay: GitHubRelay) async {
         let engine = VitalsEngine.shared
-        guard engine.isEnabled else { return }
-        let changed = await VitalsRelay.sync(relay: relay,
-                                             share: engine.shareToRelay,
-                                             deviceName: Self.deviceName)
+        guard !ArcaEdition.isBeta else { return }
+        let changed = await VitalsRelay.sync(relay: relay, deviceName: Self.deviceName) {
+            engine.isEnabled && engine.shareToRelay
+        }
         if changed { engine.reloadAfterRelay() }
     }
 
