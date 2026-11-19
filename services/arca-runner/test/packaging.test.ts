@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 test("LaunchAgent renderer expands actual paths and escapes XML without installing", () => {
   const render = fileURLToPath(new URL("../launchd/render.mjs", import.meta.url));
-  const xml = execFileSync(process.execPath, [render], { env: { HOME: "/synthetic/a&b<operator>" }, encoding: "utf8" });
+  const xml = execFileSync(process.execPath, [render], { env: { NODE_ENV: "test", HOME: "/synthetic/a&b<operator>" }, encoding: "utf8" });
   assert.ok(xml.includes(`<string>${process.execPath}</string>`));
   assert.match(xml, /<string>\/synthetic\/a&amp;b&lt;operator&gt;\/Library\/Logs\/arca-max-runner\.log<\/string>/);
   assert.match(xml, /<string>\/[^<>]+\/services\/arca-runner\/src\/main\.ts<\/string>/);
@@ -36,7 +36,7 @@ case "$3" in
 esac
 `, { mode: 0o700 });
   const watcher = fileURLToPath(new URL("../../../scripts/max-spike/orca.sh", import.meta.url));
-  const result = execFileSync("/bin/sh", [watcher, "/synthetic/worktree"], { env: { PATH: directory, STATE: join(directory, "called") }, encoding: "utf8" });
+  const result = execFileSync("/bin/sh", [watcher, "/synthetic/worktree"], { env: { NODE_ENV: "test", PATH: directory, STATE: join(directory, "called") }, encoding: "utf8" });
   assert.match(result, /from existing-head/);
   assert.match(result, /reviewed-commit/);
 });

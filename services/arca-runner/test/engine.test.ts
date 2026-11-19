@@ -11,7 +11,7 @@ function repository(t: { after: (cleanup: () => void) => void }) {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const repo = join(home, "repo");
   mkdirSync(repo);
-  const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" };
+  const env = { NODE_ENV: "test", PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } as const;
   const run = (args: string[], input?: string) => execFileSync("git", ["-C", repo, ...args], { env, input }).toString().trim();
   const git = (...args: string[]) => run(args);
   let previous: string | undefined;
