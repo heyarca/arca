@@ -13,7 +13,7 @@
  * token); the session wins, since it's the more specific identity.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
 import { devices, organizations, users } from "@/lib/db/schema";
@@ -48,13 +48,17 @@ export async function writeDeviceClaim(
   userId: string,
   organizationId: string,
 ): Promise<void> {
-  const claimedAt = new Date();
   await database
     .insert(devices)
-    .values({ id: deviceId, userId, organizationId, claimedAt })
+    .values({ id: deviceId, userId, organizationId, claimedAt: sql`clock_timestamp()` })
     .onConflictDoUpdate({
       target: devices.id,
-      set: { userId, organizationId, claimedAt },
+      set: {
+        userId,
+        organizationId,
+        // The locked current row provides a strictly newer claim even if the clock repeats or moves backward.
+        claimedAt: sql`greatest(clock_timestamp(), ${devices.claimedAt} + interval '1 microsecond')`,
+      },
     });
 }
 

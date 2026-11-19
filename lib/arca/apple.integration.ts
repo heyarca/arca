@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { startTestPostgres } from "../db/test-postgres.ts";
 import { createAppleSignInStore, identityFromClaims, isAppleNonce } from "./apple.ts";
+import { writeDeviceClaim } from "./identity.ts";
 
 // The Apple signature-verification boundary supplies synthetic, already-verified claims.
 const identity = (nonce: string, email = "synthetic@example.test") =>
@@ -71,4 +72,24 @@ test("a populated device claim survives migration; challenge expiry and ownershi
   ]);
   assert.equal(outcomes.filter(Boolean).length, 1);
   assert.deepEqual(outcomes.find(Boolean), { userId: user, organizationId: org, email });
+});
+
+test("device claim revisions remain monotonic through account reassignment and return", async (t) => {
+  const pg = await fixtures();
+  t.after(() => pg.close());
+  const [{ id: org }] = await pg.client`INSERT INTO organizations (name) VALUES ('Synthetic') RETURNING id`;
+  const [a, b] = await pg.client`INSERT INTO users (email, organization_id) VALUES ('owner-a@example.test', ${org}), ('owner-b@example.test', ${org}) RETURNING id`;
+  const device = "same-synthetic-device";
+  await writeDeviceClaim(pg.database, device, a.id, org);
+  // Put the saved revision ahead of the wall clock to make the no-rollback case deterministic.
+  const [original] = await pg.client`UPDATE devices SET claimed_at=clock_timestamp() + interval '1 day' WHERE id=${device}
+    RETURNING (extract(epoch FROM claimed_at) * 1000000)::bigint::text AS revision`;
+  const read = async () => {
+    const [row] = await pg.client`SELECT user_id, (extract(epoch FROM claimed_at) * 1000000)::bigint::text AS revision FROM devices WHERE id=${device}`;
+    return row;
+  };
+  await writeDeviceClaim(pg.database, device, b.id, org);
+  assert.deepEqual(await read(), { user_id: b.id, revision: String(BigInt(original.revision) + 1n) });
+  await writeDeviceClaim(pg.database, device, a.id, org);
+  assert.deepEqual(await read(), { user_id: a.id, revision: String(BigInt(original.revision) + 2n) });
 });
