@@ -83,34 +83,9 @@ export async function readAccess(request: Request, owner: string): Promise<"ok" 
   return account?.email.toLowerCase() === owner ? "ok" : "forbidden";
 }
 
-let ready: Promise<void> | null = null;
-
-/** Additive, idempotent: one new table, nothing else touched. */
-function ensureNowSchema(): Promise<void> {
-  const database = db();
-  if (!database) return Promise.reject(new Error("DATABASE_URL is not set"));
-  ready ??= database
-    .execute(
-      sql`CREATE TABLE IF NOT EXISTS "arca_now" (
-        "owner" text PRIMARY KEY NOT NULL,
-        "card" jsonb NOT NULL,
-        "png" bytea,
-        "png_type" text,
-        "png_updated_at" timestamp with time zone,
-        "updated_at" timestamp with time zone DEFAULT now() NOT NULL
-      )`,
-    )
-    .then(() => undefined)
-    .catch((err) => {
-      ready = null;
-      throw err;
-    });
-  return ready;
-}
-
 export async function saveNow(owner: string, card: NowCard, png?: Buffer, pngType?: string) {
-  await ensureNowSchema();
-  const database = db()!;
+  const database = db();
+  if (!database) throw new Error("database unavailable");
   const cardJson = JSON.stringify(card);
   if (png) {
     await database.execute(sql`
@@ -135,8 +110,8 @@ type Row = {
 };
 
 export async function loadNow(owner: string, withPng = false): Promise<Row | null> {
-  await ensureNowSchema();
-  const database = db()!;
+  const database = db();
+  if (!database) throw new Error("database unavailable");
   const rows = (withPng
     ? await database.execute(sql`SELECT "card", "png", "png_type", "updated_at", "png_updated_at" FROM "arca_now" WHERE "owner" = ${owner}`)
     : await database.execute(sql`SELECT "card", NULL::bytea AS "png", "png_type", "updated_at", "png_updated_at" FROM "arca_now" WHERE "owner" = ${owner}`)) as unknown as Row[];

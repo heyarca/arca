@@ -3,10 +3,7 @@
  * by `/api/arca/cloud/enroll`. Lets the route tell a renewal (known device)
  * from a new identity, and count new identities per IP and per day.
  *
- * Migrations in this repo are applied by hand, so — like
- * lib/commitments/schema-bootstrap.ts — the first enroll request in each
- * runtime creates the table if it's missing. Mirrors
- * drizzle/0010_cloud_enrollments.sql.
+ * Migrations 0010 and 0014 provision server-only storage before deployment.
  */
 
 import { eq, gte, sql } from "drizzle-orm";
@@ -16,31 +13,7 @@ import { db } from "@/lib/db/client";
 import { transactionNow, withTransactionLock } from "@/lib/db/lock";
 import { cloudEnrollments } from "@/lib/db/schema";
 
-const STATEMENTS = [
-  `CREATE TABLE IF NOT EXISTS "cloud_enrollments" (
-     "device_id" text PRIMARY KEY NOT NULL,
-     "ip_hash" text,
-     "platform" text,
-     "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-     "last_enrolled_at" timestamp with time zone DEFAULT now() NOT NULL,
-     "enroll_count" integer DEFAULT 1 NOT NULL
-   );`,
-  `CREATE INDEX IF NOT EXISTS "cloud_enrollments_ip_created_idx" ON "cloud_enrollments" USING btree ("ip_hash","created_at");`,
-  `CREATE INDEX IF NOT EXISTS "cloud_enrollments_created_idx" ON "cloud_enrollments" USING btree ("created_at");`,
-];
-
 const LOCK_KEY = "arca:cloud-enroll";
-let ready: Promise<void> | undefined;
-
-function ensureEnrollmentSchema(database: NonNullable<ReturnType<typeof db>>): Promise<void> {
-  ready ??= withTransactionLock(database, LOCK_KEY, async (tx) => {
-    for (const statement of STATEMENTS) await tx.execute(sql.raw(statement));
-  }).catch((err: unknown) => {
-    ready = undefined;
-    throw err;
-  });
-  return ready;
-}
 
 export async function enrollDevice({ deviceId, platform, ip, ipPepper, perIpLimit, perDayLimit }: {
   deviceId: string;
@@ -52,7 +25,6 @@ export async function enrollDevice({ deviceId, platform, ip, ipPepper, perIpLimi
 }): Promise<EnrollDecision> {
   const database = db();
   if (!database) throw new Error("database unavailable");
-  await ensureEnrollmentSchema(database);
   return withTransactionLock(database, LOCK_KEY, async (tx) => {
     const now = await transactionNow(tx);
     const ipHash = enrollIpHash(ip, ipPepper, now);

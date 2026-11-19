@@ -1,5 +1,7 @@
 # ARCA device account and Max rollout
 
+**Now mailbox and enrollment storage:** Apply forward migrations `0010_cloud_enrollments.sql` and `0014_private_service_tables.sql` before deploying handlers that use them. HTTP requests no longer create tables. The server needs read/write access through the table owner or a vetted service-only role; the tables must have RLS enabled and no client read policies or broad public grants. Verify any pre-existing policies/grants for existing tables before exposing them through a data API. The single-owner mailbox requires exactly one explicit owner. Its push credential only writes; its separate wallpaper key only reads the PNG. Neither reads private card JSON, which requires the linked owner's device. No migration or permission change is executed by this document.
+
 An install grant can authorize a capped model/transcription call. It cannot authorize private Brain, Connect, or Composio data. Apple sign-in requires a verified device and a fresh, single-use challenge. Max relay authorization requires a verified device token with a current account claim.
 
 ## Database before server

@@ -59,7 +59,7 @@ before(async () => {
   peer = raw;
   independent = drizzle(raw, { schema });
   database = db()!;
-  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0004_traction_events", "0007_kpi_events"]) {
+  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0004_traction_events", "0007_kpi_events", "0010_cloud_enrollments", "0014_private_service_tables"]) {
     const file = new URL(`../../drizzle/${name}.sql`, import.meta.url);
     await raw.unsafe(readFileSync(file, "utf8")).simple();
   }
