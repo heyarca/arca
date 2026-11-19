@@ -181,9 +181,11 @@ public enum LibraryCard {
     // Match escapes, code spans and link destinations before looking at prose delimiters.
     private static let inlinePreviewTokens = try! NSRegularExpression(pattern:
         #"\\.|(`++).*?(?<!`)\1(?!`)|`++|<[^\s>]+>|\]\((?:\\.|[^()\s\\]|\([^()\s]*\))*"#
-        + #"|(?<=\d|\d%)\h*~{1,2}\h*(?=[+-]?\d)|(?<!\*)\*{2,3}(?!\*)|(?<!_)_{2,3}(?!_)"#)
+        + #"|(?<=\d(?:\h?(?:[%만억조원년월일주분초명개건회]|개월|시간|[만억조]원))?)\h*~(?!~)\h*(?=[+-]?\d)"#
+        + #"|(?<!\*)\*{2,3}(?!\*)|(?<!_)_{2,3}(?!_)"#)
 
     private static func plainMarkdown(_ source: String) -> String {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var open = Set<Substring>()
         var edits: [(range: NSRange, replacement: String)] = []
         var boundary = ""
@@ -191,7 +193,7 @@ public enum LibraryCard {
             guard let range = Range(match.range, in: source) else { continue }
             let token = source[range]
             if token.trimmingCharacters(in: .whitespaces).hasPrefix("~") {
-                // Foundation treats pairs of range separators as strikethrough.
+                // Foundation can pair two single range separators as strikethrough.
                 edits.append((match.range, token.replacingOccurrences(of: "~", with: #"\~"#)))
             } else if token.hasPrefix("**") || token.hasPrefix("__") {
                 let before = source[..<range.lowerBound].last ?? " "
@@ -209,7 +211,10 @@ public enum LibraryCard {
                     if !canClose {
                         // A temporary Markdown space lets strong emphasis close directly before a particle.
                         if boundary.isEmpty {
-                            boundary = String(repeating: "\u{2009}", count: source.filter { $0 == "\u{2009}" || $0 == "&" }.count + 1)
+                            let native = try? AttributedString(markdown: source, options: options)
+                            let thinSpaces = native?.characters.filter { $0 == "\u{2009}" }.count
+                                ?? source.filter { $0 == "\u{2009}" }.count
+                            boundary = String(repeating: "\u{2009}", count: thinSpaces + 1)
                         }
                         edits.append((NSRange(location: NSMaxRange(match.range), length: 0), boundary))
                     }
@@ -220,7 +225,6 @@ public enum LibraryCard {
         }
         let normalized = NSMutableString(string: source)
         for (range, replacement) in edits.reversed() { normalized.replaceCharacters(in: range, with: replacement) }
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let parsed = try? AttributedString(markdown: normalized as String, options: options) else { return source }
         let plain = String(parsed.characters)
         return boundary.isEmpty ? plain : plain.replacingOccurrences(of: boundary, with: "")

@@ -133,6 +133,20 @@ final class LibraryCardTests: XCTestCase {
                        "회의는 3~4주 뒤로 잡았어요. 예산은 100~200만 원이에요.")
         XCTAssertEqual(LibraryCard.lead(fromSummary: "**10% ~ 20%**가 목표예요. ~~Old~~ Revised."),
                        "10% ~ 20%가 목표예요. Old Revised.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "A&thinsp;B &amp; C의 비율은 **20%**로 정했어요."),
+                       "A\u{2009}B & C의 비율은 20%로 정했어요.")
+    }
+
+    func testGistKeepsNumericRangesWithUnitsAndLeavesMarkupIntact() {
+        for prose in ["투자액은 1억~2억, 매출은 3억~4억 원이에요.",
+                      "배송은 3일~5일이고 사용 기간은 1년~2년이에요."] {
+            XCTAssertEqual(LibraryCard.lead(fromSummary: prose), prose)
+        }
+        let literal = #"`1억~2억, 3억~4억 ~~삭제~~`와 5억\~6억을 기재했어요."#
+        XCTAssertEqual(LibraryCard.lead(fromSummary: literal), "1억~2억, 3억~4억 ~~삭제~~와 5억~6억을 기재했어요.")
+        let link = "[안내](https://example.com/1억~2억)와 <https://example.com/3일~5일>을 남기고 ~~삭제~~했어요."
+        XCTAssertEqual(LibraryCard.lead(fromSummary: link), "안내와 https://example.com/3일~5일을 남기고 삭제했어요.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "기존 1억~~2억~~은 지웠어요."), "기존 1억2억은 지웠어요.")
     }
 
     func testGistLeavesInlineAndEscapedLiteralsAlone() {
