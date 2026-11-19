@@ -2,8 +2,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-import { deviceIdFromRequest } from "@/lib/arca/device";
-import { authorizeInvite, composioEntity } from "@/lib/cloud";
+import { authorizeProvider } from "@/lib/arca/provider-grants";
+import { composioEntity } from "@/lib/cloud";
 import { reserveCloudUsage } from "@/lib/cloud-meter";
 import { callOpenAI, fromOpenAIResponse, needsUnsupportedTool, toAnthropicStream, toOpenAIRequest } from "@/lib/anthropic-compat";
 import { isChatRouter, isChatTurn } from "@/lib/arca/monthly-limits-logic";
@@ -17,7 +17,7 @@ const MAX_TOKENS_CAP = 16384;
 // Anthropic Messages endpoint for invited testers, served by OpenAI (see
 // lib/anthropic-compat.ts). Body gets a max_tokens cap and a model allowlist.
 export async function POST(req: Request): Promise<Response> {
-  const auth = authorizeInvite(req);
+  const auth = authorizeProvider(req);
   if (!auth) return Response.json({ type: "error", error: { type: "authentication_error", message: "invalid or expired ARCA invite code" } }, { status: 401 });
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) return Response.json({ type: "error", error: { type: "api_error", message: "ARCA Cloud has no model key configured" } }, { status: 500 });
@@ -43,10 +43,10 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const chatTurn = isChatTurn(body);
-  const admission = await reserveCloudUsage(auth.email, "chat", {
+  const admission = await reserveCloudUsage(auth, "chat", {
     model: chatTurn ? `${CHAT_TURN_MODEL_PREFIX}${model}` : undefined,
     checkMonthly: chatTurn || isChatRouter(body)
-      ? (tx, owner, now) => checkChatCap(tx, owner, now, chatTurn && body.stream === true, deviceIdFromRequest(req) ?? undefined)
+      ? (tx, owner, now, paid) => checkChatCap(tx, owner, now, chatTurn && body.stream === true, paid)
       : undefined,
   });
   if ("response" in admission) return admission.response;

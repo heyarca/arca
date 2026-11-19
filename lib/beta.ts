@@ -34,18 +34,27 @@ function payload(email: string, exp: number): string {
   return `${email.trim().toLowerCase()}|${exp}`;
 }
 
-export function signGrant(email: string, days = 14): { email: string; exp: number; sig: string } {
-  const exp = Math.floor(Date.now() / 1000) + days * 86_400;
-  const sig = createHmac("sha256", secret()).update(payload(email, exp)).digest("base64url");
-  return { email: email.trim().toLowerCase(), exp, sig };
+type GrantAudience = "invite" | "metered-provider";
+
+function signature(email: string, exp: number, audience: GrantAudience): string {
+  // Keep the original invite signatures valid. Provider grants use a distinct
+  // HMAC key, so no generic invite consumer needs to know their new wire format.
+  const key = audience === "invite"
+    ? secret()
+    : createHmac("sha256", secret()).update("arca:metered-provider:v1").digest();
+  return createHmac("sha256", key).update(payload(email, exp)).digest("base64url");
 }
 
-export function verifyGrant(email: string, exp: number, sig: string): boolean {
+export function signGrant(email: string, days = 14, audience: GrantAudience = "invite"): { email: string; exp: number; sig: string } {
+  const exp = Math.floor(Date.now() / 1000) + days * 86_400;
+  return { email: email.trim().toLowerCase(), exp, sig: signature(email, exp, audience) };
+}
+
+export function verifyGrant(email: string, exp: number, sig: string, audience: GrantAudience = "invite"): boolean {
   if (!email || !exp || !sig) return false;
   if (exp < Math.floor(Date.now() / 1000)) return false;
-  const expected = createHmac("sha256", secret()).update(payload(email, exp)).digest("base64url");
   const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
+  const b = Buffer.from(signature(email, exp, audience));
   return a.length === b.length && timingSafeEqual(a, b);
 }
 

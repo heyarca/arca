@@ -299,8 +299,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile, cacheKey: cacheKey)
             }
             #else
-            // iOS background URLSession follows redirects without consulting
-            // a delegate. Never attach a reusable device proof to that path.
+            // Only the provider-scoped grant travels with an iOS background
+            // upload; a reusable device credential must never be attached.
             (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile, cacheKey: cacheKey)
             #endif
         } catch {

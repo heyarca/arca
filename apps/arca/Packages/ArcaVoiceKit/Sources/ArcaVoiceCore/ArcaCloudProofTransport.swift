@@ -34,7 +34,7 @@ public enum ArcaCloudProofTransport {
 
     static func authorized(_ request: URLRequest, scope: Scope, proof: String?) throws -> URLRequest? {
         guard let proof else { return nil }
-        guard matches(request, scope: scope) else { return nil }
+        guard scope == .enroll, matches(request, scope: scope) else { return nil }
         guard ArcaCloudAccount.isWellFormed(proof) else { throw URLError(.userAuthenticationRequired) }
         var request = request
         request.setValue("Bearer \(proof)", forHTTPHeaderField: "Authorization")
@@ -51,19 +51,27 @@ public enum ArcaCloudProofTransport {
         return try await session.upload(for: request, from: body)
     }
 
+    static func providerRequest(_ original: URLRequest, scope: Scope) -> URLRequest? {
+        guard scope == .messages || scope == .transcribe, matches(original, scope: scope) else { return nil }
+        var request = original
+        request.setValue(nil, forHTTPHeaderField: "Authorization")
+        request.setValue(nil, forHTTPHeaderField: "x-arca-device")
+        return request
+    }
+
     public static func uploadMessage(_ request: URLRequest, body: Data) async throws -> (Data, URLResponse)? {
-        guard let request = try authorized(request, scope: .messages, proof: ArcaCloudAccount.storedToken) else { return nil }
+        guard let request = providerRequest(request, scope: .messages) else { return nil }
         return try await session.upload(for: request, from: body)
     }
 
     public static func streamMessage(_ request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse)? {
-        guard let request = try authorized(request, scope: .messages, proof: ArcaCloudAccount.storedToken) else { return nil }
+        guard let request = providerRequest(request, scope: .messages) else { return nil }
         return try await session.bytes(for: request)
     }
 
     #if os(macOS)
     public static func uploadTranscription(_ request: URLRequest, bodyFile: URL) async throws -> (Data, URLResponse)? {
-        guard let request = try authorized(request, scope: .transcribe, proof: ArcaCloudAccount.storedToken) else { return nil }
+        guard let request = providerRequest(request, scope: .transcribe) else { return nil }
         return try await transcriptionSession.upload(for: request, fromFile: bodyFile)
     }
     #endif
