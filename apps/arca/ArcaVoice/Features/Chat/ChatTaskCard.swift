@@ -370,7 +370,7 @@ struct TaskDetailView: View {
 
                     if let result = task.resultMarkdown, !result.isEmpty, task.state != .running {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(task.state == .needsUser ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
+                            Text(task.state == .needsUser && !task.isMacMiniHandoff ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
                                 .arcaTypography(size: 13, lineHeight: 16)
                                 .foregroundStyle(ArcaTheme.dim)
                             MarkdownText(result, font: ArcaFont.font(16), tint: ArcaTheme.link)
@@ -393,6 +393,20 @@ struct TaskDetailView: View {
 
     @ViewBuilder
     private func actions(_ task: TodoTask) -> some View {
+        if task.isMacMiniHandoff {
+            if task.state == .needsUser || task.state == .failed {
+                Text(L("Mac mini에서 실행 내역과 결과를 확인한 뒤 직접 처리해 주세요.",
+                       "Check the run and its report on the Mac mini, then finish the task yourself."))
+                    .arcaText(.body)
+                    .foregroundStyle(ArcaTheme.dim)
+            }
+        } else if steps.last?.kind != .sending && steps.last?.kind != .sendUnconfirmed {
+            localActions(task)
+        }
+    }
+
+    @ViewBuilder
+    private func localActions(_ task: TodoTask) -> some View {
         switch task.state {
         case .needsUser:
             HStack(spacing: 10) {
@@ -441,7 +455,7 @@ private struct StepRow: View {
     private var color: Color {
         switch step.kind {
         case .draft: return ArcaTheme.ember
-        case .failed, .cancelled, .interrupted: return ArcaTheme.o1
+        case .failed, .cancelled, .interrupted, .sendUnconfirmed: return ArcaTheme.o1
         default: return isLast ? ArcaTheme.ink : ArcaTheme.faint
         }
     }

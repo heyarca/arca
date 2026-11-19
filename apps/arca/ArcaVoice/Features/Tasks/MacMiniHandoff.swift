@@ -6,79 +6,11 @@ import ArcaVoiceKit
 import UIKit
 #endif
 
-/// "ARCA한테 시키기": the phone is the remote, the always-on Mac mini (Hermes
-/// ARCA) does the work — code, terminal, browser, things iOS can't run.
-///
-/// The phone marks a to-do with the `arca:` source and a non-empty rationale
-/// (`TodoTask.handToMacMini`) and pushes it through the arca-brain relay. The
-/// Mac mini pickup takes it within a minute, writes `running`, then `done`,
-/// `needsUser` or `failed` with the report in `resultMarkdown`. While a
-/// hand-off is out, the phone re-reads tasks.json every few seconds so the card
-/// moves on its own: 보냄 → 하는 중 → 완료 / 확인 필요.
+/// Displays status for existing Mac mini tasks. Completing or retrying a
+/// remote action requires a trusted executor contract, not a new relay task.
 @MainActor
 enum MacMiniHandoff {
-    /// Sends an existing to-do to the Mac mini. One tap, no dialog.
-    static func send(_ task: TodoTask) {
-        guard !task.isHandoffInFlight else { return }
-        task.handToMacMini()
-        task.resultMarkdown = L("▸ Mac mini Arca에게 보냈어요", "▸ Sent to Arca on the Mac mini")
-        guard let context = task.modelContext ?? AppServices.shared.container?.mainContext else { return }
-        // The card's timer counts from the last `.plan` step.
-        context.insert(TaskStep(taskUID: task.uid, text: L("Mac mini Arca에게 보냈어요", "Sent to Arca on the Mac mini"),
-                                kind: .plan))
-        try? context.save()
-        BrainClient.track("handoff_mac_mini")
-        #if os(iOS)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        #endif
-        RelaySync.shared.scheduleSync(after: 0.3)
-        watch()
-    }
-
-    /// Makes a new to-do and sends it. `origin` is what it came from
-    /// (`meeting:<session>`, `chat:<id>`…); the relay source becomes `arca:<origin>`.
-    @discardableResult
-    static func create(title: String, detail: String, origin: String, dueAt: Date? = nil,
-                       urgency: TaskUrgency = .soon, context: ModelContext) -> TodoTask {
-        let task = TodoTask(title: title, detail: detail, actionKind: .broad,
-                            source: TodoTask.macMiniHandoffPrefix + origin)
-        task.dueAt = dueAt
-        task.urgency = urgency
-        context.insert(task)
-        send(task)
-        return task
-    }
-
-    /// The Mac mini stopped for Min (approval or input) or failed: close this
-    /// round and send a follow-up that carries its result. A new task, because
-    /// an older state can never win the relay merge back from `needsUser`/`failed`.
-    @discardableResult
-    static func followUp(_ task: TodoTask) -> TodoTask? {
-        guard let context = task.modelContext else { return nil }
-        let approved = task.state == .needsUser
-        let previous = String((task.resultMarkdown ?? "").prefix(2000))
-        var detail = task.detail
-        if !previous.isEmpty { detail += L("\n\n직전 결과:\n", "\n\nLast result:\n") + previous }
-        detail += approved
-            ? L("\n\nMin이 승인했어요. 이어서 진행해 주세요.", "\n\nMin approved. Go ahead.")
-            : L("\n\n다시 해 주세요.", "\n\nPlease try again.")
-        task.state = .done
-        task.resultMarkdown = (task.resultMarkdown ?? "")
-            + (approved ? L("\n\n→ 승인해서 다시 맡겼어요", "\n\n→ Approved and handed back")
-                        : L("\n\n→ 다시 맡겼어요", "\n\n→ Handed back"))
-        task.touch()
-        context.insert(TaskStep(taskUID: task.uid,
-                                text: approved ? L("승인해서 다시 맡겼어요", "Approved and handed back")
-                                               : L("다시 맡겼어요", "Handed back"), kind: .done))
-        let next = TodoTask(title: task.title, detail: detail, actionKind: .broad,
-                            source: followUpSource(of: task.uid))
-        next.dueAt = task.dueAt
-        next.urgency = task.urgency
-        context.insert(next)
-        send(next)
-        return next
-    }
-
+    // Keep following tasks that older builds already created.
     static func followUpSource(of uid: UUID) -> String {
         TodoTask.macMiniHandoffPrefix + "followup:" + uid.uuidString
     }
@@ -92,7 +24,7 @@ enum MacMiniHandoff {
         case .running: line = (L("Mac mini Arca가 시작했어요", "Arca on the Mac mini started"), .step)
         case .done: line = (L("끝났어요", "Done"), .done)
         case .needsUser: line = (L("확인이 필요해요", "Needs you"), .draft)
-        case .failed: line = (L("하지 못했어요 · 다시 시키기", "Couldn't finish · send again"), .failed)
+        case .failed: line = (L("하지 못했어요", "Couldn't finish"), .failed)
         default: line = nil
         }
         guard let line else { return }
@@ -118,13 +50,7 @@ enum MacMiniHandoff {
             let deadline = Date.now.addingTimeInterval(2 * 3600)
             try? await Task.sleep(for: .seconds(4))
             while !Task.isCancelled, Date.now < deadline, inFlightCount() > 0 {
-                // Not on the relay yet (still `.open` here) → full sync pushes it;
-                // otherwise a cheap tasks.json read is enough.
-                if unacknowledgedCount() > 0 {
-                    await RelaySync.shared.syncNow()
-                } else {
-                    await RelaySync.shared.refreshTasks()
-                }
+                await RelaySync.shared.refreshTasks()
                 try? await Task.sleep(for: .seconds(12))
             }
         }
@@ -137,7 +63,6 @@ enum MacMiniHandoff {
     }
 
     private static func inFlightCount() -> Int { inFlight().count }
-    private static func unacknowledgedCount() -> Int { inFlight().filter { $0.state == .open }.count }
 }
 
 // MARK: - Look
@@ -153,30 +78,6 @@ extension TodoTask {
         case .failed: return L("못 했어요", "Couldn't finish")
         case .trashed: return L("삭제됨", "Deleted")
         }
-    }
-}
-
-/// The one-tap action: "ARCA한테 시키기". Burnt orange on a soft fill — the
-/// accent, never blue.
-struct HandToArcaButton: View {
-    var compact = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "arrow.up.forward.circle.fill")
-                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                Text(L("Arca한테 시키기", "Hand to Arca"))
-                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, compact ? 10 : 12).padding(.vertical, compact ? 5 : 7)
-            .background(ChatInk.accent.opacity(0.16), in: Capsule())
-            .foregroundStyle(ChatInk.accent)
-        }
-        .buttonStyle(.arcaPress)
-        .accessibilityHint(L("Mac mini의 Arca가 이 일을 처리해요", "Arca on the Mac mini will do this"))
     }
 }
 

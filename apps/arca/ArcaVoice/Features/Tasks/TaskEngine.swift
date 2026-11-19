@@ -32,11 +32,10 @@ final class TaskEngine {
         let desk = TaskDesk(context: context, work: { [weak self] task, draftOnly, log in
             guard let self else { throw TaskError.noKey }
             #if os(iOS)
-            // A task started from the shortcut runs with the app in the
-            // background; ask iOS for the extra minute it allows.
-            // ponytail: ~30s of background time; longer work finishes when the app is next opened.
-            let bg = UIApplication.shared.beginBackgroundTask(withName: "arca-task")
-            defer { UIApplication.shared.endBackgroundTask(bg) }
+            let grace = FinalPassRunner.BackgroundGrace(name: "arca-task") { [weak self] in
+                self?.desk?.interruptWork(task)
+            }
+            defer { grace.end() }
             #endif
             return try await self.work(task, draftOnly: draftOnly, log: log)
         }, send: { [weak self] task in
@@ -72,10 +71,12 @@ final class TaskEngine {
     }
 
     func approve(_ task: TodoTask) {
+        guard !task.isMacMiniHandoff else { return }
         Task { @MainActor in await desk?.approve(task) }
     }
 
     func cancel(_ task: TodoTask) {
+        guard !task.isMacMiniHandoff else { return }
         desk?.cancel(task)
     }
 

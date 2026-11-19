@@ -270,13 +270,6 @@ struct ActionItemsCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                // Only a to-do that's still just open can move to the Mac mini: a
-                // higher relay state (done, failed…) would win the merge back.
-                if isMine(item), (linkedTask(for: item)?.state ?? .open) == .open {
-                    HandToArcaButton(compact: true) { handToArca(at: entry.index) }
-                        .padding(.leading, 22)
-                        .disabled(linkingIndices.contains(entry.index))
-                }
             }
             if let message = calendarErrors[entry.index] {
                 Text(message)
@@ -359,41 +352,6 @@ struct ActionItemsCard: View {
     private func handoffTask(for item: MeetingNotes.ActionItem) -> TodoTask? {
         guard let task = linkedTask(for: item), task.isMacMiniHandoff else { return nil }
         return task
-    }
-
-    /// "ARCA한테 시키기": one tap, no dialog. Uses the linked to-do if there is
-    /// one, else files it first; either way the Mac mini ARCA does the work.
-    private func handToArca(at index: Int) {
-        guard !linkingIndices.contains(index) else { return }
-        var next = items
-        guard next.indices.contains(index) else { return }
-        let item = next[index]
-        if let task = linkedTask(for: item) {
-            if task.detail.count < 40 { task.detail = handoffDetail(for: item) }
-            MacMiniHandoff.send(task)
-            return
-        }
-        let task = MacMiniHandoff.create(
-            title: item.text, detail: handoffDetail(for: item),
-            origin: "meeting:\(session.directoryName)", dueAt: item.due,
-            urgency: urgency(for: item.due), context: modelContext)
-        next[index].todoTaskUID = task.uid.uuidString
-        save(next)
-    }
-
-    /// What the Mac mini needs to act without the phone: the ask, the meeting,
-    /// the due date, and the summary for context.
-    private func handoffDetail(for item: MeetingNotes.ActionItem) -> String {
-        var detail = taskDetail(for: item)
-        if let owner = item.assigneeName, !owner.isEmpty { detail += L("\n담당: \(owner)", "\nOwner: \(owner)") }
-        let summary = String((note.summaryMarkdown ?? "").prefix(1500))
-        if !summary.isEmpty { detail += L("\n\n회의 요약:\n", "\n\nMeeting summary:\n") + summary }
-        return detail
-    }
-
-    /// The owner's items, plus unassigned ones (same rule as the to-do filing).
-    private func isMine(_ item: MeetingNotes.ActionItem) -> Bool {
-        isOwner(item.assigneeName) || MeetingDelegation.isMine(item.assigneeName)
     }
 
     private func createCalendarEvent(title: String, due: Date, description: String) async throws -> String {

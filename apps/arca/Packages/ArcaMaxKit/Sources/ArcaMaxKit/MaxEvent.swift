@@ -13,7 +13,7 @@ public enum JSONValue: Codable, Sendable, Equatable {
     case .object(let o): try c.encode(o); case .array(let a): try c.encode(a); case .null: try c.encodeNil() }
   }
   public var string: String? { if case .string(let s) = self { s } else { nil } }
-  public var int: Int? { if case .number(let n) = self { Int(n) } else { nil } }
+  public var int: Int? { if case .number(let n) = self { Int(exactly: n) } else { nil } }
   public var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
   public subscript(_ k: String) -> JSONValue? { if case .object(let o) = self { o[k] } else { nil } }
 }

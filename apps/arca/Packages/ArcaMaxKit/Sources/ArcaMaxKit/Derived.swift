@@ -69,8 +69,20 @@ public struct InboxEntry: Sendable, Equatable, Identifiable {
 }
 
 extension Timeline {
-  /// Projects seen in route events (via the user message they were routed to) and worker cards, busiest first.
-  public var projects: [ProjectSummary] {
+  private func isRunning(worker id: String, done: Bool, at now: Date) -> Bool {
+    guard !done, let started = workerStart[id] else { return false }
+    return now.timeIntervalSince(started) < 30 * 60
+  }
+
+  public func runningCount(at now: Date) -> Int {
+    items.count { item in
+      guard case let .worker(id, _, _, _, done, _, _) = item else { return false }
+      return isRunning(worker: id, done: done, at: now)
+    }
+  }
+
+  /// Projects seen in route events and worker cards, busiest first.
+  public func projects(at now: Date) -> [ProjectSummary] {
     var by: [String: ProjectSummary] = [:]; var order: [String] = []
     func bump(_ p: String?, _ f: (inout ProjectSummary) -> Void) {
       guard let p, !p.isEmpty else { return }
@@ -80,7 +92,8 @@ extension Timeline {
     for it in items {
       switch it {
       case let .user(_, _, _, project): bump(project) { $0.messages += 1 }
-      case let .worker(_, project, _, _, done, _, _): bump(project) { $0.workers += 1; if !done { $0.running += 1 } }
+      case let .worker(id, project, _, _, done, _, _):
+        bump(project) { $0.workers += 1; if isRunning(worker: id, done: done, at: now) { $0.running += 1 } }
       default: break
       }
     }

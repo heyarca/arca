@@ -104,10 +104,27 @@ import ArcaVoiceKit
             summarizer: nil)
 
         let output = try await pipeline.process(
-            files: [.microphone: mic, .systemAudio: system], ownerName: "민성")
+            files: [.microphone: mic, .systemAudio: system], ownerName: "민성") { _ in
+            Issue.record("Partial transcript must not become a summary-only checkpoint")
+        }
 
         #expect(output.transcript.turns.count == 1)
+        #expect(output.channelErrors.count == 1)
         #expect(output.emptyReason == nil)
+    }
+
+    @Test func missingChannelIsNotACompleteCheckpoint() async throws {
+        let mic = try makeAudioFile("mic.m4a")
+        defer { try? FileManager.default.removeItem(at: mic.deletingLastPathComponent()) }
+        let missing = mic.deletingLastPathComponent().appendingPathComponent("missing.m4a")
+        let pipeline = ProcessingPipeline(
+            finalTranscriber: StubTranscriber(byChannel: [.microphone: .segments(["Synthetic text"])]),
+            summarizer: nil)
+        let output = try await pipeline.process(files: [.microphone: mic, .systemAudio: missing], ownerName: "Me") { _ in
+            Issue.record("Partial transcript must not be checkpointed for summary-only recovery")
+        }
+        #expect(output.transcript.turns.count == 1)
+        #expect(output.channelErrors.count == 1)
     }
 
     /// Nothing usable plus a real error has to throw, so the session is queued

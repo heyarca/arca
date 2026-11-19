@@ -117,16 +117,16 @@ import AVFoundation
 }
 
 @Suite struct FailureEventTests {
-    @Test func failuresCarryOkFalseAndTheError() throws {
+    @Test func failuresCarryOkFalseAndTheAllowedCode() throws {
         let data = try #require(BrainClient.eventsPayload(events: [
             BrainClient.QueuedEvent(kind: "app_open"),
-            BrainClient.QueuedEvent(kind: "transcript_ready", error: "final pass: HTTP 413"),
+            BrainClient.QueuedEvent(kind: "transcript_ready", failure: .transcriptionFailed),
         ]))
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let events = try #require(json?["events"] as? [[String: Any]])
         #expect(events[0].keys.sorted() == ["kind"])
         #expect(events[1]["ok"] as? Bool == false)
-        #expect(events[1]["error"] as? String == "final pass: HTTP 413")
+        #expect(events[1]["error"] as? String == "transcription_failed")
     }
 
     /// Queues written by older builds are bare strings; they must still flush.
@@ -134,10 +134,55 @@ import AVFoundation
         let old = Data(#"["app_open","recording_started"]"#.utf8)
         let decoded = try JSONDecoder().decode([BrainClient.QueuedEvent].self, from: old)
         #expect(decoded.map(\.kind) == ["app_open", "recording_started"])
-        #expect(decoded.allSatisfy { $0.error == nil })
-        let mixed = [BrainClient.QueuedEvent(kind: "a"), BrainClient.QueuedEvent(kind: "b", error: "x")]
+        #expect(decoded.allSatisfy { $0.failure == nil })
+        let mixed = [BrainClient.QueuedEvent(kind: "a"), BrainClient.QueuedEvent(kind: "b", failure: .transcriptionFailed)]
         let round = try JSONDecoder().decode([BrainClient.QueuedEvent].self, from: JSONEncoder().encode(mixed))
         #expect(round == mixed)
         #expect(String(decoding: try JSONEncoder().encode([mixed[0]]), as: UTF8.self) == #"["a"]"#)
     }
+
+    @Test func legacyFreeFormFailureIsConvertedWithoutForwardingText() throws {
+        let old = Data(#"[{"kind":"transcript_ready","error":"synthetic private diagnostic"}]"#.utf8)
+        let decoded = try JSONDecoder().decode([BrainClient.QueuedEvent].self, from: old)
+        let body = try #require(BrainClient.eventsPayload(events: decoded))
+        #expect(!String(decoding: body, as: UTF8.self).contains("private diagnostic"))
+        #expect(decoded.first?.failure == .transcriptionFailed)
+    }
+
+    @Test func flightPinsPrefixAndDoesNotOverwriteNewEvents() async {
+        let suite = "arca-traction-test-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let queue = BrainClient.EventOutbox(suiteName: suite)
+        let key = "queue"
+        await queue.append(.init(kind: "first"), key: key)
+        let count = await queue.flush(key: key) { batch in
+            if batch.first?.kind == "first" {
+                await queue.append(.init(kind: "second"), key: key)
+                let concurrent = await queue.flush(key: key) { _ in
+                    Issue.record("A concurrent flush sent another batch")
+                    return nil
+                }
+                #expect(concurrent == nil)
+            } else {
+                #expect(batch.map(\.kind) == ["second"])
+            }
+            return batch.count
+        }
+        #expect(count == 2)
+        #expect(await queue.flush(key: key) { _ in 0 } == nil)
+    }
+
+    @Test func failedFlightRetainsBatchForTheNextAttempt() async {
+        let suite = "arca-traction-test-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let queue = BrainClient.EventOutbox(suiteName: suite)
+        await queue.append(.init(kind: "first"), key: "queue")
+        #expect(await queue.flush(key: "queue") { _ in nil } == nil)
+        let accepted = await queue.flush(key: "queue") { batch in
+            #expect(batch.map(\.kind) == ["first"])
+            return batch.count
+        }
+        #expect(accepted == 1)
+    }
+
 }

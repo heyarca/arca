@@ -47,7 +47,12 @@ struct Row<Trailing: View>: View {
 struct ProjectsView: View {
   let timeline: Timeline
   var body: some View {
-    let ps = timeline.projects
+    TimelineView(.periodic(from: .now, by: 15)) { tick in
+      projectList(timeline.projects(at: tick.date))
+    }
+  }
+
+  private func projectList(_ ps: [ProjectSummary]) -> some View {
     ListPage(emptyIcon: "square.stack.3d.up", emptyText: "아직 맡긴 프로젝트가 없어요.\n대화에서 일을 맡기면 여기 모여요.", isEmpty: ps.isEmpty) {
       ForEach(ps) { p in
         Row(icon: "folder.fill", tint: p.running > 0 ? MaxTheme.ember : Color(red: 0.36, green: 0.55, blue: 0.98),
@@ -64,25 +69,19 @@ struct ProjectsView: View {
 
 struct InboxView: View {
   let timeline: Timeline
-  @State private var preview: URL?
   var body: some View {
     let entries = timeline.inbox
     ListPage(emptyIcon: "tray", emptyText: "끝난 작업과 결과물이 여기 쌓여요.", isEmpty: entries.isEmpty) {
       ForEach(entries) { e in
         switch e.kind {
         case let .artifact(path):
-          Row(icon: "doc.richtext.fill", tint: MaxTheme.ember, title: e.title, detail: (e.detail as NSString).abbreviatingWithTildeInPath) {
-            Button { preview = URL(fileURLWithPath: path) } label: {
-              Text("열기").font(MaxFont.body(13, .semibold)).foregroundStyle(MaxTheme.onInk)
-                .padding(.horizontal, 14).frame(height: 30).background(MaxTheme.ink, in: .capsule)
-            }.buttonStyle(PressStyle())
-          }
+          Row(icon: "doc.richtext.fill", tint: MaxTheme.ember, title: (path as NSString).lastPathComponent,
+              detail: "작업에서 보고한 파일") { EmptyView() }
         case let .result(ok):
           Row(icon: ok ? "checkmark" : "xmark", tint: ok ? MaxTheme.ok : MaxTheme.bad, title: e.title, detail: e.detail.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")) { EmptyView() }
         }
       }
     }
-    .quickLookPreview($preview)
   }
 }
 

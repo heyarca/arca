@@ -494,12 +494,18 @@ struct SessionDetailView: View {
                         SessionAudioBar(session: session)
                     }
 
-                    if session.state == .processing || session.state == .recording {
+                    let stalled = FinalPassRunner.isStalled(session.directoryName)
+                    let phase = stalled ? nil : FinalPassStatus.shared.phase(session.directoryName)
+                    if let phase, !session.segments.isEmpty {
+                        ShimmerText(text: FinalPassStatus.line(for: phase), base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    } else if session.state == .processing || session.state == .recording {
                         ShimmerText(text: processingLine, base: ArcaTheme.mute, highlight: ArcaTheme.ink)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                     }
-                    if let error = session.processingError {
+                    if let error = session.processingError, phase == nil {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .arcaText(.body)
                             .foregroundStyle(ArcaTheme.o1)

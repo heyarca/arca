@@ -299,7 +299,7 @@ public final class ChatLogEntry {
 }
 
 public enum TaskStepKind: String, Codable, Sendable {
-    case plan, step, draft, done, failed, interrupted, cancelled
+    case plan, step, draft, done, failed, interrupted, cancelled, sending, sendUnconfirmed
 }
 
 /// One line in a task's work log — what ARCA did and when. Local to the
