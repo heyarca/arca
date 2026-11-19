@@ -1,12 +1,14 @@
 # studio-stt — ARCA transcription on Arca Labs' Mac Studio
 
-Replaces OpenAI `whisper-1` for `/api/arca/transcribe` when the Vercel env has
-`ARCA_TRANSCRIBE_BACKEND=studio`. No OpenAI fallback: if the Studio can't
-answer, the API returns 503 and the app transcribes on the device.
+This service can be deployed and validated independently. PR #49 does not
+route app recordings to the Studio or change the app's existing Whisper/Scribe
+selection. A future cutover needs approved privacy disclosures, an explicit
+product decision, and successful staged validation. Setting environment values
+alone does not change where the app sends recordings.
 
 ```
-iPhone/Mac app ──► Vercel /api/arca/transcribe (caps, auth, usage row)
-                     │  Bearer ARCA_STUDIO_STT_TOKEN
+Approved staging operator (synthetic audio only)
+                     │  Bearer ARCA_STT_TOKEN
                      ▼
    https://arca-studio-stt.arca-labs.workers.dev   (Cloudflare Worker)
                      │  Workers VPC binding → Cloudflare Tunnel "arca-studio-stt"
@@ -86,12 +88,12 @@ paths together for another account. Keep the service bound to loopback.
 4. Via the deployment secret manager, provision one random base64url or hex
    bearer credential. Put it in `.token` in the service directory, set mode
    `600`, and configure the **same** value as the Worker's `ARCA_STT_TOKEN`
-   secret and Vercel's `ARCA_STUDIO_STT_TOKEN`. `run.sh` fails if the file is
-   unreadable or empty. Use a separate mode-`600` `.cf_tunnel_token` for the
-   tunnel connector. Do not check in either file, use plaintext Worker vars,
-   or pass credentials on the command line. Rotate the Studio, Worker and
-   Vercel credentials together in a maintenance window; mismatches fail closed
-   and the app falls back on-device.
+   secret. `run.sh` fails if the file is unreadable or empty. Use a separate
+   mode-`600` `.cf_tunnel_token` for the tunnel connector. Do not check in
+   either file, use plaintext Worker vars, or pass credentials on the command
+   line. Rotate the Studio and Worker credentials together in a maintenance
+   window; mismatches fail closed. Do not configure this credential in the app
+   deployment: its transcription route does not call Studio.
 5. With the log directory already present, validate the plists with `plutil -lint`,
    copy them to `~/Library/LaunchAgents/`, and bootstrap both in the `arca`
    user domain only after deployment approval. The Worker needs a Workers VPC
@@ -102,9 +104,27 @@ paths together for another account. Keep the service bound to loopback.
    **before** deploying the updated Worker. The old Worker may forward without
    an edge check, so do not leave it live as a rollback path after migration.
 
-This runbook does not authorize a cutover. Verify the real deployment's privacy
-notice and provider approvals, local-only service binding, synthetic offline
-readiness, and edge/origin limits before routing user audio to the Studio.
+For staged acceptance only, confirm the exact Worker origin below belongs to the
+reviewed Cloudflare deployment. Use an operator-created synthetic WAV fixture
+(silence or a generated tone, never a person's recording) and a private mode-600
+header file containing `Authorization: Bearer …`, obtained through the secret
+manager. Require HTTP 200 and the documented JSON response shape. Do not follow
+redirects or replace the fixed origin with a URL from the environment:
+
+```sh
+status=$(curl -q --silent --show-error --proto '=https' --max-redirs 0 \
+  --header @/path/to/private-test-header \
+  --form 'file=@/path/to/synthetic.wav;type=audio/wav' \
+  --output /path/to/private-synthetic-result.json --write-out '%{http_code}' \
+  'https://arca-studio-stt.arca-labs.workers.dev/v1/transcribe') && test "$status" = 200
+```
+
+`-q` disables curl config; the command does not request redirect following. If
+any request is redirected, reject the result instead of reposting it. This
+runbook does not authorize a live cutover. Verify the local-only service
+binding, offline readiness, and edge/origin limits and get approval for the
+actual provider routing and updated privacy notice before any future app
+integration.
 
 ## Synthetic tests (no models, tunnel, or service)
 
