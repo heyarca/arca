@@ -13,7 +13,9 @@ import { signGrant } from "../beta.ts";
 import { authorizeInvite, enrollmentEmail, inviteCode } from "../cloud.ts";
 import { issueDeviceToken } from "./device.ts";
 import { enrollDevice } from "./enrollments.ts";
-import { checkChatCap, checkTranscribeCap } from "./monthly-limits.ts";
+import { AudioPreflightError } from "./canonical-audio.ts";
+import { dispatchMeteredAudio } from "./metered-audio.ts";
+import { admitInviteTranscription, checkChatCap } from "./monthly-limits.ts";
 import { authorizeProvider, issueProviderGrant } from "./provider-grants.ts";
 import { reserveQuota } from "./quota.ts";
 import { finishUsageAttempt } from "./usage.ts";
@@ -146,10 +148,71 @@ test("monthly transcribe cap includes finalized measured usage and preserves 402
   const one = await reserveCloudUsage(email, "transcribe");
   assert.ok("attempt" in one);
   await finishUsageAttempt(one.attempt, { ok: true, audioSeconds: 60 });
-  const denied = await reserveCloudUsage(email, "transcribe", { checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now) });
+  const denied = await admitInviteTranscription({ email }, "fixture");
   assert.ok("response" in denied);
   assert.equal(denied.response.status, 402);
   assert.equal((await denied.response.json()).error.code, "transcribe_monthly_cap");
+});
+
+test("prospective seconds include pending holds and dispatches only normalized audio", async () => {
+  const invite = { email: "prospective@example.test" };
+  const file = new File(["input"], "fixture.m4a");
+  const canonical = new File(["synthetic canonical fixture"], "clip.wav", { type: "audio/wav" });
+  const signal = AbortSignal.timeout(15_000);
+  const create = async () => {
+    const admission = await admitInviteTranscription(invite, "fixture");
+    assert.ok("attempt" in admission);
+    return admission;
+  };
+  const [one, two] = await Promise.all([create(), create()]);
+  let entered!: () => void;
+  let release!: () => void;
+  const dispatched = new Promise<void>((resolve) => { entered = resolve; });
+  const complete = new Promise<void>((resolve) => { release = resolve; });
+  const normalize = async () => ({ file: canonical, seconds: 40 });
+  const run = (admission: typeof one, dispatch: (audio: File) => Promise<{ ok: boolean; status?: number }>) =>
+    dispatchMeteredAudio({ file, signal, invite, ...admission, normalize, dispatch });
+  const first = run(one, async (audio) => {
+    assert.equal(audio, canonical);
+    entered();
+    await complete;
+    return { ok: false, status: 400 };
+  });
+  await Promise.race([dispatched, first.then(() => assert.fail("provider never dispatched"))]);
+  try {
+    const denied = await run(two, async () => assert.fail("pending seconds must prevent dispatch"));
+    assert.equal("response" in denied && denied.response.status, 402);
+  } finally { release(); }
+  await first;
+  const three = await create();
+  const charged = await run(three, async () => ({ ok: true }));
+  assert.ok("result" in charged && charged.result.ok);
+  const four = await create();
+  await assert.rejects(() => dispatchMeteredAudio({
+    file, signal, invite, ...four, normalize: async () => ({ file: canonical, seconds: 20 }),
+    dispatch: async () => { throw new Error("synthetic unknown upstream outcome"); },
+  }));
+  const denied = await admitInviteTranscription(invite, "fixture");
+  assert.equal("response" in denied && denied.response.status, 402);
+  const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.owner, `email:${invite.email}`));
+  assert.equal(rows.length, 4);
+  assert.equal(rows.filter((row) => row.ok)[0]?.audioSeconds, 40);
+  assert.equal(rows.filter((row) => !row.ok && row.audioSeconds != null)[0]?.audioSeconds, 20);
+});
+
+test("an unmeasurable clip consumes an attempt but cannot dispatch", async () => {
+  const invite = { email: "bad-media@example.test" };
+  const admission = await admitInviteTranscription(invite, "fixture");
+  assert.ok("attempt" in admission);
+  const denied = await dispatchMeteredAudio({
+    file: new File(["invalid"], "fixture"), signal: new AbortController().signal, invite, ...admission,
+    normalize: async () => { throw new AudioPreflightError(415); },
+    dispatch: async () => assert.fail("unmeasurable audio must not dispatch"),
+  });
+  assert.equal("response" in denied && denied.response.status, 415);
+  const [attempt] = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.id, admission.attempt.id));
+  assert.equal(attempt.ok, false);
+  assert.equal(attempt.audioSeconds, null);
 });
 
 test("each enrollment cap is enforced during concurrent admissions", async () => {
@@ -219,9 +282,8 @@ test("scoped paid grants bind current claim and plan, and renewal preserves one 
   assert.equal(authorizeInvite(original), null);
   const legacy = "dev-legacy@arca.device";
   await database.insert(schema.usageEvents).values([bound.email, legacy, email].map((e) => ({ owner: `email:${e}`, kind: "transcribe", audioSeconds: 60, ok: true } as const)));
-  const request = (auth: string | NonNullable<ReturnType<typeof authorizeProvider>>) => reserveCloudUsage(auth, "transcribe", {
-    checkMonthly: (tx, owner, now, paid) => checkTranscribeCap(tx, owner, now, paid),
-  });
+  const request = (auth: string | NonNullable<ReturnType<typeof authorizeProvider>>) =>
+    admitInviteTranscription(typeof auth === "string" ? { email: auth } : auth, "fixture");
   assert.ok("response" in await request(legacy));
   assert.ok("attempt" in await request(bound));
   assert.ok("attempt" in await request(email));

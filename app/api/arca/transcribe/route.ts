@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { resolveIdentity } from "@/lib/arca/identity";
 import { authorizeProvider } from "@/lib/arca/provider-grants";
-import { checkTranscribeCap } from "@/lib/arca/monthly-limits";
-import { reserveCloudUsage } from "@/lib/cloud-meter";
+import { admitInviteTranscription } from "@/lib/arca/monthly-limits";
+import { MAX_AUDIO_UPLOAD } from "@/lib/arca/canonical-audio";
+import { dispatchMeteredAudio } from "@/lib/arca/metered-audio";
 import { reserveQuota } from "@/lib/arca/quota";
 import { finishUsageAttempt } from "@/lib/arca/usage";
 import { elevenLabsKey, elevenLabsModel, openAiKey } from "@/lib/config";
@@ -17,7 +18,7 @@ export const maxDuration = 300;
  * Vercel refuses request bodies over 4.5MB before this code runs, so the app
  * sends ~5-minute 32kbps chunks (~1.2MB) cut at pauses (`SpeechChunker.swift`).
  */
-const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_BYTES = MAX_AUDIO_UPLOAD;
 
 /**
  * Transcription proxy.
@@ -49,12 +50,9 @@ export async function POST(request: NextRequest) {
   if (!identity && !invite) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
-  }
+  const parsed = await boundedFormData(request);
+  if (parsed instanceof Response) return parsed;
+  const form = parsed;
 
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) {
@@ -78,31 +76,66 @@ export async function POST(request: NextRequest) {
   }
 
   const admission = invite
-    ? await reserveCloudUsage(invite, "transcribe", {
-      model,
-      checkMonthly: (tx, owner, now, paid) => checkTranscribeCap(tx, owner, now, paid),
-    })
+    ? await admitInviteTranscription(invite, model)
     : await reserveQuota(identity!, { kind: "transcribe", model });
   if ("response" in admission) return admission.response;
   const { attempt } = admission;
+  const monthlySeconds = "monthlySeconds" in admission && typeof admission.monthlySeconds === "number"
+    ? admission.monthlySeconds : 0;
+  const capped = Boolean(invite && monthlySeconds);
+  const dispatch = (input: File) => scribe
+    ? transcribeScribe(input, key, model, form)
+    : transcribeWhisper(input, key, model, form);
 
   try {
-    const result = scribe
-      ? await transcribeScribe(file, key, model, form)
-      : await transcribeWhisper(file, key, model, form);
+    let result: Upstream;
+    if (invite && capped) {
+      const metered = await dispatchMeteredAudio({ file, signal: request.signal, attempt, invite, monthlySeconds, dispatch });
+      if ("response" in metered) return metered.response;
+      result = metered.result;
+    } else {
+      result = await dispatch(file);
+    }
     if (!result.ok) {
-      await finishUsageAttempt(attempt, { ok: false, error: `HTTP ${result.status}` });
+      if (!capped) await finishUsageAttempt(attempt, { ok: false, error: `HTTP ${result.status}` });
       // Bad input won't get better on retry; only upstream trouble becomes 502.
       const status = result.status >= 400 && result.status < 500 && result.status !== 429 ? 400 : 502;
       return NextResponse.json({ error: result.detail }, { status });
     }
     // Scribe returns word timestamps, not the decoded clip length. Its text
     // duration remains in the API response for stitching, but is not a bill.
-    await finishUsageAttempt(attempt, { ok: true, audioSeconds: scribe ? undefined : billableDuration(result.body.duration) });
+    if (!capped) await finishUsageAttempt(attempt, { ok: true, audioSeconds: scribe ? undefined : billableDuration(result.body.duration) });
     return NextResponse.json(result.body);
   } catch {
-    await finishUsageAttempt(attempt, { ok: false, error: "upstream request failed" });
+    if (!capped) await finishUsageAttempt(attempt, { ok: false, error: "upstream request failed" });
     return NextResponse.json({ error: "ARCA Cloud could not reach its transcription provider." }, { status: 502 });
+  }
+}
+
+async function boundedFormData(request: Request): Promise<FormData | Response> {
+  const body = request.body?.getReader();
+  if (!body) return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // The extra room is for the multipart envelope, not additional audio.
+  const maxFormBytes = MAX_BYTES + 256 * 1024;
+  try {
+    for (;;) {
+      const { done, value } = await body.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxFormBytes) {
+        void body.cancel().catch(() => {});
+        return NextResponse.json({ error: "Upload is too large. Split the clip or transcribe on this device." }, { status: 413 });
+      }
+      parts.push(value);
+    }
+    const bytes = Uint8Array.from(Buffer.concat(parts, size));
+    return await new Response(bytes, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
+  } catch {
+    return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
+  } finally {
+    body.releaseLock();
   }
 }
 
@@ -131,6 +164,7 @@ async function transcribeScribe(file: File, key: string, model: string, form: Fo
 
   const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
+    redirect: "error",
     headers: { "xi-api-key": key },
     body: upstream,
   });
@@ -170,6 +204,7 @@ async function transcribeWhisper(file: File, key: string, model: string, form: F
 
   const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",
+    redirect: "error",
     headers: { Authorization: `Bearer ${key}` },
     body: upstream,
   });

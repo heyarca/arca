@@ -16,6 +16,10 @@ const LIMITS = {
 } satisfies Partial<Record<UsageKind, { perMinute: number; perDay: number; invitePerDay: number }>>;
 
 type MeteredKind = keyof typeof LIMITS;
+export function cloudUsageLockKey(kind: MeteredKind, owner: string): string {
+  return `arca:cloud-usage:${kind}:${owner}`;
+}
+
 export type UsageAdmission = { attempt: UsageAttempt } | { response: Response };
 
 export function meterUnavailable(): Response {
@@ -39,7 +43,7 @@ export async function reserveCloudUsage(
     const { email, binding } = typeof caller === "string" ? { email: caller, binding: undefined } : caller;
     const owner = `email:${email.toLowerCase()}`;
     const limits = LIMITS[kind];
-    return await withTransactionLock(database, `arca:cloud-usage:${kind}:${owner}`, async (tx) => {
+    return await withTransactionLock(database, cloudUsageLockKey(kind, owner), async (tx) => {
       const grant = binding ? await checkProviderBinding(tx, binding) : "free";
       if (grant === "stale") {
         return { response: Response.json({ type: "error", error: { type: "authentication_error", code: "provider_grant_stale", message: "Renew ARCA Cloud access in the app." } }, { status: 401, headers: { "cache-control": "no-store" } }) };
