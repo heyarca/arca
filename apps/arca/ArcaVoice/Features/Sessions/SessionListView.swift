@@ -11,6 +11,7 @@ struct SessionListView: View {
     @Binding var showRecorder: Bool
     @FocusState private var listFocused: Bool
     @State private var peopleDirectory = LibraryPeopleDirectory.shared
+    @State private var cardCache = LibraryCardCache()
     @Environment(RecordingCoordinator.self) private var coordinator
     #endif
     #if os(iOS)
@@ -267,6 +268,7 @@ struct SessionListView: View {
                 if let selectedID { proxy.scrollTo(selectedID) }
             }
             .task { await peopleDirectory.loadIfNeeded() }
+        .onChange(of: sessions.map(\.id)) { _, ids in cardCache.retain(sessionIDs: Set(ids)) }
         }
     }
 
@@ -326,18 +328,21 @@ struct SessionListView: View {
             showRecorder = false
             listFocused = true
         } label: {
-            let title = LibraryCard.displayTitle(SessionTitle.display(session.title, createdAt: session.createdAt))
-            let summary = session.note?.summaryMarkdown
-            let lead = LibraryCard.lead(fromSummary: summary) ?? Self.excerpt(session)
-            let people = LibraryCard.people(for: session, known: peopleDirectory.known)
+            let card = cardCache.card(for: session, index: peopleDirectory.index,
+                                      ownerName: RecordingCoordinator.ownerName, ownerEmails: peopleDirectory.ownerEmails)
+            let lead = card.lead
+            let people = card.people
             HStack(alignment: .top, spacing: 10) {
-                LibraryTopicTile(topic: LibraryCard.topic(title: title, summary: summary))
+                LibraryTopicTile(topic: card.topic, capture: macCapture(session))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    Text(card.title)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
-                    if let lead {
-                        MarkdownInlineText(lead, allowsLinks: false).arcaTypography(size: 13, lineHeight: 18)
+                    if lead != nil || card.summary?.isEmpty == false {
+                        Group {
+                            if let lead { Text(verbatim: lead) }
+                            else if let summary = card.summary { MarkdownInlineText(summary, allowsLinks: false) }
+                        }.arcaTypography(size: 13, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.dim).lineLimit(3).truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -383,7 +388,12 @@ struct SessionListView: View {
         }
     }
 
+    private func macCapture(_ session: RecordingSession) -> LibraryCard.Capture? {
+        LibraryCard.capture(title: session.title, isScreenshot: session.source == .screenshot, isShared: session.source == .shared)
+    }
+
     private func macSourceSymbol(_ session: RecordingSession) -> String {
+        if let capture = macCapture(session) { return capture.symbol }
         switch session.source {
         case .macMeeting: return "video"
         case .watchMemo: return "applewatch"
@@ -394,6 +404,7 @@ struct SessionListView: View {
 
     private func macMetadata(_ session: RecordingSession, includesSource: Bool = true) -> String {
         let time = session.createdAt.formatted(.dateTime.hour().minute())
+        if let capture = macCapture(session) { return "\(time) · \(capture.label)" }
         let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes], width: .abbreviated))
         guard includesSource else { return "\(time) · \(duration)" }
         let source: String
