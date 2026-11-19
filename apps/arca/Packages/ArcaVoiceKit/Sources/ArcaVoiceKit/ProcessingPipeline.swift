@@ -111,9 +111,9 @@ public struct ProcessingPipeline: Sendable {
                 let transcriber = finalTranscriber
                 group.addTask {
                     // A header-only file means the channel never captured.
-                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                    guard size > 4096 else { return .noAudio(channel) }
                     do {
+                        let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
+                        guard size > 4096 else { return .noAudio(channel) }
                         let transcript = try await transcriber.transcribe(
                             fileURL: url, channel: channel, hints: hints)
                         return .turns(channel, Self.turns(from: transcript, channel: channel,
@@ -178,11 +178,10 @@ public struct ProcessingPipeline: Sendable {
                           channelErrors: channelErrors)
         }
 
-        // The words are in hand. Attribution and notes are several more model
-        // calls on the in-process network, which doesn't survive the app being
-        // suspended and killed — hand the transcript over now, so a kill from
-        // here on costs the summary, not the meeting.
-        if source == .finalPass, let onTranscribed {
+        try Task.checkCancellation()
+        // Only a complete final pass can be resumed as summary-only. A partial
+        // pass must retry failed channels even if another channel has text.
+        if source == .finalPass, channelErrors.isEmpty, let onTranscribed {
             var early = merged
             if !groupSegments { early.turns = Self.grouped(early.turns) }
             await onTranscribed(early)

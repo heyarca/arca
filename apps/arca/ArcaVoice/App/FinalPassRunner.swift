@@ -110,6 +110,7 @@ enum FinalPassRunner {
         // the pass is running, this is the only thing left saying the
         // recording is still owed a transcript.
         record.qualityPassPending = true
+        try? record.modelContext?.save()
         let token = UUID()
         inFlight[dir] = token
         lastProgress[dir] = .now
@@ -152,7 +153,13 @@ enum FinalPassRunner {
             let grace = BackgroundGrace()
             defer { grace.end() }
             #endif
+            if engine == nil, hasSummaryCheckpoint(record) {
+                FinalPassStatus.shared.set(dir, .summarizing)
+                await summarizeStoredTranscript(record: record, ownerName: ownerName)
+                return
+            }
             let files = await compactRecordingFiles(record: record, files: files)
+            guard !Task.isCancelled, inFlight[dir] == token else { return }
             // Audio that can't even be opened (a recording killed mid-write
             // months ago, before crash-safe capture) never transcribes, and
             // retrying it on every launch is what filled the lock screen with
@@ -274,7 +281,8 @@ enum FinalPassRunner {
         rosterSnapshots: [RosterSnapshot],
         recordingStartedAt: Date?,
         engine: TranscriptionEngine?,
-        announceFailure: Bool
+        announceFailure: Bool,
+        token: UUID
     ) async {
         // Nothing to transcribe if nothing was captured. A meeting recorded off
         // a virtual input (BlackHole, a Zoom/Teams audio device) is exact
@@ -286,17 +294,6 @@ enum FinalPassRunner {
             record.processingError = Self.silentRecordingMessage
             try? record.modelContext?.save()
             DebugTrace.log("final pass: \(record.directoryName) is digital silence (\(Int(record.duration))s) — not transcribing")
-            return
-        }
-
-        // The final transcript landed on an earlier try and only the notes are
-        // missing (the summary call failed). Summarize what's stored rather
-        // than paying to transcribe the whole meeting again.
-        if engine == nil, record.segments.contains(where: \.isFinal),
-           summaryPendingLeads.contains(where: { record.processingError?.hasPrefix($0) == true }),
-           (record.note?.summaryMarkdown ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            FinalPassStatus.shared.set(record.directoryName, .summarizing)
-            await summarizeStoredTranscript(record: record, ownerName: ownerName)
             return
         }
 
@@ -333,7 +330,10 @@ enum FinalPassRunner {
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback,
                 onTranscribed: { transcript in
-                    await MainActor.run { saveEarlyTranscript(transcript, to: pending) }
+                    await MainActor.run {
+                        guard inFlight[pending.directoryName] == token else { return }
+                        saveEarlyTranscript(transcript, to: pending)
+                    }
                 })
             // Replaced by a fresh pass while this one was waiting: whatever it
             // got back is from a torn-down upload and must not be written.
@@ -462,7 +462,9 @@ enum FinalPassRunner {
             }
             if let summaryError = output.summaryError {
                 record.qualityPassPending = true
-                record.processingError = summaryPendingMessage(summaryError)
+                if output.transcriptSource == .finalPass, output.channelErrors.isEmpty {
+                    record.processingError = summaryPendingMessage(summaryError)
+                }
                 DebugTrace.log("final pass: transcript kept, summary owed — \(summaryError)")
             }
             // Relay merge is last-writer-wins on `updatedAt`, and the pass
@@ -490,15 +492,9 @@ enum FinalPassRunner {
                 // Last: one more model call, and nothing the user is waiting on.
                 await rememberFromMeeting(record: record, notes: notes)
             }
-        } catch is CancellationError {
-            // Replaced by a fresh pass (stall) or the app is going away. Not a
-            // failure: the recording stays owed and the cache keeps the chunks.
-            record.state = .ready
-            record.qualityPassPending = true
-            try? record.modelContext?.save()
-            DebugTrace.log("final pass: \(record.directoryName) cancelled, still pending")
-        } catch where Task.isCancelled {
-            // The pipeline reports a cancelled channel as a channel failure.
+        } catch where Task.isCancelled || error is CancellationError {
+            // A replaced pass must not publish state changes over its replacement.
+            guard inFlight[record.directoryName] == token else { return }
             record.state = .ready
             record.qualityPassPending = true
             try? record.modelContext?.save()
@@ -610,8 +606,11 @@ enum FinalPassRunner {
             }
             let seconds = AudioFinalizer.duration(of: compacted)
             let newPath = "\(record.directoryName)/\(compacted.lastPathComponent)"
+            guard !Task.isCancelled, let context = record.modelContext else { continue }
             let asset = record.audioAssets.first { $0.channel == channel }
             let previousPath = asset?.relativePath
+            let previousAssetDuration = asset?.duration
+            let previousDuration = record.duration
             if let asset {
                 asset.relativePath = newPath
                 asset.duration = seconds
@@ -621,10 +620,12 @@ enum FinalPassRunner {
             // A recording recovered after a kill has no duration of its own yet.
             if seconds > record.duration { record.duration = seconds }
             do {
-                try record.modelContext?.save()
+                try context.save()
             } catch {
-                if let asset, let previousPath {
+                record.duration = previousDuration
+                if let asset, let previousPath, let previousAssetDuration {
                     asset.relativePath = previousPath
+                    asset.duration = previousAssetDuration
                 } else {
                     record.audioAssets.removeAll { $0.relativePath == newPath }
                 }
@@ -656,10 +657,12 @@ enum FinalPassRunner {
                     let channel = CaptureChannel(rawValue: caf.deletingPathExtension().lastPathComponent) ?? .mixed
                     toCompact[channel] = caf
                 } else if record.audioAssets.contains(where: { $0.relativePath == m4aPath }),
-                          FileManager.default.fileExists(atPath: SessionPaths.resolve(relativePath: m4aPath).path) {
-                    // The row already points at a verified m4a: this CAF is the
-                    // leftover of a kill right before its deletion.
-                    try? FileManager.default.removeItem(at: caf)
+                          !FileManager.default.fileExists(atPath: SessionPaths.resolve(relativePath: m4aPath).path) {
+                    // Restore a missing compacted copy from the surviving CAF.
+                    // When both exist, keep the backup: existence alone can't
+                    // prove the m4a is intact or equivalent to the original.
+                    let channel = CaptureChannel(rawValue: caf.deletingPathExtension().lastPathComponent) ?? .mixed
+                    toCompact[channel] = caf
                 }
             }
             guard !toCompact.isEmpty else { continue }
@@ -676,6 +679,11 @@ enum FinalPassRunner {
 
     /// Both languages: the error was written in whichever one was active then.
     private static let summaryPendingLeads = ["받아쓰기는 끝났고 요약만 아직이에요", "The transcript is done; only the summary"]
+
+    private static func hasSummaryCheckpoint(_ record: RecordingSession) -> Bool {
+        record.segments.contains(where: \.isFinal)
+            && summaryPendingLeads.contains { record.processingError?.hasPrefix($0) == true }
+    }
 
     private static func summaryPendingMessage(_ reason: String) -> String {
         L("받아쓰기는 끝났고 요약만 아직이에요 (\(reason)). 곧 다시 시도해요.",
@@ -926,8 +934,7 @@ enum FinalPassRunner {
                       languageHints: [String],
                       engine: TranscriptionEngine? = nil,
                       userInitiated: Bool = false) -> Bool {
-        guard record.state != .recording, record.state != .processing,
-              !record.audioAssets.isEmpty,
+        guard record.state != .recording,
               record.directoryName != AppServices.shared.coordinator.activeDirectoryName else { return false }
         // Running, unless it has stopped moving: a pass suspended mid-upload
         // never resumes on its own, and it used to hold the slot forever, so
@@ -938,21 +945,20 @@ enum FinalPassRunner {
             if userInitiated { promote(record.directoryName) }
             return false
         }
+        guard record.state != .processing || stalled else { return false }
         let previous = attempts[record.directoryName]
         if !userInitiated, !stalled, engine == nil, let previous,
            Date.now.timeIntervalSince(previous.last) < retryDelay(afterAttempts: previous.count) {
             return false
         }
-        if stalled { abandonStalledPass(record.directoryName) }
-        attempts[record.directoryName] = ((previous?.count ?? 0) + 1, .now)
         var files: [CaptureChannel: URL] = [:]
         for asset in record.audioAssets {
-            let url = SessionPaths.resolve(relativePath: asset.relativePath)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            files[asset.channel] = url
+            files[asset.channel] = SessionPaths.resolve(relativePath: asset.relativePath)
         }
-        guard !files.isEmpty else { return false }
-        record.processingError = nil
+        guard (engine == nil && hasSummaryCheckpoint(record))
+                || files.values.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return false }
+        if stalled { abandonStalledPass(record.directoryName) }
+        attempts[record.directoryName] = ((previous?.count ?? 0) + 1, .now)
         run(record: record, files: files,
             userNotes: record.note?.roughMarkdown,
             ownerName: ownerName, languageHints: languageHints,
