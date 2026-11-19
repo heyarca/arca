@@ -93,6 +93,16 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(LibraryCard.topic(title: "[BUG] (FIGMA)", summary: nil), .engineering) // Tie goes to engineering.
     }
 
+    func testLatinTopicKeywordsAllowAttachedKoreanParticlesAtWordBoundaries() {
+        XCTAssertEqual(LibraryCard.topic(title: "API를 검토", gist: nil), .engineering)
+        XCTAssertEqual(LibraryCard.topic(title: "IR을 검토", gist: nil), .investment)
+        XCTAssertEqual(LibraryCard.topic(title: "strategy를 검토", gist: nil), .strategy)
+        XCTAssertEqual(LibraryCard.topic(title: "주간 점검", gist: "APIs를 살펴보고 bug에서 원인을 찾았어요."), .engineering)
+        for title in ["specific을", "ideal을", "API2를", "가API를", "API를검토", "API_를"] {
+            XCTAssertEqual(LibraryCard.topic(title: title, gist: nil), .general, title)
+        }
+    }
+
     // MARK: Summary line
 
     func testLeadTakesTheOpeningProseAndSkipsStructure() {

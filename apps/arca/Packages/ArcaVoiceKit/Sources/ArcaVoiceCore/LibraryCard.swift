@@ -117,9 +117,9 @@ public enum LibraryCard {
 
         init(_ keyword: String) {
             guard keyword.allSatisfy(\.isASCII) else { self = .substring(keyword); return }
-            // Latin keywords match complete words, including a simple plural "s".
+            // A Latin keyword can have a plural "s" and an attached Korean particle.
             let pattern = #"(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: keyword)
-                + #"s?(?![\p{L}\p{N}_])"#
+                + #"s?(?:에서|에게|으로|까지|부터|[을를이가은는의에와과로도만])?(?![\p{L}\p{N}_])"#
             self = .word(try! NSRegularExpression(pattern: pattern))
         }
 
