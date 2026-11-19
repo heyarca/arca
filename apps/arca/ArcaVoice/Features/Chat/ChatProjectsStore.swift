@@ -227,7 +227,16 @@ final class ChatProjectsStore {
 
     // MARK: - Relay
 
-    private(set) var allowedRepository: String? = AccountDefaultsSyncPreference.load()
+    private(set) var projectSyncConsent: ChatProjectSyncConsent? = Self.loadConsent()
+
+    private static var consentKey: String {
+        AccountDefaults.key("chatProjectSyncConsent", accountId: ArcaVoiceApp.activeAccountId)
+    }
+
+    private static func loadConsent() -> ChatProjectSyncConsent? {
+        guard !SidebarFixtureMode.isActive, let data = UserDefaults.standard.data(forKey: consentKey) else { return nil }
+        return try? JSONDecoder().decode(ChatProjectSyncConsent.self, from: data)
+    }
 
     var relayRepository: String? {
         guard fileURL != nil, AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return nil }
@@ -235,23 +244,28 @@ final class ChatProjectsStore {
     }
 
     func allowsRelay(to repository: String) -> Bool {
-        allowedRepository == repository && relayRepository == repository
+        projectSyncConsent?.allows(repository: repository) == true && relayRepository == repository
     }
 
     func setProjectSync(_ enabled: Bool) {
         guard let repository = relayRepository else { return }
-        allowedRepository = enabled ? repository : nil
-        UserDefaults.standard.set(allowedRepository, forKey: AccountDefaultsSyncPreference.key)
+        let change = ChatProjectSyncConsent(repository: repository, enabled: enabled)
+        guard let data = try? JSONEncoder().encode(change) else { return }
+        UserDefaults.standard.set(data, forKey: Self.consentKey)
+        projectSyncConsent = change
+        DebugTrace.log("privacy: chat project sync \(enabled ? "enabled" : "disabled")")
         if enabled { RelaySync.shared.scheduleSync(after: 0) }
     }
 
-    private enum AccountDefaultsSyncPreference {
-        static var key: String {
-            AccountDefaults.key("chatProjectSyncRepository", accountId: ArcaVoiceApp.activeAccountId)
-        }
-        static func load() -> String? {
-            SidebarFixtureMode.isActive ? nil : UserDefaults.standard.string(forKey: key)
-        }
+    /// Honor the older wire's group label without rewriting chat rows in the
+    /// user's database. The sidecar's existing manual decisions still win.
+    func adoptLegacyGroup(conversationId: String, projectName: String?) {
+        var adopted = state
+        adopted.adoptLegacy(conversationId: conversationId, projectName: projectName)
+        guard adopted != state else { return }
+        state = adopted
+        save()
+        rebuild()
     }
 
     /// Folds the other devices' copy in. Returns true when ours changed.

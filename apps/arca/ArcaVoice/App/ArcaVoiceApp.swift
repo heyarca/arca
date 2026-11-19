@@ -9,7 +9,7 @@ import UIKit
 struct ArcaVoiceApp: App {
     // The database stays tied to this account until relaunch, even after a
     // different account is selected in Settings.
-    static let activeAccountId = AccountStore.currentAccountId()
+    nonisolated static let activeAccountId = AccountStore.currentAccountId()
     let container: ModelContainer
     @State private var language = ArcaLanguage.shared
     #if os(macOS)

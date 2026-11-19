@@ -326,12 +326,30 @@ private struct ActionButtonPage: View {
 
 private struct CreditPage: View {
     let action: () -> Void
+    @State private var connecting = false
+    @State private var failed = false
 
     var body: some View {
         OneJobPage(title: L("준비됐어요", "You're all set"),
-                   sub: L("녹음은 무제한이에요. 비용은 Arca가 내요.", "Recording is unlimited. Arca pays for it."),
-                   cta: L("첫 녹음 하기", "Make your first recording"), action: action) {
+                   sub: failed
+                    ? L("Arca Cloud에 연결하지 못했어요. 다시 시도하거나 나중에 설정할 수 있어요.",
+                        "Couldn't connect to Arca Cloud. Try again or set it up later.")
+                    : L("Arca Cloud를 설정하면 무료 한도 안에서 대화와 회의 요약을 쓸 수 있어요. 설정하지 않아도 녹음과 기기 받아쓰기는 쓸 수 있어요.",
+                        "Set up Arca Cloud for chat and meeting notes within the free limits. You can record and transcribe on your device without setting up Cloud."),
+                   cta: connecting ? L("연결하는 중", "Connecting") : L("Arca Cloud 설정", "Set up Arca Cloud"),
+                   ctaDisabled: connecting, action: connect,
+                   secondary: connecting ? nil : (L("나중에 설정", "Set up later"), action)) {
             ArcaMascot.full.image(width: 180)
+        }
+    }
+
+    private func connect() {
+        connecting = true
+        Task {
+            let connected = await CloudModelSetup.authorize()
+            connecting = false
+            failed = !connected
+            if connected { action() }
         }
     }
 }

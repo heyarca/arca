@@ -9,6 +9,34 @@ private func at(_ seconds: Double) -> Date { t0.addingTimeInterval(seconds) }
 /// Chat projects: what a user decision survives — automatic grouping, the
 /// other device, a rename racing a rename, two projects of the same name.
 @Suite struct ChatProjectsTests {
+    @Test func persistedConsentIsDestinationBoundAndCanBeRevoked() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let consent = ChatProjectSyncConsent(repository: "example/relay", enabled: true, changedAt: now)
+        let decoded = try JSONDecoder().decode(ChatProjectSyncConsent.self, from: JSONEncoder().encode(consent))
+        #expect(decoded.changedAt == now)
+        #expect(decoded.allows(repository: "example/relay"))
+        #expect(!decoded.allows(repository: "example/other"))
+        #expect(!ChatProjectSyncConsent(repository: "example/relay", enabled: false).allows(repository: "example/relay"))
+    }
+
+    @Test func relayOnlyAddsMetadataForAlreadySharedChats() throws {
+        var local = ChatProjectsState()
+        local.adoptLegacy(conversationId: "local", projectName: "Local legacy group")
+        local.setTitle("local", to: "Private old chat", source: .auto, device: "mac")
+        let allowed = try local.createProject(named: "Group for shared chats", id: "shared-group", device: "mac")
+        local.place("shared", in: allowed.id, source: .auto, device: "mac")
+        local.setTitle("shared", to: "Shared conversation", source: .auto, device: "mac")
+        var remote = ChatProjectsState()
+        remote.setTitle("remote", to: "Already on the relay", source: .manual, device: "phone")
+        let result = local.relayProjection(conversationIDs: ["shared"], preserving: remote)
+        #expect(result.liveProjects.map(\.id) == [allowed.id])
+        #expect(result.titles["local"] == nil)
+        #expect(result.placements["local"] == nil)
+        #expect(result.project(for: "shared") == allowed)
+        #expect(result.titles["shared"] == local.titles["shared"])
+        #expect(result.titles["remote"] == remote.titles["remote"])
+    }
+
 
     // MARK: - Manual overrides
 

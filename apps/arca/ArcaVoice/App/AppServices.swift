@@ -68,12 +68,9 @@ final class AppServices {
         CaptureTrace.sink = { message in DebugTrace.log("capture: \(message)") }
         RelaySync.shared.configure(container: container)
         TaskEngine.shared.configureDesk(context: container.mainContext)
-        // No key, no code → a free-tier grant on THE ZONE's key, so the first
-        // chat and the first summary just work. No-op once anything is set.
-        // Traction: one row per launch → WAU / D1·D7 on /arca/metrics. After
-        // enrolling, so a brand-new install's very first open is counted too.
+        // Passive launch restores existing credentials. Device proof and
+        // Cloud enrollment are obtained only from an explicit setup action.
         Task {
-            _ = await ArcaCloud.enrollIfNeeded()
             Analytics.identify()
             BrainClient.track("app_open")
             ArcaCloudAccount.publishStoredTokenForConnect()
