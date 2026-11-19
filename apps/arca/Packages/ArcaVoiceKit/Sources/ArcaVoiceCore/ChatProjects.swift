@@ -1,5 +1,21 @@
 import Foundation
 
+/// Local opt-in and its last change, kept in the active account's preferences.
+/// Changing repositories never transfers authorization to the new destination.
+public struct ChatProjectSyncConsent: Codable, Sendable {
+    public let repository: String
+    public let enabled: Bool
+    public let changedAt: Date
+
+    public init(repository: String, enabled: Bool, changedAt: Date = .now) {
+        self.repository = repository
+        self.enabled = enabled
+        self.changedAt = changedAt
+    }
+
+    public func allows(repository: String) -> Bool { enabled && self.repository == repository }
+}
+
 /// Projects, placements and titles for the chat history — the part of the
 /// sidebar that is a decision rather than a turn.
 ///

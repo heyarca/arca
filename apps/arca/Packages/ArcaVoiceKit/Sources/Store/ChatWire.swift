@@ -42,7 +42,11 @@ public struct ChatWire: Codable, Sendable, Equatable {
             text = try c.decode(String.self, forKey: .text)
             hadImage = try c.decode(Bool.self, forKey: .hadImage)
             if let millis = try c.decodeIfPresent(Int64.self, forKey: .timestampMillis) {
-                createdAt = Date(timeIntervalSince1970: Double(millis) / 1000)
+                let date = Date(timeIntervalSince1970: Double(millis) / 1000)
+                guard date >= .distantPast, date <= .distantFuture else {
+                    throw DecodingError.dataCorruptedError(forKey: .timestampMillis, in: c, debugDescription: "Turn date out of range")
+                }
+                createdAt = date
             } else {
                 createdAt = try c.decode(Date.self, forKey: .createdAt)
             }
@@ -141,12 +145,6 @@ public struct ChatWire: Codable, Sendable, Equatable {
             }
         }
 
-        // A project assigned on one device should show up on the other.
-        if let projectName, !projectName.isEmpty {
-            for entry in existing where entry.projectName?.isEmpty ?? true {
-                entry.projectName = projectName
-            }
-        }
         return added
     }
 

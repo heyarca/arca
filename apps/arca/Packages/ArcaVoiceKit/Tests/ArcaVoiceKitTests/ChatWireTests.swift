@@ -46,6 +46,6 @@ struct ChatWireTests {
         #expect(rows.count == 3)
         #expect(rows.contains { $0 === old })
         #expect(incoming.merge(into: rows, context: context) == 0)
-        #expect(old.projectName == "Synthetic project")
+        #expect(old.projectName == nil)
     }
 }

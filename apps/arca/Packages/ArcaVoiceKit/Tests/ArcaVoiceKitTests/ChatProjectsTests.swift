@@ -9,6 +9,16 @@ private func at(_ seconds: Double) -> Date { t0.addingTimeInterval(seconds) }
 /// Chat projects: what a user decision survives — automatic grouping, the
 /// other device, a rename racing a rename, two projects of the same name.
 @Suite struct ChatProjectsTests {
+    @Test func persistedConsentIsDestinationBoundAndCanBeRevoked() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let consent = ChatProjectSyncConsent(repository: "example/relay", enabled: true, changedAt: now)
+        let decoded = try JSONDecoder().decode(ChatProjectSyncConsent.self, from: JSONEncoder().encode(consent))
+        #expect(decoded.changedAt == now)
+        #expect(decoded.allows(repository: "example/relay"))
+        #expect(!decoded.allows(repository: "example/other"))
+        #expect(!ChatProjectSyncConsent(repository: "example/relay", enabled: false).allows(repository: "example/relay"))
+    }
+
     @Test func relayOnlyAddsMetadataForAlreadySharedChats() throws {
         var local = ChatProjectsState()
         local.adoptLegacy(conversationId: "local", projectName: "Local legacy group")

@@ -290,6 +290,7 @@ final class RelaySync {
         var remoteShaByName = Dictionary(listing.map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
         var byConversation = Dictionary(grouping: all, by: \.conversationId)
         var sharedIDs = Set<String>()
+        var legacyGroups: [String: String] = [:]
 
         // Never replace a remote file we couldn't successfully read and merge.
         for (name, sha) in listing where name.hasSuffix(".json") {
@@ -300,6 +301,10 @@ final class RelaySync {
                 wire.merge(into: byConversation[id] ?? [], context: context)
                 do { try context.save() }
                 catch { return nil }
+                if let group = wire.projectName, !group.isEmpty {
+                    ChatProjectsStore.shared.adoptLegacyGroup(conversationId: id, projectName: group)
+                    legacyGroups[id] = group
+                }
                 pulledShas[name] = sha
                 pushedPrints[name] = "\(sha)|\(wire.fingerprint)"
             }
@@ -319,7 +324,18 @@ final class RelaySync {
             let filename = "\(id).json"
             let remoteSha = remoteShaByName[filename]
             guard remoteSha == nil || sharedIDs.contains(id) else { continue }
-            let wire = ChatWire(conversationId: id, entries: entries)
+            var wire = ChatWire(conversationId: id, entries: entries)
+            if wire.projectName == nil, let remoteSha {
+                // A cached pull stamp doesn't contain the wire's old group
+                // label. Read it before updating a previously shared chat.
+                if let group = legacyGroups[id] {
+                    wire.projectName = group
+                } else if let old = try? await relay.pull(ChatWire.self, path: "chats/\(filename)"), old.sha == remoteSha {
+                    wire.projectName = old.value?.projectName
+                } else {
+                    continue
+                }
+            }
             // Even a previously shared chat needs a new push if its remote
             // file has been removed or replaced since our last successful push.
             let fingerprint = wire.fingerprint
