@@ -116,7 +116,7 @@ test("failed transcription attempts count toward the short-window brake and do n
   const rejected = submissions.filter((entry) => "response" in entry);
   assert.equal(admitted.length, 40);
   assert.ok(rejected.every(({ response }) => response.status === 429));
-  await Promise.all(admitted.map(({ attempt }) => finishUsageAttempt(attempt, { ok: false, error: "Studio HTTP 503" })));
+  await Promise.all(admitted.map(({ attempt }) => finishUsageAttempt(attempt, { ok: false, error: "upstream HTTP 503" })));
   const next = await reserveCloudUsage(email, "transcribe");
   assert.equal("response" in next && next.response.status, 429);
   const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.owner, `email:${email}`));

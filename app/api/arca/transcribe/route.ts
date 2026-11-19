@@ -4,7 +4,6 @@ import { resolveIdentity } from "@/lib/arca/identity";
 import { authorizeInvite } from "@/lib/cloud";
 import { checkTranscribeCap } from "@/lib/arca/monthly-limits";
 import { reserveCloudUsage } from "@/lib/cloud-meter";
-import { studioDownBody, studioTranscribe, transcribeBackend } from "@/lib/arca/studio";
 import { reserveQuota } from "@/lib/arca/quota";
 import { finishUsageAttempt } from "@/lib/arca/usage";
 import { elevenLabsKey, elevenLabsModel, openAiKey } from "@/lib/config";
@@ -68,11 +67,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const studio = transcribeBackend() === "studio";
   const scribe = asString(form.get("engine")) === "scribe";
-  const model = studio ? "studio" : scribe ? elevenLabsModel() : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
-  const key = studio ? undefined : scribe ? elevenLabsKey() : openAiKey();
-  if (!studio && !key) {
+  const model = scribe ? elevenLabsModel() : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
+  const key = scribe ? elevenLabsKey() : openAiKey();
+  if (!key) {
     return NextResponse.json(
       { error: "ARCA Cloud has no transcription key configured." },
       { status: scribe ? 501 : 503 },
@@ -89,32 +87,9 @@ export async function POST(request: NextRequest) {
   const { attempt } = admission;
 
   try {
-    if (studio) {
-      const result = await studioTranscribe(file, {
-        language: asString(form.get("language")) ?? "ko",
-        prompt: asString(form.get("prompt")),
-      });
-      if (!result.ok) {
-        await finishUsageAttempt(attempt, { ok: false, error: `Studio HTTP ${result.status}` });
-        if (result.status === 400) {
-          return NextResponse.json({ error: result.reason || "The audio could not be decoded." }, { status: 400 });
-        }
-        return NextResponse.json(studioDownBody(result.reason), {
-          status: 503, headers: { "cache-control": "no-store", "retry-after": "30" },
-        });
-      }
-      const t = result.transcript;
-      await finishUsageAttempt(attempt, { ok: true, model: t.model, audioSeconds: billableDuration(t.duration) });
-      return NextResponse.json({
-        text: t.text || t.segments.map((s) => s.text).join(" "),
-        duration: t.duration,
-        segments: t.segments.filter((s) => s.text.trim().length > 0),
-      });
-    }
-
     const result = scribe
-      ? await transcribeScribe(file, key!, model, form)
-      : await transcribeWhisper(file, key!, model, form);
+      ? await transcribeScribe(file, key, model, form)
+      : await transcribeWhisper(file, key, model, form);
     if (!result.ok) {
       await finishUsageAttempt(attempt, { ok: false, error: `HTTP ${result.status}` });
       // Bad input won't get better on retry; only upstream trouble becomes 502.
@@ -127,9 +102,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result.body);
   } catch {
     await finishUsageAttempt(attempt, { ok: false, error: "upstream request failed" });
-    return studio
-      ? NextResponse.json(studioDownBody("studio_unavailable"), { status: 503, headers: { "cache-control": "no-store", "retry-after": "30" } })
-      : NextResponse.json({ error: "ARCA Cloud could not reach its transcription provider." }, { status: 502 });
+    return NextResponse.json({ error: "ARCA Cloud could not reach its transcription provider." }, { status: 502 });
   }
 }
 
