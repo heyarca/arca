@@ -153,7 +153,7 @@ final class ConnectorHub {
             var request = URLRequest(url: base.appendingPathComponent("connected_accounts")
                 .appending(queryItems: [URLQueryItem(name: "user_ids", value: userId)]))
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await ArcaConnectorAuthorization.data(for: request)
             try Self.checkOK(response, data: data)
             let payload = try Self.decoder.decode(ConnectedAccountsResponse.self, from: data)
 
@@ -250,7 +250,7 @@ final class ConnectorHub {
         var authConfigsRequest = URLRequest(url: base.appendingPathComponent("auth_configs")
             .appending(queryItems: [URLQueryItem(name: "toolkit_slug", value: info.toolkitSlug)]))
         authConfigsRequest.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        let (configData, configResponse) = try await URLSession.shared.data(for: authConfigsRequest)
+        let (configData, configResponse) = try await ArcaConnectorAuthorization.data(for: authConfigsRequest)
         try Self.checkOK(configResponse, data: configData)
         let configs = try Self.decoder.decode(AuthConfigsResponse.self, from: configData)
         guard let authConfigId = configs.items.first?.id else {
@@ -263,7 +263,7 @@ final class ConnectorHub {
         linkRequest.setValue("application/json", forHTTPHeaderField: "content-type")
         let body = ["auth_config_id": authConfigId, "user_id": userId]
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: linkRequest, body: payload)
+        let (data, response) = try await ArcaConnectorAuthorization.data(for: linkRequest, body: payload)
         try Self.checkOK(response, data: data)
         let link = try Self.decoder.decode(LinkResponse.self, from: data)
         guard let url = URL(string: link.redirectUrl) else {
@@ -460,7 +460,7 @@ final class ConnectorHub {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         let body: [String: Any] = ["connected_account_id": account, "user_id": userId, "arguments": arguments]
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+        let (data, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         try Self.checkOK(response, data: data)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ConnectorError.http(0, L("\(slug) 응답을 읽지 못했어요.", "Couldn't read the \(slug) response."))

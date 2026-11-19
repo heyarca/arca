@@ -156,7 +156,7 @@ public struct ComposioEmailSender: Sendable {
             "md5": md5,
         ]
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (respData, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+        let (respData, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let message = String(data: respData, encoding: .utf8) ?? ""
@@ -195,7 +195,7 @@ public struct ComposioEmailSender: Sendable {
         ]
         if !connectedAccountId.isEmpty { body["connected_account_id"] = connectedAccountId }
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+        let (data, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let message = String(data: data, encoding: .utf8) ?? ""
             throw EmailError.http((response as? HTTPURLResponse)?.statusCode ?? 0,

@@ -61,7 +61,7 @@ final class AmbientOps {
         var request = URLRequest(url: URL(string:
             "\(ArcaCloud.composioBase)/connected_accounts?user_ids=\(user)")!)
         request.setValue(key, forHTTPHeaderField: "x-api-key")
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
+        guard let (data, _) = try? await ArcaConnectorAuthorization.data(for: request),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = json["items"] as? [[String: Any]] else { return nil }
         for item in items {
@@ -92,7 +92,7 @@ final class AmbientOps {
             "connected_account_id": account, "user_id": user, "arguments": arguments,
         ]
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+        let (data, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

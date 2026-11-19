@@ -65,7 +65,7 @@ public struct ComposioCalendar: Sendable {
         ]
         let payload = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+        let (data, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let message = String(data: data, encoding: .utf8) ?? ""
             throw CalendarError.http((response as? HTTPURLResponse)?.statusCode ?? 0,
