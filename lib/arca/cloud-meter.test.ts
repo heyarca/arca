@@ -8,6 +8,10 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
+import { POST as enroll } from "../../app/api/arca/cloud/enroll/route.ts";
+import { signGrant } from "../beta.ts";
+import { enrollmentEmail, inviteCode } from "../cloud.ts";
+import { issueDeviceToken } from "./device.ts";
 import { enrollDevice } from "./enrollments.ts";
 import { checkChatCap, checkTranscribeCap } from "./monthly-limits.ts";
 import { reserveQuota } from "./quota.ts";
@@ -150,4 +154,49 @@ test("chat, transcribe and delegate share one device allowance", async () => {
   const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.deviceId, identity.deviceId));
   assert.deepEqual(new Set(rows.map(({ kind }) => kind)), new Set(kinds));
   assert.ok(rows.every(({ owner, organizationId }) => owner === null && organizationId === null));
+});
+
+test("enrollment preserves the proof-bound ledger and declines legacy reassignment", async () => {
+  process.env.ARCA_DEVICE_SECRET = "local-synthetic-d1";
+  process.env.ARCA_BETA_SIGNING_SECRET = "local-synthetic-grant";
+  const caller = issueDeviceToken();
+  const make = (deviceId: string, d1?: string, grant?: string) => enroll(new Request("http://localhost/api/arca/cloud/enroll", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", "x-real-ip": "192.0.2.99",
+      ...(d1 ? { "x-arca-device": d1 } : {}), ...(grant ? { "x-api-key": grant } : {}),
+    },
+    body: JSON.stringify({ deviceId, platform: "test" }),
+  }));
+  assert.equal((await make("legacy-client")).status, 426);
+  const first = await make("legacy-client", caller.token);
+  assert.equal(first.status, 200);
+  const issued = await first.json();
+  assert.equal(issued.email, enrollmentEmail(caller.deviceId));
+  const renewal = await make("other-local-id", caller.token, issued.code);
+  assert.equal(renewal.status, 200);
+  assert.equal((await renewal.json()).email, issued.email);
+  const old = signGrant("dev-legacy-client@arca.device");
+  const recovery = await make("legacy-client", caller.token, inviteCode(old.email, old.exp, old.sig));
+  assert.equal(recovery.status, 409);
+});
+
+test("only a matching linked paid device or genuine paid invite is exempt", async () => {
+  const caller = issueDeviceToken();
+  const other = issueDeviceToken();
+  const [{ id: orgId }] = await peer!`insert into organizations (name, plan) values ('synthetic', 'pro') returning id`;
+  const [{ id: userId, email }] = await peer!`insert into users (email, organization_id) values ('paid@example.test', ${orgId}) returning id, email`;
+  await peer!`insert into devices (id, user_id, organization_id) values (${caller.deviceId}, ${userId}, ${orgId})`;
+  const bound = enrollmentEmail(caller.deviceId);
+  const legacy = "dev-legacy@arca.device";
+  const emails = [bound, legacy, email];
+  await database.insert(schema.usageEvents).values(emails.map((email) => ({ owner: `email:${email}`, kind: "transcribe", audioSeconds: 60, ok: true } as const)));
+  const request = (email: string, verifiedDeviceId?: string) => reserveCloudUsage(email, "transcribe", {
+    checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now, verifiedDeviceId),
+  });
+  assert.ok("response" in await request(bound));
+  assert.ok("response" in await request(bound, other.deviceId));
+  assert.ok("response" in await request(legacy, caller.deviceId));
+  assert.ok("attempt" in await request(bound, caller.deviceId));
+  assert.ok("attempt" in await request(email));
 });

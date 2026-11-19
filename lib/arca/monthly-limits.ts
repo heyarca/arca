@@ -11,28 +11,38 @@ import {
   transcribeCapBody,
 } from "@/lib/arca/monthly-limits-logic";
 import { USAGE_PENDING } from "@/lib/arca/usage";
-import { isFreeTier } from "@/lib/cloud";
+import { enrollmentEmail, isFreeTier } from "@/lib/cloud";
 import type { DbTransaction } from "@/lib/db/lock";
-import { organizations, usageEvents, users } from "@/lib/db/schema";
+import { devices, organizations, usageEvents, users } from "@/lib/db/schema";
 
 export const CHAT_TURN_MODEL_PREFIX = "turn:";
 
-async function onPaidPlan(tx: DbTransaction, email: string): Promise<boolean> {
-  if (isFreeTier(email)) return false;
+async function onPaidPlan(tx: DbTransaction, email: string, deviceId?: string): Promise<boolean> {
+  const paidPlans = inArray(organizations.plan, ["pro", "team"]);
+  if (isFreeTier(email)) {
+    // A d1 is only relevant to the same proof-bound grant. It cannot add a
+    // paid exemption to a historical or another install's synthetic owner.
+    if (!deviceId || enrollmentEmail(deviceId) !== email) return false;
+    const [bound] = await tx.select({ plan: organizations.plan }).from(devices)
+      .innerJoin(users, and(eq(users.id, devices.userId), eq(users.organizationId, devices.organizationId)))
+      .innerJoin(organizations, eq(organizations.id, users.organizationId))
+      .where(and(eq(devices.id, deviceId), paidPlans)).limit(1);
+    return Boolean(bound);
+  }
   const [paid] = await tx
     .select({ plan: organizations.plan })
     .from(users)
     .innerJoin(organizations, eq(organizations.id, users.organizationId))
-    .where(and(eq(users.email, email.toLowerCase()), inArray(organizations.plan, ["pro", "team"])))
+    .where(and(eq(users.email, email), paidPlans))
     .limit(1);
   return Boolean(paid);
 }
 
 /** Run with the same transaction lock as the attempt insert. */
-export async function checkTranscribeCap(tx: DbTransaction, owner: string, now: Date): Promise<Response | null> {
+export async function checkTranscribeCap(tx: DbTransaction, owner: string, now: Date, verifiedDeviceId?: string): Promise<Response | null> {
   const cfg = limitConfigFrom(process.env);
   const email = owner.slice("email:".length);
-  if (cfg.transcribeSeconds === 0 || isExemptEmail(email, cfg.exempt) || await onPaidPlan(tx, email)) return null;
+  if (cfg.transcribeSeconds === 0 || isExemptEmail(email, cfg.exempt) || await onPaidPlan(tx, email, verifiedDeviceId)) return null;
   const [{ used }] = await tx
     .select({ used: sql<number>`coalesce(sum(${usageEvents.audioSeconds}::float8), 0)` })
     .from(usageEvents)
@@ -50,10 +60,10 @@ export async function checkTranscribeCap(tx: DbTransaction, owner: string, now: 
 }
 
 /** Run with the same transaction lock as the attempt insert. */
-export async function checkChatCap(tx: DbTransaction, owner: string, now: Date, stream: boolean): Promise<Response | null> {
+export async function checkChatCap(tx: DbTransaction, owner: string, now: Date, stream: boolean, verifiedDeviceId?: string): Promise<Response | null> {
   const cfg = limitConfigFrom(process.env);
   const email = owner.slice("email:".length);
-  if (cfg.chatTurns === 0 || isExemptEmail(email, cfg.exempt) || await onPaidPlan(tx, email)) return null;
+  if (cfg.chatTurns === 0 || isExemptEmail(email, cfg.exempt) || await onPaidPlan(tx, email, verifiedDeviceId)) return null;
   const [{ used }] = await tx
     .select({ used: sql<number>`count(*)::int` })
     .from(usageEvents)

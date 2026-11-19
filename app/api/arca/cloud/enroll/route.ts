@@ -3,7 +3,8 @@ export const dynamic = "force-dynamic";
 
 import { dbErrorText } from "@/lib/arca/db-error";
 import { signGrant } from "@/lib/beta";
-import { FREE_TIER_DOMAIN, inviteCode } from "@/lib/cloud";
+import { deviceIdFromRequest } from "@/lib/arca/device";
+import { enrollmentEmail, enrollmentIdForDevice, inviteCode, isFreeTier, parseInvite } from "@/lib/cloud";
 import {
   DEFAULT_ENROLL_PER_DAY,
   DEFAULT_ENROLL_PER_IP_DAY,
@@ -14,17 +15,8 @@ import {
 } from "@/lib/arca/enroll-logic";
 import { enrollDevice } from "@/lib/arca/enrollments";
 
-// Free tier: an ARCA install enrolls its device and gets a signed grant back,
-// no application, no approval. Same grant format as an invite code, so every
-// cloud route already understands it.
-//
-// It used to be fully open with one-year grants — an unlimited supply of free
-// identities for anyone looping over random device ids. Now a device the
-// server already knows re-enrolls freely (renewal), a new one is admitted at
-// most ARCA_ENROLL_PER_IP_DAY times per client IP per UTC day and
-// ARCA_ENROLL_PER_DAY times overall, and grants last ARCA_FREE_GRANT_DAYS
-// (365 until the renewing app build ships — see enroll-logic.ts). The monthly caps (lib/arca/monthly-limits.ts)
-// bounds what one grant can spend.
+// A verified device token proves possession of the install credential. It
+// does not confer access to an account, old synthetic identity or paid plan.
 export async function POST(req: Request): Promise<Response> {
   let body: Record<string, unknown> | null;
   try {
@@ -32,18 +24,28 @@ export async function POST(req: Request): Promise<Response> {
   } catch {
     return Response.json({ error: { message: "invalid json" } }, { status: 400 });
   }
-  const deviceId = typeof body?.deviceId === "string" ? body.deviceId.trim().toLowerCase() : "";
-  if (!/^[a-z0-9-]{8,64}$/.test(deviceId)) {
-    return Response.json({ error: { message: "deviceId must be 8–64 chars of [a-z0-9-]" } }, { status: 400 });
+  const deviceId = deviceIdFromRequest(req);
+  if (!deviceId) {
+    return Response.json({ error: { code: "enrollment_upgrade_required", message: "Update ARCA to enroll or renew this device." } }, {
+      status: 426, headers: { "cache-control": "no-store" },
+    });
   }
   const platform = typeof body?.platform === "string" ? body.platform.slice(0, 16) : null;
+  const email = enrollmentEmail(deviceId);
+  const existing = parseInvite(req.headers.get("x-arca-token") ?? req.headers.get("x-api-key"));
+  if (existing && isFreeTier(existing.email) && existing.email !== email) {
+    // No trusted mapping exists from a historical free-grant identity to d1.
+    // Keep that grant usable until expiry without issuing a fresh allowance.
+    return Response.json({ error: { code: "enrollment_recovery_required", message: "This cloud grant needs account recovery before it can be renewed." } }, {
+      status: 409, headers: { "cache-control": "no-store" },
+    });
+  }
 
-  const email = `dev-${deviceId}${FREE_TIER_DOMAIN}`;
   let grant: ReturnType<typeof signGrant>;
   try {
     grant = signGrant(email, positiveInt(process.env.ARCA_FREE_GRANT_DAYS, DEFAULT_FREE_GRANT_DAYS));
     const decision = await enrollDevice({
-      deviceId,
+      deviceId: enrollmentIdForDevice(deviceId),
       platform,
       ip: clientIp(req.headers),
       ipPepper: process.env.ARCA_DEVICE_SECRET ?? process.env.ARCA_BETA_SIGNING_SECRET ?? "",
