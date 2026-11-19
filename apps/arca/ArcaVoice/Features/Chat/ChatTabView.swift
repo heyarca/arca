@@ -268,8 +268,11 @@ struct ChatTabView: View {
             }
                 .allowsHitTesting(false)
         } trailing: {
-            ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: startNewChat)
-                .accessibilityLabel(L("새 대화", "New chat"))
+            HStack(spacing: 8) {
+                NoticeBellButton(floating: true)
+                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: startNewChat)
+                    .accessibilityLabel(L("새 대화", "New chat"))
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
@@ -456,6 +459,9 @@ struct ChatTabView: View {
 
     private var composerArea: some View {
         VStack(spacing: 8) {
+            if chat.messages.isEmpty, !inputFocused {
+                ActionButtonCard().padding(.horizontal, 16)
+            }
             if let suggestion = offeredSuggestion {
                 // Messages sit 16 pt in, the composer 24: line the card up
                 // with the bubbles above it.

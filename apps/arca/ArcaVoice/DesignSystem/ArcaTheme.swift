@@ -101,7 +101,7 @@ enum ChatInk {
     static let tertiary = ArcaTheme.mute
     static let muted = ArcaTheme.faint
     static let accent = ArcaTheme.ember
-    static let onAccent = Color.white
+    static let onAccent = Color.black
 }
 
 enum ChatType {

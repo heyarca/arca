@@ -149,7 +149,7 @@ struct RootView: View {
         .onOpenURL { url in
             services.pendingRoute = url.host ?? url.lastPathComponent
         }
-        .onChange(of: services.pendingRoute) { _, route in
+        .onChange(of: services.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             services.pendingRoute = nil
             switch route {
@@ -163,8 +163,12 @@ struct RootView: View {
                 services.stopRecording()
             case "chat":
                 selectedTab = .chat
-            case "home":
+            case "home", "library":
                 selectedTab = .library
+            case "tasks", "actions":
+                selectedTab = .actions
+            case "profile":
+                selectedTab = .profile
             case "context":
                 // The share extension just deep-linked us open — present the
                 // shared item's action sheet immediately.

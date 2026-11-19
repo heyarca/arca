@@ -152,10 +152,11 @@ struct NoticeBellButton: View {
         }
         .accessibilityLabel(L("알림", "Notifications"))
         .accessibilityValue(unread ? L("새 알림 있음", "New") : "")
-        .task { await center.refresh() }
+        .accessibilityIdentifier("notices-button")
         .sheet(isPresented: $open) {
             NoticeSheet(rows: rows, seenAtOpen: Date(timeIntervalSince1970: lastSeen))
                 .onAppear { lastSeen = Date.now.timeIntervalSince1970 }
+                .task { await center.refresh() }
         }
     }
 }

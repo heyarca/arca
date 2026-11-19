@@ -24,11 +24,17 @@ enum ActionButtonSetup {
     }
 
     /// What the user will see in Settings, one frame per tap.
-    static let steps: [(row: String, caption: String)] = [
-        ("동작 버튼", "‹ 설정 › 동작 버튼"),
-        ("단축어 선택", "옆으로 넘겨 ‘단축어’ › ‘단축어 선택’"),
-        ("Arca에게 말하기", "Arca › Arca에게 말하기"),
-    ]
+    static var steps: [(rows: [String], selected: Int, caption: String)] {
+        [
+            ([L("일반", "General"), L("동작 버튼", "Action Button"), "Siri"], 1,
+             L("설정에서 ‘동작 버튼’을 탭하세요", "In Settings, tap Action Button")),
+            ([L("무음 모드", "Silent Mode"), L("단축어", "Shortcut"), L("단축어 선택", "Choose a Shortcut")], 2,
+             L("‘단축어’로 넘긴 다음 ‘단축어 선택’을 탭하세요", "Swipe to Shortcut, then tap Choose a Shortcut")),
+            // The registered App Shortcut title is currently Korean on both locales.
+            (["Arca", "Arca에게 말하기", L("대화", "Talk")], 1,
+             L("Arca에서 ‘Arca에게 말하기’를 선택하세요", "Under Arca, choose Arca에게 말하기 (Ask Arca)")),
+        ]
+    }
 }
 
 /// "단축어 한 번에 받기": opens the landing page in Safari, where one tap
@@ -50,30 +56,28 @@ struct GetShortcutButton: View {
 /// Looping mock of the three Settings screens, with the tapped row pulsing.
 struct ActionButtonCoach: View {
     @State private var step = 0
-    private let rows: [[String]] = [
-        ["일반", "동작 버튼", "Siri"],
-        ["무음 모드", "단축어", "단축어 선택"],
-        ["Arca", "Arca에게 말하기", "Talk"],
-    ]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let steps = ActionButtonSetup.steps
+        let current = steps[step]
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { i in
+                ForEach(steps.indices, id: \.self) { i in
                     Capsule().fill(i <= step ? ArcaTheme.ember : ArcaTheme.line2).frame(height: 3)
                 }
             }
             VStack(spacing: 0) {
-                ForEach(rows[step], id: \.self) { row in
-                    let hit = row == ActionButtonSetup.steps[step].row
+                ForEach(current.rows.indices, id: \.self) { row in
+                    let hit = row == current.selected
                     HStack {
-                        Text(row)
+                        Text(current.rows[row])
                             .font(.system(size: 16, weight: hit ? .semibold : .regular))
                             .foregroundStyle(hit ? ArcaTheme.ink : ArcaTheme.mute)
                         Spacer()
                         if hit {
                             Image(systemName: "hand.tap.fill").foregroundStyle(ArcaTheme.ember)
-                                .symbolEffect(.pulse)
+                                .symbolEffect(.pulse, isActive: !reduceMotion)
                         }
                     }
                     .padding(.horizontal, 14).frame(height: 46)
@@ -83,19 +87,27 @@ struct ActionButtonCoach: View {
             .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .id(step)
             .transition(.opacity)
-            Text("\(step + 1). \(ActionButtonSetup.steps[step].caption)")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(ArcaTheme.mute)
+            if reduceMotion {
+                ForEach(steps.indices, id: \.self) { index in
+                    Text("\(index + 1). \(steps[index].caption)")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(ArcaTheme.mute)
+                }
+            } else {
+                Text("\(step + 1). \(current.caption)")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(ArcaTheme.mute)
+            }
         }
-        .animation(.easeInOut(duration: 0.35), value: step)
-        .task {
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: step)
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { return }
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1.9))
-                step = (step + 1) % 3
+                do { try await Task.sleep(for: .seconds(1.9)) }
+                catch { return }
+                step = (step + 1) % steps.count
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("설정, 동작 버튼, 단축어 선택, Arca, Arca에게 말하기 순서로 눌러요")
+        .accessibilityLabel(steps.map(\.caption).joined(separator: ". "))
     }
 }
 
