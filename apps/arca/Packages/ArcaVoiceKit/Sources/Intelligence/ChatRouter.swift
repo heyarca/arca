@@ -35,7 +35,12 @@ public struct ChatRouter: Sendable {
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             request.setValue("application/json", forHTTPHeaderField: "content-type")
             let payload = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+            let (data, response): (Data, URLResponse)
+            if let protected = try await ArcaCloudProofTransport.uploadMessage(request, body: payload) {
+                (data, response) = protected
+            } else {
+                (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+            }
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw AutonomyClassifier.ClassifierError.api((response as? HTTPURLResponse)?.statusCode ?? 0,
                                                              String(decoding: data.prefix(200), as: UTF8.self))

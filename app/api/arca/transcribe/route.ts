@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { resolveIdentity } from "@/lib/arca/identity";
 import { authorizeInvite } from "@/lib/cloud";
-import { meterCloud } from "@/lib/cloud-meter";
 import { checkTranscribeCap } from "@/lib/arca/monthly-limits";
-import { studioDownBody, studioTranscribe, transcribeBackend } from "@/lib/arca/studio";
-import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
-import { record } from "@/lib/arca/usage";
+import { reserveCloudUsage } from "@/lib/cloud-meter";
+import { reserveQuota } from "@/lib/arca/quota";
+import { finishUsageAttempt } from "@/lib/arca/usage";
 import { elevenLabsKey, elevenLabsModel, openAiKey } from "@/lib/config";
 import { sanitizeKeyterms, scribeSegments, type AppSegment, type ScribeWord } from "@/lib/transcription/scribe-segments";
 
@@ -44,36 +43,12 @@ export async function POST(request: NextRequest) {
   // same credential the Anthropic and Composio proxies take — that is how the
   // cloud pass works for people who own no OpenAI key.
   const identity = await resolveIdentity(request);
-  const invite = identity ? null : authorizeInvite(request);
+  // A logged-in tenant keeps its organization quota. A device credential
+  // alongside a grant is optional entitlement proof, not a second meter.
+  const invite = identity?.kind === "tenant" ? null : authorizeInvite(request);
   if (!identity && !invite) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
-  const deviceId = identity?.kind === "device" ? identity.deviceId : identity?.deviceId ?? undefined;
-  const organizationId = identity?.kind === "tenant" ? identity.organizationId : undefined;
-  const userId = identity?.kind === "tenant" ? identity.userId : undefined;
-
-  if (identity) {
-    const quotaSubject = await resolveQuotaSubject(identity);
-    const denial = await checkQuota(quotaSubject);
-    if (denial) {
-      return NextResponse.json(quotaDenialResponseBody(denial), { status: 429 });
-    }
-  }
-
-  // Free cloud transcription is capped by audio minutes per month (before the
-  // body is parsed, and before meterCloud records anything). 402 is not a
-  // retryable status in the app, so it moves straight to on-device
-  // transcription instead of re-sending the chunk.
-  if (invite) {
-    const capped = await checkTranscribeCap(invite.email);
-    if (capped) return capped;
-  }
-
-  const backend = transcribeBackend();
-  if (backend === "studio") {
-    return transcribeOnStudio(request, { invite, deviceId, userId, organizationId });
-  }
-
   let form: FormData;
   try {
     form = await request.formData();
@@ -92,68 +67,47 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // `engine=scribe` is the app's default since 2026-10 (bench/asr/RESULTS-v2.md):
-  // whisper-1 pinned to Korean transcribed Japanese, Chinese and English
-  // speech as Korean, while Scribe v2 with language auto-detect kept every
-  // script and diarizes. Whisper stays as the app's fallback path.
   const scribe = asString(form.get("engine")) === "scribe";
-  const audioSeconds = Number(asString(form.get("audioSeconds")) ?? "") || undefined;
-  const model = scribe
-    ? elevenLabsModel()
-    : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
+  const model = scribe ? elevenLabsModel() : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
   const key = scribe ? elevenLabsKey() : openAiKey();
   if (!key) {
-    // A missing Scribe key answers 501, which the app doesn't retry: it goes
-    // straight to its whisper fallback instead of waiting out four retries.
     return NextResponse.json(
       { error: "ARCA Cloud has no transcription key configured." },
       { status: scribe ? 501 : 503 },
     );
   }
 
-  // Invite and free-tier callers ride the same spend brake as the other cloud
-  // proxies; that call is also their usage record, so the ones below skip them.
-  if (invite) {
-    const limited = await meterCloud(invite.email, "transcribe", { model, audioSeconds });
-    if (limited) return limited;
-  }
+  const admission = invite
+    ? await reserveCloudUsage(invite.email, "transcribe", {
+      model,
+      checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now, identity?.deviceId ?? undefined),
+    })
+    : await reserveQuota(identity!, { kind: "transcribe", model });
+  if ("response" in admission) return admission.response;
+  const { attempt } = admission;
 
   try {
     const result = scribe
       ? await transcribeScribe(file, key, model, form)
       : await transcribeWhisper(file, key, model, form);
-
     if (!result.ok) {
-      if (!invite) {
-        await record({
-          deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
-          error: `HTTP ${result.status}: ${result.detail}`,
-        });
-      }
-      // A 4xx (bad or too-short audio) will fail the same way on retry, so it
-      // passes through as-is; only upstream trouble becomes a retryable 502.
+      await finishUsageAttempt(attempt, { ok: false, error: `HTTP ${result.status}` });
+      // Bad input won't get better on retry; only upstream trouble becomes 502.
       const status = result.status >= 400 && result.status < 500 && result.status !== 429 ? 400 : 502;
       return NextResponse.json({ error: result.detail }, { status });
     }
-
-    if (!invite) {
-      await record({
-        deviceId, userId, organizationId, kind: "transcribe", model,
-        audioSeconds: audioSeconds ?? result.body.duration,
-        ok: true,
-      });
-    }
+    // Scribe returns word timestamps, not the decoded clip length. Its text
+    // duration remains in the API response for stitching, but is not a bill.
+    await finishUsageAttempt(attempt, { ok: true, audioSeconds: scribe ? undefined : billableDuration(result.body.duration) });
     return NextResponse.json(result.body);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (!invite) {
-      await record({
-        deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
-        error: message.slice(0, 200),
-      });
-    }
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    await finishUsageAttempt(attempt, { ok: false, error: "upstream request failed" });
+    return NextResponse.json({ error: "ARCA Cloud could not reach its transcription provider." }, { status: 502 });
   }
+}
+
+function billableDuration(seconds: number | undefined): number | undefined {
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 type Upstream =
@@ -242,72 +196,4 @@ async function transcribeWhisper(file: File, key: string, model: string, form: F
 
 function asString(value: FormDataEntryValue | null): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-/**
- * `ARCA_TRANSCRIBE_BACKEND=studio`: the clip goes to Arca Labs' Mac Studio,
- * never to OpenAI. Any Studio failure is a 503 with no fallback provider; the
- * app retries, then transcribes on-device. Usage is recorded only after a
- * successful pass, so an outage doesn't spend anyone's monthly minutes.
- */
-async function transcribeOnStudio(
-  request: NextRequest,
-  who: { invite: { email: string } | null; deviceId?: string; userId?: string; organizationId?: string },
-) {
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
-  }
-  const file = form.get("file");
-  if (!(file instanceof File) || file.size === 0) {
-    return NextResponse.json({ error: "A non-empty `file` part is required." }, { status: 400 });
-  }
-  if (file.size > MAX_BYTES) {
-    return NextResponse.json(
-      { error: `Clip is ${(file.size / 1024 / 1024).toFixed(1)}MB — split it below 4MB.` },
-      { status: 413 },
-    );
-  }
-  const language = asString(form.get("language")) ?? "ko";
-  const prompt = asString(form.get("prompt"));
-  const audioSeconds = Number(asString(form.get("audioSeconds")) ?? "") || undefined;
-
-  // Spend brake (per-minute / per-day request ceilings) without writing the
-  // usage row yet.
-  if (who.invite) {
-    const limited = await meterCloud(who.invite.email, "transcribe", {}, { record: false });
-    if (limited) return limited;
-  }
-
-  const result = await studioTranscribe(file, { language, prompt });
-  if (!result.ok) {
-    console.log(`arca.transcribe.studio_failed ${JSON.stringify({ status: result.status, reason: result.reason })}`);
-    if (result.status === 400) {
-      return NextResponse.json({ error: result.reason || "The audio could not be decoded." }, { status: 400 });
-    }
-    return NextResponse.json(studioDownBody(result.reason), {
-      status: 503,
-      headers: { "cache-control": "no-store", "retry-after": "30" },
-    });
-  }
-
-  const t = result.transcript;
-  const seconds = audioSeconds ?? t.duration;
-  await record({
-    ...(who.invite ? { owner: `email:${who.invite.email}` } : {}),
-    deviceId: who.invite ? undefined : who.deviceId,
-    userId: who.userId,
-    organizationId: who.organizationId,
-    kind: "transcribe",
-    model: t.model,
-    audioSeconds: seconds,
-    ok: true,
-  });
-  return NextResponse.json({
-    text: t.text || t.segments.map((s) => s.text).join(" "),
-    duration: t.duration,
-    segments: t.segments.filter((s) => s.text.trim().length > 0),
-  });
 }

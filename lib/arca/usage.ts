@@ -13,7 +13,10 @@
  * moment a key is present" posture.
  */
 
+import { and, eq } from "drizzle-orm";
+
 import { db } from "@/lib/db/client";
+import type { DbTransaction } from "@/lib/db/lock";
 import { usageEvents } from "@/lib/db/schema";
 
 export type UsageKind =
@@ -109,5 +112,44 @@ export async function record(event: Omit<UsageEvent, "at">): Promise<void> {
     });
   } catch (err) {
     console.error("arca.usage.db_write_failed", err instanceof Error ? err.message : err);
+  }
+}
+
+// `ok` cannot be null in the existing schema. Mark a reserved row explicitly
+// so monthly accounting can distinguish pending from known failure.
+export const USAGE_PENDING = "arca:pending";
+export type UsageAttempt = Pick<UsageEvent, "owner" | "deviceId" | "userId" | "organizationId" | "kind" | "model"> & { id: number };
+
+export async function beginUsageAttempt(tx: DbTransaction, event: Omit<UsageAttempt, "id"> & { at: Date }): Promise<UsageAttempt> {
+  const [{ id }] = await tx.insert(usageEvents).values({ ...event, ok: false, error: USAGE_PENDING }).returning({ id: usageEvents.id });
+  const { at: _at, ...scope } = event;
+  return { ...scope, id };
+}
+
+type AttemptOutcome = {
+  ok: true;
+  model?: string;
+  audioSeconds?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+} | { ok: false; error: string };
+
+export async function finishUsageAttempt(attempt: UsageAttempt, outcome: AttemptOutcome): Promise<boolean> {
+  const database = db();
+  if (!database) return false;
+  const values = outcome.ok
+    ? { ...outcome, error: null, model: outcome.model ?? attempt.model, audioSeconds: outcome.audioSeconds ?? null }
+    : { ok: false, error: `failed: ${outcome.error}`.slice(0, 200), audioSeconds: null };
+  try {
+    const [row] = await database.update(usageEvents).set(values)
+      .where(and(eq(usageEvents.id, attempt.id), eq(usageEvents.error, USAGE_PENDING)))
+      .returning({ at: usageEvents.at });
+    if (!row) return false;
+    const { id: _id, ...event } = attempt;
+    console.log(`arca.usage ${JSON.stringify({ ...event, ...values, at: row.at })}`);
+    return true;
+  } catch (err) {
+    console.error("arca.usage.finalize_failed", err instanceof Error ? err.message : err);
+    return false;
   }
 }
