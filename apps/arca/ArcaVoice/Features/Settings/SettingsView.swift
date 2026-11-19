@@ -28,7 +28,7 @@ struct SettingsView: View {
     @AppStorage("vitalsEnabled") private var vitalsEnabled = true
     @AppStorage("vitalsPollMinutes") private var vitalsPollMinutes = 10
     @AppStorage("vitalsWriteToHealth") private var vitalsWriteToHealth = true
-    @AppStorage(VitalsEngine.relayConsentKey) private var vitalsShareToRelay = false
+    @AppStorage(VitalsEngine.relayConsentKey) private var vitalsRelayDestination = ""
     @AppStorage(MorningNotifier.enabledKey) private var morningBriefEnabled = false
     @AppStorage(MorningNotifier.hourKey) private var morningBriefHour = 8
     @AppStorage("nightlyObsidianDigest") private var nightlyDigest = true
@@ -496,9 +496,15 @@ struct SettingsView: View {
             }
             .disabled(!vitalsEnabled)
             #endif
-            Toggle(L("GitHub로 기기 간 바이탈 동기화", "Sync vitals across devices through GitHub"),
-                   isOn: $vitalsShareToRelay)
-                .disabled(!vitalsEnabled)
+            if let destination = VitalsEngine.configuredRelayScope {
+                Toggle(L("GitHub로 기기 간 바이탈 동기화", "Sync vitals across devices through GitHub"),
+                       isOn: Binding(get: { vitalsRelayDestination == destination }, set: { enabled in
+                           guard VitalsEngine.configuredRelayScope == destination else { return }
+                           vitalsRelayDestination = enabled ? destination : ""
+                           if enabled { RelaySync.shared.scheduleSync() }
+                       }))
+                    .disabled(!vitalsEnabled)
+            }
             Toggle(L("아침 브리핑 알림", "Morning brief notification"), isOn: $morningBriefEnabled)
             Picker(L("알림 시각", "Brief time"), selection: $morningBriefHour) {
                 ForEach(5...11, id: \.self) { hour in
@@ -517,14 +523,13 @@ struct SettingsView: View {
         .onChange(of: vitalsEnabled) { _, value in VitalsEngine.shared.setEnabled(value) }
         .onChange(of: vitalsPollMinutes) { _, _ in VitalsEngine.shared.applySettings() }
         .onChange(of: vitalsWriteToHealth) { _, _ in VitalsEngine.shared.applySettings() }
-        .onChange(of: vitalsShareToRelay) { _, _ in VitalsEngine.shared.applySettings() }
         .onChange(of: morningBriefEnabled) { _, _ in Task { await MorningNotifier.reschedule() } }
         .onChange(of: morningBriefHour) { _, _ in Task { await MorningNotifier.reschedule() } }
     }
 
     private var vitalsFooterText: String {
-        L("이 옵션은 기기마다 기본으로 꺼져 있어요. 켜면 심박 변이도 측정값, 수면 요약, 집중 기록, 식사 기록 등 최근 건강 기록을 이 앱에 설정한 GitHub 저장소로 보내고 받아요. 저장소가 비공개이고 본인이 관리하는 경우에만 켜 주세요. 옵션을 꺼도 이미 보낸 기록은 저장소의 변경 이력에 남을 수 있어요.",
-          "This is off by default on each device. If you turn it on, Arca sends and receives recent health records, including individual HRV readings, sleep summaries, focus records and meal entries through the GitHub repository configured for this app. Enable it only for a private repository you control. Turning it off does not remove previously synced data from the repository's history.")
+        L("이 옵션은 기기마다 기본으로 꺼져 있고 이 계정에 설정된 저장소에만 적용돼요. 켜면 심박 변이도 측정값, 수면 요약, 집중 기록, 식사 기록 등 최근 건강 기록을 이 앱에 설정한 GitHub 저장소로 보내고 받아요. 저장소가 비공개이고 본인이 관리하는 경우에만 켜 주세요. 옵션을 꺼도 이미 보낸 기록은 저장소의 변경 이력에 남을 수 있어요.",
+          "This is off by default on each device and applies only to this account and its configured repository. If you turn it on, Arca sends and receives recent health records, including individual HRV readings, sleep summaries, focus records and meal entries through the GitHub repository configured for this app. Enable it only for a private repository you control. Turning it off does not remove previously synced data from the repository's history.")
     }
 
     private var chatProjectSyncSection: some View {

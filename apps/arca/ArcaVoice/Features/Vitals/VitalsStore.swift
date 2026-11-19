@@ -32,7 +32,7 @@ enum VitalsStore {
             .appendingPathComponent("vitals", isDirectory: true)
         #else
         let base = support.appendingPathComponent("ArcaVoice", isDirectory: true)
-        let accountId = AccountStore.currentAccountId()
+        let accountId = ArcaVoiceApp.activeAccountId
         guard !AccountStore.isDefault(accountId) else {
             return base.appendingPathComponent("vitals", isDirectory: true)
         }
