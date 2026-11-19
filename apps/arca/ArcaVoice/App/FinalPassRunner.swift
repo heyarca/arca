@@ -124,15 +124,22 @@ enum FinalPassRunner {
         }
 
         do {
-            // Names read off the meeting screen double as vocabulary hints
-            // so transcription spells them right.
-            let rosterNames = RosterNameMapper.participantNames(
-                in: rosterSnapshots, ownerName: ownerName)
+            let rosterNames = RosterNameMapper.participantNames(in: rosterSnapshots, ownerName: ownerName)
+            #if os(macOS)
+            let assertedNames = record.participants.speakerCandidates(excluding: ownerName)
+            let inviteVocabulary = record.participants.vocabulary(excluding: ownerName)
+            let spellingNames = rosterNames + inviteVocabulary.filter { !rosterNames.contains($0) }
+            let speakerParticipants: [String]? = rosterNames + assertedNames.filter { !rosterNames.contains($0) }
+            #else
+            let spellingNames = rosterNames
+            let speakerParticipants: [String]? = nil
+            #endif
             let output = try await pipeline.process(
                 files: files,
                 ownerName: ownerName,
-                hints: TranscriptHints(vocabulary: rosterNames, languageCodes: languageHints,
-                                       keyterms: BrainClient.cachedContext?.glossary ?? []),
+                hints: TranscriptHints(vocabulary: spellingNames,
+                                       languageCodes: languageHints, keyterms: BrainClient.cachedContext?.glossary ?? []),
+                speakerParticipants: speakerParticipants,
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback)
 
@@ -201,28 +208,33 @@ enum FinalPassRunner {
                 }
             }
             #if os(macOS)
-            // Zoom's own transcript knows who spoke from its audio routing,
-            // so where Zoom saved one locally its names win.
-            if output.transcriptSource == .finalPass, record.meetingApp == "Zoom",
-               let startedAt = recordingStartedAt,
-               let file = ZoomTranscript.localFile(
-                   near: startedAt,
-                   root: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Zoom")),
-               let vtt = try? String(contentsOf: file, encoding: .utf8) {
-                let cues = ZoomTranscript.parse(vtt)
-                let remote = record.segments.filter { $0.channelRaw != CaptureChannel.microphone.rawValue }
-                let created = (try? file.deletingLastPathComponent()
-                    .resourceValues(forKeys: [.creationDateKey]))?.creationDate
-                // Zoom counts from when its recording started; ARCA from its own.
-                let offset = created.map { max(0, $0.timeIntervalSince(startedAt)) } ?? 0
-                let names = ZoomTranscript.names(for: remote.map { ($0.start, $0.end) }, cues: cues, offset: offset)
-                var applied = 0
-                for (segment, name) in zip(remote, names) {
-                    guard let name, name.caseInsensitiveCompare(ownerName) != .orderedSame else { continue }
-                    segment.speakerKey = name
-                    applied += 1
+            if output.transcriptSource == .finalPass, record.meetingApp == "Zoom" {
+                // Send value snapshots, never SwiftData models, off the main actor.
+                // Stored time/duration are also available when this is a retry.
+                let segments = record.segments.filter {
+                    $0.channelRaw == CaptureChannel.systemAudio.rawValue
+                        || $0.channelRaw == CaptureChannel.microphone.rawValue
                 }
-                DebugTrace.log("zoom transcript names: \(applied)/\(remote.count) lines from \(file.lastPathComponent)")
+                let turns = segments.map { segment in
+                    SpeakerTurn(speakerKey: segment.speakerKey ?? "", text: segment.text,
+                                start: segment.start, end: segment.end,
+                                channel: segment.channelRaw == CaptureChannel.microphone.rawValue ? .microphone : .systemAudio)
+                }
+                let startedAt = record.createdAt
+                let duration = record.duration
+                let zoomRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Zoom")
+                let match = await Task.detached(priority: .utility) {
+                    ZoomTranscript.localNames(for: turns, recordingStart: startedAt, duration: duration,
+                                              root: zoomRoot, ownerName: ownerName)
+                }.value
+                var renamed = 0
+                for (segment, name) in zip(segments, match.names) {
+                    guard segment.channelRaw == CaptureChannel.systemAudio.rawValue,
+                          let name, name != segment.speakerKey else { continue }
+                    segment.speakerKey = name
+                    renamed += 1
+                }
+                DebugTrace.log("zoom transcript: \(match.reason); renamed \(renamed) turns")
             }
             #endif
             if let notes = output.notes {
@@ -468,10 +480,15 @@ enum FinalPassRunner {
         guard segments.count >= 2, segments.allSatisfy({ $0.speakerKey == nil }),
               let attributor = EngineFactory.speakerAttributor() else { return }
         let transcript = SessionResummarizer.transcript(from: record)
+        #if os(macOS)
+        let participants = record.participants.speakerCandidates(excluding: ownerName)
+        #else
+        let participants = record.participants.map(\.name)
+        #endif
         do {
             let names = try await attributor.speakers(
                 for: transcript,
-                context: SpeakerContext(ownerName: ownerName, participants: record.participants.map(\.name)))
+                context: SpeakerContext(ownerName: ownerName, participants: participants))
             applySpeakerNames(names, to: record)
         } catch {
             DebugTrace.log("speakers: attribution skipped for \(record.directoryName) — \(error.localizedDescription)")

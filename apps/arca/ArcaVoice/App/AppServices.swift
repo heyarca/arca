@@ -238,7 +238,7 @@ final class AppServices {
         }
 
         let view = ParticipantPrepView(
-            prep: participantPrep, meetingLabel: label,
+            prep: participantPrep, meetingLabel: label, meetingApp: meetingApp,
             ownerName: ownerName, onStart: start, onCancel: cancel)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = L("참석자", "Participants")

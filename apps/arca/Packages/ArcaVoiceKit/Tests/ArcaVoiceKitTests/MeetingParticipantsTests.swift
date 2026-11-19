@@ -60,32 +60,32 @@ final class ZoomTranscriptTests: XCTestCase {
     3
     00:01:02,500 --> 00:01:05,000
     Agenda: we have three items to cover in this sync today, so let's go.
+
+    4
+    00:01:10.000 --> 00:01:12.000
+    Rowan Kim: Let us begin.
+
+    5
+    00:01:15.000 --> 00:01:17.000
+    박민성: 네, 좋아요.
     """
 
     func testParsesNamesTimesAndLeavesSentenceColonsAlone() {
         let cues = ZoomTranscript.parse(vtt)
-        XCTAssertEqual(cues.count, 3)
+        XCTAssertEqual(cues.count, 5)
         XCTAssertEqual(cues[0], .init(speaker: "Rowan Kim", text: "Thanks for joining today.", start: 1.23, end: 4.56))
         XCTAssertEqual(cues[1].speaker, "박민성")
         XCTAssertEqual(cues[2].start, 62.5)
-        XCTAssertEqual(cues[2].speaker, "Agenda", "short label before a colon reads as a name; Zoom never writes one otherwise")
+        XCTAssertNil(cues[2].speaker)
+        XCTAssertTrue(cues[2].text.hasPrefix("Agenda:"))
     }
 
-    func testNamesTurnsByOverlapWithAnOffset() {
+    func testNamesTurnsByTextAndOverlapWithAnOffset() {
         let cues = ZoomTranscript.parse(vtt)
-        // ARCA started recording 10 s before Zoom did.
-        let names = ZoomTranscript.names(for: [(11, 14.5), (15, 19), (40, 41)], cues: cues, offset: 10)
+        let turns = [(11.0, 14.5, cues[0].text), (15.0, 19.0, cues[1].text), (40.0, 41.0, "Synthetic speech")]
+            .map { SpeakerTurn(speakerKey: "Other", text: $0.2, start: $0.0, end: $0.1, channel: .systemAudio) }
+        let names = ZoomTranscript.names(for: turns, cues: cues, offset: 10)
         XCTAssertEqual(names, ["Rowan Kim", "박민성", nil])
-    }
-
-    func testFindsTheLocalRecordingFolder() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let folder = root.appendingPathComponent("2026-11-17 14.00.00 Fictional sync")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try vtt.write(to: folder.appendingPathComponent("meeting_saved_closed_caption.vtt"), atomically: true, encoding: .utf8)
-        XCTAssertEqual(ZoomTranscript.localFile(near: .now, root: root)?.lastPathComponent, "meeting_saved_closed_caption.vtt")
-        XCTAssertNil(ZoomTranscript.localFile(near: .now.addingTimeInterval(-7200), root: root))
     }
 }
 

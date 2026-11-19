@@ -2939,7 +2939,9 @@
 				DEVELOPMENT_TEAM = Q85V836Q45;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				"GENERATE_INFOPLIST_FILE[sdk=macosx*]" = YES;
 				INFOPLIST_FILE = ArcaVoice/Support/Info.plist;
+				"INFOPLIST_KEY_NSDocumentsFolderUsageDescription[sdk=macosx*]" = "문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2999,7 +3001,9 @@
 				DEVELOPMENT_TEAM = Q85V836Q45;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				"GENERATE_INFOPLIST_FILE[sdk=macosx*]" = YES;
 				INFOPLIST_FILE = ArcaVoice/Support/Info.plist;
+				"INFOPLIST_KEY_NSDocumentsFolderUsageDescription[sdk=macosx*]" = "문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

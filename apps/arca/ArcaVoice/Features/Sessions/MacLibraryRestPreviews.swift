@@ -28,7 +28,8 @@ enum MacLibraryRestPreviews {
                          MeetingChatSheet(session: session))
                 }
                 for (state, width) in [("selected", 440.0), ("selected-wide", 640.0), ("none", 440.0),
-                                       ("results", 440.0), ("error", 440.0), ("sending", 640.0)] {
+                                       ("results", 440.0), ("error", 440.0), ("sending", 640.0),
+                                       ("calendar-consent", 520.0)] {
                     shot("recipients-\(state)", NSSize(width: width, height: 560), settle: true,
                          sheet { fixtures.recipients(state: state) })
                 }
@@ -230,8 +231,13 @@ private struct Fixtures {
     }
 
     func recipients(state: String) -> some View {
-        let fallback = state == "none" ? "" : "summary@example.com"
-        let people = state == "none" ? [] : participants
+        let fallback = ["none", "calendar-consent"].contains(state) ? "" : "summary@example.com"
+        let people = state == "calendar-consent" ? [
+            SessionParticipant(name: "Fictional Rowan", email: "rowan@example.com", isSegmentSpeaker: true,
+                               origin: .typed),
+            SessionParticipant(name: "Fictional Juniper", email: "juniper@example.com", isSegmentSpeaker: false,
+                               origin: .calendar, emailOrigin: .calendar, plannedParticipantID: "juniper@example.com")
+        ] : (state == "none" ? [] : participants)
         let results: [EmailSendResult] = state == "results" ? [
             EmailSendResult(recipient: "haneul@example.com", success: true),
             EmailSendResult(recipient: "alexandria.montgomery-worthington@example.com", success: false,

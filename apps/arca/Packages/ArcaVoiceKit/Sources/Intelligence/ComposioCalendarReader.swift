@@ -17,6 +17,10 @@ public struct CalendarEventInfo: Sendable, Codable, Equatable, Identifiable {
     public var start: Date
     public var end: Date
     public var attendees: [CalendarAttendeeInfo]
+    #if os(macOS)
+    public var conferenceLinks: [String]?
+    public var location: String?
+    #endif
 
     public init(id: String = UUID().uuidString, title: String, start: Date, end: Date,
                 attendees: [CalendarAttendeeInfo] = []) {
@@ -29,6 +33,81 @@ public struct CalendarEventInfo: Sendable, Codable, Equatable, Identifiable {
 }
 
 public enum CalendarOverlapScorer {
+    #if os(macOS)
+    private enum ConferenceProvider: String {
+        case zoom = "Zoom", meet = "Google Meet", teams = "Teams", facetime = "FaceTime"
+        case webex = "Webex", slack = "Slack", discord = "Discord"
+
+        init?(app: String) {
+            switch app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "zoom": self = .zoom
+            case "google meet", "chrome meeting (meet)", "arc meeting (meet)": self = .meet
+            case "teams", "microsoft teams": self = .teams
+            case "facetime": self = .facetime
+            case "webex", "cisco webex": self = .webex
+            case "slack", "slack huddle": self = .slack
+            case "discord": self = .discord
+            default: return nil
+            }
+        }
+
+        init?(link: String) {
+            if let app = Self(app: link) { self = app; return }
+            guard let host = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else { return nil }
+            func belongs(to domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+            if belongs(to: "zoom.us") || belongs(to: "zoomgov.com") { self = .zoom }
+            else if host == "meet.google.com" { self = .meet }
+            else if ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"].contains(host) { self = .teams }
+            else if host == "facetime.apple.com" { self = .facetime }
+            else if belongs(to: "webex.com") { self = .webex }
+            else if belongs(to: "slack.com") { self = .slack }
+            else if host == "discord.com" || host == "discord.gg" { self = .discord }
+            else { return nil }
+        }
+    }
+
+    public static func recordingApp(forDetectionLabel label: String) -> String? {
+        ConferenceProvider(app: label)?.rawValue
+    }
+
+    private static func providers(for event: CalendarEventInfo) -> Set<ConferenceProvider> {
+        let links = (event.conferenceLinks ?? []) + [event.location].compactMap { $0 }
+        return Set(links.compactMap(ConferenceProvider.init(link:)))
+    }
+
+    public static func isCompatible(_ event: CalendarEventInfo, with meetingApp: String?) -> Bool {
+        guard let meetingApp, let provider = ConferenceProvider(app: meetingApp) else { return true }
+        let providers = providers(for: event)
+        return providers.isEmpty || providers.contains(provider)
+    }
+
+    /// Picks a unique compatible invitation, not evidence of who joined.
+    public static func meetingForRecording(in events: [CalendarEventInfo], at now: Date,
+                                           meetingApp: String?) -> CalendarEventInfo? {
+        let candidates = events.filter {
+            !$0.attendees.isEmpty && $0.end > now && $0.start <= now.addingTimeInterval(10 * 60)
+        }
+        return uniqueCompatibleInvitation(in: candidates, meetingApp: meetingApp)
+    }
+
+    public static func meetingForRecordedSession(in events: [CalendarEventInfo], start: Date, end: Date,
+                                                  meetingApp: String?) -> CalendarEventInfo? {
+        let candidates = events.filter { overlapSeconds(event: $0, start: start, end: end) > 0 }
+        return uniqueCompatibleInvitation(in: candidates, meetingApp: meetingApp)
+    }
+
+    private static func uniqueCompatibleInvitation(in candidates: [CalendarEventInfo],
+                                                    meetingApp: String?) -> CalendarEventInfo? {
+        if let meetingApp, let provider = ConferenceProvider(app: meetingApp) {
+            let matches = candidates.filter { providers(for: $0).contains(provider) }
+            if matches.count == 1 { return matches[0] }
+        }
+        guard candidates.count == 1, let candidate = candidates.first,
+              isCompatible(candidate, with: meetingApp) else { return nil }
+        return candidate
+    }
+    #endif
+
     public static func overlapSeconds(event: CalendarEventInfo, start: Date, end: Date) -> TimeInterval {
         let lower = max(event.start.timeIntervalSinceReferenceDate, start.timeIntervalSinceReferenceDate)
         let upper = min(event.end.timeIntervalSinceReferenceDate, end.timeIntervalSinceReferenceDate)
@@ -153,19 +232,42 @@ public struct ComposioCalendarReader: Sendable {
               let end = date(from: item["end"] as? [String: Any], isEnd: true) else {
             return nil
         }
+        #if os(macOS)
+        let accountEmails = [item["organizer"], item["creator"]]
+            .compactMap { $0 as? [String: Any] }
+            .filter { $0["self"] as? Bool == true }
+            .compactMap { ($0["email"] as? String)?.lowercased() }
+        #endif
         let attendees = (item["attendees"] as? [[String: Any]] ?? []).compactMap { attendee -> CalendarAttendeeInfo? in
+            #if os(macOS)
+            guard attendee["self"] as? Bool != true,
+                  attendee["resource"] as? Bool != true else { return nil }
+            #endif
             guard let email = (attendee["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !email.isEmpty else { return nil }
+            #if os(macOS)
+            guard !accountEmails.contains(email.lowercased()) else { return nil }
+            #endif
             let displayName = (attendee["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return CalendarAttendeeInfo(email: email, displayName: displayName?.isEmpty == false ? displayName : nil)
         }
-        return CalendarEventInfo(
+        let event = CalendarEventInfo(
             id: (item["id"] as? String) ?? UUID().uuidString,
             title: (item["summary"] as? String) ?? "Calendar event",
             start: start,
             end: end,
             attendees: attendees
         )
+        #if os(macOS)
+        var eventWithConference = event
+        eventWithConference.conferenceLinks = [item["hangoutLink"] as? String].compactMap { $0 }
+            + ((item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? [])
+                .compactMap { $0["uri"] as? String }
+        eventWithConference.location = item["location"] as? String
+        return eventWithConference
+        #else
+        return event
+        #endif
     }
 
     private static func date(from object: [String: Any]?, isEnd: Bool) -> Date? {
