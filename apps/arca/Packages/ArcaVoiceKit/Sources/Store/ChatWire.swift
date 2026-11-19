@@ -63,6 +63,16 @@ public struct ChatWire: Codable, Sendable, Equatable {
 
         fileprivate var millis: Int64 { Int64((createdAt.timeIntervalSince1970 * 1000).rounded()) }
 
+        fileprivate var sortKey: (Int64, Int, String, String, Int) {
+            (millis, role == "user" ? 0 : 1, role, text, hadImage ? 1 : 0)
+        }
+
+        fileprivate func combined(with other: Self) -> Self {
+            var turn = millis % 1000 == 0 ? other : self
+            turn.hadImage = hadImage || other.hadImage
+            return turn
+        }
+
         fileprivate var matchBucket: MatchBucket {
             MatchBucket(role: role, text: text, second: Int64((Double(millis) / 1000).rounded(.down)))
         }
@@ -100,52 +110,62 @@ public struct ChatWire: Codable, Sendable, Equatable {
         self.conversationId = conversationId
         self.projectName = ordered.compactMap(\.projectName).first { !$0.isEmpty }
         self.updatedAt = ordered.last?.createdAt ?? .distantPast
-        turns = ordered.map(Turn.init).sorted {
-            ($0.millis, $0.role == "user" ? 0 : 1, $0.text) < ($1.millis, $1.role == "user" ? 0 : 1, $1.text)
-        }
+        turns = ordered.map(Turn.init).sorted { $0.sortKey < $1.sortKey }
     }
 
-    /// Inserts turns this device has never seen. Union rather than replace: each
-    /// side may hold turns the other doesn't, and a conversation continued on two
-    /// devices should end up with both halves rather than whichever synced last.
-    ///
-    /// Returns the number of turns actually added.
+    /// Inserts new remote turns without rewriting a legacy stored row.
     @discardableResult
     public func merge(into existing: [ChatLogEntry], context: ModelContext) -> Int {
-        let local = Dictionary(grouping: existing.map(Turn.init), by: \.matchBucket)
-        let remote = Dictionary(grouping: turns, by: \.matchBucket)
+        let missing = reconcile(with: existing.map(Turn.init)).missingLocally
+        for turn in missing {
+            context.insert(ChatLogEntry(
+                role: turn.role,
+                text: turn.hadImage && turn.text.isEmpty ? Self.remoteImagePlaceholder : turn.text,
+                conversationId: conversationId,
+                projectName: projectName,
+                imageData: nil,
+                createdAt: turn.createdAt))
+        }
+        return missing.count
+    }
 
-        var added = 0
-        for (bucket, incoming) in remote {
-            var existingTimes = (local[bucket] ?? []).map(\.millis)
-            var unmatched: [Turn] = []
-            // Match exact timestamps first, then one-to-one legacy matches.
-            for turn in incoming {
-                if let exact = existingTimes.firstIndex(of: turn.millis) {
-                    existingTimes.remove(at: exact)
+    /// Builds the next outgoing wire from this verified remote revision and
+    /// the local snapshot. The stored rows alone cannot recover remote image
+    /// markers or the precise timestamp matched to a legacy row.
+    public func includingLocal(_ local: Self) -> Self {
+        Self(conversationId: conversationId, projectName: projectName ?? local.projectName,
+             updatedAt: max(updatedAt, local.updatedAt), turns: reconcile(with: local.turns).combined)
+    }
+
+    private func reconcile(with localTurns: [Turn]) -> (combined: [Turn], missingLocally: [Turn]) {
+        var local = Dictionary(grouping: localTurns.sorted { $0.sortKey < $1.sortKey }, by: \.matchBucket)
+        let remote = Dictionary(grouping: turns.sorted { $0.sortKey < $1.sortKey }, by: \.matchBucket)
+        var combined: [Turn] = []
+        var missing: [Turn] = []
+        for (bucket, remoteTurns) in remote {
+            var unmatchedLocal = local.removeValue(forKey: bucket) ?? []
+            var unmatchedRemote: [Turn] = []
+            for turn in remoteTurns {
+                if let index = unmatchedLocal.firstIndex(where: { $0.millis == turn.millis }) {
+                    combined.append(turn.combined(with: unmatchedLocal.remove(at: index)))
                 } else {
-                    unmatched.append(turn)
+                    unmatchedRemote.append(turn)
                 }
             }
-            for turn in unmatched {
-                if let legacy = existingTimes.firstIndex(where: { $0 % 1000 == 0 || turn.millis % 1000 == 0 }) {
-                    existingTimes.remove(at: legacy)
-                    continue
-                }
-                context.insert(ChatLogEntry(
-                    role: turn.role,
-                    // Marked so a screenshot that stayed on the original device
-                    // is not mistaken for an empty prompt.
-                    text: turn.hadImage && turn.text.isEmpty ? Self.remoteImagePlaceholder : turn.text,
-                    conversationId: conversationId,
-                    projectName: projectName,
-                    imageData: nil,
-                    createdAt: turn.createdAt))
-                added += 1
+            if unmatchedRemote.count == 1, unmatchedLocal.count == 1,
+               let incoming = unmatchedRemote.first, let existing = unmatchedLocal.first,
+               incoming.millis % 1000 == 0 || existing.millis % 1000 == 0 {
+                // Collapse a unique whole-second legacy match. If more than
+                // one candidate remains on either side, keep every turn.
+                combined.append(incoming.combined(with: existing))
+            } else {
+                combined.append(contentsOf: unmatchedLocal)
+                combined.append(contentsOf: unmatchedRemote)
+                missing.append(contentsOf: unmatchedRemote)
             }
         }
-
-        return added
+        combined.append(contentsOf: local.values.joined())
+        return (combined.sorted { $0.sortKey < $1.sortKey }, missing.sorted { $0.sortKey < $1.sortKey })
     }
 
     /// Includes content as well as identity (notably legacy project changes).

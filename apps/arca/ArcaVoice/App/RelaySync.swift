@@ -281,7 +281,7 @@ final class RelaySync {
         let accountId = ArcaVoiceApp.activeAccountId
         let scope = relay.repositoryScope
         let pulledKey = AccountDefaults.key("relayChatShas.v2.\(scope)", accountId: accountId)
-        let pushedKey = AccountDefaults.key("relayChatPrints.v2.\(scope)", accountId: accountId)
+        let pushedKey = AccountDefaults.key("relayChatPrints.v3.\(scope)", accountId: accountId)
         var pulledShas = defaults.dictionary(forKey: pulledKey) as? [String: String] ?? [:]
         var pushedPrints = defaults.dictionary(forKey: pushedKey) as? [String: String] ?? [:]
 
@@ -290,7 +290,7 @@ final class RelaySync {
         var remoteShaByName = Dictionary(listing.map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
         var byConversation = Dictionary(grouping: all, by: \.conversationId)
         var sharedIDs = Set<String>()
-        var legacyGroups: [String: String] = [:]
+        var pulledWires: [String: ChatWire] = [:]
 
         // Never replace a remote file we couldn't successfully read and merge.
         for (name, sha) in listing where name.hasSuffix(".json") {
@@ -303,10 +303,9 @@ final class RelaySync {
                 catch { return nil }
                 if let group = wire.projectName, !group.isEmpty {
                     ChatProjectsStore.shared.adoptLegacyGroup(conversationId: id, projectName: group)
-                    legacyGroups[id] = group
                 }
                 pulledShas[name] = sha
-                pushedPrints[name] = "\(sha)|\(wire.fingerprint)"
+                pulledWires[id] = wire
             }
             sharedIDs.insert(id)
         }
@@ -324,23 +323,28 @@ final class RelaySync {
             let filename = "\(id).json"
             let remoteSha = remoteShaByName[filename]
             guard remoteSha == nil || sharedIDs.contains(id) else { continue }
-            var wire = ChatWire(conversationId: id, entries: entries)
-            if let remoteSha, pushedPrints[filename] == "\(remoteSha)|\(wire.fingerprint)" { continue }
-            if wire.projectName == nil, let remoteSha {
-                // A cached pull stamp doesn't contain the wire's old group
-                // label. Read it before updating a previously shared chat.
-                if let group = legacyGroups[id] {
-                    wire.projectName = group
-                } else if let old = try? await relay.pull(ChatWire.self, path: "chats/\(filename)"), old.sha == remoteSha {
-                    wire.projectName = old.value?.projectName
+            let local = ChatWire(conversationId: id, entries: entries)
+            let fingerprint = local.fingerprint
+            if let remoteSha, pushedPrints[filename] == "\(remoteSha)|\(fingerprint)" { continue }
+            let wire: ChatWire
+            if let remoteSha {
+                let remote: ChatWire
+                if let pulled = pulledWires[id] {
+                    remote = pulled
                 } else {
+                    guard let pulled = try? await relay.pull(ChatWire.self, path: "chats/\(filename)"),
+                          pulled.sha == remoteSha, let revision = pulled.value,
+                          revision.conversationId == id else { continue }
+                    remote = revision
+                }
+                wire = remote.includingLocal(local)
+                if wire.fingerprint == remote.fingerprint {
+                    pushedPrints[filename] = "\(remoteSha)|\(fingerprint)"
                     continue
                 }
+            } else {
+                wire = local
             }
-            // Even a previously shared chat needs a new push if its remote
-            // file has been removed or replaced since our last successful push.
-            let fingerprint = wire.fingerprint
-            if let remoteSha, pushedPrints[filename] == "\(remoteSha)|\(fingerprint)" { continue }
             guard AccountStore.currentAccountId() == accountId, !Task.isCancelled else { break }
             do {
                 let sha = try await relay.push(wire, path: "chats/\(filename)", sha: remoteSha,
