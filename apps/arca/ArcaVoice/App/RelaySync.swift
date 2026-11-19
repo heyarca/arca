@@ -19,6 +19,20 @@ final class RelaySync {
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
     @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var syncRequestedWhileBusy = false
+
+    private var activeRelay: GitHubRelay? {
+        let accountId = ArcaVoiceApp.activeAccountId
+        guard AccountStore.currentAccountId() == accountId else { return nil }
+        return GitHubRelay(accountId: accountId)
+    }
+
+    private func finishSync() {
+        syncing = false
+        guard syncRequestedWhileBusy else { return }
+        syncRequestedWhileBusy = false
+        scheduleSync()
+    }
 
     func configure(container: ModelContainer) {
         self.container = container
@@ -56,17 +70,21 @@ final class RelaySync {
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            await self?.syncNow()
+            guard !Task.isCancelled, let self else { return }
+            if self.syncing {
+                self.syncRequestedWhileBusy = true
+            } else {
+                await self.syncNow()
+            }
         }
     }
 
     /// One full pull → merge → push cycle (with one conflict retry).
     func syncNow() async {
         guard !syncing, let context = container?.mainContext,
-              let relay = GitHubRelay() else { return }
+              let relay = activeRelay else { return }
         syncing = true
-        defer { syncing = false }
+        defer { finishSync() }
         // Tasks are one file every device rewrites; sessions, chats and
         // presence are separate files. A tasks.json failure (too big, a bad
         // row, a conflict streak) used to abort the whole cycle, so recordings
@@ -89,8 +107,9 @@ final class RelaySync {
             DebugTrace.log("relay: tasks.json sync failed, syncing sessions anyway — \(error)")
         }
         await syncSessions(relay: relay, context: context)
-        await syncChats(relay: relay, context: context)
-        await syncChatProjects(relay: relay)
+        if let conversationIDs = await syncChats(relay: relay, context: context) {
+            await syncChatProjects(relay: relay, conversationIDs: conversationIDs)
+        }
         await syncVitals(relay: relay)
         await DevicePresenceRelay.sync(relay: relay)
         lastSyncAt = .now
@@ -108,9 +127,9 @@ final class RelaySync {
     /// moves (보냄 → 하는 중 → 완료) without waiting for the next full sync.
     func refreshTasks() async {
         guard !syncing, let context = container?.mainContext,
-              let relay = GitHubRelay() else { return }
+              let relay = activeRelay else { return }
         syncing = true
-        defer { syncing = false }
+        defer { finishSync() }
         do {
             let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
             let remoteWires = remote.value ?? []
@@ -222,99 +241,92 @@ final class RelaySync {
 
     // MARK: - Chats (one file per conversation)
 
-    /// Keeps conversations on every device.
-    ///
-    /// Bounded on purpose: only conversations touched in the last `chatWindowDays`
-    /// are pushed, and only the most recent ones are kept in the working set. A
-    /// year of chat history through a git-backed relay would grow without limit,
-    /// and nobody scrolls back that far on the other device anyway.
-    private func syncChats(relay: GitHubRelay, context: ModelContext) async {
+    /// Syncs the existing recent working set. Older chats stay on their
+    /// original device unless they'd already been shared to this repository.
+    private func syncChats(relay: GitHubRelay, context: ModelContext) async -> Set<String>? {
         let defaults = UserDefaults.standard
-        var pulledShas = (defaults.dictionary(forKey: "relayChatShas") as? [String: String]) ?? [:]
-        var pushedPrints = (defaults.dictionary(forKey: "relayChatPrints") as? [String: String]) ?? [:]
+        let accountId = ArcaVoiceApp.activeAccountId
+        let scope = relay.repositoryScope
+        let pulledKey = AccountDefaults.key("relayChatShas.v2.\(scope)", accountId: accountId)
+        let pushedKey = AccountDefaults.key("relayChatPrints.v2.\(scope)", accountId: accountId)
+        var pulledShas = defaults.dictionary(forKey: pulledKey) as? [String: String] ?? [:]
+        var pushedPrints = defaults.dictionary(forKey: pushedKey) as? [String: String] ?? [:]
 
-        guard let listing = try? await relay.listDirectory(path: "chats") else { return }
-        var remoteShaByName: [String: String] = [:]
-        for entry in listing { remoteShaByName[entry.name] = entry.sha }
+        guard let listing = try? await relay.listDirectory(path: "chats"),
+              let all = try? context.fetch(FetchDescriptor<ChatLogEntry>()) else { return nil }
+        var remoteShaByName = Dictionary(listing.map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
+        var byConversation = Dictionary(grouping: all, by: \.conversationId)
+        var sharedIDs = Set<String>()
 
-        let allEntries = (try? context.fetch(FetchDescriptor<ChatLogEntry>())) ?? []
-        var byConversation = Dictionary(grouping: allEntries, by: \.conversationId)
-
-        // Pull: merge remote conversations we haven't seen at this revision.
-        var pulledTurns = 0
-        for entry in listing where pulledShas[entry.name] != entry.sha {
-            guard let remote = try? await relay.pull(ChatWire.self, path: "chats/\(entry.name)"),
-                  let wire = remote.value else { continue }
-            let existing = byConversation[wire.conversationId] ?? []
-            let added = wire.merge(into: existing, context: context)
-            pulledTurns += added
-            pulledShas[entry.name] = entry.sha
+        // Never replace a remote file we couldn't successfully read and merge.
+        for (name, sha) in listing where name.hasSuffix(".json") {
+            let id = String(name.dropLast(".json".count))
+            if pulledShas[name] != sha {
+                guard let remote = try? await relay.pull(ChatWire.self, path: "chats/\(name)"),
+                      remote.sha == sha, let wire = remote.value, wire.conversationId == id else { continue }
+                wire.merge(into: byConversation[id] ?? [], context: context)
+                do { try context.save() }
+                catch { return nil }
+                pulledShas[name] = sha
+            }
+            sharedIDs.insert(id)
         }
-        if pulledTurns > 0 {
-            try? context.save()
-            byConversation = Dictionary(
-                grouping: (try? context.fetch(FetchDescriptor<ChatLogEntry>())) ?? [],
-                by: \.conversationId)
-        }
-
-        // Push: recent conversations whose turn list actually changed, then a
-        // few older ones never pushed from here. The window keeps a busy day
-        // cheap; the backfill means the history on the other device ends up
-        // complete instead of stopping at 30 days.
+        guard let merged = try? context.fetch(FetchDescriptor<ChatLogEntry>()) else { return nil }
+        byConversation = Dictionary(grouping: merged, by: \.conversationId)
         let cutoff = Date.now.addingTimeInterval(-Double(Self.chatWindowDays) * 86_400)
-        let newestFirst = byConversation
+        let recent = byConversation
             .map { (id: $0.key, entries: $0.value, last: $0.value.map(\.createdAt).max() ?? .distantPast) }
+            .filter { $0.last >= cutoff }
             .sorted { ($0.last, $0.id) > ($1.last, $1.id) }
-        let recent = newestFirst.filter { $0.last >= cutoff }.prefix(Self.chatConversationLimit)
-        let recentIds = Set(recent.map(\.id))
-        let backfill = newestFirst
-            .filter { !recentIds.contains($0.id) && pushedPrints["\($0.id).json"] == nil
-                && remoteShaByName["\($0.id).json"] == nil }
-            .prefix(Self.chatBackfillPerSync)
+            .prefix(Self.chatConversationLimit)
 
-        for (conversationId, entries, _) in Array(recent) + Array(backfill) {
-            guard !entries.isEmpty else { continue }
-            let wire = ChatWire(conversationId: conversationId, entries: entries)
-            let filename = "\(conversationId).json"
-            guard pushedPrints[filename] != wire.fingerprint else { continue }
+        for (id, entries, _) in recent {
+            guard AccountStore.currentAccountId() == accountId, !Task.isCancelled else { break }
+            let filename = "\(id).json"
+            let remoteSha = remoteShaByName[filename]
+            guard remoteSha == nil || sharedIDs.contains(id) else { continue }
+            let wire = ChatWire(conversationId: id, entries: entries)
+            // Even a previously shared chat needs a new push if its remote
+            // file has been removed or replaced since our last successful push.
+            let fingerprint = wire.fingerprint
+            if let remoteSha, pushedPrints[filename] == "\(remoteSha)|\(fingerprint)" { continue }
             do {
-                let newSha = try await relay.push(wire, path: "chats/\(filename)",
-                                                  sha: remoteShaByName[filename],
-                                                  message: "chat sync from \(Self.deviceName)")
-                pushedPrints[filename] = wire.fingerprint
-                pulledShas[filename] = newSha
+                let sha = try await relay.push(wire, path: "chats/\(filename)", sha: remoteSha,
+                                               message: "chat sync from \(Self.deviceName)")
+                pulledShas[filename] = sha
+                pushedPrints[filename] = "\(sha)|\(fingerprint)"
+                remoteShaByName[filename] = sha
+                sharedIDs.insert(id)
             } catch {
                 continue
             }
         }
-
-        defaults.set(pulledShas, forKey: "relayChatShas")
-        defaults.set(pushedPrints, forKey: "relayChatPrints")
+        defaults.set(pulledShas, forKey: pulledKey)
+        defaults.set(pushedPrints, forKey: pushedKey)
+        return sharedIDs
     }
 
     private static let chatWindowDays = 30
     private static let chatConversationLimit = 60
-    /// Older conversations pushed per cycle until the other side has them all.
-    private static let chatBackfillPerSync = 20
 
     // MARK: - Chat projects (one shared file)
 
     /// Projects, placements and titles: one small document every device
     /// merges into (`ChatProjectsState.merged`), so a rename or a manual move
     /// on one device lands on the other without either losing its own edits.
-    private func syncChatProjects(relay: GitHubRelay) async {
+    private func syncChatProjects(relay: GitHubRelay, conversationIDs: Set<String>) async {
         let store = ChatProjectsStore.shared
+        guard store.allowsRelay(to: relay.repositoryScope) else { return }
         let path = "chat-projects.json"
         for attempt in 0..<2 {
             do {
                 let remote = try await relay.pullRawWithSha(path: path)
-                let remoteState = try remote.data.map(ChatProjectsState.decoded(from:))
-                if let remoteState { store.absorb(remoteState) }
-                let local = try store.state.encoded()
-                guard remote.data != local else { return }
-                // Merged bytes differ from the relay copy: theirs lacks ours.
-                if let remoteState, remoteState.merged(with: store.state) == remoteState { return }
-                try await relay.pushRaw(local, path: path, sha: remote.sha,
+                let remoteState = try remote.data.map(ChatProjectsState.decoded(from:)) ?? ChatProjectsState()
+                guard store.allowsRelay(to: relay.repositoryScope) else { return }
+                if remote.data != nil { store.absorb(remoteState) }
+                let outgoing = store.state.relayProjection(conversationIDs: conversationIDs, preserving: remoteState)
+                guard outgoing != remoteState else { return }
+                try await relay.pushRaw(try outgoing.encoded(), path: path, sha: remote.sha,
                                         message: "chat projects from \(Self.deviceName)")
                 return
             } catch GitHubRelay.RelayError.conflict where attempt == 0 {

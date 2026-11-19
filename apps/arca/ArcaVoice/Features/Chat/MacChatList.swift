@@ -42,26 +42,6 @@ struct MacConversationSummary: Identifiable {
     }
 }
 
-struct MacChatLogSnapshot: Equatable {
-    let conversationID: String
-    let role: String
-    let text: String
-    let createdAt: Date
-    let project: String?
-    let hasImage: Bool
-    let taskUIDs: String?
-
-    init(_ entry: ChatLogEntry) {
-        conversationID = entry.conversationId
-        role = entry.roleRaw
-        text = entry.text
-        createdAt = entry.createdAt
-        project = entry.projectName
-        hasImage = entry.imageData != nil
-        taskUIDs = entry.taskUIDs
-    }
-}
-
 /// The Mac chat column: the same Arca history and projects as the iPhone
 /// drawer (`ChatSidebarView`), at desktop size.
 struct MacChatList: View {
@@ -83,7 +63,7 @@ struct MacChatList: View {
             .padding(.top, 6)
             .frame(width: 300).frame(maxHeight: .infinity)
             .background(ArcaTheme.bg)
-            .onChange(of: entries.map(MacChatLogSnapshot.init), initial: true) { _, _ in
+            .onChange(of: entries.map(ChatSidebarLogSnapshot.init), initial: true) { _, _ in
                 store.refresh(from: entries)
             }
     }

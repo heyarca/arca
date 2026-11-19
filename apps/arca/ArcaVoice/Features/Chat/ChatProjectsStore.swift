@@ -32,21 +32,24 @@ final class ChatProjectsStore {
     private(set) var suggestions: [String: ChatTopicMatcher.Suggestion] = [:]
 
     @ObservationIgnored private var sources: [ChatSidebarIndex.Source] = []
-    @ObservationIgnored private var historyKey: HistoryKey?
+    @ObservationIgnored private var historySnapshot: [ChatSidebarLogSnapshot]?
     @ObservationIgnored private var naming: Set<String> = []
     /// Previews and simulator fixtures keep everything in memory.
-    @ObservationIgnored private let persists: Bool
+    @ObservationIgnored private let fileURL: URL?
+    @ObservationIgnored private let deviceId: String
 
     init(state: ChatProjectsState? = nil, persists: Bool = true) {
-        self.persists = persists
-        self.state = state ?? (persists ? Self.load() : ChatProjectsState())
+        let url = persists ? Self.fileURL(accountId: ArcaVoiceApp.activeAccountId) : nil
+        fileURL = url
+        deviceId = persists ? Self.persistentDeviceId : "fixture"
+        self.state = state ?? url.map(Self.load(at:)) ?? ChatProjectsState()
     }
 
     // MARK: - Device identity
 
     /// Stable per install, so two iPhones on one account still order their
     /// edits deterministically.
-    static var deviceId: String {
+    private static var persistentDeviceId: String {
         let key = "chatProjectsDeviceId"
         if let id = UserDefaults.standard.string(forKey: key) { return id }
         let id = "\(VitalsDevice.current)-\(UUID().uuidString.prefix(8).lowercased())"
@@ -56,19 +59,11 @@ final class ChatProjectsStore {
 
     // MARK: - History → index
 
-    private struct HistoryKey: Equatable {
-        let count: Int
-        let last: Date?
-        let sum: Double
-    }
-
-    /// Regroups the history only when rows were added or removed; cheap to
-    /// call from every `onChange`.
+    /// Refreshes when a row is edited in place as well as when rows are added.
     func refresh(from entries: [ChatLogEntry]) {
-        let key = HistoryKey(count: entries.count, last: entries.last?.createdAt,
-                             sum: entries.reduce(0) { $0 + $1.createdAt.timeIntervalSince1970 })
-        guard key != historyKey else { return }
-        historyKey = key
+        let snapshot = entries.map(ChatSidebarLogSnapshot.init)
+        guard historySnapshot != snapshot else { return }
+        historySnapshot = snapshot
         sources = Self.sources(from: entries)
         var adopted = state
         for source in sources { adopted.adoptLegacy(conversationId: source.id, projectName: source.legacyProjectName) }
@@ -104,14 +99,14 @@ final class ChatProjectsStore {
     @discardableResult
     func createProject(named name: String, placing conversationId: String? = nil) -> ChatProjectError? {
         do {
-            let project = try state.createProject(named: name, device: Self.deviceId)
+            let project = try state.createProject(named: name, device: deviceId)
             if let conversationId {
-                state.place(conversationId, in: project.id, source: .manual, device: Self.deviceId)
+                state.place(conversationId, in: project.id, source: .manual, device: deviceId)
             }
         } catch let error as ChatProjectError {
             // The same name already exists: put the chat there instead of failing.
             if case .duplicate(let existing) = error, let conversationId {
-                state.place(conversationId, in: existing, source: .manual, device: Self.deviceId)
+                state.place(conversationId, in: existing, source: .manual, device: deviceId)
                 commit()
                 return nil
             }
@@ -126,7 +121,7 @@ final class ChatProjectsStore {
     @discardableResult
     func renameProject(_ id: String, to name: String) -> ChatProjectError? {
         do {
-            try state.renameProject(id, to: name, device: Self.deviceId)
+            try state.renameProject(id, to: name, device: deviceId)
         } catch let error as ChatProjectError {
             return error
         } catch {
@@ -137,17 +132,17 @@ final class ChatProjectsStore {
     }
 
     func place(_ conversationId: String, in projectId: String?) {
-        state.place(conversationId, in: projectId, source: .manual, device: Self.deviceId)
+        state.place(conversationId, in: projectId, source: .manual, device: deviceId)
         commit()
     }
 
     func ignore(_ conversationId: String) {
-        state.ignore(conversationId, device: Self.deviceId)
+        state.ignore(conversationId, device: deviceId)
         commit()
     }
 
     func renameChat(_ conversationId: String, to title: String) {
-        guard state.setTitle(conversationId, to: title, source: .manual, device: Self.deviceId) else { return }
+        guard state.setTitle(conversationId, to: title, source: .manual, device: deviceId) else { return }
         commit()
     }
 
@@ -174,9 +169,10 @@ final class ChatProjectsStore {
     func noteExchange(conversationId: String, userTexts: [String], replyText: String,
                       allowModel: Bool = true) {
         guard let first = userTexts.first else { return }
+        let previous = state
         let offline = ChatTitleMaker.title(firstUserText: first)
         if let offline, state.titles[conversationId] == nil {
-            state.setTitle(conversationId, to: offline, source: .auto, device: Self.deviceId)
+            state.setTitle(conversationId, to: offline, source: .auto, device: deviceId)
         }
         let text = (userTexts + [replyText]).joined(separator: "\n")
         let title = state.titles[conversationId]?.title ?? offline
@@ -186,12 +182,13 @@ final class ChatProjectsStore {
         if userTexts.count > ChatProjectPrompt.lastTurn, state.placements[conversationId] == nil,
            case .existing(let projectId, _, let score) = suggestion,
            score >= ChatTopicMatcher.autoPlaceThreshold {
-            state.place(conversationId, in: projectId, source: .auto, device: Self.deviceId)
+            state.place(conversationId, in: projectId, source: .auto, device: deviceId)
         }
-        commit(sync: false)
+        if state != previous { commit() }
 
         guard allowModel, userTexts.count <= ChatProjectPrompt.lastTurn, !naming.contains(conversationId),
-              persists, let key = ArcaCloud.anthropicKey, !key.isEmpty else { return }
+              fileURL != nil, AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              let key = ArcaCloud.anthropicKey, !key.isEmpty else { return }
         naming.insert(conversationId)
         let projects = state.liveProjects
         let transcript = "User: \(userTexts.joined(separator: "\nUser: "))\nArca: \(replyText.prefix(400))"
@@ -200,7 +197,7 @@ final class ChatProjectsStore {
             guard let result = try? await ChatTopicNamer(apiKey: key)
                 .name(conversation: transcript, projects: projects.map(\.name)),
                   let self else { return }
-            self.state.setTitle(conversationId, to: result.title, source: .auto, device: Self.deviceId)
+            let titleChanged = self.state.setTitle(conversationId, to: result.title, source: .auto, device: self.deviceId)
             // The model only overrides the matcher's guess, never a decision.
             if !self.state.hasManualPlacement(conversationId) {
                 if let index = result.projectIndex, projects.indices.contains(index) {
@@ -212,7 +209,7 @@ final class ChatProjectsStore {
                     self.suggestions[conversationId] = .newProject(name: name)
                 }
             }
-            self.commit(sync: true)
+            if titleChanged { self.commit() }
         }
     }
 
@@ -230,6 +227,33 @@ final class ChatProjectsStore {
 
     // MARK: - Relay
 
+    private(set) var allowedRepository: String? = AccountDefaultsSyncPreference.load()
+
+    var relayRepository: String? {
+        guard fileURL != nil, AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return nil }
+        return GitHubRelay(accountId: ArcaVoiceApp.activeAccountId)?.repositoryScope
+    }
+
+    func allowsRelay(to repository: String) -> Bool {
+        allowedRepository == repository && relayRepository == repository
+    }
+
+    func setProjectSync(_ enabled: Bool) {
+        guard let repository = relayRepository else { return }
+        allowedRepository = enabled ? repository : nil
+        UserDefaults.standard.set(allowedRepository, forKey: AccountDefaultsSyncPreference.key)
+        if enabled { RelaySync.shared.scheduleSync(after: 0) }
+    }
+
+    private enum AccountDefaultsSyncPreference {
+        static var key: String {
+            AccountDefaults.key("chatProjectSyncRepository", accountId: ArcaVoiceApp.activeAccountId)
+        }
+        static func load() -> String? {
+            SidebarFixtureMode.isActive ? nil : UserDefaults.standard.string(forKey: key)
+        }
+    }
+
     /// Folds the other devices' copy in. Returns true when ours changed.
     @discardableResult
     func absorb(_ remote: ChatProjectsState) -> Bool {
@@ -243,24 +267,24 @@ final class ChatProjectsStore {
 
     // MARK: - Disk
 
-    private func commit(sync: Bool = true) {
+    private func commit() {
         save()
         rebuild()
-        if sync, persists { RelaySync.shared.scheduleSync() }
+        if fileURL != nil { RelaySync.shared.scheduleSync() }
     }
 
     private func save() {
-        guard persists else { return }
+        guard let fileURL else { return }
         do {
-            try FileManager.default.createDirectory(at: Self.fileURL.deletingLastPathComponent(),
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
-            try state.encoded().write(to: Self.fileURL, options: .atomic)
+            try state.encoded().write(to: fileURL, options: .atomic)
         } catch {
             NSLog("[ARCA chat projects] write failed: %@", "\(error)")
         }
     }
 
-    private static func load() -> ChatProjectsState {
+    private static func load(at fileURL: URL) -> ChatProjectsState {
         guard let data = try? Data(contentsOf: fileURL) else { return ChatProjectsState() }
         do {
             return try ChatProjectsState.decoded(from: data)
@@ -273,14 +297,31 @@ final class ChatProjectsStore {
         }
     }
 
-    static var fileURL: URL {
+    private static func fileURL(accountId: String) -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let base = support.appendingPathComponent(ArcaEdition.dataFolderName, isDirectory: true)
-        let accountId = AccountStore.currentAccountId()
         guard !AccountStore.isDefault(accountId) else { return base.appendingPathComponent("chat-projects.json") }
         return base.appendingPathComponent("accounts", isDirectory: true)
             .appendingPathComponent(accountId, isDirectory: true)
             .appendingPathComponent("chat-projects.json")
+    }
+}
+
+struct ChatSidebarLogSnapshot: Equatable {
+    let conversationID: String
+    let role: String
+    let text: String
+    let createdAt: Date
+    let project: String?
+    let hasImage: Bool
+
+    init(_ entry: ChatLogEntry) {
+        conversationID = entry.conversationId
+        role = entry.roleRaw
+        text = entry.text
+        createdAt = entry.createdAt
+        project = entry.projectName
+        hasImage = entry.imageData != nil
     }
 }

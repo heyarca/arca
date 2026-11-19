@@ -9,13 +9,17 @@ public struct GitHubRelay: Sendable {
     let repo: String
 
     /// nil when the device has no relay token/repo configured.
-    public init?() {
-        guard let token = KeychainStore.get(.github), !token.isEmpty,
-              let repo = UserDefaults.standard.string(forKey: "relayRepo"), !repo.isEmpty
+    public init?(accountId: String = AccountStore.currentAccountId()) {
+        guard let token = KeychainStore.get(.github, accountId: accountId), !token.isEmpty,
+              let repo = UserDefaults.standard.string(forKey: AccountDefaults.key("relayRepo", accountId: accountId)),
+              !repo.isEmpty
         else { return nil }
         self.token = token
         self.repo = repo
     }
+
+    /// GitHub owner/repository names are case-insensitive.
+    public var repositoryScope: String { repo.lowercased() }
 
     public struct Remote<T: Codable & Sendable>: Sendable {
         public var value: T?

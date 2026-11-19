@@ -527,9 +527,29 @@ struct SettingsView: View {
           "This is off by default on each device. If you turn it on, Arca sends and receives recent health records, including individual HRV readings, sleep summaries, focus records and meal entries through the GitHub repository configured for this app. Enable it only for a private repository you control. Turning it off does not remove previously synced data from the repository's history.")
     }
 
+    private var chatProjectSyncSection: some View {
+        let store = ChatProjectsStore.shared
+        let repo = store.relayRepository
+        return Section {
+            Toggle(L("채팅 프로젝트 동기화", "Sync chat projects"), isOn: Binding(
+                get: { repo.map { store.allowsRelay(to: $0) } ?? false },
+                set: { store.setProjectSync($0) }
+            ))
+            .disabled(repo == nil)
+        } footer: {
+            if let repo {
+                Text(L("프로젝트 이름과 이미 동기화한 채팅의 제목 및 배치를 \(repo) 저장소에 저장해요. 끄면 이전에 올린 데이터는 남아요.",
+                       "Stores project names and titles and placements for already-synced chats in \(repo). Turning this off stops future sync; it does not remove data already uploaded."))
+            } else {
+                Text(L("이 계정에 동기화 저장소가 설정되어 있지 않아요.", "No sync repository is configured for this account."))
+            }
+        }
+    }
+
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.
     @ViewBuilder private var fullSections: some View {
             accountSection
+            chatProjectSyncSection
             #if os(macOS)
 
             Section(L("외관", "Appearance")) {
