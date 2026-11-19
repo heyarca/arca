@@ -6,16 +6,17 @@ import ArcaVoiceKit
 /// The meeting's topic as a line glyph on a rounded ARCA-orange tile.
 struct LibraryTopicTile: View {
     let topic: LibraryCard.Topic
+    var capture: LibraryCard.Capture? = nil
     var size: CGFloat = 32
 
     var body: some View {
-        Image(systemName: topic.symbol)
+        Image(systemName: capture?.symbol ?? topic.symbol)
             .font(.system(size: size * 0.44, weight: .medium))
             .foregroundStyle(ArcaTheme.o1)
             .frame(width: size, height: size)
             .background(ArcaTheme.ember.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
-            .help(topic.label)
-            .accessibilityLabel(topic.label)
+            .help(capture?.label ?? topic.label)
+            .accessibilityLabel(capture?.label ?? topic.label)
     }
 }
 
@@ -30,8 +31,14 @@ struct LibraryParticipantStack: View {
     var body: some View {
         HStack(spacing: -size * 0.3) {
             ForEach(people.prefix(limit)) { person in
-                ProfileIdentityAvatar(name: person.name, photo: person.photoURL.flatMap(directory.photo),
-                                      personID: person.colorKey, size: size)
+                Group {
+                    if let photo = person.photoURL.flatMap(directory.photo) {
+                        Image(nsImage: photo).resizable().scaledToFill()
+                            .frame(width: size, height: size).clipShape(Circle())
+                    } else {
+                        ProfileIdentityAvatar(name: person.name, photo: nil, personID: person.colorKey, size: size)
+                    }
+                }
                     .overlay(Circle().stroke(ArcaTheme.surface, lineWidth: 2).padding(-1))
                     .task(id: person.photoURL) {
                         if let url = person.photoURL { await directory.loadPhoto(url) }
@@ -58,29 +65,33 @@ struct LibraryParticipantStack: View {
 final class LibraryPeopleDirectory {
     static let shared = LibraryPeopleDirectory()
 
-    private(set) var known: [LibraryCard.KnownPerson] = []
-    /// Downloaded once and shared, so scrolling the list never refetches a face.
-    private var photos: [String: Data] = [:]
-    private var photoRequests: Set<String> = []
+    private(set) var known: [LibraryCard.KnownPerson] = [] {
+        didSet { index = LibraryCard.PeopleIndex(known) }
+    }
+    private(set) var index = LibraryCard.PeopleIndex([])
+    private(set) var ownerEmails: [String] = []
+    private let photoCache = LibraryPhotoCache()
     private var loading = false
     private var loadedAt: Date?
+    #if DEBUG
+    private var previewOnly = false
+    #endif
 
-    func photo(_ url: String) -> Data? { photos[url] }
+    func photo(_ url: String) -> NSImage? { photoCache.image(url) }
 
     func loadPhoto(_ url: String) async {
-        guard photos[url] == nil, !photoRequests.contains(url), let remote = URL(string: url) else { return }
-        photoRequests.insert(url)
-        guard let (data, response) = try? await URLSession.shared.data(from: remote),
-              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-              NSImage(data: data) != nil else {
-            // Left in `photoRequests`: a broken photo stays initials instead of retrying per row.
-            return
-        }
-        photos[url] = data
+        #if DEBUG
+        guard !previewOnly else { return }
+        #endif
+        await photoCache.load(url)
     }
 
     /// Refreshes at most every ten minutes; a failed fetch keeps what was there.
     func loadIfNeeded() async {
+        #if DEBUG
+        guard !previewOnly else { return }
+        #endif
+        ownerEmails = [AccountStore.current().email, AccountDefaults.string("cloudAccountEmail")].compactMap { $0 }
         if loading { return }
         if let loadedAt, Date.now.timeIntervalSince(loadedAt) < 600 { return }
         loading = true
@@ -94,28 +105,11 @@ final class LibraryPeopleDirectory {
 
     #if DEBUG
     func setPreviewPeople(_ people: [LibraryCard.KnownPerson], photos: [String: Data]) {
+        previewOnly = true
         known = people
-        self.photos.merge(photos) { $1 }
-        loadedAt = .now
+        photoCache.setPreviewPhotos(photos)
     }
     #endif
 }
 
-extension LibraryCard {
-    /// Everything the Library card reads off a session, in one pass.
-    @MainActor
-    static func people(for session: RecordingSession, known: [KnownPerson]) -> [Person] {
-        var speakers: [String] = []
-        for segment in session.segments.sorted(by: { $0.start < $1.start }) {
-            if let key = segment.speakerKey, !speakers.contains(key) { speakers.append(key) }
-        }
-        let allPeople = people(participants: session.participants, speakerKeys: speakers,
-                               ownerName: RecordingCoordinator.ownerName, known: known)
-        let spokenIDs = Set(people(participants: [], speakerKeys: speakers,
-                                   ownerName: RecordingCoordinator.ownerName, known: known).map(\.id))
-        // Keep invitees, but let the people named in the transcript lead the card.
-        return allPeople.filter { spokenIDs.contains($0.id) }
-            + allPeople.filter { !spokenIDs.contains($0.id) }
-    }
-}
 #endif

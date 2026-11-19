@@ -332,8 +332,8 @@ private struct ChatImagePasteMonitor: NSViewRepresentable {
             if active, monitor == nil {
                 // Local monitors run on the main thread, before the field editor sees the key.
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    let isPaste = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-                        && event.charactersIgnoringModifiers?.lowercased() == "v"
+                    let isPaste = ChatImagePaste.isPasteShortcut(characters: event.characters,
+                                                                modifiers: event.modifierFlags)
                     let windowNumber = event.windowNumber
                     guard isPaste else { return event }
                     let handled = MainActor.assumeIsolated { self?.paste(inWindow: windowNumber) ?? false }
