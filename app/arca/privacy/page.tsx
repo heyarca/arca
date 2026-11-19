@@ -129,7 +129,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             GitHub 저장소를 설정한 뒤 설정에서 바이탈 동기화를 별도로 켜면 최근 건강 기록을 해당 저장소로 보내고
-            받습니다. 여기에는 측정 시각이 포함된 심박 변이도 측정값, 수면과 활동 요약, 집중 및 식사 기록이 들어갑니다. 기기마다 기본으로 꺼져 있습니다. Apple 건강 접근을 허용해도 이 설정은
+            받습니다. 여기에는 측정 시각이 포함된 심박 변이도 측정값, 수면과 활동 요약, 집중 및 식사 기록이 들어갑니다.
+            이 설정은 기기마다 기본으로 꺼져 있고 선택한 계정과 저장소에만 적용됩니다. Apple 건강 접근을 허용해도 이 설정은
             켜지지 않습니다. 끄면 이후 동기화는 멈추지만 이미 보낸 자료는 GitHub 변경 이력이나 받은 기기에 남을 수 있습니다.
           </li>
         </ul>
@@ -379,7 +380,8 @@ export default function PrivacyPage() {
             activity and nutrition on your iPhone to calculate your condition there. The current app does not send
             measurements it reads to AI providers in chat, advice or daily digests. If you configure a GitHub
             repository and separately enable vitals sync, the app exchanges recent health records through that
-            repository, including timestamped HRV readings, sleep and activity summaries, focus and meal records. This is off by default on each device. Turning it off
+            repository, including timestamped HRV readings, sleep and activity summaries, focus and meal records.
+            This is off by default on each device and applies only to the selected account and repository. Turning it off
             stops future sync; existing records may remain in GitHub history or on devices that received them.
           </li>
           <li>

@@ -49,8 +49,25 @@ final class VitalsEngine {
     private(set) var isEnabled = true
     private(set) var pollMinutes = 10
     private(set) var writeToHealth = true
-    private(set) var shareToRelay = false
-    static let relayConsentKey = "vitalsGitHubSyncConsent"
+    static let relayConsentKey = "vitalsGitHubSyncDestination"
+
+    private var shareToRelay: Bool {
+        guard let consent = defaults.string(forKey: Self.relayConsentKey), !consent.isEmpty else { return false }
+        return Self.configuredRelayScope == consent
+    }
+
+    static var configuredRelayScope: String? {
+        guard let relay = GitHubRelay(accountId: ArcaVoiceApp.activeAccountId) else { return nil }
+        return relayScope(for: relay)
+    }
+
+    static func relayScope(for relay: GitHubRelay) -> String {
+        "\(ArcaVoiceApp.activeAccountId):\(relay.repositoryScope)"
+    }
+
+    func canShare(to relay: GitHubRelay) -> Bool {
+        isEnabled && shareToRelay && defaults.string(forKey: Self.relayConsentKey) == Self.relayScope(for: relay)
+    }
 
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -91,7 +108,6 @@ final class VitalsEngine {
         isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
         pollMinutes = defaults.object(forKey: Keys.pollMinutes) as? Int ?? 10
         writeToHealth = defaults.object(forKey: Keys.writeToHealth) as? Bool ?? true
-        shareToRelay = defaults.bool(forKey: Self.relayConsentKey)
     }
 
     func setEnabled(_ enabled: Bool) {

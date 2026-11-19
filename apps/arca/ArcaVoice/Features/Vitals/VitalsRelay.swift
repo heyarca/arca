@@ -21,13 +21,13 @@ enum VitalsRelay {
     /// One pull → merge → push round. Returns true when a pull changed a local
     /// file, so the caller knows to reload the UI.
     @discardableResult
-    static func sync(relay: GitHubRelay, deviceName: String,
+    static func sync(relay: GitHubRelay, scope: String, deviceName: String,
                      now: Date = .now, calendar: Calendar = .current,
                      isAllowed: () -> Bool) async -> Bool {
         guard isAllowed() else { return false }
         let defaults = UserDefaults.standard
-        var pulledShas = (defaults.dictionary(forKey: pulledShasKey) as? [String: String]) ?? [:]
-        var pushedHashes = (defaults.dictionary(forKey: pushedHashesKey) as? [String: String]) ?? [:]
+        var pulledShas = (defaults.dictionary(forKey: pulledShasKey + "." + scope) as? [String: String]) ?? [:]
+        var pushedHashes = (defaults.dictionary(forKey: pushedHashesKey + "." + scope) as? [String: String]) ?? [:]
 
         guard let listing = try? await relay.listDirectory(path: directory) else { return false }
         var remoteShaByName: [String: String] = [:]
@@ -44,7 +44,7 @@ enum VitalsRelay {
             if VitalsEngine.mergeRelayed(value) { changedLocally = true }
             pulledShas[entry.name] = entry.sha
         }
-        defaults.set(pulledShas, forKey: pulledShasKey)
+        defaults.set(pulledShas, forKey: pulledShasKey + "." + scope)
 
         // Push recent local days whose content actually changed. The fingerprint
         // covers what other devices read and excludes `updatedAt` and the
@@ -67,8 +67,8 @@ enum VitalsRelay {
                 continue
             }
         }
-        defaults.set(pushedHashes, forKey: pushedHashesKey)
-        defaults.set(pulledShas, forKey: pulledShasKey)
+        defaults.set(pushedHashes, forKey: pushedHashesKey + "." + scope)
+        defaults.set(pulledShas, forKey: pulledShasKey + "." + scope)
         return changedLocally
     }
 }

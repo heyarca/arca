@@ -334,8 +334,9 @@ final class RelaySync {
     private func syncVitals(relay: GitHubRelay) async {
         let engine = VitalsEngine.shared
         guard !ArcaEdition.isBeta else { return }
-        let changed = await VitalsRelay.sync(relay: relay, deviceName: Self.deviceName) {
-            engine.isEnabled && engine.shareToRelay
+        let changed = await VitalsRelay.sync(relay: relay, scope: VitalsEngine.relayScope(for: relay),
+                                             deviceName: Self.deviceName) {
+            engine.canShare(to: relay)
         }
         if changed { engine.reloadAfterRelay() }
     }
