@@ -1,6 +1,0 @@
-{"type":"system","subtype":"init","model":"claude-sonnet-5","session_id":"s1"}
-{"type":"assistant","message":{"content":[{"type":"text","text":"README를 고칠게요."}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/tmp/r/README.md"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git commit -am 'add hello'"}}]}}
-{"type":"result","subtype":"success","is_error":false,"result":"README에 Hello 섹션을 추가하고 커밋했어요.","total_cost_usd":0.012}

@@ -23,3 +23,20 @@ test("post sends bearer token and returns the row", async () => {
   const r = await new Relay("https://x", "tok", fake).post({ kind: "ack", actor: "coordinator", payload: {} });
   assert.equal(auth, "Bearer tok"); assert.equal(r.id, 9);
 });
+
+test("idempotent replies retry transient failures but not permanent rejections", async () => {
+  let posts = 0;
+  const fake: typeof fetch = async (_url, init) => {
+    assert.equal(init?.redirect, "error");
+    assert.equal(JSON.parse(String(init?.body)).clientId, "test-id");
+    return ++posts === 1 ? new Response(null, { status: 503 }) : new Response(null, { status: 401 });
+  };
+  const relay = new Relay("https://relay.invalid", "synthetic-token", fake, { backoffMs: () => 0 });
+  await assert.rejects(relay.post({ kind: "ack", actor: "coordinator", payload: {}, clientId: "test-id" }), /HTTP 401/);
+  assert.equal(posts, 2);
+});
+
+test("runner tokens are accepted only for an HTTPS relay origin", () => {
+  assert.throws(() => new Relay("http://relay.invalid", "synthetic-token"), /HTTPS origin/);
+  assert.throws(() => new Relay("https://relay.invalid/subpath", "synthetic-token"), /HTTPS origin/);
+});
