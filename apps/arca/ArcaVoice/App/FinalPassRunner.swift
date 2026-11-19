@@ -101,8 +101,10 @@ enum FinalPassRunner {
         announceFailure: Bool = false,
         urgent: Bool = false
     ) {
+        let accountId = ArcaVoiceApp.activeAccountId
+        // A selection change does not reopen the recording store until relaunch.
+        guard AccountStore.currentAccountId() == accountId else { return }
         let dir = record.directoryName
-        let accountId = AccountStore.currentAccountId()
         guard inFlight[dir] == nil else {
             DebugTrace.log("final pass: already running for \(dir), skipping")
             return
@@ -176,7 +178,7 @@ enum FinalPassRunner {
                           ownerName: ownerName, languageHints: languageHints,
                           rosterSnapshots: rosterSnapshots,
                           recordingStartedAt: recordingStartedAt, engine: engine,
-                          announceFailure: announceFailure)
+                          announceFailure: announceFailure, token: token, accountId: accountId)
         }
     }
 
@@ -315,7 +317,7 @@ enum FinalPassRunner {
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         guard let pipeline = EngineFactory.processingPipeline(
-            engine: engine, includeOnDeviceFallback: !hasUsableLive) else {
+            engine: engine, includeOnDeviceFallback: !hasUsableLive, accountId: accountId) else {
             await summarizeLiveTranscriptOnly(record: record, ownerName: ownerName)
             return
         }
@@ -934,7 +936,8 @@ enum FinalPassRunner {
                       languageHints: [String],
                       engine: TranscriptionEngine? = nil,
                       userInitiated: Bool = false) -> Bool {
-        guard record.state != .recording,
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              record.state != .recording,
               record.directoryName != AppServices.shared.coordinator.activeDirectoryName else { return false }
         // Running, unless it has stopped moving: a pass suspended mid-upload
         // never resumes on its own, and it used to hold the slot forever, so
