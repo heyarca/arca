@@ -677,13 +677,13 @@ export const connectHandles = pgTable(
 
 // Arca Max (M1): append-only event log + projects + runners. See docs/max and drizzle/0009_arca_max.sql.
 export const maxProjects = pgTable("max_projects", {
-  id: text("id").primaryKey(), // slug, e.g. "ring"
+  id: text("id").notNull(), // slug, e.g. "ring"
   userId: uuid("user_id").notNull().references(() => users.id),
   name: text("name").notNull(),
   aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
   summary: text("summary").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [primaryKey({ name: "max_projects_pkey", columns: [t.userId, t.id] })]);
 
 export const maxEvents = pgTable(
   "max_events",
