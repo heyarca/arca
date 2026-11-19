@@ -151,8 +151,7 @@ public enum LibraryCard {
         guard let paragraph else { return nil }
         let sentences = splitSentences(paragraph)
         guard var line = sentences.first else { return nil }
-        // The opener usually says who met and about what; the next sentence
-        // says where it landed. Keep both when they fit the card's lines.
+        // Take the first two sentences, then truncate the combined text to the card's limit.
         if sentences.count > 1 { line += " " + sentences[1] }
         if line.count > maxLength {
             line = String(line.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "…"
