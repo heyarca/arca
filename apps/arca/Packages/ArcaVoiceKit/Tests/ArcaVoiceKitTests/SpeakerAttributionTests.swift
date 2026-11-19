@@ -128,6 +128,11 @@ private func audioFile() throws -> URL {
             hints: TranscriptHints(vocabulary: vocabulary), speakerParticipants: candidates)
         #expect(output.speakersAttributed)
         #expect(output.transcript.turns.map(\.speakerKey) == ["Other"])
+
+        // The legacy caller (including iPhone) doesn't override the vocabulary.
+        let legacy = try await pipeline.process(files: [.microphone: mic], ownerName: "Owner",
+            hints: TranscriptHints(vocabulary: vocabulary))
+        #expect(legacy.transcript.turns.map(\.speakerKey) == ["Rowan"])
     }
 
     @Test func namesComeBackOnTheTranscriptAndSameSpeakerLinesRegroup() async throws {

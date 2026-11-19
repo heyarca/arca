@@ -606,13 +606,17 @@ final class RecordingCoordinator {
         // counting timer while the files are folded and saved.
         Task { await liveActivity.end() }
         #endif
+        #if os(macOS)
         // A calendar invite is not an observed or asserted attendee.
-        let assertedNames = plannedParticipants.speakerCandidates(excluding: ownerName)
+        let plannedRosterNames = plannedParticipants.speakerCandidates(excluding: ownerName)
+        #else
+        let plannedRosterNames = plannedParticipants.map(\.name)
+        #endif
         var rosterSnapshots: [RosterSnapshot] = []
-        if !assertedNames.isEmpty {
+        if !plannedRosterNames.isEmpty {
             rosterSnapshots.append(RosterSnapshot(
                 capturedAt: startedAtSnapshot,
-                roster: MeetingRoster(participants: assertedNames, activeSpeaker: nil)))
+                roster: MeetingRoster(participants: plannedRosterNames, activeSpeaker: nil)))
         }
         #if os(macOS)
         rosterSnapshots.append(contentsOf: rosterWatcher.stop())

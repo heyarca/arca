@@ -125,14 +125,21 @@ enum FinalPassRunner {
 
         do {
             let rosterNames = RosterNameMapper.participantNames(in: rosterSnapshots, ownerName: ownerName)
+            #if os(macOS)
             let assertedNames = record.participants.speakerCandidates(excluding: ownerName)
             let inviteVocabulary = record.participants.vocabulary(excluding: ownerName)
+            let spellingNames = rosterNames + inviteVocabulary.filter { !rosterNames.contains($0) }
+            let speakerParticipants: [String]? = rosterNames + assertedNames.filter { !rosterNames.contains($0) }
+            #else
+            let spellingNames = rosterNames
+            let speakerParticipants: [String]? = nil
+            #endif
             let output = try await pipeline.process(
                 files: files,
                 ownerName: ownerName,
-                hints: TranscriptHints(vocabulary: rosterNames + inviteVocabulary.filter { !rosterNames.contains($0) },
+                hints: TranscriptHints(vocabulary: spellingNames,
                                        languageCodes: languageHints, keyterms: BrainClient.cachedContext?.glossary ?? []),
-                speakerParticipants: rosterNames + assertedNames.filter { !rosterNames.contains($0) },
+                speakerParticipants: speakerParticipants,
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback)
 
@@ -473,11 +480,15 @@ enum FinalPassRunner {
         guard segments.count >= 2, segments.allSatisfy({ $0.speakerKey == nil }),
               let attributor = EngineFactory.speakerAttributor() else { return }
         let transcript = SessionResummarizer.transcript(from: record)
+        #if os(macOS)
+        let participants = record.participants.speakerCandidates(excluding: ownerName)
+        #else
+        let participants = record.participants.map(\.name)
+        #endif
         do {
             let names = try await attributor.speakers(
                 for: transcript,
-                context: SpeakerContext(ownerName: ownerName,
-                    participants: record.participants.speakerCandidates(excluding: ownerName)))
+                context: SpeakerContext(ownerName: ownerName, participants: participants))
             applySpeakerNames(names, to: record)
         } catch {
             DebugTrace.log("speakers: attribution skipped for \(record.directoryName) — \(error.localizedDescription)")
