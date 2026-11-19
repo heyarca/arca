@@ -291,8 +291,18 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile,
-                                                    cacheKey: cacheKey)
+            #if os(macOS)
+            if auth == .arcaCloud, urlSession === URLSession.shared,
+               let protected = try await ArcaCloudProofTransport.uploadTranscription(request, bodyFile: bodyFile) {
+                (data, response) = protected
+            } else {
+                (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile, cacheKey: cacheKey)
+            }
+            #else
+            // iOS background URLSession follows redirects without consulting
+            // a delegate. Never attach a reusable device proof to that path.
+            (data, response) = try await uploadFile(urlSession, for: request, bodyFile: bodyFile, cacheKey: cacheKey)
+            #endif
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw OpenAITranscriptionError.transport(error)

@@ -150,13 +150,10 @@ public enum ArcaCloud {
 
     private static func enroll() async -> Bool {
         let url = baseURL.appendingPathComponent("enroll")
-        let accountOrigin = ArcaConfig.cloudBaseURL
-        guard url.scheme == "https", accountOrigin.scheme == "https",
-              url.host == accountOrigin.host, url.port == accountOrigin.port,
-              let proof = await ArcaCloudAccount.linkCode() else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(proof)", forHTTPHeaderField: "Authorization")
+        guard ArcaCloudProofTransport.matches(request, scope: .enroll),
+              let proof = await ArcaCloudAccount.linkCode() else { return false }
         if let existing = inviteToken {
             request.setValue(existing, forHTTPHeaderField: "x-arca-token")
         }
@@ -173,22 +170,13 @@ public enum ArcaCloud {
             return false
         }
         do {
-            let (data, response) = try await URLSession.shared.upload(for: request, from: payload, delegate: EnrollmentRedirectPolicy())
+            let (data, response) = try await ArcaCloudProofTransport.enroll(request, body: payload, proof: proof)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let code = json["code"] as? String else { return false }
             return setInviteToken(code) != nil
         } catch {
             return false
-        }
-    }
-
-    private final class EnrollmentRedirectPolicy: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest,
-                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-            completionHandler(nil)
         }
     }
 
