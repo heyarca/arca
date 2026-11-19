@@ -29,7 +29,8 @@ enum VitalsRelay {
         var pulledShas = (defaults.dictionary(forKey: pulledShasKey + "." + scope) as? [String: String]) ?? [:]
         var pushedHashes = (defaults.dictionary(forKey: pushedHashesKey + "." + scope) as? [String: String]) ?? [:]
 
-        guard let listing = try? await relay.listDirectory(path: directory) else { return false }
+        guard let listing = try? await relay.listDirectory(path: directory),
+              isAllowed() else { return false }
         var remoteShaByName: [String: String] = [:]
         for entry in listing { remoteShaByName[entry.name] = entry.sha }
 
@@ -46,6 +47,7 @@ enum VitalsRelay {
         }
         defaults.set(pulledShas, forKey: pulledShasKey + "." + scope)
 
+        guard isAllowed() else { return changedLocally }
         // Push recent local days whose content actually changed. The fingerprint
         // covers what other devices read and excludes `updatedAt` and the
         // all-day counters, so a quiet day costs zero commits.
@@ -59,6 +61,7 @@ enum VitalsRelay {
                 let newSha = try await relay.push(day, path: "\(directory)/\(filename)",
                                                   sha: remoteShaByName[filename],
                                                   message: "vitals sync from \(deviceName)")
+                guard isAllowed() else { return changedLocally }
                 pushedHashes[filename] = digest
                 pulledShas[filename] = newSha
             } catch {

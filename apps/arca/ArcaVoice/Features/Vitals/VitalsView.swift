@@ -10,6 +10,7 @@ import ArcaVoiceKit
 struct VitalsView: View {
     @State private var vitals = VitalsEngine.shared
     @State private var measureSeconds = 180
+    @AppStorage(AccountStore.currentAccountIdKey) private var selectedAccountId = AccountStore.defaultAccountId
 
     #if DEBUG && os(macOS)
     private var previewCoach: VitalsCoachResult?
@@ -44,6 +45,16 @@ struct VitalsView: View {
     private var scores: VitalsScores { today?.scores ?? VitalsScores() }
 
     var body: some View {
+        if selectedAccountId == ArcaVoiceApp.activeAccountId {
+            vitalsContent
+        } else {
+            Text(L("새 계정에서 바이탈을 보려면 Arca를 다시 시작하세요.",
+                   "Restart Arca to view vitals for the selected account."))
+                .padding(ArcaSpacing.xl)
+        }
+    }
+
+    private var vitalsContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ArcaSpacing.lg) {
                 if vitals.needsPermissionPrompt {

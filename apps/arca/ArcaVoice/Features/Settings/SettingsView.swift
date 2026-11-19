@@ -518,8 +518,12 @@ struct SettingsView: View {
         } header: {
             Text(L("바이탈", "Vitals"))
         } footer: {
-            Text(vitalsFooterText)
+            Text(currentAccount.id == ArcaVoiceApp.activeAccountId
+                 ? vitalsFooterText
+                 : L("계정을 바꾸려면 Arca를 다시 시작하세요. 그때까지 바이탈 설정과 동기화가 멈춰요.",
+                     "Restart Arca to switch accounts. Vitals settings and sync are paused until then."))
         }
+        .disabled(currentAccount.id != ArcaVoiceApp.activeAccountId)
         .onChange(of: vitalsEnabled) { _, value in VitalsEngine.shared.setEnabled(value) }
         .onChange(of: vitalsPollMinutes) { _, _ in VitalsEngine.shared.applySettings() }
         .onChange(of: vitalsWriteToHealth) { _, _ in VitalsEngine.shared.applySettings() }
