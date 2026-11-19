@@ -4,8 +4,7 @@ import ApplicationServices
 import ArcaVoiceKit
 
 /// Walks Zoom's or the browser's accessibility tree into `MeetingAXRoster`
-/// nodes. Free and instant next to a vision read, so it can look every few
-/// seconds — often enough to catch the active speaker on most turns.
+/// nodes. Its cross-process cost has not been measured on a real call.
 /// Needs the Accessibility grant ARCA already asks for; without it this
 /// quietly returns nil and the screenshot reader carries on alone.
 ///

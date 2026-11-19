@@ -32,6 +32,15 @@ import Testing
         #expect(best?.title == "Roadmap call")
     }
 
+    @Test func phoneCalendarSelectorsKeepTheirExistingTieBreaks() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        let earlier = CalendarEventInfo(title: "Earlier", start: now.addingTimeInterval(-120), end: now.addingTimeInterval(120))
+        let later = CalendarEventInfo(title: "Later", start: now.addingTimeInterval(-60), end: now.addingTimeInterval(120))
+        let events = [later, earlier]
+        #expect(CalendarOverlapScorer.currentOrNext(in: events, at: now)?.title == "Later")
+        #expect(CalendarOverlapScorer.bestEvent(overlapping: events, start: now, end: now.addingTimeInterval(60))?.title == "Earlier")
+    }
+
     @Test func summaryLoopReturnsPerRecipientResults() async {
         struct Boom: Error, LocalizedError {
             var errorDescription: String? { "blocked" }

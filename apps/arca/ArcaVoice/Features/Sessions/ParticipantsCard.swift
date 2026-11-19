@@ -1,17 +1,24 @@
 import SwiftUI
 import ArcaVoiceKit
 
+#if os(macOS)
+typealias SessionParticipant = MacSessionParticipant
+#else
 struct SessionParticipant: Identifiable, Hashable {
     var id: String { email?.lowercased() ?? name.lowercased() }
     var name: String
     var email: String?
     var isSegmentSpeaker: Bool
 }
+#endif
 
 struct SpeakerEditRequest: Identifiable, Equatable {
     enum Mode: Equatable {
         case existing(oldName: String)
         case suggestion(attendee: CalendarAttendeeInfo)
+        #if os(macOS)
+        case planned(id: String)
+        #endif
     }
 
     let id = UUID()
@@ -27,7 +34,14 @@ struct ParticipantsCard: View {
     let sessionStart: Date
     let sessionEnd: Date
     let onSaveSpeaker: (String, String, String?) -> Void
+    #if os(macOS)
+    var meetingApp: String? = nil
+    var onSaveCalendarSuggestion: (MeetingParticipant, String?) -> Void = { _, _ in }
+    var onEditPlannedParticipant: (String, String, String?) -> Void = { _, _, _ in }
+    var onRemoveCalendarParticipant: (Set<String>) -> Void = { _ in }
+    #else
     let onAddParticipantOnly: (String, String) -> Void
+    #endif
 
     @State private var editRequest: SpeakerEditRequest?
     @State private var isFetching = false
@@ -88,16 +102,44 @@ struct ParticipantsCard: View {
                 HStack(spacing: 8) {
                     ForEach(participants) { participant in
                         Button {
+                            var mode = SpeakerEditRequest.Mode.existing(oldName: participant.name)
+                            #if os(macOS)
+                            if let id = participant.plannedParticipantID { mode = .planned(id: id) }
+                            let email = participant.emailForEditing
+                            #else
+                            let email = participant.email
+                            #endif
                             editRequest = SpeakerEditRequest(
-                                mode: .existing(oldName: participant.name),
+                                mode: mode,
                                 name: participant.name,
-                                email: participant.email ?? "",
+                                email: email ?? "",
                                 selectedSpeakerName: participant.name
                             )
                         } label: {
                             participantChip(participant)
                         }
                         .buttonStyle(.arcaPress)
+                        #if os(macOS)
+                        .contentShape(Capsule())
+                        .arcaInteractiveCursor()
+                        #endif
+                        #if os(macOS)
+                        if participant.hasCalendarFields, let id = participant.plannedParticipantID {
+                            Button {
+                                onRemoveCalendarParticipant([id])
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                                    .foregroundStyle(ArcaTheme.dim)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .arcaInteractiveCursor()
+                            .help(L("캘린더 참가자 빼기", "Remove calendar participant"))
+                            .accessibilityLabel(L("캘린더 참가자 \(participant.name) 빼기", "Remove calendar participant \(participant.name)"))
+                        }
+                        #endif
                     }
                 }
             }
@@ -118,11 +160,16 @@ struct ParticipantsCard: View {
                     HStack(spacing: 8) {
                         ForEach(suggestedEvent.attendees, id: \.self) { attendee in
                             Button {
+                                #if os(macOS)
+                                let initialSpeaker: String? = nil
+                                #else
+                                let initialSpeaker = speakerNames.first
+                                #endif
                                 editRequest = SpeakerEditRequest(
                                     mode: .suggestion(attendee: attendee),
                                     name: attendee.displayName ?? attendee.email,
                                     email: attendee.email,
-                                    selectedSpeakerName: speakerNames.first
+                                    selectedSpeakerName: initialSpeaker
                                 )
                             } label: {
                                 suggestionChip(attendee)
@@ -175,6 +222,7 @@ struct ParticipantsCard: View {
         }
         #if os(macOS)
         .buttonStyle(.plain)
+        .contentShape(Capsule())
         .arcaInteractiveCursor()
         #endif
         .disabled(isFetching)
@@ -187,8 +235,15 @@ struct ParticipantsCard: View {
                 Circle()
                     .fill(SessionSpeakerStyle.color(for: participant.name))
                     .frame(width: 8, height: 8)
-                Text(participant.name)
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(participant.name)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
+                    if participant.hasCalendarFields {
+                        Label(L("캘린더에서 불러옴", "From calendar"), systemImage: "calendar")
+                            .arcaTypography(size: 11, lineHeight: 14)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                }
                 if participant.email != nil {
                     Image(systemName: "envelope.fill")
                         .font(.system(size: 12))
@@ -259,7 +314,7 @@ struct ParticipantsCard: View {
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         var card = Self(participants: participants, speakerNames: participants.map(\.name),
                         sessionStart: date, sessionEnd: date.addingTimeInterval(1800),
-                        onSaveSpeaker: { _, _, _ in }, onAddParticipantOnly: { _, _ in })
+                        onSaveSpeaker: { _, _, _ in })
         card._isFetching = State(initialValue: isFetching)
         card._calendarError = State(initialValue: calendarError)
         card._suggestedEvent = State(initialValue: suggestedEvent)
@@ -281,9 +336,20 @@ struct ParticipantsCard: View {
             }
             do {
                 let events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
-                guard let best = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd) else {
+                #if os(macOS)
+                let selected = CalendarOverlapScorer.meetingForRecordedSession(
+                    in: events, start: sessionStart, end: sessionEnd, meetingApp: meetingApp)
+                #else
+                let selected = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd)
+                #endif
+                guard let best = selected else {
+                    #if os(macOS)
+                    calendarError = L("이 녹음과 겹치는 일정 하나를 확실히 고르지 못했어요.",
+                                      "Couldn't identify a single calendar event for this recording.")
+                    #else
                     calendarError = L("이 녹음과 겹치는 일정을 찾지 못했어요.",
                                       "Couldn't find a calendar event overlapping this recording.")
+                    #endif
                     return
                 }
                 suggestedEvent = best
@@ -305,12 +371,21 @@ struct ParticipantsCard: View {
         switch request.mode {
         case .existing(let oldName):
             onSaveSpeaker(oldName, name, email.isEmpty ? nil : email)
+        #if os(macOS)
+        case .planned(let id):
+            onEditPlannedParticipant(id, name, email.isEmpty ? nil : email)
+        case .suggestion(let attendee):
+            let original = MeetingParticipant(name: attendee.displayName ?? attendee.email,
+                                              email: attendee.email, origin: .calendar)
+            onSaveCalendarSuggestion(original.editing(name: name, email: email), request.selectedSpeakerName)
+        #else
         case .suggestion:
             if let selected = request.selectedSpeakerName, !selected.isEmpty {
                 onSaveSpeaker(selected, name, email.isEmpty ? nil : email)
             } else if !email.isEmpty {
                 onAddParticipantOnly(name, email)
             }
+        #endif
         }
         editRequest = nil
     }
@@ -322,10 +397,17 @@ struct SpeakerAssignmentPopover: View {
     let onCancel: () -> Void
     let onSave: (SpeakerEditRequest) -> Void
 
+    #if os(macOS)
+    private var title: String {
+        if case .planned = request.mode { return L("참가자 편집", "Edit participant") }
+        return L("화자 정하기", "Assign speaker")
+    }
+    #endif
+
     var body: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 16) {
-            Text(L("화자 정하기", "Assign speaker"))
+            Text(title)
                 .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
 
             if case .suggestion = request.mode {

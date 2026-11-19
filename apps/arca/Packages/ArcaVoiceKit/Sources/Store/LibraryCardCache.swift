@@ -30,7 +30,7 @@ public final class LibraryCardCache {
         if var entry = entries[session.id], entry.updatedAt == session.updatedAt {
             if entry.directoryID != index.id || entry.ownerName != ownerName || entry.ownerEmails != ownerEmails {
                 entry.card.people = LibraryCard.people(participants: entry.participants, speakerKeys: entry.speakers,
-                                                       ownerName: ownerName, index: index, ownerEmails: ownerEmails)
+                                                       ownerName: ownerName, index: index, ownerEmails: ownerEmails, speakersFirst: true)
                 entry.directoryID = index.id
                 entry.ownerName = ownerName
                 entry.ownerEmails = ownerEmails
@@ -53,7 +53,7 @@ public final class LibraryCardCache {
         let participants = session.participants
         let card = Card(title: title, lead: lead, summary: summary, topic: LibraryCard.topic(title: title, gist: lead),
                         people: LibraryCard.people(participants: participants, speakerKeys: speakers,
-                                                   ownerName: ownerName, index: index, ownerEmails: ownerEmails))
+                                                   ownerName: ownerName, index: index, ownerEmails: ownerEmails, speakersFirst: true))
         entries[session.id] = Entry(updatedAt: session.updatedAt, speakers: speakers, participants: participants,
                                    directoryID: index.id, ownerName: ownerName, ownerEmails: ownerEmails, card: card)
         return card

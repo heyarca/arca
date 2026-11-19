@@ -93,6 +93,12 @@ final class ParticipantPrep {
     }
 
     func remove(_ id: String) {
+        #if os(macOS)
+        if let row = participants.first(where: { $0.id == id }), row.origin == .calendar || row.isCalendarAddress {
+            participants = participants.removingCalendarFields(for: [id])
+            return
+        }
+        #endif
         participants.removeAll { $0.id == id }
     }
 
@@ -100,7 +106,7 @@ final class ParticipantPrep {
     ///
     /// Works on both platforms — the calendar is the only participant source the
     /// iPhone has, since it can't see a meeting app's window.
-    func pullFromCalendar(ownerName: String) async {
+    func pullFromCalendar(ownerName: String, meetingApp: String? = nil, at recordingStart: Date? = nil) async {
         guard let reader = ComposioCalendarReader.fromArcaConfig() else {
             status = L("설정 → 커넥터에서 캘린더를 연결하면 불러올 수 있어요.",
                        "Connect a calendar in Settings → Connectors to pull names.")
@@ -108,14 +114,19 @@ final class ParticipantPrep {
         }
         isPulling = true
         defer { isPulling = false }
-        let now = Date.now
+        let now = recordingStart ?? Date.now
         do {
             // A window either side of now: the running meeting and the one about
             // to start both have to be candidates.
             let events = try await reader.eventsOverlapping(
                 start: now.addingTimeInterval(-4 * 3600),
                 end: now.addingTimeInterval(4 * 3600))
-            guard let event = CalendarOverlapScorer.currentOrNext(in: events, at: now) else {
+            #if os(macOS)
+            let selectedEvent = CalendarOverlapScorer.meetingForRecording(in: events, at: now, meetingApp: meetingApp)
+            #else
+            let selectedEvent = CalendarOverlapScorer.currentOrNext(in: events, at: now)
+            #endif
+            guard let event = selectedEvent else {
                 status = L("지금 잡힌 회의를 찾지 못했어요.",
                            "Couldn't find a meeting around now.")
                 return
@@ -182,6 +193,9 @@ final class ParticipantPrep {
 struct ParticipantPrepView: View {
     @Bindable var prep: ParticipantPrep
     let meetingLabel: String?
+    #if os(macOS)
+    var meetingApp: String? = nil
+    #endif
     let ownerName: String
     let onStart: () -> Void
     let onCancel: () -> Void
@@ -240,7 +254,7 @@ struct ParticipantPrepView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    Task { await prep.pullFromCalendar(ownerName: ownerName) }
+                    Task { await prep.pullFromCalendar(ownerName: ownerName, meetingApp: meetingApp) }
                 } label: {
                     Label(L("캘린더에서 불러오기", "From calendar"), systemImage: "calendar.badge.plus")
                 }
@@ -361,12 +375,21 @@ private struct ParticipantChips: View {
                         #else
                         .font(.system(.callout, design: .rounded, weight: .medium))
                         #endif
+                    #if os(macOS)
+                    if participant.origin == .calendar || participant.emailOrigin == .calendar {
+                        Text(L("캘린더", "Calendar"))
+                            .arcaTypography(size: 11, lineHeight: 14)
+                            .foregroundStyle(ArcaTheme.dim)
+                    }
+                    #endif
                     Button {
                         onRemove(participant.id)
                     } label: {
                         Image(systemName: "xmark")
                             #if os(macOS)
                             .font(ArcaFont.font(8, weight: .bold))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Circle())
                             #else
                             .font(.system(size: 8, weight: .bold))
                             #endif

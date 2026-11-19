@@ -44,6 +44,64 @@ final class LibraryCardTests: XCTestCase {
         session.title = "After eviction"
         XCTAssertEqual(cache.card(for: session, index: known, ownerName: "Owner").title, "After eviction")
     }
+
+    @MainActor
+    func testCardCachePrioritizesSpeakersWithoutGuessingAmbiguousInvitee() throws {
+        let container = try ModelContainer(for: RecordingSession.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let session = RecordingSession(title: "Design meeting", source: .macMeeting)
+        container.mainContext.insert(session)
+        session.participants = [
+            .init(name: "Invite Only"),
+            .init(name: "Alex Quinn", email: "invite@example.com"),
+            .init(name: "Rowan Kim", email: "rowan@example.com"),
+        ]
+        session.segments = [
+            StoredSegment(text: "First", start: 0, end: 1, channel: .microphone, speakerKey: "Rowan", isFinal: true),
+            StoredSegment(text: "Second", start: 1, end: 2, channel: .microphone, speakerKey: "Alex Quinn", isFinal: true),
+            StoredSegment(text: "Third", start: 2, end: 3, channel: .microphone, speakerKey: "Taylor Lake", isFinal: true),
+        ]
+        let cache = LibraryCardCache()
+        let namesakes: [LibraryCard.KnownPerson] = [
+            .init(id: "unrelated-alex", name: "Alex Quinn", emails: ["other@example.com"], photoURL: "https://example.com/other.jpg"),
+            .init(id: "invited-alex", name: "Alex Quinn", emails: ["invite@example.com"], photoURL: "https://example.com/invite.jpg"),
+        ]
+        for photoURL in [nil, "https://example.com/rowan.jpg"] as [String?] {
+            let rowan = LibraryCard.KnownPerson(id: "rowan-kim", name: "Rowan Kim", emails: ["rowan@example.com"], photoURL: photoURL)
+            let index = LibraryCard.PeopleIndex(namesakes + [rowan])
+            let people = cache.card(for: session, index: index, ownerName: "Owner").people
+            XCTAssertEqual(people.map(\.name), ["Rowan Kim", "Taylor Lake", "Invite Only", "Alex Quinn"])
+            XCTAssertEqual(people.first?.email, "rowan@example.com")
+            XCTAssertEqual(people.first?.photoURL, photoURL)
+            XCTAssertEqual(people.last?.id, "invited-alex")
+            XCTAssertEqual(people.last?.email, "invite@example.com")
+            XCTAssertEqual(people.last?.photoURL, "https://example.com/invite.jpg")
+        }
+    }
+
+    @MainActor
+    func testCardCacheSeparatesAMatchingSpeakerFromAnInviteWithAConflictingAddress() throws {
+        let container = try ModelContainer(for: RecordingSession.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let session = RecordingSession(title: "Design meeting", source: .macMeeting)
+        container.mainContext.insert(session)
+        session.participants = [.init(name: "Rowan Kim", email: "unrelated@example.invalid", origin: .calendar)]
+        session.segments = [
+            StoredSegment(text: "Hello", start: 0, end: 1, channel: .microphone, speakerKey: "Rowan Kim", isFinal: true),
+        ]
+        let cache = LibraryCardCache()
+        for photo in ["https://example.invalid/initial.jpg", "https://example.invalid/refreshed.jpg"] {
+            let index = LibraryCard.PeopleIndex([
+                .init(id: "r", name: "Rowan Kim", emails: ["known@example.invalid"], photoURL: photo),
+            ])
+            let people = cache.card(for: session, index: index, ownerName: "Owner").people
+            XCTAssertEqual(people.map(\.name), ["Rowan Kim", "Rowan Kim"])
+            XCTAssertEqual(Set(people.map(\.id)).count, 2)
+            XCTAssertEqual(people.first?.id, "r")
+            XCTAssertEqual(people.first?.photoURL, photo)
+            XCTAssertNil(people.first?.email)
+            XCTAssertEqual(people.last?.email, "unrelated@example.invalid")
+            XCTAssertNil(people.last?.photoURL, "The invite falls back to initials, not the namesake’s portrait")
+        }
+    }
     #endif
 
     func testTopicIgnoresDetailsAfterTheGist() {
@@ -272,6 +330,23 @@ final class LibraryCardTests: XCTestCase {
         let people = LibraryCard.people(participants: [], speakerKeys: ["김민수"], ownerName: "Owner", index: index)
         XCTAssertEqual(people.map(\.name), ["김민수"])
         XCTAssertNil(people.first?.photoURL)
+    }
+
+    func testNoEmailDirectorySuggestionDoesNotEstablishWhichInviteeSpoke() {
+        let photo = "https://example.invalid/rowan.jpg"
+        let index = LibraryCard.PeopleIndex([.init(id: "r", name: "Rowan Kim", photoURL: photo)])
+        let first = MeetingParticipant(name: "Rowan Kim", email: "first@example.invalid")
+        let second = MeetingParticipant(name: "Rowan Kim", email: "second@example.invalid")
+        let singleInvite = LibraryCard.people(participants: [first], speakerKeys: ["Rowan Kim"],
+                                              ownerName: "Owner", index: index, speakersFirst: true)
+        XCTAssertEqual(singleInvite.map(\.email), [nil, first.email])
+        XCTAssertEqual(singleInvite.map(\.photoURL), [nil, photo])
+
+        let competingInvites = LibraryCard.people(participants: [first, second], speakerKeys: ["Rowan Kim"],
+                                                  ownerName: "Owner", index: index, speakersFirst: true)
+        XCTAssertEqual(competingInvites.map(\.email), [nil, first.email, second.email])
+        XCTAssertTrue(competingInvites.allSatisfy { $0.photoURL == nil })
+        XCTAssertEqual(Set(competingInvites.map(\.id)).count, competingInvites.count)
     }
 
     func testAmbiguousGivenNameDoesNotGuess() {

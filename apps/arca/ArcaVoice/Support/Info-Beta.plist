@@ -41,6 +41,8 @@
 	<string>Arca adds events from your email to your calendar and checks they don't clash with what's already there.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>Arca adds events from your email to your calendar.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Arca records meetings and voice notes, and listens when you talk to it. Recording only starts when you press record.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

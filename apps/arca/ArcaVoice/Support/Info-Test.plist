@@ -39,6 +39,8 @@
 	<string>Arca adds events from your email to your calendar and checks they don't clash with what's already there.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>Arca adds events from your email to your calendar.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Arca reads sleep, heart rate, HRV and activity to tell you when you focus best and when to rest. It stays on your device.</string>
 	<key>NSHealthUpdateUsageDescription</key>
