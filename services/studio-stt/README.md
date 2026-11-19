@@ -8,7 +8,7 @@ answer, the API returns 503 and the app transcribes on the device.
 iPhone/Mac app ──► Vercel /api/arca/transcribe (caps, auth, usage row)
                      │  Bearer ARCA_STUDIO_STT_TOKEN
                      ▼
-   https://arca-studio-stt.arca-labs.workers.dev   (Cloudflare Worker, 2 paths only)
+   https://arca-studio-stt.arca-labs.workers.dev   (Cloudflare Worker)
                      │  Workers VPC binding → Cloudflare Tunnel "arca-studio-stt"
                      ▼
    Mac Studio 127.0.0.1:18090  (launchd com.arca.stt, user `arca`)
@@ -33,28 +33,105 @@ The Studio has no open inbound port. Only `GET /healthz` and `POST /v1/transcrib
 
 ## Load
 
-- One decode at a time (`ARCA_STT_CONCURRENCY=1`), queue of 12, a job that would
-  wait over 80 s gets 503 `busy` (the app retries, then goes on-device).
+- One decode at a time (`ARCA_STT_CONCURRENCY=1`) and up to 12 requests uploading,
+  parsing, or waiting for the decoder. An upload and queue wait share an 80 s
+  deadline. Over capacity or deadline, return 503 `busy` for on-device fallback.
+- The Worker and Studio both authenticate before accepting multipart data. The
+  Worker admits up to 25 MiB plus 64 KiB of form overhead. The Studio caps each
+  file at 25 MiB by default (`ARCA_STT_MAX_BYTES` may lower this) and each text
+  field at 16 KiB. Decoded audio is limited to 10 minutes; FFmpeg is timed out
+  after 30 s. These limits bound work even for compressed recordings.
 - launchd: `Nice 10`, `ProcessType Background`, `LowPriorityIO` — renders and the
   local LLM keep priority.
 - Throughput measured on the Studio (M4 Max): 5-min clip in 4–14 s, ~42× realtime
   on average with VAD.
 
-## Install (on the Studio, user `arca`)
+## Provision an offline Studio (operator runbook)
 
+Use a dedicated, non-admin `arca` macOS account on Apple Silicon. The supplied
+launch agents assume `/Users/arca/work/arca-stt`; adapt all service and log
+paths together for another account. Keep the service bound to loopback.
+
+1. In a controlled, connected staging environment, prepare Python 3.12, `uv`,
+   Homebrew FFmpeg and `cloudflared`, plus a wheelhouse for `requirements.txt` and
+   the ASGI dependencies in `requirements-http.txt`. Use reviewed versions and
+   verify checksums. Install FFmpeg and `cloudflared` through your approved
+   package source (for a connected staging machine: `brew install ffmpeg
+   cloudflared`). The supplied launcher expects `ffmpeg` on
+   `/opt/homebrew/bin:/usr/bin:/bin`; verify `ffmpeg -version` and that
+   `ffmpeg -protocols` lists `fd` (needed to seek on local input without enabling
+   filename or network protocols for uploaded media).
+2. From approved upstream revisions pinned by commit, obtain `config.json` and
+   `weights.safetensors` (or `weights.npz`) from
+   `mlx-community/whisper-large-v3-turbo`, plus the Silero v5 `silero_vad.onnx`
+   compatible with this engine. Record file hashes and transfer regular files,
+   not symlinks into another account's Hugging Face cache. On the Studio, verify
+   the hashes and place the files at
+   `~/work/arca-stt/models/whisper-large-v3-turbo/` and
+   `~/work/arca-stt/models/silero_vad.onnx`. If you use `large-v3`, instead
+   provision the corresponding MLX files in `models/whisper-large-v3-mlx/`.
+   The service resolves local files directly, forces offline Hub mode, and
+   fails startup if the model or VAD cannot be loaded; it never fetches models.
+3. Copy `engine.py`, `server.py`, `run.sh`, and the two requirements files to
+   `~/work/arca-stt/`. As `arca`, create the venv and install wheels from the
+   approved local wheelhouse, with network resolution disabled:
+
+   ```sh
+   cd ~/work/arca-stt
+   uv venv --offline --no-python-downloads -p /path/to/approved/python3.12 .venv
+   uv pip install --offline --no-index --find-links /path/to/verified/wheelhouse -r requirements.txt
+   mkdir -p -m 700 logs
+   ```
+
+4. Via the deployment secret manager, provision one random base64url or hex
+   bearer credential. Put it in `.token` in the service directory, set mode
+   `600`, and configure the **same** value as the Worker's `ARCA_STT_TOKEN`
+   secret and Vercel's `ARCA_STUDIO_STT_TOKEN`. `run.sh` fails if the file is
+   unreadable or empty. Use a separate mode-`600` `.cf_tunnel_token` for the
+   tunnel connector. Do not check in either file, use plaintext Worker vars,
+   or pass credentials on the command line. Rotate the Studio, Worker and
+   Vercel credentials together in a maintenance window; mismatches fail closed
+   and the app falls back on-device.
+5. With the log directory already present, validate the plists with `plutil -lint`,
+   copy them to `~/Library/LaunchAgents/`, and bootstrap both in the `arca`
+   user domain only after deployment approval. The Worker needs a Workers VPC
+   binding named `STUDIO` pointing to the tunnel's loopback service on port 18090.
+   Verify the binding ID belongs to the intended account before deployment.
+   A Worker's bare health route is public; stats and transcription need the
+   credential. If upgrading an existing service, provision the Worker secret
+   **before** deploying the updated Worker. The old Worker may forward without
+   an edge check, so do not leave it live as a rollback path after migration.
+
+This runbook does not authorize a cutover. Verify the real deployment's privacy
+notice and provider approvals, local-only service binding, synthetic offline
+readiness, and edge/origin limits before routing user audio to the Studio.
+
+## Synthetic tests (no models, tunnel, or service)
+
+Install `requirements-http.txt`, `numpy`, and `httpx` in a local test venv from
+approved packages. From this directory:
+
+```sh
+env -i PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+env -i PATH="$PATH" node --test worker/index.test.mjs
 ```
-~/work/arca-stt/              engine.py server.py run.sh .venv/ models/silero_vad.onnx
-~/work/arca-stt/.token        bearer token, mode 600 (same value as Vercel ARCA_STUDIO_STT_TOKEN)
-~/work/arca-stt/.cf_tunnel_token  tunnel connector token, mode 600
-~/Library/LaunchAgents/com.arca.stt.plist, com.arca.stt-tunnel.plist
-launchctl bootstrap user/$(id -u) ~/Library/LaunchAgents/com.arca.stt.plist
+
+The Python tests use an in-process ASGI transport and stub the model/decoder;
+the Worker test uses an in-process VPC binding. They never call live providers.
+
+## Benchmark (opt-in, approved inputs only)
+
+After provisioning local models, `bench.py <model> filter clips/*.m4a` generates
+local files in `out/`. Pass the directory with these outputs and your approved
+reference files explicitly:
+
+```sh
+.venv/bin/python bench_compare.py --data-dir /path/to/approved/fixtures turbo-filter
 ```
 
-`uv venv -p 3.12 .venv && uv pip install mlx-whisper onnxruntime numpy fastapi uvicorn python-multipart`.
-Worker: `cd worker && npx wrangler deploy` (account Minsungp@icloud.com, VPC service
-`arca-studio-stt` → tunnel `arca-studio-stt`, 127.0.0.1:18090).
-
-## Benchmark
-
-`bench.py <model> filter clips/*.m4a` then `bench_compare.py` (character agreement
-vs OpenAI and vs ElevenLabs Scribe v2). Results are in the PR description.
+The fixture directory contains `openai/<clip>.json`, optionally
+`scribe/<clip>.json`, and `out/<model>/<clip>.json`. For the legacy benchmark's
+combined Scribe transcript only, supply `--scribe-source /path/to/transcript.json`.
+If omitted, comparisons use per-clip Scribe files where present and otherwise
+report OpenAI agreement only. Never add recordings, transcripts, or derived
+benchmark artifacts to Git.

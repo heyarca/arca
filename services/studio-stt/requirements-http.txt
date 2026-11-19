@@ -1,0 +1,5 @@
+fastapi>=0.141.1,<1
+# Multipart parsing closes temporary files on stream errors and cancellation.
+starlette>=1.10,<2
+python-multipart>=0.0.34,<1
+uvicorn<1

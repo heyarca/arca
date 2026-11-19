@@ -12,6 +12,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -20,9 +21,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 VAD_PATH = os.environ.get("ARCA_STT_VAD", os.path.join(HERE, "models", "silero_vad.onnx"))
 
 MODELS = {
-    "turbo": "mlx-community/whisper-large-v3-turbo",
-    "large-v3": os.path.join(HERE, "models", "whisper-large-v3-mlx"),
+    "turbo": "whisper-large-v3-turbo",
+    "large-v3": "whisper-large-v3-mlx",
 }
+MAX_DECODE_SECONDS = 10 * 60
+MAX_PCM_BYTES = MAX_DECODE_SECONDS * SR * 2  # signed 16-bit mono
+FFMPEG_TIMEOUT_SECONDS = 30
+
+
+def model_path(model: str) -> str:
+    directory = Path(HERE, "models", MODELS[model]) if model in MODELS else Path(model).expanduser()
+    if not (directory / "config.json").is_file() or not any(
+        (directory / name).is_file() for name in ("weights.safetensors", "weights.npz")
+    ):
+        raise ValueError(f"Whisper model is not provisioned in {directory}")
+    return str(directory.resolve())
 
 # Phrases whisper produces from silence/noise on Korean and English audio
 # (YouTube-outro training data). Dropped only when the segment is also short
@@ -36,11 +49,19 @@ HALLUCINATIONS = [
 
 
 def load_audio(path: str) -> np.ndarray:
-    out = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(SR), "-"],
-        capture_output=True, check=True,
-    ).stdout
-    return np.frombuffer(out, np.int16).astype(np.float32) / 32768.0
+    # fd: preserves seeking for M4A without granting the demuxer file/URL access.
+    with open(path, "rb") as audio:
+        out = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1",
+             "-protocol_whitelist", "fd,pipe", "-format_whitelist", "mov,wav,mp3,ogg,matroska,flac",
+             "-i", "fd:", "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-ar", str(SR),
+             "-fs", str(MAX_PCM_BYTES + 1), "pipe:1"],
+            stdin=audio, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            check=True, timeout=FFMPEG_TIMEOUT_SECONDS,
+        ).stdout
+    if not out or len(out) > MAX_PCM_BYTES or len(out) % 2:
+        raise ValueError("audio is empty, incomplete, or exceeds the decoded duration limit")
+    return np.frombuffer(out, "<i2").astype(np.float32) / 32768.0
 
 
 class SileroVAD:
@@ -169,7 +190,7 @@ def transcribe(path: str, model: str = "turbo", language: str | None = "ko", pro
     audio = load_audio(path)
     dur = len(audio) / SR
     kwargs = dict(
-        path_or_hf_repo=MODELS.get(model, model),
+        path_or_hf_repo=model_path(model),
         temperature=(0.0, 0.2, 0.4, 0.6, 0.8),
         condition_on_previous_text=False,
         compression_ratio_threshold=2.4,
