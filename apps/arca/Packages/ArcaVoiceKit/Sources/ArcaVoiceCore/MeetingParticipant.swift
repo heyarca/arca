@@ -132,6 +132,11 @@ extension Array where Element == MeetingParticipant {
     }
     #endif
 
+    /// Invitations are useful vocabulary, but do not establish attendance.
+    public func speakerCandidates(excluding ownerName: String) -> [String] {
+        filter { $0.origin != .calendar }.vocabulary(excluding: ownerName)
+    }
+
     /// Names for the recognizer, owner excluded — the owner's own name is not
     /// something they say aloud.
     public func vocabulary(excluding ownerName: String) -> [String] {

@@ -40,6 +40,15 @@ final class CalendarRecordingSelectionTests: XCTestCase {
         XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [fake, meet], at: now, meetingApp: "Zoom"))
     }
 
+    func testKnownProviderMismatchIsNotAValidFallback() {
+        let meet = event("meet", links: ["https://meet.google.com/synthetic"])
+        let unmarked = event("unmarked", location: "Fictional room")
+        XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [meet], at: now, meetingApp: "Zoom"))
+        XCTAssertFalse(CalendarOverlapScorer.isCompatible(meet, with: "FaceTime"))
+        XCTAssertTrue(CalendarOverlapScorer.isCompatible(meet, with: nil))
+        XCTAssertEqual(CalendarOverlapScorer.meetingForRecording(in: [unmarked, meet], at: now, meetingApp: "Zoom")?.id, "unmarked")
+    }
+
     func testReaderDropsSelfResourcesAndAccountEmailAndRetainsConferenceData() {
         let item: [String: Any] = [
             "id": "meeting", "summary": "Synthetic meeting",

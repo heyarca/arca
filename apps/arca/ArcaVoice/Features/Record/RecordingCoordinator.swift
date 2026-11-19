@@ -606,17 +606,13 @@ final class RecordingCoordinator {
         // counting timer while the files are folded and saved.
         Task { await liveActivity.end() }
         #endif
-        // A typed roster is a snapshot like any other, so everything
-        // downstream — vocabulary hints for the cloud pass, and the 1:1 rename
-        // that names a single remote speaker — works with no new plumbing.
-        // `activeSpeaker: nil` keeps it out of the active-speaker vote, where a
-        // zero offset would be rejected anyway.
+        // A calendar invite is not an observed or asserted attendee.
+        let assertedNames = plannedParticipants.speakerCandidates(excluding: ownerName)
         var rosterSnapshots: [RosterSnapshot] = []
-        if !plannedParticipants.isEmpty {
+        if !assertedNames.isEmpty {
             rosterSnapshots.append(RosterSnapshot(
                 capturedAt: startedAtSnapshot,
-                roster: MeetingRoster(participants: plannedParticipants.map(\.name),
-                                      activeSpeaker: nil)))
+                roster: MeetingRoster(participants: assertedNames, activeSpeaker: nil)))
         }
         #if os(macOS)
         rosterSnapshots.append(contentsOf: rosterWatcher.stop())

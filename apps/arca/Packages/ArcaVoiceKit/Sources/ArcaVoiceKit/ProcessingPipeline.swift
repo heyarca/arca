@@ -88,6 +88,8 @@ public struct ProcessingPipeline: Sendable {
         self.speakerAttributor = speakerAttributor
     }
 
+    /// - Parameter speakerParticipants: Asserted or observed participant names.
+    ///   Spelling hints can contain calendar invitees who never joined.
     /// - Parameter liveFallback: the transcript already reconstructed from the
     ///   session's stored live segments, if it has any. Used only when nothing
     ///   could transcribe the audio — a cloud outage then costs the user note
@@ -96,6 +98,7 @@ public struct ProcessingPipeline: Sendable {
         files: [CaptureChannel: URL],
         ownerName: String,
         hints: TranscriptHints = TranscriptHints(),
+        speakerParticipants: [String] = [],
         userNotes: String? = nil,
         liveFallback: AttributedTranscript? = nil
     ) async throws -> Output {
@@ -183,7 +186,7 @@ public struct ProcessingPipeline: Sendable {
             do {
                 let names = try await speakerAttributor.speakers(
                     for: merged, context: SpeakerContext(ownerName: ownerName,
-                                                         participants: hints.vocabulary))
+                                                         participants: speakerParticipants))
                 if names.count == merged.turns.count {
                     // Names now say who spoke; dropping the voice ids lets
                     // one person's lines group even where diarization split them.

@@ -124,15 +124,15 @@ enum FinalPassRunner {
         }
 
         do {
-            // Names read off the meeting screen double as vocabulary hints
-            // so transcription spells them right.
-            let rosterNames = RosterNameMapper.participantNames(
-                in: rosterSnapshots, ownerName: ownerName)
+            let rosterNames = RosterNameMapper.participantNames(in: rosterSnapshots, ownerName: ownerName)
+            let assertedNames = record.participants.speakerCandidates(excluding: ownerName)
+            let inviteVocabulary = record.participants.vocabulary(excluding: ownerName)
             let output = try await pipeline.process(
                 files: files,
                 ownerName: ownerName,
-                hints: TranscriptHints(vocabulary: rosterNames, languageCodes: languageHints,
-                                       keyterms: BrainClient.cachedContext?.glossary ?? []),
+                hints: TranscriptHints(vocabulary: rosterNames + inviteVocabulary.filter { !rosterNames.contains($0) },
+                                       languageCodes: languageHints, keyterms: BrainClient.cachedContext?.glossary ?? []),
+                speakerParticipants: rosterNames + assertedNames.filter { !rosterNames.contains($0) },
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback)
 
@@ -477,7 +477,8 @@ enum FinalPassRunner {
         do {
             let names = try await attributor.speakers(
                 for: transcript,
-                context: SpeakerContext(ownerName: ownerName, participants: record.participants.map(\.name)))
+                context: SpeakerContext(ownerName: ownerName,
+                    participants: record.participants.speakerCandidates(excluding: ownerName)))
             applySpeakerNames(names, to: record)
         } catch {
             DebugTrace.log("speakers: attribution skipped for \(record.directoryName) — \(error.localizedDescription)")

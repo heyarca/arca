@@ -109,6 +109,27 @@ private func audioFile() throws -> URL {
 }
 
 @Suite struct PipelineAttributionTests {
+    @Test func CalendarSpellingHintsAreNotSpeakerCandidates() async throws {
+        struct CandidateAttributor: SpeakerAttributor {
+            func speakers(for transcript: AttributedTranscript, context: SpeakerContext) async throws -> [String] {
+                Array(repeating: context.participants.first ?? "Other", count: transcript.turns.count)
+            }
+        }
+        let invitees = [MeetingParticipant(name: "Rowan", email: "rowan@example.invalid", origin: .calendar)]
+        let vocabulary = invitees.vocabulary(excluding: "Owner")
+        let candidates = invitees.speakerCandidates(excluding: "Owner")
+        #expect(vocabulary == ["Rowan"])
+        #expect(candidates.isEmpty)
+        let mic = try audioFile()
+        defer { try? FileManager.default.removeItem(at: mic) }
+        let pipeline = ProcessingPipeline(finalTranscriber: FixedTranscriber(texts: ["First utterance", "Second utterance"]),
+            summarizer: nil, speakerAttributor: CandidateAttributor())
+        let output = try await pipeline.process(files: [.microphone: mic], ownerName: "Owner",
+            hints: TranscriptHints(vocabulary: vocabulary), speakerParticipants: candidates)
+        #expect(output.speakersAttributed)
+        #expect(output.transcript.turns.map(\.speakerKey) == ["Other"])
+    }
+
     @Test func namesComeBackOnTheTranscriptAndSameSpeakerLinesRegroup() async throws {
         let mic = try audioFile()
         defer { try? FileManager.default.removeItem(at: mic) }

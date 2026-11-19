@@ -335,7 +335,10 @@ struct ParticipantsCard: View {
                 return
             }
             do {
-                let events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
+                var events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
+                #if os(macOS)
+                events = events.filter { CalendarOverlapScorer.isCompatible($0, with: meetingApp) }
+                #endif
                 guard let best = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd) else {
                     calendarError = L("이 녹음과 겹치는 일정을 찾지 못했어요.",
                                       "Couldn't find a calendar event overlapping this recording.")

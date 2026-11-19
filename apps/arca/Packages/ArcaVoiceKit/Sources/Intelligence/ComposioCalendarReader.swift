@@ -34,27 +34,52 @@ public struct CalendarEventInfo: Sendable, Codable, Equatable, Identifiable {
 
 public enum CalendarOverlapScorer {
     #if os(macOS)
-    /// Ambiguous invitations are not evidence of who joined the recording.
+    private enum ConferenceProvider: Hashable {
+        case zoom, meet, teams, facetime, webex
+
+        init?(app: String) {
+            switch app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "zoom": self = .zoom
+            case "google meet": self = .meet
+            case "teams", "microsoft teams": self = .teams
+            case "facetime": self = .facetime
+            case "webex", "cisco webex": self = .webex
+            default: return nil
+            }
+        }
+
+        init?(link: String) {
+            if let app = Self(app: link) { self = app; return }
+            guard let host = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else { return nil }
+            if host == "zoom.us" || host.hasSuffix(".zoom.us") { self = .zoom }
+            else if host == "meet.google.com" { self = .meet }
+            else if host == "teams.microsoft.com" || host == "teams.live.com" { self = .teams }
+            else if host == "facetime.apple.com" { self = .facetime }
+            else if host == "webex.com" || host.hasSuffix(".webex.com") { self = .webex }
+            else { return nil }
+        }
+    }
+
+    private static func providers(for event: CalendarEventInfo) -> Set<ConferenceProvider> {
+        let links = (event.conferenceLinks ?? []) + [event.location].compactMap { $0 }
+        return Set(links.compactMap(ConferenceProvider.init(link:)))
+    }
+
+    public static func isCompatible(_ event: CalendarEventInfo, with meetingApp: String?) -> Bool {
+        guard let meetingApp, let provider = ConferenceProvider(app: meetingApp) else { return true }
+        let providers = providers(for: event)
+        return providers.isEmpty || providers.contains(provider)
+    }
+
+    /// Picks a unique compatible invitation, not evidence of who joined.
     public static func meetingForRecording(in events: [CalendarEventInfo], at now: Date,
                                            meetingApp: String?) -> CalendarEventInfo? {
         let candidates = events.filter {
             !$0.attendees.isEmpty && $0.end > now && $0.start <= now.addingTimeInterval(10 * 60)
+                && isCompatible($0, with: meetingApp)
         }
-        if let meetingApp {
-            let matches = candidates.filter { event in
-                let links = (event.conferenceLinks ?? []) + [event.location].compactMap { $0 }
-                return links.contains { link in
-                    if link.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .caseInsensitiveCompare(meetingApp) == .orderedSame { return true }
-                    let host = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased()
-                    switch meetingApp {
-                    case "Zoom": return host == "zoom.us" || host?.hasSuffix(".zoom.us") == true
-                    case "Google Meet": return host == "meet.google.com"
-                    case "Teams", "Microsoft Teams": return host == "teams.microsoft.com" || host == "teams.live.com"
-                    default: return false
-                    }
-                }
-            }
+        if let meetingApp, let provider = ConferenceProvider(app: meetingApp) {
+            let matches = candidates.filter { providers(for: $0).contains(provider) }
             if matches.count == 1 { return matches[0] }
         }
         return candidates.count == 1 ? candidates[0] : nil
