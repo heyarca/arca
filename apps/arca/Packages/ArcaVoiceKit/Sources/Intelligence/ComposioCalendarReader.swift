@@ -17,25 +17,25 @@ public struct CalendarEventInfo: Sendable, Codable, Equatable, Identifiable {
     public var start: Date
     public var end: Date
     public var attendees: [CalendarAttendeeInfo]
+    #if os(macOS)
     public var conferenceLinks: [String]?
     public var location: String?
+    #endif
 
     public init(id: String = UUID().uuidString, title: String, start: Date, end: Date,
-                attendees: [CalendarAttendeeInfo] = [], conferenceLinks: [String]? = nil, location: String? = nil) {
+                attendees: [CalendarAttendeeInfo] = []) {
         self.id = id
         self.title = title
         self.start = start
         self.end = end
         self.attendees = attendees
-        self.conferenceLinks = conferenceLinks
-        self.location = location
     }
 }
 
 public enum CalendarOverlapScorer {
     #if os(macOS)
     private enum ConferenceProvider: Hashable {
-        case zoom, meet, teams, facetime, webex
+        case zoom, meet, teams, facetime, webex, slack, discord
 
         init?(app: String) {
             switch app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -44,6 +44,8 @@ public enum CalendarOverlapScorer {
             case "teams", "microsoft teams": self = .teams
             case "facetime": self = .facetime
             case "webex", "cisco webex": self = .webex
+            case "slack", "slack huddle": self = .slack
+            case "discord": self = .discord
             default: return nil
             }
         }
@@ -51,11 +53,14 @@ public enum CalendarOverlapScorer {
         init?(link: String) {
             if let app = Self(app: link) { self = app; return }
             guard let host = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else { return nil }
-            if host == "zoom.us" || host.hasSuffix(".zoom.us") { self = .zoom }
+            func belongs(to domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+            if belongs(to: "zoom.us") || belongs(to: "zoomgov.com") { self = .zoom }
             else if host == "meet.google.com" { self = .meet }
-            else if host == "teams.microsoft.com" || host == "teams.live.com" { self = .teams }
+            else if ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"].contains(host) { self = .teams }
             else if host == "facetime.apple.com" { self = .facetime }
-            else if host == "webex.com" || host.hasSuffix(".webex.com") { self = .webex }
+            else if belongs(to: "webex.com") { self = .webex }
+            else if belongs(to: "slack.com") { self = .slack }
+            else if host == "discord.com" || host == "discord.gg" { self = .discord }
             else { return nil }
         }
     }
@@ -230,17 +235,23 @@ public struct ComposioCalendarReader: Sendable {
             let displayName = (attendee["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return CalendarAttendeeInfo(email: email, displayName: displayName?.isEmpty == false ? displayName : nil)
         }
-        return CalendarEventInfo(
+        let event = CalendarEventInfo(
             id: (item["id"] as? String) ?? UUID().uuidString,
             title: (item["summary"] as? String) ?? "Calendar event",
             start: start,
             end: end,
-            attendees: attendees,
-            conferenceLinks: ([item["hangoutLink"] as? String].compactMap { $0 }
-                + ((item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? [])
-                    .compactMap { $0["uri"] as? String }),
-            location: item["location"] as? String
+            attendees: attendees
         )
+        #if os(macOS)
+        var eventWithConference = event
+        eventWithConference.conferenceLinks = [item["hangoutLink"] as? String].compactMap { $0 }
+            + ((item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? [])
+                .compactMap { $0["uri"] as? String }
+        eventWithConference.location = item["location"] as? String
+        return eventWithConference
+        #else
+        return event
+        #endif
     }
 
     private static func date(from object: [String: Any]?, isEnd: Bool) -> Date? {

@@ -7,9 +7,11 @@ final class CalendarRecordingSelectionTests: XCTestCase {
 
     private func event(_ id: String, start: Double = -60, end: Double = 600,
                        attendees: Bool = true, links: [String]? = nil, location: String? = nil) -> CalendarEventInfo {
-        .init(id: id, title: id, start: now.addingTimeInterval(start), end: now.addingTimeInterval(end),
-              attendees: attendees ? [.init(email: "rowan@example.com", displayName: "Rowan Kim")] : [],
-              conferenceLinks: links, location: location)
+        var event = CalendarEventInfo(id: id, title: id, start: now.addingTimeInterval(start), end: now.addingTimeInterval(end),
+            attendees: attendees ? [.init(email: "rowan@example.com", displayName: "Rowan Kim")] : [])
+        event.conferenceLinks = links
+        event.location = location
+        return event
     }
 
     func testOnlyUnambiguousEligibleInvitationIsSelected() {
@@ -45,6 +47,8 @@ final class CalendarRecordingSelectionTests: XCTestCase {
         let unmarked = event("unmarked", location: "Fictional room")
         XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [meet], at: now, meetingApp: "Zoom"))
         XCTAssertFalse(CalendarOverlapScorer.isCompatible(meet, with: "FaceTime"))
+        XCTAssertFalse(CalendarOverlapScorer.isCompatible(meet, with: "Slack"))
+        XCTAssertFalse(CalendarOverlapScorer.isCompatible(meet, with: "Discord"))
         XCTAssertTrue(CalendarOverlapScorer.isCompatible(meet, with: nil))
         XCTAssertNil(CalendarOverlapScorer.meetingForRecording(in: [unmarked, meet], at: now, meetingApp: "Zoom"))
         XCTAssertEqual(CalendarOverlapScorer.meetingForRecording(in: [unmarked], at: now, meetingApp: "Zoom")?.id, "unmarked")
