@@ -23,7 +23,7 @@ export async function peopleContext(req: Request): Promise<PeopleContext | Respo
   // Owner first: an unauthenticated request must not be the one that runs
   // the schema bootstrap on a cold runtime.
   const owner = await resolveOwner(req);
-  if (!owner) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (owner instanceof Response) return owner;
   const client = await peopleDb();
   if (!client) return Response.json({ error: "ARCA Brain has no database configured" }, { status: 503 });
   const userId = owner.startsWith("user:") ? owner.slice(5) : null;

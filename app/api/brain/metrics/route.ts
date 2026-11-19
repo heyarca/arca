@@ -18,7 +18,7 @@ export async function GET(req: Request): Promise<Response> {
 
   const owner = await resolveOwner(req);
   const allowed = process.env.BRAIN_METRICS_OWNER?.trim() || "email:me@thezonebio.com";
-  if (!owner) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (owner instanceof Response) return owner;
   if (owner !== allowed) return Response.json({ error: "forbidden" }, { status: 403 });
 
   const url = new URL(req.url);

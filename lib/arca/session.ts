@@ -81,12 +81,13 @@ export async function verifySession(
  *  fetches attach it automatically, no client-side token handling needed).
  *  Falls through (returns null) for a device token — those are handled
  *  separately by the caller. */
-export async function sessionFromRequest(request: Request): Promise<SessionClaims | null> {
+export function bearerSessionFromRequest(request: Request): Promise<SessionClaims | null> {
   const bearer = request.headers.get("authorization");
-  if (bearer?.toLowerCase().startsWith("bearer ")) {
-    return verifySession(bearer.slice(7).trim());
-  }
-  return verifySession(cookieValue(request, SESSION_COOKIE));
+  return verifySession(bearer?.toLowerCase().startsWith("bearer ") ? bearer.slice(7).trim() : null);
+}
+
+export async function sessionFromRequest(request: Request): Promise<SessionClaims | null> {
+  return (await bearerSessionFromRequest(request)) ?? verifySession(cookieValue(request, SESSION_COOKIE));
 }
 
 function cookieValue(request: Request, name: string): string | undefined {
@@ -95,7 +96,9 @@ function cookieValue(request: Request, name: string): string | undefined {
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
-    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
+    if (part.slice(0, eq).trim() === name) {
+      try { return decodeURIComponent(part.slice(eq + 1).trim()); } catch { return undefined; }
+    }
   }
   return undefined;
 }

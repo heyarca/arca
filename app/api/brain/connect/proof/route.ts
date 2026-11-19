@@ -11,7 +11,9 @@ import { db } from "@/lib/db/client";
 // 403 sign_in_required.
 
 export async function POST(req: Request): Promise<Response> {
-  const subject = await proofSubject(await resolveOwner(req), accountEmail(db()));
+  const owner = await resolveOwner(req);
+  if (owner instanceof Response) return owner;
+  const subject = await proofSubject(owner, accountEmail(db()));
   if (!subject.ok) return subjectResponse(subject);
   const key = await proofKey();
   if (!key) return unconfiguredResponse();

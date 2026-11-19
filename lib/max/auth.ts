@@ -1,10 +1,8 @@
-import { deviceIdFromRequest } from "../arca/device.ts";
-import { deviceAccount } from "../arca/identity.ts";
+import { privateCredentials } from "../arca/private-credentials.ts";
 
-/** userId for a claimed device token, else null. Same token the Teams app uses (x-arca-device / Bearer). */
-export async function maxUserFromRequest(request: Request): Promise<{ userId: string; deviceId: string } | null> {
-  const deviceId = deviceIdFromRequest(request);
-  if (!deviceId) return null;
-  const acct = await deviceAccount(deviceId);
-  return acct ? { userId: acct.userId, deviceId } : null;
+/** Max requires a claimed device; a session cannot override its owner. */
+export async function maxUserFromRequest(request: Request): Promise<{ userId: string; deviceId: string } | null | Response> {
+  const identity = await privateCredentials(request);
+  if (identity instanceof Response) return identity;
+  return identity.account && identity.deviceId ? { userId: identity.account.userId, deviceId: identity.deviceId } : null;
 }

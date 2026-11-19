@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { deviceIdFromRequest } from "@/lib/arca/device";
-import { deviceAccount } from "@/lib/arca/identity";
-import { sessionFromRequest } from "@/lib/arca/session";
+import { privateCredentials, privateDeviceAccount } from "@/lib/arca/private-credentials";
 import { lifetimeStats } from "@/lib/arca/digest";
 
 export const runtime = "nodejs";
@@ -26,7 +24,9 @@ export const dynamic = "force-dynamic";
  * omitted entirely for a brand-new account with no usage yet.
  */
 export async function GET(request: NextRequest) {
-  const session = await sessionFromRequest(request);
+  const identity = await privateCredentials(request);
+  if (identity instanceof Response) return identity;
+  const { session, deviceId, account: claim } = identity;
   if (session) {
     const stats = await lifetimeStats(session.organizationId);
     return NextResponse.json({
@@ -38,16 +38,15 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const deviceId = deviceIdFromRequest(request);
   if (!deviceId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
 
-  const account = await deviceAccount(deviceId);
-  if (!account) {
+  if (!claim) {
     return NextResponse.json({ linked: false, deviceId });
   }
-
+  const account = await privateDeviceAccount(deviceId, claim);
+  if (account instanceof Response) return account;
   const stats = await lifetimeStats(account.organizationId);
   return NextResponse.json({
     linked: true,

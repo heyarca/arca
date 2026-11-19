@@ -19,6 +19,7 @@ export async function POST(req: Request): Promise<Response> {
   // The account check runs first, so an unauthenticated request never
   // triggers the people schema bootstrap.
   const owner = await resolveOwner(req);
+  if (owner instanceof Response) return owner;
   const subject = await proofSubject(owner, accountEmail(db()));
   if (!subject.ok) return subjectResponse(subject);
   const key = await proofKey();
@@ -28,7 +29,7 @@ export async function POST(req: Request): Promise<Response> {
     const client = await peopleDb();
     if (!client) return Response.json({ error: "unavailable" }, { status: 503 });
     // Rows stay under the owner string every people route uses.
-    const handles = await syncPairings(owner!, () => fetchMyOwners(proof), connectHandleStore(client));
+    const handles = await syncPairings(owner, () => fetchMyOwners(proof), connectHandleStore(client));
     if (!handles) return Response.json({ error: "relay_unreachable" }, { status: 502 });
     return Response.json({ handles });
   } catch (err) {
