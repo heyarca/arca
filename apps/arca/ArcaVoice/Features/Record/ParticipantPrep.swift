@@ -93,6 +93,12 @@ final class ParticipantPrep {
     }
 
     func remove(_ id: String) {
+        #if os(macOS)
+        if let row = participants.first(where: { $0.id == id }), row.origin == .calendar || row.isCalendarAddress {
+            participants = participants.removingCalendarFields(for: [id])
+            return
+        }
+        #endif
         participants.removeAll { $0.id == id }
     }
 

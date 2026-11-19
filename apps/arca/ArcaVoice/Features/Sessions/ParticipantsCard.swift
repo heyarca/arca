@@ -8,11 +8,10 @@ struct SessionParticipant: Identifiable, Hashable {
     var isSegmentSpeaker: Bool
     #if os(macOS)
     var origin: MeetingParticipant.Origin? = nil
-    var calendarParticipantIDs: Set<String> = []
+    var emailOrigin: MeetingParticipant.Origin? = nil
+    var plannedParticipantID: String? = nil
 
-    var isInitiallySelectedForEmail: Bool {
-        MeetingParticipant(name: name, email: email, origin: origin ?? .typed).isInitiallySelectedForEmail
-    }
+    var hasCalendarFields: Bool { origin == .calendar || emailOrigin == .calendar }
     #endif
 }
 
@@ -20,6 +19,9 @@ struct SpeakerEditRequest: Identifiable, Equatable {
     enum Mode: Equatable {
         case existing(oldName: String)
         case suggestion(attendee: CalendarAttendeeInfo)
+        #if os(macOS)
+        case planned(id: String)
+        #endif
     }
 
     let id = UUID()
@@ -35,9 +37,13 @@ struct ParticipantsCard: View {
     let sessionStart: Date
     let sessionEnd: Date
     let onSaveSpeaker: (String, String, String?) -> Void
-    let onAddParticipantOnly: (String, String) -> Void
     #if os(macOS)
+    var meetingApp: String? = nil
+    var onSaveCalendarSuggestion: (MeetingParticipant, String?) -> Void = { _, _ in }
+    var onEditPlannedParticipant: (String, String, String?) -> Void = { _, _, _ in }
     var onRemoveCalendarParticipant: (Set<String>) -> Void = { _ in }
+    #else
+    let onAddParticipantOnly: (String, String) -> Void
     #endif
 
     @State private var editRequest: SpeakerEditRequest?
@@ -99,8 +105,12 @@ struct ParticipantsCard: View {
                 HStack(spacing: 8) {
                     ForEach(participants) { participant in
                         Button {
+                            var mode = SpeakerEditRequest.Mode.existing(oldName: participant.name)
+                            #if os(macOS)
+                            if let id = participant.plannedParticipantID { mode = .planned(id: id) }
+                            #endif
                             editRequest = SpeakerEditRequest(
-                                mode: .existing(oldName: participant.name),
+                                mode: mode,
                                 name: participant.name,
                                 email: participant.email ?? "",
                                 selectedSpeakerName: participant.name
@@ -114,9 +124,9 @@ struct ParticipantsCard: View {
                         .arcaInteractiveCursor()
                         #endif
                         #if os(macOS)
-                        if !participant.calendarParticipantIDs.isEmpty {
+                        if participant.hasCalendarFields, let id = participant.plannedParticipantID {
                             Button {
-                                onRemoveCalendarParticipant(participant.calendarParticipantIDs)
+                                onRemoveCalendarParticipant([id])
                             } label: {
                                 Image(systemName: "xmark")
                                     .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
@@ -150,11 +160,16 @@ struct ParticipantsCard: View {
                     HStack(spacing: 8) {
                         ForEach(suggestedEvent.attendees, id: \.self) { attendee in
                             Button {
+                                #if os(macOS)
+                                let initialSpeaker: String? = nil
+                                #else
+                                let initialSpeaker = speakerNames.first
+                                #endif
                                 editRequest = SpeakerEditRequest(
                                     mode: .suggestion(attendee: attendee),
                                     name: attendee.displayName ?? attendee.email,
                                     email: attendee.email,
-                                    selectedSpeakerName: speakerNames.first
+                                    selectedSpeakerName: initialSpeaker
                                 )
                             } label: {
                                 suggestionChip(attendee)
@@ -223,7 +238,7 @@ struct ParticipantsCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(participant.name)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                    if participant.origin == .calendar {
+                    if participant.hasCalendarFields {
                         Label(L("캘린더에서 불러옴", "From calendar"), systemImage: "calendar")
                             .arcaTypography(size: 11, lineHeight: 14)
                             .foregroundStyle(ArcaTheme.dim)
@@ -299,7 +314,7 @@ struct ParticipantsCard: View {
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         var card = Self(participants: participants, speakerNames: participants.map(\.name),
                         sessionStart: date, sessionEnd: date.addingTimeInterval(1800),
-                        onSaveSpeaker: { _, _, _ in }, onAddParticipantOnly: { _, _ in })
+                        onSaveSpeaker: { _, _, _ in })
         card._isFetching = State(initialValue: isFetching)
         card._calendarError = State(initialValue: calendarError)
         card._suggestedEvent = State(initialValue: suggestedEvent)
@@ -345,12 +360,21 @@ struct ParticipantsCard: View {
         switch request.mode {
         case .existing(let oldName):
             onSaveSpeaker(oldName, name, email.isEmpty ? nil : email)
+        #if os(macOS)
+        case .planned(let id):
+            onEditPlannedParticipant(id, name, email.isEmpty ? nil : email)
+        case .suggestion(let attendee):
+            let original = MeetingParticipant(name: attendee.displayName ?? attendee.email,
+                                              email: attendee.email, origin: .calendar)
+            onSaveCalendarSuggestion(original.editing(name: name, email: email), request.selectedSpeakerName)
+        #else
         case .suggestion:
             if let selected = request.selectedSpeakerName, !selected.isEmpty {
                 onSaveSpeaker(selected, name, email.isEmpty ? nil : email)
             } else if !email.isEmpty {
                 onAddParticipantOnly(name, email)
             }
+        #endif
         }
         editRequest = nil
     }
@@ -362,10 +386,17 @@ struct SpeakerAssignmentPopover: View {
     let onCancel: () -> Void
     let onSave: (SpeakerEditRequest) -> Void
 
+    #if os(macOS)
+    private var title: String {
+        if case .planned = request.mode { return L("참가자 편집", "Edit participant") }
+        return L("화자 정하기", "Assign speaker")
+    }
+    #endif
+
     var body: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 16) {
-            Text(L("화자 정하기", "Assign speaker"))
+            Text(title)
                 .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
 
             if case .suggestion = request.mode {

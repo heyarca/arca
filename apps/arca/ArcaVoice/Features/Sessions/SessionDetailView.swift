@@ -23,7 +23,9 @@ struct SessionDetailView: View {
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewDraftPresented = false
     #endif
+    #if os(iOS)
     @State private var participantOnlyAttendees: [CalendarAttendeeInfo] = []
+    #endif
     @State private var showingEmailSheet = false
     @State private var showingMeetingChat = false
     @State private var quickSend: QuickSendState = .idle
@@ -99,51 +101,55 @@ struct SessionDetailView: View {
         }
         #if os(macOS)
         for planned in session.participants {
-            let isCalendar = planned.origin == .calendar || planned.emailOrigin == .calendar
-            let index = output.firstIndex { existing in
-                if let email = existing.email, let plannedEmail = planned.email {
-                    return email.caseInsensitiveCompare(plannedEmail) == .orderedSame
-                }
-                return existing.name.caseInsensitiveCompare(planned.name) == .orderedSame
+            let exactAddress = planned.email.flatMap { address in
+                output.firstIndex { $0.email?.caseInsensitiveCompare(address) == .orderedSame }
             }
-            if let index {
-                if output[index].email == nil { output[index].email = planned.email }
-                // A transcript match is not confirmation of a calendar address.
-                if output[index].origin != .calendar { output[index].origin = isCalendar ? .calendar : planned.origin }
-                if isCalendar { output[index].calendarParticipantIDs.insert(planned.id) }
-            } else {
-                output.append(SessionParticipant(name: planned.name, email: planned.email, isSegmentSpeaker: false,
-                    origin: isCalendar ? .calendar : planned.origin, calendarParticipantIDs: isCalendar ? [planned.id] : []))
+            let index = exactAddress ?? output.firstIndex { existing in
+                existing.plannedParticipantID == nil && (existing.email == nil || planned.email == nil)
+                    && existing.name.caseInsensitiveCompare(planned.name) == .orderedSame
             }
+            let participant = SessionParticipant(name: planned.name, email: planned.email,
+                isSegmentSpeaker: index.map { output[$0].isSegmentSpeaker } ?? false,
+                origin: planned.origin, emailOrigin: planned.email.map { _ in planned.emailOrigin ?? planned.origin },
+                plannedParticipantID: planned.id)
+            if let index { output[index] = participant }
+            else { output.append(participant) }
         }
-        let existingKeys = Set(output.map(\.id))
         #else
-        // Keep the existing iOS participant presentation unchanged.
         var existingKeys = Set(output.map(\.id))
         for planned in session.participants {
             let participant = SessionParticipant(
                 name: planned.name, email: planned.email, isSegmentSpeaker: false)
-            if !existingKeys.contains(participant.id) {
-                output.append(participant)
-                existingKeys.insert(participant.id)
-            }
+            if existingKeys.insert(participant.id).inserted { output.append(participant) }
         }
-        #endif
         for attendee in participantOnlyAttendees {
             let name = attendee.displayName ?? attendee.email
             let participant = SessionParticipant(name: name, email: attendee.email, isSegmentSpeaker: false)
-            if !existingKeys.contains(participant.id) {
-                output.append(participant)
-            }
+            if !existingKeys.contains(participant.id) { output.append(participant) }
         }
+        #endif
         return output
     }
 
     #if os(macOS)
     private func removeCalendarParticipants(_ ids: Set<String>) {
-        session.participants.removeAll {
-            ($0.origin == .calendar || $0.emailOrigin == .calendar) && ids.contains($0.id)
-        }
+        session.participants = session.participants.removingCalendarFields(for: ids)
+        session.touch()
+        try? modelContext.save()
+    }
+
+    private func saveCalendarSuggestion(_ participant: MeetingParticipant, speaker: String?) {
+        session.participants = session.participants.merging([participant])
+        if let speaker { renameSpeaker(oldName: speaker, newName: participant.name) }
+        session.touch()
+        try? modelContext.save()
+    }
+
+    private func editPlannedParticipant(id: String, name: String, email: String?) {
+        var planned = session.participants
+        guard let index = planned.firstIndex(where: { $0.id == id }) else { return }
+        let updated = planned.remove(at: index).editing(name: name, email: email)
+        session.participants = planned.merging([updated])
         session.touch()
         try? modelContext.save()
     }
@@ -278,7 +284,9 @@ struct SessionDetailView: View {
                     sessionStart: session.createdAt,
                     sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
                     onSaveSpeaker: saveSpeaker(oldName:newName:email:),
-                    onAddParticipantOnly: addParticipantOnly(name:email:),
+                    meetingApp: session.meetingApp,
+                    onSaveCalendarSuggestion: saveCalendarSuggestion,
+                    onEditPlannedParticipant: editPlannedParticipant,
                     onRemoveCalendarParticipant: removeCalendarParticipants)
             }
         }
@@ -297,12 +305,15 @@ struct SessionDetailView: View {
             if let notes = meetingNotes {
                 // Recomputed here on purpose: the sheet opens rarely and the
                 // model built in `body` isn't in scope inside the closure.
-                let sheetModel = makeTranscriptModel()
+                let speakerNames = Set(makeTranscriptModel().speakerNames.map { $0.lowercased() })
                 EmailMinutesSheet(
                     session: session,
                     notes: notes,
-                    participants: participants(names: sheetModel.speakerNames,
-                                               emails: sheetModel.emailsByName),
+                    planned: session.participants,
+                    remembered: speakerRecords.compactMap { record in
+                        guard speakerNames.contains(record.name.lowercased()) else { return nil }
+                        return MeetingParticipant(name: record.name, email: record.email)
+                    },
                     fallbackRecipient: AccountDefaults.string("summaryEmailRecipient") ?? ""
                 )
             }
@@ -1023,26 +1034,30 @@ struct SessionDetailView: View {
         #endif
     }
 
-    private func saveSpeaker(oldName: String, newName: String, email: String?) {
-        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-
+    private func renameSpeaker(oldName: String, newName: String) {
         for segment in session.segments where displayName(for: segment) == oldName {
-            segment.speakerKey = trimmedName
+            segment.speakerKey = newName
         }
         if let note = session.note,
            let data = note.actionItemsJSON,
            var items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data) {
             var changed = false
             for index in items.indices where items[index].assigneeName == oldName {
-                items[index].assigneeName = trimmedName
+                items[index].assigneeName = newName
                 changed = true
             }
             if changed {
                 note.actionItemsJSON = try? JSONEncoder().encode(items)
             }
         }
+
+    }
+
+    private func saveSpeaker(oldName: String, newName: String, email: String?) {
+        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        renameSpeaker(oldName: oldName, newName: trimmedName)
 
         let record = speakerRecords.first {
             $0.name.caseInsensitiveCompare(oldName) == .orderedSame
@@ -1074,6 +1089,7 @@ struct SessionDetailView: View {
         }
     }
 
+    #if os(iOS)
     private func addParticipantOnly(name: String, email: String) {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1096,6 +1112,7 @@ struct SessionDetailView: View {
         session.touch()
         try? modelContext.save()
     }
+    #endif
 }
 
 /// `ShareLink` needs a URL up front and `Menu` builds its content whenever the
@@ -1324,9 +1341,6 @@ private struct TranscriptRow: View {
 private struct EmailMinutesSheet: View {
     let session: RecordingSession
     let notes: MeetingNotes
-    let participants: [SessionParticipant]
-    let fallbackRecipient: String
-
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<String>
     @State private var extraEmails = ""
@@ -1334,39 +1348,28 @@ private struct EmailMinutesSheet: View {
     @State private var results: [EmailSendResult] = []
     @State private var errorMessage: String?
 
-    private var options: [EmailRecipientOption]
+    private let options: [EmailRecipientOption]
 
+    #if os(macOS)
+    init(session: RecordingSession, notes: MeetingNotes, planned: [MeetingParticipant],
+         remembered: [MeetingParticipant], fallbackRecipient: String) {
+        self.session = session
+        self.notes = notes
+        let options = MeetingEmailRecipient.options(planned: planned, remembered: remembered,
+            fallback: fallbackRecipient, fallbackName: L("요약 받는 메일", "Summary email"))
+        self.options = options
+        _selected = State(initialValue: Set(options.filter(\.isInitiallySelected).map(\.email)))
+    }
+    #else
     init(session: RecordingSession, notes: MeetingNotes,
          participants: [SessionParticipant], fallbackRecipient: String) {
         self.session = session
         self.notes = notes
-        self.participants = participants
-        self.fallbackRecipient = fallbackRecipient
-
         var options = participants.compactMap { participant -> EmailRecipientOption? in
             guard let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !email.isEmpty else { return nil }
-            #if os(macOS)
-            return EmailRecipientOption(name: participant.name, email: email, isFallback: false,
-                                        isCalendar: participant.origin == .calendar,
-                                        isInitiallySelected: participant.isInitiallySelectedForEmail)
-            #else
             return EmailRecipientOption(name: participant.name, email: email, isFallback: false)
-            #endif
         }
-        #if os(macOS)
-        // A duplicate speaker row must not select the same calendar address.
-        var uniqueOptions: [EmailRecipientOption] = []
-        for option in options {
-            if let index = uniqueOptions.firstIndex(where: { $0.id == option.id }) {
-                uniqueOptions[index].isCalendar = uniqueOptions[index].isCalendar || option.isCalendar
-                uniqueOptions[index].isInitiallySelected = uniqueOptions[index].isInitiallySelected && option.isInitiallySelected
-            } else {
-                uniqueOptions.append(option)
-            }
-        }
-        options = uniqueOptions
-        #endif
         let fallback = fallbackRecipient.trimmingCharacters(in: .whitespacesAndNewlines)
         if !fallback.isEmpty,
            !options.contains(where: { $0.email.caseInsensitiveCompare(fallback) == .orderedSame }) {
@@ -1374,12 +1377,9 @@ private struct EmailMinutesSheet: View {
                                                email: fallback, isFallback: true))
         }
         self.options = options
-        #if os(macOS)
-        _selected = State(initialValue: Set(options.filter(\.isInitiallySelected).map(\.email)))
-        #else
         _selected = State(initialValue: Set(options.map(\.email)))
-        #endif
     }
+    #endif
 
     #if os(macOS)
     var body: some View {
@@ -1632,16 +1632,16 @@ private struct EmailMinutesSheet: View {
     }
 }
 
+#if os(macOS)
+private typealias EmailRecipientOption = MeetingEmailRecipient
+#else
 private struct EmailRecipientOption: Identifiable {
     var id: String { email.lowercased() }
     var name: String
     var email: String
     var isFallback: Bool
-    #if os(macOS)
-    var isCalendar = false
-    var isInitiallySelected = true
-    #endif
 }
+#endif
 
 #if DEBUG && os(macOS)
 @MainActor
@@ -1661,7 +1661,12 @@ private extension EmailMinutesSheet {
         var sheet = Self(
             session: session,
             notes: MeetingNotes(title: session.title, summaryMarkdown: "Fictional summary."),
-            participants: participants, fallbackRecipient: fallbackRecipient)
+            planned: participants.map { participant in
+                var planned = MeetingParticipant(name: participant.name, email: participant.email,
+                    origin: participant.origin ?? .typed)
+                planned.emailOrigin = participant.emailOrigin ?? planned.emailOrigin
+                return planned
+            }, remembered: [], fallbackRecipient: fallbackRecipient)
         sheet._results = State(initialValue: results)
         sheet._errorMessage = State(initialValue: errorMessage)
         sheet._isSending = State(initialValue: isSending)

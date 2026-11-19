@@ -7,8 +7,8 @@ import Foundation
 ///
 /// Knowing the names up front pays off even with no speaker separation at all:
 /// they go to the recognizer as expected vocabulary, so Korean names stop coming
-/// back as homophones; they stay on the record as who was in the room; and they
-/// become the addresses the minutes get sent to.
+/// back as homophones; they stay on the record as who was expected; and they
+/// can be offered as recipients for meeting notes.
 public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identifiable {
     /// Where the name came from, so the UI can show what it inferred versus
     /// what the user typed — and so a wrong guess is obvious rather than
@@ -28,9 +28,24 @@ public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identi
     /// supplies an email for a name the user typed. Optional for older records.
     public var emailOrigin: Origin?
 
+    public var isCalendarAddress: Bool {
+        email != nil && (emailOrigin ?? origin) == .calendar
+    }
+
     public var isInitiallySelectedForEmail: Bool {
-        email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            && (emailOrigin ?? origin) != .calendar
+        email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false && !isCalendarAddress
+    }
+
+    /// Editing one field does not confirm the other field's calendar value.
+    public func editing(name: String, email: String?) -> Self {
+        var updated = Self(name: name, email: email)
+        if updated.name.caseInsensitiveCompare(self.name) == .orderedSame {
+            updated.origin = origin
+        }
+        if let email = updated.email, self.email?.caseInsensitiveCompare(email) == .orderedSame {
+            updated.emailOrigin = emailOrigin ?? origin
+        }
+        return updated
     }
     #endif
 
@@ -99,6 +114,24 @@ extension Array where Element == MeetingParticipant {
         return result
     }
 
+    #if os(macOS)
+    public func removingCalendarFields(for ids: Set<String>) -> [MeetingParticipant] {
+        compactMap { entry in
+            guard ids.contains(entry.id) else { return entry }
+            var updated = entry
+            if updated.origin == .calendar {
+                guard let email = updated.email, !updated.isCalendarAddress else { return nil }
+                return MeetingParticipant(name: email, email: email, origin: updated.emailOrigin ?? .typed)
+            }
+            if updated.isCalendarAddress {
+                updated.email = nil
+                updated.emailOrigin = nil
+            }
+            return updated
+        }
+    }
+    #endif
+
     /// Names for the recognizer, owner excluded — the owner's own name is not
     /// something they say aloud.
     public func vocabulary(excluding ownerName: String) -> [String] {
@@ -110,3 +143,46 @@ extension Array where Element == MeetingParticipant {
         }
     }
 }
+
+#if os(macOS)
+/// Options for the Mac email sheet. A remembered speaker address is a name-based
+/// suggestion, not confirmation that its owner is the person in this meeting.
+public struct MeetingEmailRecipient: Identifiable {
+    public var id: String { email.lowercased() }
+    public let name: String
+    public let email: String
+    public let isCalendar: Bool
+    public let isFallback: Bool
+    public private(set) var isInitiallySelected: Bool
+
+    public static func options(planned: [MeetingParticipant], remembered: [MeetingParticipant],
+                               fallback: String, fallbackName: String) -> [Self] {
+        var addressesByName: [String: Set<String>] = [:]
+        for participant in planned + remembered {
+            if let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+                addressesByName[participant.name.lowercased(), default: []].insert(email.lowercased())
+            }
+        }
+        var results: [Self] = []
+        var indices: [String: Int] = [:]
+        func append(_ participant: MeetingParticipant, remembered: Bool, fallback: Bool = false) {
+            guard let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !email.isEmpty else { return }
+            let option = Self(name: participant.name, email: email, isCalendar: participant.isCalendarAddress,
+                              isFallback: fallback, isInitiallySelected: participant.isInitiallySelectedForEmail
+                                  && (!remembered || addressesByName[participant.name.lowercased()]?.count == 1))
+            if let index = indices[option.id] {
+                if option.isCalendar { results[index] = option }
+                else if !option.isInitiallySelected { results[index].isInitiallySelected = false }
+            } else {
+                indices[option.id] = results.count
+                results.append(option)
+            }
+        }
+        for participant in remembered { append(participant, remembered: true) }
+        for participant in planned { append(participant, remembered: false) }
+        append(MeetingParticipant(name: fallbackName, email: fallback), remembered: false, fallback: true)
+        return results
+    }
+}
+#endif
