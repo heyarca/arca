@@ -74,7 +74,9 @@ test("missing or revoked runner proof cannot fall back to app authentication", a
   let calls = 0;
   const stub: typeof fetch = async (_url, init) => {
     calls++;
-    assert.equal(new Headers(init?.headers).get("x-arca-max-runner"), PROOF);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-arca-max-runner"), "1");
+    assert.equal(headers.get("x-arca-max-runner-proof"), PROOF);
     return new Response(null, { status: 403 });
   };
   assert.throws(() => new Relay("https://relay.invalid", "synthetic-token", "", stub), /independently provisioned/);

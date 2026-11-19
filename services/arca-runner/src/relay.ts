@@ -46,7 +46,8 @@ export class Relay {
       method, body, redirect: "error", signal: AbortSignal.timeout(35_000),
       headers: {
         authorization: `Bearer ${this.token}`, "content-type": "application/json",
-        "x-arca-max-runner": this.proof,
+        "x-arca-max-runner": "1",
+        "x-arca-max-runner-proof": this.proof,
         ...(scope ? { [SCOPE_HEADER]: scope } : {}),
       },
     });

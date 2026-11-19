@@ -26,7 +26,8 @@ for (const phase of ["before ack", "after ack", "during retry", "restart"] as co
       const url = new URL(String(input));
       const headers = new Headers(init?.headers);
       assert.equal(headers.get("authorization"), "Bearer same-synthetic-token");
-      assert.equal(headers.get("x-arca-max-runner"), PROOF);
+      assert.equal(headers.get("x-arca-max-runner"), "1");
+      assert.equal(headers.get("x-arca-max-runner-proof"), PROOF);
       const scope = headers.get("x-arca-max-scope");
       if (!scope) { assert.equal(init?.method, "GET"); return makeResponse({ events: [], after: current === A ? 2 : 501 }); }
       if (url.pathname.endsWith("runners")) return new Response(null, { status: scope === current ? 204 : 412, headers: { "x-arca-max-scope": scope } });
