@@ -2,8 +2,14 @@ import type { MaxEventRow } from "./types.ts";
 import type { Project } from "./router.ts";
 
 export function ledgerLinesFor(p: Project, ledgerText: string): string[] {
-  const keys = [p.name, ...p.aliases].map((k) => k.toLowerCase());
-  return ledgerText.split("\n").filter((l) => l.startsWith("- ") && keys.some((k) => l.toLowerCase().includes(k))).slice(-20);
+  const keys = new Set([p.id, p.name, ...p.aliases].map((key) => key.trim().toLowerCase()).filter(Boolean));
+  return ledgerText.split("\n")
+    .filter((line) => {
+      const [time, , project] = line.split(" | ");
+      return /^- \d{4}-\d{2}-\d{2}/.test(time) && keys.has(project?.trim().toLowerCase());
+    })
+    .sort((a, b) => b.split(" | ", 1)[0].localeCompare(a.split(" | ", 1)[0]))
+    .slice(0, 20);
 }
 
 export function statusContext(projectId: string, events: MaxEventRow[], ledgerLines: string[]) {
