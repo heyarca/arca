@@ -47,12 +47,6 @@ public struct ChatRouter: Sendable {
     /// `running` are the titles of tasks in flight, oldest first.
     /// `editsNote`: this chat can change the open meeting's note itself, so a
     /// correction to it is answered in the chat rather than started as a task.
-    /// Sends a raw request body over this router's transport — for other
-    /// one-shot calls on the same endpoint (`ChatTopicNamer`).
-    public func send(_ body: [String: Any]) async throws -> Data {
-        try await transport(body)
-    }
-
     public func route(_ message: String, running: [String], editsNote: Bool = false) async throws -> Decision {
         let tool: [String: Any] = [
             "name": "route",

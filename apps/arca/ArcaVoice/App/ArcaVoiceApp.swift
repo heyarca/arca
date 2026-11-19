@@ -38,7 +38,21 @@ struct ArcaVoiceApp: App {
         if SidebarFixtureMode.isActive {
             URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
             container = try! Self.makeFixtureContainer()
-            MainActor.assumeIsolated { ChatProjectsStore.override = ChatProjectsStore(persists: false) }
+            MainActor.assumeIsolated {
+                #if os(iOS) && targetEnvironment(simulator)
+                if SidebarFixtureURLProtocol.assertNoRequests {
+                    // Exercise the disk-backed save path with a fake invite
+                    // supplied by XCTest, without using the live sidecar.
+                    precondition(ArcaCloud.inviteToken != nil, "Missing sidebar test credential")
+                    let scratch = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("arca-sidebar-fixture-\(UUID())", isDirectory: true)
+                    ChatProjectsStore.override = ChatProjectsStore(
+                        fileURL: scratch.appendingPathComponent("chat-projects.json"), deviceId: "fixture")
+                    return
+                }
+                #endif
+                ChatProjectsStore.override = ChatProjectsStore(persists: false)
+            }
             return
         }
         #endif
@@ -249,11 +263,16 @@ enum SidebarFixtureMode {
 /// Fail closed for shared URLSession calls if a preview view accidentally
 /// reaches a live HTTP client. Background services are not configured at all.
 private final class SidebarFixtureURLProtocol: URLProtocol {
+    static let assertNoRequests = ProcessInfo.processInfo.arguments.contains("-arcaAssertNoSidebarHTTP")
+
     override class func canInit(with request: URLRequest) -> Bool {
         request.url?.scheme == "http" || request.url?.scheme == "https"
     }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func startLoading() {
+        precondition(!Self.assertNoRequests, "The isolated sidebar exchange attempted an HTTP request")
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
     override func stopLoading() {}
 }
 #endif

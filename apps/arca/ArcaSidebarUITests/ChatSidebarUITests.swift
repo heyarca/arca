@@ -102,6 +102,20 @@ final class ChatSidebarUITests: XCTestCase {
         shot("ios-10-after-add")
     }
 
+    func testSavedExchangeUsesLocalGroupingWithProviderCredentialPresent() {
+        launch(["-arcaSidebarSuggest", "-arcaAssertNoSidebarHTTP", "-currentAccountId", "default",
+                "-arcaInviteToken", "fixture@example.invalid.4102444800.not-a-real-secret-00000000"], korean: false)
+        let add = app.buttons["Add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "Local suggestion remains available")
+        add.tap()
+        let menu = app.buttons["Conversations"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Jeju Air, 3")).firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 5), "Local grouping was saved")
+        XCTAssertEqual(app.state, .runningForeground, "No outbound request was attempted")
+    }
+
     func testEnglishSuggestionCopy() {
         launch(["-arcaSidebarSuggest"], korean: false)
         let add = app.buttons["Add"]
