@@ -21,28 +21,6 @@
 /** Matches against a lower-cased email: full address, or `@domain`. */
 export type ExemptList = readonly string[];
 
-/** Min's accounts and devices. Never capped. */
-export const OWNER_EXEMPT: ExemptList = [
-  "me@thezonebio.com",
-  "@thezonebio.com",
-  "dev-e4e9742e-1c5d-45ad-8b9f-4f7bd57670b4@arca.device",
-  "dev-b8340d2e-391c-45de-a319-cf349d47116b@arca.device",
-  "dev-9b803f5e-92e2-4580-bab5-0cea3dc413d9@arca.device",
-  "dev-9f3d56c1-a562-4137-a0a0-f2b05db17649@arca.device",
-];
-
-/**
- * CHERIEXX (Cherie / LILY, Vivian) — a paying AX client. Exempt unless
- * `ARCA_CAP_CHERIE_EXEMPT=0`. Their devices carry no account link in the DB,
- * so they are listed by id (matched to their @cheriexx.com accounts by
- * co-occurring usage, see PR #49).
- */
-export const CHERIE_ACCOUNTS: ExemptList = [
-  "@cheriexx.com",
-  "dev-a232b89b-b085-42e9-a296-62d8b9df4b6a@arca.device",
-  "dev-8fd99012-5968-4102-8178-4d82d2c4dfe3@arca.device",
-];
-
 export const DEFAULT_TRANSCRIBE_MINUTES = 300;
 export const DEFAULT_CHAT_TURNS = 50;
 
@@ -50,7 +28,6 @@ export interface MonthlyLimitConfig {
   transcribeSeconds: number; // 0 = no cap
   chatTurns: number; // 0 = no cap
   exempt: string[];
-  cherieExempt: boolean;
 }
 
 function nonNegative(raw: string | undefined, fallback: number): number {
@@ -65,7 +42,6 @@ function nonNegative(raw: string | undefined, fallback: number): number {
  *  ARCA_CAP_TRANSCRIBE_MINUTES  default 300, 0 = off
  *  ARCA_CAP_CHAT_TURNS          default 50, 0 = off
  *  ARCA_CAP_EXEMPT              extra comma-separated emails / @domains
- *  ARCA_CAP_CHERIE_EXEMPT       default 1; set 0 to cap CHERIEXX like everyone else
  * `ARCA_TRANSCRIBE_FREE_HOURS` (PR #49's knob) is still honoured when the
  * minutes knob is unset, so an existing preview/prod env keeps its meaning.
  */
@@ -76,7 +52,6 @@ export function limitConfigFrom(env: Record<string, string | undefined>): Monthl
     : legacyHours
       ? nonNegative(legacyHours, DEFAULT_TRANSCRIBE_MINUTES / 60) * 60
       : DEFAULT_TRANSCRIBE_MINUTES;
-  const cherieExempt = (env.ARCA_CAP_CHERIE_EXEMPT ?? "1").trim() !== "0";
   const extra = [env.ARCA_CAP_EXEMPT, env.ARCA_TRANSCRIBE_CAP_EXEMPT]
     .flatMap((raw) => (raw ?? "").split(","))
     .map((s) => s.trim().toLowerCase())
@@ -84,14 +59,13 @@ export function limitConfigFrom(env: Record<string, string | undefined>): Monthl
   return {
     transcribeSeconds: Math.round(minutes * 60),
     chatTurns: Math.floor(nonNegative(env.ARCA_CAP_CHAT_TURNS, DEFAULT_CHAT_TURNS)),
-    exempt: [...OWNER_EXEMPT, ...(cherieExempt ? CHERIE_ACCOUNTS : []), ...extra],
-    cherieExempt,
+    exempt: extra,
   };
 }
 
 export function isExemptEmail(email: string, list: ExemptList): boolean {
   const e = email.trim().toLowerCase();
-  if (!e) return false;
+  if (!e || e.endsWith("@arca.device")) return false;
   return list.some((entry) => (entry.startsWith("@") ? e.endsWith(entry) : e === entry));
 }
 
