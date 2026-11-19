@@ -1090,9 +1090,13 @@ enum FinalPassRunner {
     final class BackgroundGrace {
         private var id: UIBackgroundTaskIdentifier = .invalid
 
-        init() {
-            id = UIApplication.shared.beginBackgroundTask(withName: "ARCA final pass") { [weak self] in
-                Task { @MainActor in self?.end() }
+        init(name: String = "ARCA final pass", onExpiration: @escaping @MainActor () -> Void = {}) {
+            id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.id != .invalid else { return }
+                    self.end()
+                    onExpiration()
+                }
             }
         }
 

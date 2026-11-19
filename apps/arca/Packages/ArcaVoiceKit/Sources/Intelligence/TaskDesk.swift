@@ -37,6 +37,7 @@ public final class TaskDesk {
     private let work: Work
     private let send: Send
     private var handles: [UUID: Task<Void, Never>] = [:]
+    private var sending: Set<UUID> = []
 
     public init(context: ModelContext, maxConcurrent: Int = 4, work: @escaping Work, send: @escaping Send) {
         self.context = context
@@ -52,7 +53,9 @@ public final class TaskDesk {
 
     /// Starts the task now, or lines it up behind the running ones.
     public func start(_ task: TodoTask) {
-        guard !runningIDs.contains(task.uid), !waiting.contains(task.uid) else { return }
+        guard !task.isMacMiniHandoff, task.state == .open || task.state == .failed,
+              !runningIDs.contains(task.uid), !waiting.contains(task.uid),
+              steps(for: task.uid).last?.kind != .sendUnconfirmed else { return }
         guard runningIDs.count < maxConcurrent else {
             waiting.append(task.uid)
             log(task.uid, L("앞의 일이 끝나면 바로 시작해요", "Starts as soon as a slot frees up"), .step)
@@ -61,12 +64,26 @@ public final class TaskDesk {
         run(task)
     }
 
-    /// The user's 승인: performs the external action exactly once.
+    /// Only a local, explicit approval can dispatch. Persist the attempt first:
+    /// after a crash the provider may already have performed the action.
     public func approve(_ task: TodoTask) async {
-        guard task.state == .needsUser else { return }
+        let uid = task.uid
+        guard !task.isMacMiniHandoff, task.state == .needsUser, Self.isExternal(task.actionKind),
+              !sending.contains(uid) else { return }
+        sending.insert(uid)
+        defer { sending.remove(uid) }
         task.state = .running
-        commit(task)
-        log(task.uid, L("승인 받음 — 보내는 중", "Approved — sending"), .step)
+        task.touch()
+        let step = TaskStep(taskUID: uid, text: L("승인 받음 — 보내는 중", "Approved — sending"), kind: .sending)
+        context.insert(step)
+        do {
+            try context.save()
+        } catch {
+            context.delete(step)
+            task.state = .needsUser
+            return
+        }
+        onChange?(task)
         do {
             let evidence = try await send(task)
             // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
@@ -82,18 +99,31 @@ public final class TaskDesk {
             guard task.state != .done && task.state != .trashed else { return }
             #endif
             task.state = .failed
-            log(task.uid, L("보내기 실패: ", "Send failed: ") + error.localizedDescription, .failed)
+            log(uid, L("전송을 확인하지 못했어요. 같은 내용을 다시 보내기 전에 보낸 내역을 확인해 주세요.",
+                       "Delivery couldn't be confirmed. Check your sent history before sending again."), .sendUnconfirmed)
         }
         commit(task)
     }
 
     public func cancel(_ task: TodoTask) {
+        guard !task.isMacMiniHandoff, !sending.contains(task.uid) else { return }
+        stopWork(task, kind: .cancelled, message: L("취소했어요", "Cancelled"))
+    }
+
+    /// iOS expired the background allowance. Only preparation is stopped;
+    /// an approved send is never restarted or marked as safely cancelled.
+    public func interruptWork(_ task: TodoTask) {
+        guard handles[task.uid] != nil else { return }
+        stopWork(task, kind: .interrupted, message: L("중단됨 · 다시 실행", "Interrupted · run again"))
+    }
+
+    private func stopWork(_ task: TodoTask, kind: TaskStepKind, message: String) {
         handles[task.uid]?.cancel()
         handles[task.uid] = nil
         runningIDs.remove(task.uid)
         waiting.removeAll { $0 == task.uid }
         task.state = .failed
-        log(task.uid, L("취소했어요", "Cancelled"), .cancelled)
+        log(task.uid, message, kind)
         commit(task)
         drain()
     }
@@ -106,10 +136,15 @@ public final class TaskDesk {
             predicate: #Predicate { $0.stateRaw == running }))) ?? []
         // Only tasks this device was logging; a relayed `running` belongs to the Mac.
         // A hand-off's `running` is the Mac mini's, even though this device logs its steps.
-        for task in tasks where !runningIDs.contains(task.uid) && !task.isMacMiniHandoff
-            && !steps(for: task.uid).isEmpty {
+        for task in tasks where !runningIDs.contains(task.uid) && !sending.contains(task.uid) && !task.isMacMiniHandoff {
+            guard let last = steps(for: task.uid).last else { continue }
             task.state = .failed
-            log(task.uid, L("중단됨 · 다시 실행", "Interrupted · run again"), .interrupted)
+            if last.kind == .sending {
+                log(task.uid, L("전송을 확인하지 못했어요. 같은 내용을 다시 보내기 전에 보낸 내역을 확인해 주세요.",
+                                "Delivery couldn't be confirmed. Check your sent history before sending again."), .sendUnconfirmed)
+            } else {
+                log(task.uid, L("중단됨 · 다시 실행", "Interrupted · run again"), .interrupted)
+            }
             commit(task)
         }
     }
@@ -134,6 +169,7 @@ public final class TaskDesk {
             guard let self else { return }
             do {
                 let outcome = try await work(task, draftOnly) { [weak self] line in
+                    guard !Task.isCancelled else { return }
                     self?.log(uid, line, .step)
                 }
                 guard !Task.isCancelled, runningIDs.contains(uid) else { return }
@@ -166,7 +202,7 @@ public final class TaskDesk {
         while runningIDs.count < maxConcurrent, !waiting.isEmpty {
             let uid = waiting.removeFirst()
             let descriptor = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.uid == uid })
-            if let next = try? context.fetch(descriptor).first { run(next) }
+            if let next = try? context.fetch(descriptor).first { start(next) }
         }
     }
 

@@ -250,6 +250,87 @@ import Testing
         #expect(desk.steps(for: item.uid).last?.kind == .done)
     }
 
+    @Test func remoteTaskNeverRunsOrSendsLocally() async throws {
+        let context = try makeContext()
+        let desk = TaskDesk(context: context, work: { _, _, _ in
+            Issue.record("A remote task ran on the local desk"); return .done("")
+        }, send: { _ in
+            Issue.record("A remote approval dispatched a local send"); return ""
+        })
+        let item = task(context, "Remote fixture", .broad)
+        item.handToMacMini()
+        item.state = .needsUser
+        await desk.approve(item)
+        desk.cancel(item)
+        #expect(item.state == .needsUser)
+        item.state = .failed
+        desk.start(item)
+        #expect(desk.runningCount == 0)
+        #expect(desk.steps(for: item.uid).isEmpty)
+    }
+
+    @Test func expirationOfPreparationLeavesAManualRetry() async throws {
+        let context = try makeContext()
+        let gate = Gate()
+        let desk = TaskDesk(context: context, work: { item, _, log in
+            await gate.wait(item.title)
+            log("Late step")
+            return .needsApproval("Late draft")
+        }, send: { _ in
+            Issue.record("Interrupted preparation dispatched a send"); return ""
+        })
+        let item = task(context, "Prepare fixture", .send)
+        desk.start(item)
+        await until { gate.waiters[item.title] != nil }
+        desk.interruptWork(item)
+        desk.interruptWork(item)
+        gate.open(item.title)
+        await settle()
+        #expect(desk.runningCount == 0)
+        #expect(item.state == .failed)
+        #expect(item.resultMarkdown == nil)
+        #expect(desk.steps(for: item.uid).map(\.kind) == [.plan, .interrupted])
+    }
+
+    @Test func ambiguousApprovedSendCannotBeRetriedByTheDesk() async throws {
+        let context = try makeContext()
+        var calls = 0
+        let desk = TaskDesk(context: context, work: { _, _, _ in .needsApproval("Synthetic draft") }, send: { _ in
+            calls += 1
+            throw URLError(.timedOut)
+        })
+        let item = task(context, "Approved fixture", .send)
+        desk.start(item)
+        await until { item.state == .needsUser }
+        await desk.approve(item)
+        #expect(item.state == .failed)
+        #expect(item.resultMarkdown == "Synthetic draft")
+        #expect(desk.steps(for: item.uid).last?.kind == .sendUnconfirmed)
+        desk.start(item)
+        await desk.approve(item)
+        #expect(desk.runningCount == 0)
+        #expect(calls == 1)
+    }
+
+    @Test func recoveryOfPendingSendDoesNotReplay() async throws {
+        let context = try makeContext()
+        let desk = TaskDesk(context: context, work: { _, _, _ in
+            Issue.record("Ambiguous send was offered a work retry"); return .done("")
+        }, send: { _ in
+            Issue.record("Ambiguous send was replayed"); return ""
+        })
+        let item = task(context, "Pending send fixture", .send)
+        item.state = .running
+        context.insert(TaskStep(taskUID: item.uid, text: "Synthetic approval", kind: .sending))
+        try context.save()
+        desk.recoverInterrupted()
+        desk.start(item)
+        await desk.approve(item)
+        #expect(item.state == .failed)
+        #expect(desk.steps(for: item.uid).last?.kind == .sendUnconfirmed)
+        #expect(desk.runningCount == 0)
+    }
+
     @Test func routerFallsBackToAnswerAndClampsAttach() {
         let bad = Data("{}".utf8)
         #expect(ChatRouter.parse(bad, runningCount: 0) == .answer)
