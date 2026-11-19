@@ -119,7 +119,19 @@ env -i PATH="$PATH" node --test worker/index.test.mjs
 The Python tests use an in-process ASGI transport and stub the model/decoder;
 the Worker test uses an in-process VPC binding. They never call live providers.
 
-## Benchmark
+## Benchmark (opt-in, approved inputs only)
 
-`bench.py <model> filter clips/*.m4a` then `bench_compare.py` (character agreement
-vs OpenAI and vs ElevenLabs Scribe v2). Results are in the PR description.
+After provisioning local models, `bench.py <model> filter clips/*.m4a` generates
+local files in `out/`. Pass the directory with these outputs and your approved
+reference files explicitly:
+
+```sh
+.venv/bin/python bench_compare.py --data-dir /path/to/approved/fixtures turbo-filter
+```
+
+The fixture directory contains `openai/<clip>.json`, optionally
+`scribe/<clip>.json`, and `out/<model>/<clip>.json`. For the legacy benchmark's
+combined Scribe transcript only, supply `--scribe-source /path/to/transcript.json`.
+If omitted, comparisons use per-clip Scribe files where present and otherwise
+report OpenAI agreement only. Never add recordings, transcripts, or derived
+benchmark artifacts to Git.
