@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -73,6 +74,7 @@ export const devices = pgTable("devices", {
   userId: uuid("user_id").references(() => users.id),
   organizationId: uuid("organization_id").references(() => organizations.id),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  maxClaimEpoch: uuid("max_claim_epoch").notNull().defaultRandom(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -716,7 +718,9 @@ export const maxRunners = pgTable("max_runners", {
   userId: uuid("user_id").notNull().references(() => users.id),
   caps: jsonb("caps").$type<string[]>().notNull().default([]),
   lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
-});
+  credentialHash: text("credential_hash"), // null until explicitly provisioned
+  credentialGeneration: uuid("credential_generation").notNull().defaultRandom(),
+}, (t) => [check("max_runners_credential_hash_check", sql`${t.credentialHash} ~ '^[a-f0-9]{64}$'`)]);
 
 /**
  * Free-tier enrollments (`/api/arca/cloud/enroll`): one row per device handed

@@ -15,6 +15,8 @@ psql -X --set ON_ERROR_STOP=1 --single-transaction --file drizzle/0010_cloud_enr
 psql -X --set ON_ERROR_STOP=1 --single-transaction --file drizzle/0011_max_project_keys.sql
 # Apply before the challenged Apple sign-in server:
 psql -X --set ON_ERROR_STOP=1 --single-transaction --file drizzle/0012_apple_sign_in_challenges.sql
+# Apply with Max already installed, before any new server using the runner boundary:
+psql -X --set ON_ERROR_STOP=1 --single-transaction --file drizzle/0013_max_runner_credentials.sql
 ```
 
 These commands assume the operator has already selected the expected database using the deployment's normal secure connection setup. Runtime server access must use the existing server-only RLS-bypass pattern; do not add public policies for the challenge or Max tables. Validate the new Max primary key is `(user_id, id)` and that the challenge table exists before releasing the server. No project endpoint in the previous app writes on a slug-only upsert; any out-of-repo writer must use `(user_id, id)` before cutover. The 0011 DDL takes an exclusive table lock and preserves project rows. After duplicate slugs legitimately exist across tenants, putting back a global slug key is not a safe rollback; leave the compound key in place. Apple challenge DDL does not change account or device rows. Leave the new table in place on rollback; stop serving Apple sign-in rather than fall back to accepting an old challenge-less assertion. Do not remove or reapply the Max base migration on a populated database.
@@ -36,6 +38,26 @@ These commands assume the operator has already selected the expected database us
 | Approved signed personal invite | Only its existing invite-owned Brain namespace, not Connect proof | Existing invite connector entity if no verified account or linked device takes precedence | The invite's existing explicitly authorized scope |
 
 Do not map an old install-derived email, historic Brain owner, or Composio entity to the user's real account. Existing approved real-email invites retain their own scope. If a linked account has a different identity from an approved invite, linked-account calls use the linked account, and previously saved IDs for the invite entity do not acquire access. Reconnect under the linked account to continue. Older clients that only send an install grant lose private proxy access and must update/re-pair; old clients with an approved personal invite retain invite-scoped proxy access.
+
+## Max runner provisioning and cutover
+
+Leave all old runner processes offline. Deploy the schema and server everywhere before provisioning or starting an updated runner. Any old server still accepting ordinary device-token writes for runner events is an unsafe fallback; do not run old and new writers in parallel. Existing `max_runners` rows acquire no privilege from the migration. Ordinary native reads and `user_msg` with actor `user` still work; legacy external writers must use this human message shape or stop. When retiring this boundary, take the runner offline and revoke the proof before considering rollback; don't expose earlier unscoped runner routes.
+
+For each approved runner, separately verify its existing device ID and expected account. Use the designated trusted secret store to generate an independent 32-byte random value; store its unpadded base64url representation as the runner's Keychain item `arca-max` / `runner-proof`, separate from the paired device token. Store only the lowercase hexadecimal SHA-256 digest of the **decoded 32 bytes** in `max_runners.credential_hash` for that device. The server requires both proofs. Do not pass cleartext proof in argv, commit it, paste it into a report, or enable HTTP credential-header logging. A deployment operator can provision the hash with a parameterized transaction (the parameters below are verified values, not user-supplied input):
+
+```sql
+-- $1: runner credential hash; $2: approved device id; $3: expected account user id.
+INSERT INTO max_runners (id, user_id, credential_hash, last_seen)
+SELECT id, user_id, $1, to_timestamp(0) FROM devices
+WHERE id = $2 AND user_id = $3 AND organization_id IS NOT NULL AND claimed_at IS NOT NULL
+ON CONFLICT (id) DO UPDATE SET credential_hash = excluded.credential_hash,
+  user_id = excluded.user_id, caps = '[]'::jsonb, last_seen = to_timestamp(0)
+RETURNING id;
+```
+
+Expect exactly one returned row; otherwise stop and verify the pairing. Revoke with a parameterized `UPDATE max_runners SET credential_hash = NULL WHERE id = $1`, then remove the obsolete runner proof from the local secret store. Rotation uses a new random value and the same provision workflow. Hash updates rotate the credential generation, and account claim writes rotate the device's claim epoch independently. Do not migrate an old device token into the `runner-proof` slot.
+
+Runner discovery uses `x-arca-max-runner: 1` and the independent `x-arca-max-runner-proof` header with no `x-arca-max-scope`. It returns no events, only an opaque versioned scope and a high-water cursor. Every subsequent runner page, heartbeat, and reply must carry the same scope; old scopes receive `412`, and absent/invalid/revoked independent proof is rejected. The client must discard stale pending work and skip historical commands on a claim change; the operator must not restart an old binary to work around rejection. The runner is still status-only. Provisioning is not approval for access to files, arbitrary commands, or outbound work.
 
 ## Operator action and release limits
 
