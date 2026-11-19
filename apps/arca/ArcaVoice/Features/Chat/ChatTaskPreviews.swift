@@ -332,6 +332,8 @@ enum ChatTaskPreviews {
         MacChatPreviews.render(to: dir)
         MacThisMacPreviews.render(to: dir)
         MacLibraryPreviews.render(to: dir)
+        MacLibraryCardPreviews.render(to: dir)
+        MacMeetingNamesPreviews.render(to: dir)
         NotchCraftPreviews.render(to: dir)
         MacActionsPreviews.render(to: dir)
         let (container, ids) = renderFixture

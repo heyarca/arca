@@ -10,6 +10,7 @@ struct SessionListView: View {
     #if os(macOS)
     @Binding var showRecorder: Bool
     @FocusState private var listFocused: Bool
+    @State private var peopleDirectory = LibraryPeopleDirectory.shared
     @Environment(RecordingCoordinator.self) private var coordinator
     #endif
     #if os(iOS)
@@ -265,6 +266,7 @@ struct SessionListView: View {
             .onChange(of: selection?.persistentModelID) { _, selectedID in
                 if let selectedID { proxy.scrollTo(selectedID) }
             }
+            .task { await peopleDirectory.loadIfNeeded() }
         }
     }
 
@@ -324,27 +326,42 @@ struct SessionListView: View {
             showRecorder = false
             listFocused = true
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(SessionTitle.display(session.title, createdAt: session.createdAt))
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                    .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
-                if let excerpt = Self.excerpt(session) {
-                    MarkdownInlineText(excerpt, allowsLinks: false).arcaTypography(size: 13, lineHeight: 18)
-                        .foregroundStyle(ArcaTheme.dim).lineLimit(1).frame(height: 18)
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: macSourceSymbol(session)).font(.system(size: 13)).frame(height: 14)
-                    Text(macMetadata(session)).lineLimit(1)
-                }
-                .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
-                .frame(height: 16, alignment: .bottom)
-                .foregroundStyle(ArcaTheme.mute).padding(.top, 3)
-                if session.state == .processing {
-                    HStack(spacing: 4) {
-                        Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
-                        ShimmerText(text: L("정리하는 중이에요", "Writing it up"),
-                                    font: ArcaFont.font(12, weight: .medium),
-                                    base: ArcaTheme.o1, highlight: ArcaTheme.ink)
+            let title = LibraryCard.displayTitle(SessionTitle.display(session.title, createdAt: session.createdAt))
+            let summary = session.note?.summaryMarkdown
+            let lead = LibraryCard.lead(fromSummary: summary) ?? Self.excerpt(session)
+            let people = LibraryCard.people(for: session, known: peopleDirectory.known)
+            HStack(alignment: .top, spacing: 10) {
+                LibraryTopicTile(topic: LibraryCard.topic(title: title, summary: summary))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                        .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
+                    if let lead {
+                        MarkdownInlineText(lead, allowsLinks: false).arcaTypography(size: 13, lineHeight: 18)
+                            .foregroundStyle(ArcaTheme.dim).lineLimit(3).truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(alignment: .bottom, spacing: 6) {
+                        Image(systemName: macSourceSymbol(session)).font(.system(size: 13)).frame(height: 14)
+                        // Faces take the row's right edge; the source app goes before the time does.
+                        ViewThatFits(in: .horizontal) {
+                            Text(macMetadata(session)).lineLimit(1).fixedSize()
+                            Text(macMetadata(session, includesSource: false)).lineLimit(1).fixedSize()
+                            Text(session.createdAt, format: .dateTime.hour().minute()).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if !people.isEmpty { LibraryParticipantStack(people: people) }
+                    }
+                    .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                    .frame(minHeight: 16, alignment: .bottom)
+                    .foregroundStyle(ArcaTheme.mute).padding(.top, 4)
+                    if session.state == .processing {
+                        HStack(spacing: 4) {
+                            Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6)
+                            ShimmerText(text: L("정리하는 중이에요", "Writing it up"),
+                                        font: ArcaFont.font(12, weight: .medium),
+                                        base: ArcaTheme.o1, highlight: ArcaTheme.ink)
+                        }
                     }
                 }
             }
@@ -375,9 +392,10 @@ struct SessionListView: View {
         }
     }
 
-    private func macMetadata(_ session: RecordingSession) -> String {
+    private func macMetadata(_ session: RecordingSession, includesSource: Bool = true) -> String {
         let time = session.createdAt.formatted(.dateTime.hour().minute())
         let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes], width: .abbreviated))
+        guard includesSource else { return "\(time) · \(duration)" }
         let source: String
         if let app = session.meetingApp, !app.isEmpty { source = app }
         else {

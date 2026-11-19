@@ -176,8 +176,19 @@ struct CompanionChatInput: View {
     @State private var attachment: Data?
     @State private var choosingImage = false
     @State private var attachmentError: String?
+    @State private var dropTargeted = false
+    @FocusState private var fieldFocused: Bool
 
     private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    #if DEBUG
+    /// Preview renders only: the composer as it looks right after a paste.
+    func previewAttachment(_ jpeg: Data) -> Self {
+        var copy = self
+        copy._attachment = State(initialValue: jpeg)
+        return copy
+    }
+    #endif
 
     var body: some View {
         HStack(spacing: 11) {
@@ -208,6 +219,7 @@ struct CompanionChatInput: View {
                 .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                 .lineLimit(1...maxLines)
                 .arcaPlaceholder(placeholder, isEmpty: text.isEmpty)
+                .focused($fieldFocused)
                 .onSubmit(send)
             }
             Button(action: send) {
@@ -225,7 +237,23 @@ struct CompanionChatInput: View {
         .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 8)
         .frame(minHeight: 52)
         .arcaGlass(radius: 26, floating: true, desktop: true)
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(ArcaTheme.ember, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .foregroundStyle(ArcaTheme.ink)
+        .background {
+            if onSendImage != nil {
+                ChatImagePasteMonitor(isActive: fieldFocused) { pasted in
+                    if let pasted { attachment = pasted } else {
+                        attachmentError = L("사진을 열 수 없어요.", "Could not open this image.")
+                    }
+                }
+            }
+        }
         .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.image]) { result in
             do {
                 loadAttachment(try result.get())
@@ -233,10 +261,15 @@ struct CompanionChatInput: View {
                 attachmentError = error.localizedDescription
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard onSendImage != nil, let url = urls.first else { return false }
-            loadAttachment(url)
-            return attachment != nil
+        // Files from Finder and image bytes dragged out of other apps (a
+        // screenshot thumbnail, a browser image) both attach.
+        .onDrop(of: [.fileURL, .image], isTargeted: onSendImage == nil ? nil : $dropTargeted) { providers in
+            guard onSendImage != nil, let provider = providers.first else { return false }
+            return ChatImageDrop.load(provider) { jpeg in
+                if let jpeg { attachment = jpeg } else {
+                    attachmentError = L("사진을 열 수 없어요.", "Could not open this image.")
+                }
+            }
         }
         .alert(L("사진을 첨부할 수 없어요", "Could not attach photo"), isPresented: Binding(
             get: { attachmentError != nil }, set: { if !$0 { attachmentError = nil } }
@@ -246,9 +279,7 @@ struct CompanionChatInput: View {
     }
 
     private func loadAttachment(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let (jpeg, _) = ImageDownscaler.jpeg(from: url, maxDimension: 1600) else {
+        guard let jpeg = ChatImagePaste.jpeg(fromFile: url) else {
             attachmentError = L("사진을 열 수 없어요.", "Could not open this image.")
             return
         }
@@ -262,6 +293,90 @@ struct CompanionChatInput: View {
         } else if !isEmpty {
             onSend()
         }
+    }
+}
+
+/// ⌘V with an image on the pasteboard attaches it instead of pasting.
+///
+/// The SwiftUI text field's editor only takes text, so a copied screenshot
+/// (⌘⌃⇧4) would otherwise paste nothing. Only active while the composer is
+/// focused, and it lets every text paste through untouched.
+private struct ChatImagePasteMonitor: NSViewRepresentable {
+    var isActive: Bool
+    let onPaste: (Data?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.onPaste = onPaste
+        context.coordinator.setActive(isActive)
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        coordinator.setActive(false)
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var view: NSView?
+        var onPaste: (Data?) -> Void = { _ in }
+        private var monitor: Any?
+
+        func setActive(_ active: Bool) {
+            if active, monitor == nil {
+                // Local monitors run on the main thread, before the field editor sees the key.
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    let isPaste = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+                        && event.charactersIgnoringModifiers?.lowercased() == "v"
+                    let windowNumber = event.windowNumber
+                    guard isPaste else { return event }
+                    let handled = MainActor.assumeIsolated { self?.paste(inWindow: windowNumber) ?? false }
+                    return handled ? nil : event
+                }
+            } else if !active, let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        /// True when the pasteboard held an image and it became the attachment.
+        private func paste(inWindow windowNumber: Int) -> Bool {
+            guard let window = view?.window, window.windowNumber == windowNumber else { return false }
+            let contents = ChatImagePaste.Contents(.general)
+            guard contents.hasImage else { return false }
+            onPaste(contents.jpeg)
+            return true
+        }
+    }
+}
+
+/// A drop on the composer: a file from Finder, or raw image data dragged out
+/// of another app. Both end as the same bounded JPEG a paste makes.
+enum ChatImageDrop {
+    @discardableResult
+    static func load(_ provider: NSItemProvider, completion: @escaping @MainActor (Data?) -> Void) -> Bool {
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            _ = provider.loadDataRepresentation(for: .fileURL) { data, _ in
+                let url = data.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                let jpeg = url.flatMap(ChatImagePaste.jpeg(fromFile:))
+                Task { @MainActor in completion(jpeg) }
+            }
+            return true
+        }
+        if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            _ = provider.loadDataRepresentation(for: .image) { data, _ in
+                let jpeg = data.flatMap(ChatImagePaste.jpeg(fromImageData:))
+                Task { @MainActor in completion(jpeg) }
+            }
+            return true
+        }
+        return false
     }
 }
 

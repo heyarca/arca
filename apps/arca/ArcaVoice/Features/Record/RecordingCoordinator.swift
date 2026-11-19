@@ -269,6 +269,18 @@ final class RecordingCoordinator {
             // the transcript can carry real names instead of "Speaker 1".
             if channels.contains(.systemAudio) {
                 rosterWatcher.start()
+                // Nobody typed names: the calendar event happening now is the
+                // next best guess, and its emails are what link a voice to a
+                // profile photo afterwards.
+                if plannedParticipants.isEmpty {
+                    Task { [weak self] in
+                        let prep = ParticipantPrep()
+                        await prep.pullFromCalendar(ownerName: Self.ownerName)
+                        guard let self, self.plannedParticipants.isEmpty, !prep.participants.isEmpty else { return }
+                        self.plannedParticipants = prep.participants
+                        DebugTrace.log("participants from calendar: \(prep.participants.count)")
+                    }
+                }
             }
             #endif
             DebugTrace.log("record started, channels: \(channels.map(\.rawValue).sorted())")
