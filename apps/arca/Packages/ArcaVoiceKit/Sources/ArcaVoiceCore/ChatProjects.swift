@@ -284,7 +284,27 @@ extension ChatProjectsState {
         }
     }
 
-    /// Stable bytes for change detection (sorted keys, ISO dates).
+    /// Does not backfill metadata from never-shared history. Existing remote
+    /// values are preserved; legacy groups stay local unless they are needed to
+    /// resolve a shared placement or the user explicitly edited the project.
+    public func relayProjection(conversationIDs: Set<String>, preserving remote: Self) -> Self {
+        let eligiblePlacements = placements.filter { conversationIDs.contains($0.key) }
+        var projectIDs = Set(projects.values.filter { $0.editedBy != "legacy" }.map(\.id))
+        projectIDs.formUnion(remote.projects.keys)
+        var pending = Array(projectIDs) + eligiblePlacements.values.compactMap(\.projectId)
+        var visited = Set<String>()
+        while let id = pending.popLast() {
+            guard visited.insert(id).inserted else { continue }
+            projectIDs.insert(id)
+            if let target = projects[id]?.mergedInto { pending.append(target) }
+        }
+        let outgoing = Self(projects: projects.filter { projectIDs.contains($0.key) },
+                            placements: eligiblePlacements,
+                            titles: titles.filter { conversationIDs.contains($0.key) })
+        return remote.merged(with: outgoing)
+    }
+
+    /// Stable bytes for change detection (sorted keys, millisecond timestamps).
     public func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

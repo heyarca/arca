@@ -81,10 +81,7 @@ struct ChatTabView: View {
                 }
             }
         }
-        .onChange(of: chat.messages.count) {
-            projects.refresh(from: log)
-        }
-        .onChange(of: log.count, initial: true) {
+        .onChange(of: log.map(ChatSidebarLogSnapshot.init), initial: true) {
             projects.refresh(from: log)
         }
         #if DEBUG && targetEnvironment(simulator)
