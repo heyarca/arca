@@ -461,7 +461,9 @@ struct ActionsReviewBody: View {
         guard !sending, !revising else { return false }
         switch subject {
         case .proposal(let p): return p.stateRaw == "proposed" || p.stateRaw == "failed"
-        case .task(let t): return hasTaskDraft && (t.state == .needsUser || t.state == .failed)
+        case .task(let t):
+            return !t.isMacMiniHandoff && !ActionsTaskInfo.hasUnconfirmedDelivery(t)
+                && hasTaskDraft && (t.state == .needsUser || t.state == .failed)
         }
     }
 
@@ -470,7 +472,9 @@ struct ActionsReviewBody: View {
               !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         switch subject {
         case .proposal(let p): return p.stateRaw == "proposed" || p.stateRaw == "failed"
-        case .task(let t): return t.state == .needsUser || (t.state == .failed && hasTaskDraft)
+        case .task(let t):
+            return !t.isMacMiniHandoff && !ActionsTaskInfo.hasUnconfirmedDelivery(t)
+                && (t.state == .needsUser || (t.state == .failed && hasTaskDraft))
         }
     }
 

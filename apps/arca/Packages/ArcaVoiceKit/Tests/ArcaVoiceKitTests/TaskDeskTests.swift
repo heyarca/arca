@@ -307,8 +307,10 @@ import Testing
         #expect(item.resultMarkdown == "Synthetic draft")
         #expect(desk.steps(for: item.uid).last?.kind == .sendUnconfirmed)
         desk.start(item)
-        await desk.approve(item)
         #expect(desk.runningCount == 0)
+        item.state = .needsUser // A legacy caller can restore review after failure.
+        await desk.approve(item)
+        #expect(desk.steps(for: item.uid).last?.kind == .sendUnconfirmed)
         #expect(calls == 1)
     }
 

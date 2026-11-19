@@ -94,7 +94,8 @@ struct ActionsTaskSheet: View {
             }
             statusLine
             if let result = task.resultMarkdown, !result.isEmpty,
-               task.state != .failed || ActionsTaskInfo.hasDraftInLatestRun(task) {
+               task.state != .failed || ActionsTaskInfo.hasDraftInLatestRun(task)
+                   || ActionsTaskInfo.hasUnconfirmedDelivery(task) {
                 resultBlock(result)
             }
             if isAsking { ActionsAskRow(task: task) }
@@ -123,6 +124,11 @@ struct ActionsTaskSheet: View {
             Text(L("맥으로 보냈어요. 맥의 Arca가 처리해요.", "Sent to your Mac. Arca will run it there."))
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.mute)
+        case .needsUser where task.isMacMiniHandoff, .failed where task.isMacMiniHandoff:
+            Text(L("Mac mini에서 실행 내역을 확인한 뒤 직접 처리해 주세요.",
+                   "Check the run on the Mac mini, then finish the task yourself."))
+                .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
+                .foregroundStyle(ArcaTheme.o1)
         case .needsUser:
             Text(L("초안을 써뒀어요. 확인해 주세요.", "Your draft is ready. Please review."))
                 .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
@@ -190,7 +196,7 @@ struct ActionsTaskSheet: View {
             if task.state == .open && task.actionKind.isManual {
                 capsule(L("맡기기", "Hand off"), prominent: false) { TaskEngine.shared.start(task) }
             }
-            if task.state == .failed {
+            if task.state == .failed, !task.isMacMiniHandoff, !ActionsTaskInfo.hasUnconfirmedDelivery(task) {
                 capsule(L("다시 시도", "Try again"), prominent: false) {
                     if ActionsTaskInfo.hasDraftInLatestRun(task) { onReview(task) }
                     else { TaskEngine.shared.start(task) }

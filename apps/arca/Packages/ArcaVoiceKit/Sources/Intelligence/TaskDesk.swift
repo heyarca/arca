@@ -55,7 +55,7 @@ public final class TaskDesk {
     public func start(_ task: TodoTask) {
         guard !task.isMacMiniHandoff, task.state == .open || task.state == .failed,
               !runningIDs.contains(task.uid), !waiting.contains(task.uid),
-              steps(for: task.uid).last?.kind != .sendUnconfirmed else { return }
+              !hasPendingOrUnconfirmedSend(task.uid) else { return }
         guard runningIDs.count < maxConcurrent else {
             waiting.append(task.uid)
             log(task.uid, L("앞의 일이 끝나면 바로 시작해요", "Starts as soon as a slot frees up"), .step)
@@ -69,7 +69,7 @@ public final class TaskDesk {
     public func approve(_ task: TodoTask) async {
         let uid = task.uid
         guard !task.isMacMiniHandoff, task.state == .needsUser, Self.isExternal(task.actionKind),
-              !sending.contains(uid) else { return }
+              !sending.contains(uid), !hasPendingOrUnconfirmedSend(uid) else { return }
         sending.insert(uid)
         defer { sending.remove(uid) }
         task.state = .running
@@ -106,7 +106,8 @@ public final class TaskDesk {
     }
 
     public func cancel(_ task: TodoTask) {
-        guard !task.isMacMiniHandoff, !sending.contains(task.uid) else { return }
+        guard !task.isMacMiniHandoff, !sending.contains(task.uid),
+              !hasPendingOrUnconfirmedSend(task.uid) else { return }
         stopWork(task, kind: .cancelled, message: L("취소했어요", "Cancelled"))
     }
 
@@ -147,6 +148,11 @@ public final class TaskDesk {
             }
             commit(task)
         }
+    }
+
+    private func hasPendingOrUnconfirmedSend(_ uid: UUID) -> Bool {
+        let kind = steps(for: uid).last?.kind
+        return kind == .sending || kind == .sendUnconfirmed
     }
 
     public func steps(for uid: UUID) -> [TaskStep] {
