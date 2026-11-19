@@ -13,6 +13,7 @@
  * token); the session wins, since it's the more specific identity.
  */
 
+import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
@@ -41,14 +42,17 @@ export async function resolveIdentity(request: Request): Promise<Identity | null
   return null;
 }
 
+type Database = NonNullable<ReturnType<typeof db>>;
+type ClaimReceipt = { deviceId: string; userId: string; organizationId: string; epoch: string };
+
 /** Persists the current device owner; callers may include this write in their transaction. */
 export async function writeDeviceClaim(
-  database: Pick<NonNullable<ReturnType<typeof db>>, "insert">,
+  database: Pick<Database, "insert">,
   deviceId: string,
   userId: string,
   organizationId: string,
-): Promise<void> {
-  await database
+): Promise<ClaimReceipt> {
+  const [{ epoch }] = await database
     .insert(devices)
     .values({ id: deviceId, userId, organizationId, claimedAt: sql`clock_timestamp()` })
     .onConflictDoUpdate({
@@ -59,21 +63,35 @@ export async function writeDeviceClaim(
         // The locked current row provides a strictly newer claim even if the clock repeats or moves backward.
         claimedAt: sql`greatest(clock_timestamp(), ${devices.claimedAt} + interval '1 microsecond')`,
       },
-    });
+    })
+    .returning({ epoch: devices.maxClaimEpoch });
+  return { deviceId, userId, organizationId, epoch };
 }
 
-/** Promote anonymous People records after committing a device claim. */
-export async function promoteClaimedDevice(deviceId: string, userId: string): Promise<void> {
+/** Relinking cannot race an anonymous-state transfer, and stale receipts move nothing. */
+export async function promoteDeviceClaim(database: Database, claim: ClaimReceipt): Promise<boolean> {
+  const { promoteOwner } = await import("@/lib/people/promote");
+  return database.transaction(async (tx) => {
+    const [current] = await tx.select({ id: devices.id }).from(devices).where(and(
+      eq(devices.id, claim.deviceId), eq(devices.userId, claim.userId),
+      eq(devices.organizationId, claim.organizationId), eq(devices.maxClaimEpoch, claim.epoch),
+    )).for("update");
+    if (!current) return false;
+    await promoteOwner(tx, `device:${claim.deviceId}`, `user:${claim.userId}`, claim.userId);
+    return true;
+  });
+}
+
+export async function promoteClaimedDevice(claim: ClaimReceipt): Promise<void> {
   const database = db();
   if (!database) return;
-  // docs/ARCA-PEOPLE.md §5.6: best effort and idempotent on the next claim.
+  // Bootstrap outside the claim transaction; it may use its own database connection.
   try {
     const { ensurePeopleSchema } = await import("@/lib/people/schema-bootstrap");
-    const { promoteOwner } = await import("@/lib/people/promote");
     await ensurePeopleSchema();
-    await promoteOwner(database, `device:${deviceId}`, `user:${userId}`, userId);
-  } catch (err) {
-    console.error("arca.people.promote_failed", err instanceof Error ? err.message : err);
+    await promoteDeviceClaim(database, claim);
+  } catch {
+    console.error("arca.people.promote_failed");
   }
 }
 
@@ -81,8 +99,8 @@ export async function promoteClaimedDevice(deviceId: string, userId: string): Pr
 export async function claimDevice(deviceId: string, userId: string, organizationId: string): Promise<void> {
   const database = db();
   if (!database) return;
-  await writeDeviceClaim(database, deviceId, userId, organizationId);
-  await promoteClaimedDevice(deviceId, userId);
+  const claim = await writeDeviceClaim(database, deviceId, userId, organizationId);
+  await promoteClaimedDevice(claim);
 }
 
 export interface DeviceAccount {
@@ -150,31 +168,36 @@ export async function isDeviceClaimedBy(
   return Boolean(row);
 }
 
-/**
- * The account a device-token-only install writes its profile under. A claimed
- * device keeps its real account; an unclaimed one gets the same
- * `dev-<id>@arca.device` user the free tier is named after, created on first
- * use and claimed so a later Google sign-in re-points it like any other device.
- */
+/** Only the holder of the device-row lock may initialize an unclaimed device. */
+export function initializeDeviceUser(database: Database, deviceId: string) {
+  return database.transaction(async (tx) => {
+    await tx.insert(devices).values({ id: deviceId }).onConflictDoNothing({ target: devices.id });
+    const [device] = await tx.select({ userId: devices.userId, organizationId: devices.organizationId })
+      .from(devices).where(eq(devices.id, deviceId)).for("update");
+    if (!device) throw new Error("Device row missing after initialization.");
+    if (device.userId && device.organizationId) return { userId: device.userId, claim: null };
+    if (device.userId || device.organizationId) throw new Error("Incomplete device claim.");
+
+    // IDs are case-sensitive. Key new synthetic profile accounts by the exact ID,
+    // not by an email that lowercases two possible IDs into the same account.
+    const email = `dev-${createHash("sha256").update(deviceId).digest("hex").slice(0, 48)}${FREE_TIER_DOMAIN}`;
+    let [user] = await tx.select({ id: users.id, organizationId: users.organizationId })
+      .from(users).where(eq(users.email, email)).limit(1);
+    if (!user) {
+      const [{ id: organizationId }] = await tx.insert(organizations).values({ name: email }).returning({ id: organizations.id });
+      [user] = await tx.insert(users).values({ email, organizationId })
+        .returning({ id: users.id, organizationId: users.organizationId });
+    }
+    const claim = await writeDeviceClaim(tx, deviceId, user.id, user.organizationId);
+    return { userId: claim.userId, claim };
+  });
+}
+
+/** Returns the device profile owner; query failures never become anonymous claims. */
 export async function ensureDeviceUser(deviceId: string): Promise<{ userId: string } | null> {
   const database = db();
   if (!database) return null;
-  const claimed = await deviceAccount(deviceId);
-  if (claimed) return { userId: claimed.userId };
-
-  const email = `dev-${deviceId}${FREE_TIER_DOMAIN}`.toLowerCase();
-  let [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
-  if (!user) {
-    const [org] = await database.insert(organizations).values({ name: email }).returning();
-    [user] = await database
-      .insert(users)
-      .values({ email, organizationId: org.id })
-      .onConflictDoNothing()
-      .returning();
-    // Lost a race with a concurrent first call: the winner's row is there now.
-    if (!user) [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
-    if (!user) return null;
-  }
-  await claimDevice(deviceId, user.id, user.organizationId);
-  return { userId: user.id };
+  const { userId, claim } = await initializeDeviceUser(database, deviceId);
+  if (claim) await promoteClaimedDevice(claim);
+  return { userId };
 }

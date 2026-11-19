@@ -98,8 +98,8 @@ export function createAppleSignInStore(database: NonNullable<ReturnType<typeof d
             if (!account) throw error;
           }
         }
-        await writeDeviceClaim(tx, deviceId, account.userId, account.organizationId);
-        return account;
+        const claim = await writeDeviceClaim(tx, deviceId, account.userId, account.organizationId);
+        return { account, claim };
       });
     },
   };
