@@ -45,16 +45,10 @@ export const nowPushSchema = z.object({
   png_type: z.enum(["image/png", "image/jpeg"]).optional(),
 });
 
-/** Owner key for the single-tenant mailbox. */
-export function nowOwner(): string {
-  return (process.env.ARCA_NOW_OWNERS ?? "me@thezonebio.com").split(",")[0]!.trim().toLowerCase();
-}
-
-function owners(): string[] {
-  return (process.env.ARCA_NOW_OWNERS ?? "me@thezonebio.com")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+/** One explicitly configured account owns this mailbox. Never pick the first of several. */
+export function nowOwner(): string | null {
+  const owner = process.env.ARCA_NOW_OWNERS?.trim().toLowerCase();
+  return owner && z.string().email().safeParse(owner).success ? owner : null;
 }
 
 function safeEqual(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -69,28 +63,24 @@ function bearer(request: Request): string | null {
   return h?.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : null;
 }
 
-/** The Mac mini pushes with this; nothing else may write. */
+function separateKeys(): boolean {
+  return !safeEqual(process.env.ARCA_NOW_SECRET?.trim(), process.env.ARCA_NOW_WALLPAPER_KEY?.trim());
+}
+
 export function isPushAuthorized(request: Request): boolean {
-  return safeEqual(bearer(request), process.env.ARCA_NOW_SECRET?.trim());
+  return separateKeys() && safeEqual(bearer(request), process.env.ARCA_NOW_SECRET?.trim());
 }
 
 export function isWallpaperKey(key: string | null): boolean {
-  return safeEqual(key, process.env.ARCA_NOW_WALLPAPER_KEY?.trim());
+  return separateKeys() && safeEqual(key, process.env.ARCA_NOW_WALLPAPER_KEY?.trim());
 }
 
-/**
- * Who may read the card: the push secret, the wallpaper key, or a device token
- * whose device is linked to an owner account. A linked non-owner gets 403 (the
- * widget shows its empty state); no credential at all gets 401.
- */
-export async function readAccess(request: Request): Promise<"ok" | "forbidden" | "unauthorized"> {
-  if (isPushAuthorized(request)) return "ok";
-  if (isWallpaperKey(new URL(request.url).searchParams.get("k"))) return "ok";
+/** The structured card is private to the configured owner's linked devices. */
+export async function readAccess(request: Request, owner: string): Promise<"ok" | "forbidden" | "unauthorized"> {
   const deviceId = deviceIdFromRequest(request);
   if (!deviceId) return "unauthorized";
   const account = await deviceAccount(deviceId);
-  if (account && owners().includes(account.email.toLowerCase())) return "ok";
-  return "forbidden";
+  return account?.email.toLowerCase() === owner ? "ok" : "forbidden";
 }
 
 let ready: Promise<void> | null = null;

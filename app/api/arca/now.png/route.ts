@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isPushAuthorized, isWallpaperKey, loadNow, nowOwner } from "@/lib/arca/now";
+import { isWallpaperKey, loadNow, nowOwner } from "@/lib/arca/now";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,15 +8,17 @@ export const dynamic = "force-dynamic";
 /**
  * The rendered lock-screen wallpaper for iOS Shortcuts ("Get Contents of URL"
  * → "Set Wallpaper"). Shortcuts can't hold a device token, so this one takes a
- * long random key in `?k=` (or the push secret as a bearer).
+ * long random key in `?k=`.
  */
 export async function GET(request: NextRequest) {
   const key = request.nextUrl.searchParams.get("k");
-  if (!isWallpaperKey(key) && !isPushAuthorized(request)) {
+  if (!isWallpaperKey(key)) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
+  const owner = nowOwner();
+  if (!owner) return NextResponse.json({ error: "Not available." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   try {
-    const row = await loadNow(nowOwner(), true);
+    const row = await loadNow(owner, true);
     if (!row?.png) {
       return NextResponse.json({ error: "No wallpaper yet." }, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
