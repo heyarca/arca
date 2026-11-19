@@ -516,13 +516,7 @@ enum FinalPassRunner {
             record.processingError = failureMessage(error, hasLiveTranscript: !record.segments.isEmpty)
             try? record.modelContext?.save()
             DebugTrace.log("final pass: \(record.directoryName) failed — \(error.localizedDescription)")
-            // Failures used to stay on the phone: the server only ever saw the
-            // successful chunk uploads, so a meeting that never transcribed
-            // looked healthy from the Mac mini.
-            // `transcript_ready` with ok=false: a kind `/api/brain/events`
-            // already accepts, so today's server records the row; `error`
-            // rides along for when it stores the text.
-            BrainClient.trackFailure("transcript_ready", error: "final pass: \(error.localizedDescription)")
+            BrainClient.trackFailure("transcript_ready", failure: .transcriptionFailed)
             // Once, for the recording the user just finished. Retries run on
             // every launch and foreground; announcing each one is what filled
             // the lock screen. The library row still shows the error.
