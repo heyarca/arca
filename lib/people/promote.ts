@@ -41,7 +41,7 @@ export interface PromotionResult {
   moved: boolean;
 }
 
-export async function promoteOwner(client: Database, from: string, to: string, userId: string): Promise<PromotionResult> {
+export async function promoteOwner(client: Database | Tx, from: string, to: string, userId: string): Promise<PromotionResult> {
   const result: PromotionResult = { from, to, peopleMerged: 0, peopleResluged: 0, pagesMerged: 0, moved: false };
   if (from === to) return result;
 

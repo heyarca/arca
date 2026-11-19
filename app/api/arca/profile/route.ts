@@ -35,9 +35,14 @@ async function profileOwner(request: NextRequest): Promise<{ userId: string; ema
   const session = await sessionFromRequest(request);
   if (session) return { userId: session.userId, email: session.email };
   const deviceId = deviceIdFromRequest(request);
-  const owner = deviceId ? await ensureDeviceUser(deviceId) : null;
-  if (!owner) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
-  return { userId: owner.userId, email: null };
+  if (!deviceId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  try {
+    const owner = await ensureDeviceUser(deviceId);
+    if (owner) return { userId: owner.userId, email: null };
+  } catch {
+    console.error("arca.profile.device_owner_failed");
+  }
+  return NextResponse.json({ error: "Profile is temporarily unavailable." }, { status: 503 });
 }
 
 function isResponse(x: unknown): x is NextResponse {

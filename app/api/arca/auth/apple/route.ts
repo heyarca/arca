@@ -30,8 +30,8 @@ export async function POST(request: Request) {
   try {
     const linked = await appleSignInStore().linkDevice(deviceId, body.nonce, identity);
     if (!linked) return Response.json({ error: "apple_challenge_invalid" }, { status: 401 });
-    await promoteClaimedDevice(deviceId, linked.userId);
-    return Response.json({ email: linked.email }, { headers: { "cache-control": "no-store" } });
+    await promoteClaimedDevice(linked.claim);
+    return Response.json({ email: linked.account.email }, { headers: { "cache-control": "no-store" } });
   } catch {
     console.error("arca.auth.apple_failed");
     return Response.json({ error: "server_error" }, { status: 500 });

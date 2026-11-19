@@ -39,7 +39,7 @@ const SIGN_IN_REQUIRED: ProofSubject = { ok: false, status: 403, error: "sign_in
 /**
  * Only a signed-in ARCA account gets a proof. A `user:` owner is not enough:
  * `ensureDeviceUser` (lib/arca/identity.ts) gives every device-only install a
- * synthetic `dev-<id>@arca.device` user, and a later real sign-in re-points
+ * synthetic `@arca.device` user, and a later real sign-in re-points
  * the device to another user, which would leave relay cards bound to an
  * account nobody can sign in to. So the account's e-mail must not be on the
  * free-tier pseudo-domain. Device and invite owners must sign in first.
