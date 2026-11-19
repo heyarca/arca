@@ -51,13 +51,19 @@ final class VitalsEngine {
     private(set) var writeToHealth = true
     static let relayConsentKey = "vitalsGitHubSyncDestination"
 
+    static var accountAccess: VitalsAccountAccess {
+        VitalsAccountAccess(launchAccountId: ArcaVoiceApp.activeAccountId,
+                            selectedAccountId: AccountStore.currentAccountId())
+    }
+
     private var shareToRelay: Bool {
         guard let consent = defaults.string(forKey: Self.relayConsentKey), !consent.isEmpty else { return false }
         return Self.configuredRelayScope == consent
     }
 
     static var configuredRelayScope: String? {
-        guard let relay = GitHubRelay(accountId: ArcaVoiceApp.activeAccountId) else { return nil }
+        guard accountAccess.isCurrentAccount,
+              let relay = GitHubRelay(accountId: ArcaVoiceApp.activeAccountId) else { return nil }
         return relayScope(for: relay)
     }
 
@@ -66,7 +72,11 @@ final class VitalsEngine {
     }
 
     func canShare(to relay: GitHubRelay) -> Bool {
-        isEnabled && shareToRelay && defaults.string(forKey: Self.relayConsentKey) == Self.relayScope(for: relay)
+        guard isEnabled, !Task.isCancelled,
+              let consent = defaults.string(forKey: Self.relayConsentKey), !consent.isEmpty else { return false }
+        return Self.accountAccess.permitsRelay(requestScope: Self.relayScope(for: relay),
+                                               configuredScope: Self.configuredRelayScope,
+                                               consent: consent)
     }
 
     @ObservationIgnored private var loopTask: Task<Void, Never>?
@@ -81,6 +91,7 @@ final class VitalsEngine {
     // MARK: - Lifecycle
 
     func configure() {
+        guard Self.accountAccess.isCurrentAccount else { return }
         refreshSettings()
         reloadFromDisk()
         coach = VitalsStore.loadCoach()
@@ -111,6 +122,7 @@ final class VitalsEngine {
     }
 
     func setEnabled(_ enabled: Bool) {
+        guard Self.accountAccess.isCurrentAccount else { return }
         defaults.set(enabled, forKey: Keys.enabled)
         applySettings()
     }
@@ -120,8 +132,7 @@ final class VitalsEngine {
     /// One measurement pass. Throttled to half the poll interval so scene
     /// activations and the timer can both call it freely.
     func refresh(force: Bool = false, now: Date = .now) async {
-        guard isEnabled else { return }
-        guard !isRefreshing else { return }
+        guard isEnabled, Self.accountAccess.isCurrentAccount, !Task.isCancelled, !isRefreshing else { return }
         if !force, let last = lastRefreshAt,
            now.timeIntervalSince(last) < Double(max(1, pollMinutes)) * 30 {
             return
@@ -136,12 +147,14 @@ final class VitalsEngine {
         await refreshFocusProfile(now: now)
         #endif
 
+        guard Self.accountAccess.isCurrentAccount, !Task.isCancelled else { return }
         reloadFromDisk(now: now)
         lastRefreshAt = now
         if shareToRelay { RelaySync.shared.scheduleSync(after: 5) }
     }
 
     private func reloadFromDisk(now: Date = .now, calendar: Calendar = .current) {
+        guard Self.accountAccess.isCurrentAccount else { return }
         let days = VitalsStore.recent(days: Self.historyDays, now: now, calendar: calendar)
         history = days
         let todayKey = VitalsFormat.dayKey(for: now, calendar: calendar)
@@ -202,8 +215,10 @@ final class VitalsEngine {
 
     #if os(iOS)
     func requestPermission() async {
+        guard Self.accountAccess.isCurrentAccount else { return }
         do {
             try await HealthVitals.shared.requestAuthorization()
+            guard Self.accountAccess.isCurrentAccount else { return }
             needsPermission = false
             statusMessage = nil
             await refresh(force: true)
@@ -217,7 +232,9 @@ final class VitalsEngine {
             statusMessage = VitalsError.healthUnavailable.errorDescription
             return
         }
-        guard await HealthVitals.shared.hasRequestedAuthorization() else {
+        let authorized = await HealthVitals.shared.hasRequestedAuthorization()
+        guard Self.accountAccess.isCurrentAccount, !Task.isCancelled else { return }
+        guard authorized else {
             needsPermission = true
             return
         }
@@ -225,6 +242,7 @@ final class VitalsEngine {
 
         let metricsByDay = await HealthVitals.shared.history(
             days: Self.historyDays, now: now, calendar: calendar)
+        guard Self.accountAccess.isCurrentAccount, !Task.isCancelled else { return }
         guard !metricsByDay.isEmpty else {
             statusMessage = L("Apple 건강에서 읽은 데이터가 없어요. 건강 앱에서 Arca 권한을 켜주세요.",
                               "Nothing came in from Apple Health. Turn on Arca's access in the Health app.")
@@ -262,7 +280,9 @@ final class VitalsEngine {
     /// HealthKit) or that failed their first write. The sticky
     /// `writtenToHealth` flag is what keeps this from double-logging food.
     func flushPendingHealthWrites(now: Date = .now, calendar: Calendar = .current) async {
-        guard writeToHealth, await HealthVitals.shared.canWriteFood() else { return }
+        guard Self.accountAccess.isCurrentAccount, writeToHealth,
+              await HealthVitals.shared.canWriteFood(),
+              Self.accountAccess.isCurrentAccount, !Task.isCancelled else { return }
 
         for day in VitalsStore.recent(days: 3, now: now, calendar: calendar) {
             let pending = day.pendingHealthWrites
@@ -270,6 +290,7 @@ final class VitalsEngine {
 
             var written: Set<UUID> = []
             for meal in pending {
+                guard Self.accountAccess.isCurrentAccount, !Task.isCancelled else { break }
                 do {
                     try await HealthVitals.shared.write(meal: meal)
                     written.insert(meal.id)
@@ -278,6 +299,8 @@ final class VitalsEngine {
                 }
             }
             guard !written.isEmpty else { continue }
+            // Keep completion markers for HealthKit writes already submitted
+            // in this launch account; otherwise a restart can duplicate meals.
             VitalsStore.upsert(day: day.day) { stored in
                 for index in stored.meals.indices where written.contains(stored.meals[index].id) {
                     stored.meals[index].writtenToHealth = true
@@ -295,6 +318,7 @@ final class VitalsEngine {
     /// app-switch timeline plus finished ZONE sessions. File reads and bucketing
     /// happen off the main actor; only the result comes back.
     func refreshFocusProfile(now: Date = .now, calendar: Calendar = .current) async {
+        guard Self.accountAccess.isCurrentAccount else { return }
         let days = Self.historyDays
         let windows = await Task.detached { () -> [FocusWindow] in
             let sessions = VitalsStore.recent(days: days, now: now, calendar: calendar)
@@ -305,7 +329,7 @@ final class VitalsEngine {
             return ChronotypeProfile.windows(from: evidence, calendar: calendar)
         }.value
 
-        guard !windows.isEmpty else { return }
+        guard Self.accountAccess.isCurrentAccount, !Task.isCancelled, !windows.isEmpty else { return }
         let todayKey = VitalsFormat.dayKey(for: now, calendar: calendar)
         guard VitalsStore.load(day: todayKey)?.focusWindows != windows else { return }
         VitalsStore.upsert(day: todayKey) { day in
@@ -322,6 +346,7 @@ final class VitalsEngine {
     /// the profile has, because the user declared the intent and ARCA counted
     /// what still broke through.
     func recordFocusSession(_ session: FocusSession, now: Date = .now, calendar: Calendar = .current) {
+        guard Self.accountAccess.isCurrentAccount else { return }
         let key = VitalsFormat.dayKey(for: session.startedAt, calendar: calendar)
         VitalsStore.upsert(day: key) { day in
             day.focusSessions.removeAll { $0.id == session.id }
@@ -347,6 +372,8 @@ final class VitalsEngine {
                            minHR: Double, maxHR: Double,
                            hrvSDNN: Double?, beatIntervalSD: Double?,
                            now: Date = .now, calendar: Calendar = .current) {
+        isMeasuring = false
+        guard Self.accountAccess.isCurrentAccount else { return }
         let restingHR = today?.metrics.restingHeartRate
         let depth = VitalsScoring.focusDepth(meanHR: meanHR, restingHR: restingHR,
                                              beatIntervalSD: beatIntervalSD)
@@ -365,7 +392,6 @@ final class VitalsEngine {
             day.updatedAt = now
         }
         reloadFromDisk(now: now, calendar: calendar)
-        isMeasuring = false
         statusMessage = nil
         if shareToRelay { RelaySync.shared.scheduleSync() }
     }
@@ -385,6 +411,7 @@ final class VitalsEngine {
     @discardableResult
     func logMeal(_ draft: MealActionDraft, now: Date = .now,
                  calendar: Calendar = .current) async -> MealEntry? {
+        guard Self.accountAccess.isCurrentAccount, !Task.isCancelled else { return nil }
         guard draft.isUsable else {
             statusMessage = VitalsError.nothingToWrite.errorDescription
             return nil
@@ -408,6 +435,9 @@ final class VitalsEngine {
         }
         #endif
 
+        // Persist an already-completed HealthKit write in the launch account
+        // so it cannot be retried. Otherwise do not log after a pending switch.
+        guard Self.accountAccess.isCurrentAccount || entry.writtenToHealth else { return nil }
         let key = VitalsFormat.dayKey(for: at, calendar: calendar)
         VitalsStore.upsert(day: key) { day in
             day.meals.append(entry)
@@ -421,6 +451,7 @@ final class VitalsEngine {
     }
 
     func deleteMeal(_ entry: MealEntry, now: Date = .now, calendar: Calendar = .current) {
+        guard Self.accountAccess.isCurrentAccount else { return }
         // Only ARCA's own record is removed — a sample already in Apple Health
         // stays there, because deleting other apps' health data behind the
         // user's back is not ours to do.

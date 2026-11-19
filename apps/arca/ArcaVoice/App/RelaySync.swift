@@ -338,7 +338,7 @@ final class RelaySync {
                                              deviceName: Self.deviceName) {
             engine.canShare(to: relay)
         }
-        if changed { engine.reloadAfterRelay() }
+        if changed, engine.canShare(to: relay) { engine.reloadAfterRelay() }
     }
 
     /// Applies remote wires onto local records (per-uid: keep whichever side
