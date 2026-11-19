@@ -26,8 +26,17 @@ struct ArcaVoiceApp: App {
         }
         // `-arcaRenderChatSidebar <dir>`: the Mac chat column with projects, then quit.
         if let flag = args.firstIndex(of: "-arcaRenderChatSidebar"), args.indices.contains(flag + 1) {
+            URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
             MainActor.assumeIsolated { MacChatSidebarPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
             exit(0)
+        }
+        #endif
+        #if DEBUG
+        if SidebarFixtureMode.isActive {
+            URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
+            container = try! Self.makeFixtureContainer()
+            MainActor.assumeIsolated { ChatProjectsStore.override = ChatProjectsStore(persists: false) }
+            return
         }
         #endif
         do {
@@ -114,6 +123,28 @@ struct ArcaVoiceApp: App {
         #endif
     }
 
+    #if DEBUG
+    private static func makeFixtureContainer() throws -> ModelContainer {
+        let schema = Schema([
+            RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self, SessionNote.self,
+            TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self,
+        ])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        #if os(iOS) && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureReplyNotice") {
+            try MainActor.assumeIsolated {
+                let reply = ReplyProposal(source: "gmail", channel: "juniper@example.invalid", author: "Juniper",
+                    original: "Fictional follow-up", draft: "This fixture never sends a message.")
+                reply.subject = "Fictional follow-up"
+                container.mainContext.insert(reply)
+                try container.mainContext.save()
+            }
+        }
+        #endif
+        return container
+    }
+    #endif
+
     private static func makeContainer() throws -> ModelContainer {
         let accountId = AccountStore.currentAccountId()
         if AccountStore.isDefault(accountId) {
@@ -196,6 +227,34 @@ struct ArcaVoiceApp: App {
     }
 }
 
+/// The sidebar render/simulator path is an in-memory launch, not a setting
+/// that can change a production build's behavior.
+enum SidebarFixtureMode {
+    static let isActive: Bool = {
+        #if DEBUG && os(macOS)
+        let flags = ["-arcaRenderChatSidebar", "-arcaSidebarFixture", "-arcaSidebarSuggest"]
+        #elseif DEBUG && targetEnvironment(simulator)
+        let flags = ["-arcaUITestFixture", "-arcaSidebarFixture", "-arcaSidebarSuggest"]
+        #else
+        let flags: [String] = []
+        #endif
+        return ProcessInfo.processInfo.arguments.contains { flags.contains($0) }
+    }()
+}
+
+#if DEBUG
+/// Fail closed for shared URLSession calls if a preview view accidentally
+/// reaches a live HTTP client. Background services are not configured at all.
+private final class SidebarFixtureURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.scheme == "http" || request.url?.scheme == "https"
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
+}
+#endif
+
 #if os(iOS)
 /// Exists for exactly one reason SwiftUI cannot express: a background
 /// `URLSession` reports completions it finished while the app was suspended (or
@@ -207,7 +266,7 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        guard identifier == BackgroundUploader.sessionIdentifier else {
+        guard !SidebarFixtureMode.isActive, identifier == BackgroundUploader.sessionIdentifier else {
             completionHandler()
             return
         }

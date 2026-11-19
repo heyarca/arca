@@ -67,6 +67,7 @@ struct MacChatLogSnapshot: Equatable {
 struct MacChatList: View {
     let entries: [ChatLogEntry]
     var store = ChatProjectsStore.shared
+    var ownerName: String? = nil
     let selectedID: String?
     let onNew: () -> Void
     let onOpen: (String) -> Void
@@ -76,7 +77,7 @@ struct MacChatList: View {
     let onDelete: (String) -> Void
 
     var body: some View {
-        ChatSidebarView(store: store, ownerName: AppServices.shared.ownerDisplayName,
+        ChatSidebarView(store: store, ownerName: ownerName ?? AppServices.shared.ownerDisplayName,
                         selectedID: selectedID, desktop: true,
                         onNew: onNew, onOpen: onOpen, onDelete: onDelete)
             .padding(.top, 6)

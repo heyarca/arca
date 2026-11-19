@@ -68,7 +68,7 @@ struct RootView: View {
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
         .environment(\.isReadingScreenshot, readingShot)
-        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { _ in })) {
+        .fullScreenCover(isPresented: Binding(get: { !SidebarFixtureMode.isActive && !onboarded }, set: { _ in })) {
             OnboardingView { onboarded = true }
         }
         .task {
@@ -86,6 +86,7 @@ struct RootView: View {
                 showScreenshotOffer(onRead: {})
             }
             #endif
+            guard !SidebarFixtureMode.isActive else { return }
             RecordingActivityController.shared.startCompanion()
             presentPendingContextIfNeeded()
             Task {
@@ -96,18 +97,19 @@ struct RootView: View {
             await AmbientOps.shared.harvest(context: modelContext)
         }
         .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+            guard !SidebarFixtureMode.isActive, scenePhase == .active else { return }
             await NowCardSync.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-            Task { await NowCardSync.refresh(reset: true) }
+            if !SidebarFixtureMode.isActive { Task { await NowCardSync.refresh(reset: true) } }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: UIApplication.userDidTakeScreenshotNotification)) { _ in
-            guard coordinator.phase == .idle, !readingShot else { return }
+            guard !SidebarFixtureMode.isActive, coordinator.phase == .idle, !readingShot else { return }
             showScreenshotOffer(onRead: { readLatestScreenshot() })
         }
         .onChange(of: scenePhase) { _, phase in
+            guard !SidebarFixtureMode.isActive else { return }
             if phase == .active {
                 RecordingActivityController.shared.startCompanion()
                 presentPendingContextIfNeeded()
@@ -159,6 +161,7 @@ struct RootView: View {
         .onChange(of: services.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             services.pendingRoute = nil
+            if SidebarFixtureMode.isActive, ["talk", "record", "stop", "context", "linked"].contains(route) { return }
             switch route {
             case "talk":
                 selectedTab = .chat
@@ -190,7 +193,10 @@ struct RootView: View {
             }
         }
         #else
-        MacOnboardingGate { CompanionHomeView() }
+        Group {
+            if SidebarFixtureMode.isActive { CompanionHomeView() }
+            else { MacOnboardingGate { CompanionHomeView() } }
+        }
             .onReceive(NotificationCenter.default.publisher(for: .arcaOpenChatWindow)) { _ in
                 openWindow(id: "arca-chat")
                 NSApp.activate(ignoringOtherApps: true)

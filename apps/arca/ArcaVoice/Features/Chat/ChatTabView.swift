@@ -37,8 +37,10 @@ struct ChatTabView: View {
             let width = min(proxy.size.width * 0.84, 360)
             ZStack(alignment: .leading) {
                 if drawerProgress > 0 {
-                    ChatSidebarView(ownerName: AppServices.shared.ownerDisplayName.isEmpty
-                                        ? AppServices.shared.ownerName : AppServices.shared.ownerDisplayName,
+                    ChatSidebarView(ownerName: SidebarFixtureMode.isActive
+                                        ? (UserDefaults.standard.string(forKey: "ownerName") ?? "Arca")
+                                        : (AppServices.shared.ownerDisplayName.isEmpty
+                                            ? AppServices.shared.ownerName : AppServices.shared.ownerDisplayName),
                                     selectedID: chat.messages.isEmpty ? nil : chat.conversationId,
                                     onNew: { closeDrawer(); startNewChat() },
                                     onOpen: { id in closeDrawer(); openConversation(id) },
@@ -255,7 +257,9 @@ struct ChatTabView: View {
 
     // MARK: - Header
 
-    private var companionName: String { HatchedCompanion.load()?.name ?? "Arca" }
+    private var companionName: String {
+        SidebarFixtureMode.isActive ? "Arca" : HatchedCompanion.load()?.name ?? "Arca"
+    }
 
     private var header: some View {
         ArcaFloatingHeader {
@@ -527,6 +531,7 @@ struct ChatTabView: View {
     // MARK: - Voice turn
 
     private func beginVoiceTurn() async {
+        guard !SidebarFixtureMode.isActive else { return }
         voice.voiceRepliesOn = true
         await voice.startListening()
     }

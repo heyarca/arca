@@ -51,6 +51,7 @@ final class ConnectCardModel {
     /// an in-memory fixture instead (`ConnectFixtures`).
     static func app() -> ConnectCardModel {
         #if DEBUG
+        if SidebarFixtureMode.isActive { return ConnectFixtures.profileModel("signed-out") }
         if let fixture = ConnectFixtures.launchModel ?? ConnectFixtures.renderModel { return fixture }
         #endif
         return ConnectCardModel(client: .live())

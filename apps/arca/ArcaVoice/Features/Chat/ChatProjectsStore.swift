@@ -191,7 +191,7 @@ final class ChatProjectsStore {
         commit(sync: false)
 
         guard allowModel, userTexts.count <= ChatProjectPrompt.lastTurn, !naming.contains(conversationId),
-              let key = ArcaCloud.anthropicKey, !key.isEmpty else { return }
+              persists, let key = ArcaCloud.anthropicKey, !key.isEmpty else { return }
         naming.insert(conversationId)
         let projects = state.liveProjects
         let transcript = "User: \(userTexts.joined(separator: "\nUser: "))\nArca: \(replyText.prefix(400))"
@@ -241,23 +241,12 @@ final class ChatProjectsStore {
         return true
     }
 
-    #if DEBUG
-    /// Screenshot fixtures only (`ChatSidebarFixtures`).
-    func resetForFixtures() {
-        state = ChatProjectsState()
-        suggestions = [:]
-        historyKey = nil
-        save()
-        rebuild()
-    }
-    #endif
-
     // MARK: - Disk
 
     private func commit(sync: Bool = true) {
         save()
         rebuild()
-        if sync { RelaySync.shared.scheduleSync() }
+        if sync, persists { RelaySync.shared.scheduleSync() }
     }
 
     private func save() {

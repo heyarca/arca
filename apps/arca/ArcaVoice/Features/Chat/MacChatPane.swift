@@ -34,7 +34,7 @@ struct MacChatHeader: View {
         VStack(spacing: -6) {
             ChatHeaderPetAvatar(thinking: thinking, listening: false)
                 .frame(width: 58, height: 58).zIndex(1)
-            Text(HatchedCompanion.load()?.name ?? "Arca")
+            Text(SidebarFixtureMode.isActive ? "Arca" : HatchedCompanion.load()?.name ?? "Arca")
                 .arcaTypography(size: 16.5, lineHeight: 22, weight: .medium, tracking: -0.165)
                 .lineLimit(1).frame(width: 66, height: 33).arcaGlass(radius: 16.5, desktop: true)
         }

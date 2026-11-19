@@ -43,6 +43,8 @@ enum MacChatSidebarPreviews {
 
         // The shared store, swapped for an in-memory one so nothing is written.
         let store = ChatProjectsStore(persists: false)
+        ChatProjectsStore.override = store
+        defer { ChatProjectsStore.override = nil }
         let all = (try? context.fetch(FetchDescriptor<ChatLogEntry>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
         for (id, _, _, _, project) in rows {
             guard let project else { continue }
@@ -50,10 +52,9 @@ enum MacChatSidebarPreviews {
         }
         store.refresh(from: all)
         store.noteExchange(conversationId: "suggest", userTexts: [suggestAsk], replyText: suggestReply, allowModel: false)
-        ChatProjectsStore.override = store
 
         func chat(_ id: String) -> ChatSession {
-            let session = ChatSession(conversationId: id)
+            let session = ChatSession(conversationId: id, isFixture: true)
             session.restore(from: all.filter { $0.conversationId == id })
             return session
         }
@@ -64,12 +65,17 @@ enum MacChatSidebarPreviews {
         for (name, session) in shots {
             for scheme in [ColorScheme.light] {
                 MacWindowPreviews.capture(
-                    CompanionHomeView.chatPreview(session, showsInspector: false).modelContainer(container),
+                    HStack(spacing: 0) {
+                        MacChatList(entries: all, store: store, ownerName: "Arca",
+                                    selectedID: session.conversationId, onNew: {}, onOpen: { _ in }, onDelete: { _ in })
+                        CompanionChatThread(chat: session, onBack: {})
+                    }
+                    .allowsHitTesting(false)
+                    .modelContainer(container),
                     size: NSSize(width: 1440, height: 900), scheme: scheme,
                     to: directory.appendingPathComponent("\(name).png"))
             }
         }
-        ChatProjectsStore.override = nil
     }
 }
 #endif
