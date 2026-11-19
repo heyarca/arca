@@ -262,7 +262,7 @@ struct ChatTabView: View {
     }
 
     private var header: some View {
-        ArcaFloatingHeader {
+        ArcaFloatingHeader(wingWidth: 126) {
             ArcaHeaderRoundButton(label: L("대화 목록", "Conversations")) {
                 openDrawer()
             }

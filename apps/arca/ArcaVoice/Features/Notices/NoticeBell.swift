@@ -111,7 +111,7 @@ struct NoticeBellButton: View {
         if let newest = replies.first {
             out.append(NoticeRow(notice: ArcaNotice(
                 id: "replies", kind: .needsYou,
-                title: L("보낼 답장 \(replies.count)건", "\(replies.count) replies to approve"),
+                title: L("보낼 답장 \(replies.count)건", replies.count == 1 ? "1 reply to approve" : "\(replies.count) replies to approve"),
                 body: newest.question ?? L("보내기 전에 확인해 주세요.", "Check them before they go out."),
                 date: newest.createdAt), target: .replies))
         }
