@@ -353,23 +353,24 @@ final class ChatSession {
 
     private func runTurn(enrollAttempted: Bool = false) {
         guard canSend else { return }
-        let anthropicKey = ArcaCloud.anthropicKey
+        let invite = ArcaCloud.inviteToken
+        let expiredGrant = invite.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantExpired($0) } ?? false
+        let renewalDue = invite.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantNeedsRenewal($0) } ?? false
+        let anthropicKey = expiredGrant ? nil : ArcaCloud.anthropicKey
         let openAIKey = KeychainStore.get(.openAI)
-        guard anthropicKey?.isEmpty == false || openAIKey?.isEmpty == false else {
-            // A fresh install whose launch-time enroll didn't land (offline on
-            // first open) has no key yet — enroll now instead of sending a
-            // tester to a Settings screen they have no key for.
-            guard !enrollAttempted else {
-                appendAssistant(L("Arca 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 보내 주세요.",
-                                  "Couldn't reach Arca's server. Check your connection and send it again."))
-                return
-            }
+        let hasModelKey = anthropicKey?.isEmpty == false || openAIKey?.isEmpty == false
+        if !enrollAttempted, CloudModelSetup.isAuthorized, !hasModelKey || renewalDue {
             inFlight += 1
             Task { @MainActor in
                 _ = await ArcaCloud.enrollIfNeeded()
                 inFlight -= 1
                 runTurn(enrollAttempted: true)
             }
+            return
+        }
+        guard hasModelKey else {
+            appendAssistant(L("대화하려면 설정의 AI 계정에서 Arca Cloud를 설정하거나 API 키를 추가해 주세요. 녹음과 기기 받아쓰기는 계속 쓸 수 있어요.",
+                              "To chat, set up Arca Cloud or add an API key in Settings under AI account. Recording and on-device transcription still work."))
             return
         }
         BrainClient.track("chat_turn")
@@ -643,4 +644,23 @@ final class ChatSession {
         }
     }
     #endif
+}
+
+/// The explicit setup choice is account-scoped. An existing, valid legacy
+/// grant still works but does not by itself opt in to minting device proof.
+@MainActor
+enum CloudModelSetup {
+    private static let key = "cloudModelSetupAuthorized"
+
+    static var isAuthorized: Bool { AccountDefaults.bool(key) == true }
+
+    static func authorize() async -> Bool {
+        guard !SidebarFixtureMode.isActive,
+              AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
+        guard await ArcaCloud.enrollIfNeeded(),
+              AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
+        AccountDefaults.set(true, for: key)
+        PassRetryScheduler.shared.keysChanged()
+        return true
+    }
 }

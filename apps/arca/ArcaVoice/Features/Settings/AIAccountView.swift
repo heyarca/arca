@@ -12,11 +12,13 @@ import ArcaVoiceKit
 struct AIAccountView: View {
     @Environment(\.openURL) private var openURL
     @State private var showKey = false
+    @State private var connecting = false
+    @State private var cloudNotice: String?
 
     var body: some View {
         OneJobPage(title: L("ChatGPT 계정을 연결할까요?", "Connect your ChatGPT account?"),
-                   sub: L("회의 요약과 대화에 써요. 녹음 받아쓰기는 Arca가 무료로 해요.",
-                          "Used for meeting notes and chat. Arca transcribes for free."),
+                   sub: L("Arca Cloud나 내 API 키로 대화와 회의 요약을 쓸 수 있어요. 녹음과 기기 받아쓰기는 연결하지 않아도 돼요.",
+                          "Use Arca Cloud or your own API key for chat and meeting notes. Recording and on-device transcription don't need a connection."),
                    cta: L("ChatGPT로 연결하기", "Connect ChatGPT"),
                    action: {
                        // TODO(backend): no ChatGPT account-link route exists yet. Until it
@@ -24,7 +26,22 @@ struct AIAccountView: View {
                        openURL(ArcaCloudAccount.onboardingURL)
                    },
                    secondary: (L("API 키로 연결할게요", "Use an API key instead"), { showKey = true })) {
-            BrandMark(slug: "openai", tile: .white, glyph: .black, size: 88)
+            VStack(spacing: 14) {
+                BrandMark(slug: "openai", tile: .white, glyph: .black, size: 88)
+                Button(connecting ? L("연결하는 중", "Connecting") : L("Arca Cloud 설정", "Set up Arca Cloud")) {
+                    connecting = true
+                    Task {
+                        let ready = await CloudModelSetup.authorize()
+                        connecting = false
+                        cloudNotice = ready
+                            ? L("대화와 요약을 쓸 수 있어요.", "Chat and summaries are ready.")
+                            : L("연결하지 못했어요. 다시 시도하거나 API 키를 추가해 주세요.", "Couldn't connect. Try again or add an API key.")
+                    }
+                }
+                .buttonStyle(.arcaSecondary)
+                .disabled(connecting)
+                if let cloudNotice { Text(cloudNotice).foregroundStyle(ArcaTheme.mute) }
+            }
         }
         .background { ArcaBackground() }
         .navigationDestination(isPresented: $showKey) { ClaudeKeyView() }
