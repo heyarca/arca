@@ -220,15 +220,14 @@ enum FinalPassRunner {
                     ZoomTranscript.localNames(for: turns, recordingStart: startedAt, duration: duration,
                                               root: zoomRoot, ownerName: ownerName)
                 }.value
+                var renamed = 0
                 for (segment, name) in zip(segments, match.names) {
                     guard segment.channelRaw == CaptureChannel.systemAudio.rawValue,
-                          let name, name != segment.speakerKey,
-                          let file = match.file else { continue }
-                    // Quoted fields escape newlines so names cannot forge trace entries.
-                    DebugTrace.log("zoom transcript rename: start=\(segment.start) old=\(String(reflecting: segment.speakerKey)) new=\(String(reflecting: name)) file=\(String(reflecting: file.path))")
+                          let name, name != segment.speakerKey else { continue }
                     segment.speakerKey = name
+                    renamed += 1
                 }
-                DebugTrace.log("zoom transcript: \(match.reason) file=\(String(reflecting: match.file?.path)) offset=\(String(reflecting: match.offset))")
+                DebugTrace.log("zoom transcript: \(match.reason); renamed \(renamed) turns")
             }
             #endif
             if let notes = output.notes {

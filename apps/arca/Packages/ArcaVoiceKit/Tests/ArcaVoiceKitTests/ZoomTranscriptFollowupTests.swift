@@ -6,33 +6,46 @@ final class ZoomTranscriptFollowupTests: XCTestCase {
         .init(speaker: name, text: "Synthetic words", start: start, end: end)
     }
 
+    private func turns(_ spans: [(Double, Double)], channel: CaptureChannel = .systemAudio) -> [SpeakerTurn] {
+        spans.map { .init(speakerKey: "Other", text: "Synthetic words", start: $0.0, end: $0.1, channel: channel) }
+    }
+
     func testSignedOffsetDoesNotUseEarlierPersonsCues() {
         let cues = [cue("Early Person", 0, 10), cue("Early Person", 11, 20),
                     cue("Rowan Kim", 300, 310), cue("Rowan Kim", 311, 320)]
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 10)], cues: cues, offset: -300), ["Rowan Kim"])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 10)]), cues: cues, offset: -300), ["Rowan Kim"])
     }
 
     func testMostlyMicrophoneCuesCannotNameRemoteBackchannels() {
         let cues = [cue("Local Person", 10, 20), cue("Local Person", 30, 40),
                     cue("Rowan Kim", 21, 22), cue("Rowan Kim", 41, 42)]
-        let names = ZoomTranscript.names(for: [(15, 15.6), (21, 22), (35, 36), (41, 42)], cues: cues,
-                                        microphone: [(10, 16), (14, 20), (30, 40)])
-        XCTAssertEqual(names, [nil, "Rowan Kim", nil, "Rowan Kim"])
+        let input = turns([(12, 19), (21, 22), (31, 39), (41, 42)])
+            + turns([(10, 16), (14, 20), (30, 40)], channel: .microphone)
+        XCTAssertEqual(ZoomTranscript.names(for: input, cues: cues), [nil, "Rowan Kim", nil, "Rowan Kim", nil, nil, nil])
     }
 
     func testMicrophoneOverlapUsesUnionNotDoubleCountAndSignedOffset() {
         let cues = [cue("Rowan Kim", 100, 110), cue("Rowan Kim", 120, 130)]
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 10)], cues: cues, offset: -100,
-                                            microphone: [(0, 3), (0, 3)]), ["Rowan Kim"])
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 10)], cues: cues, offset: -100,
-                                            microphone: [(0, 6)]), [nil])
+        let remote = turns([(0, 10)])
+        let duplicatedMic = turns([(0, 3), (0, 3)], channel: .microphone)
+        XCTAssertEqual(ZoomTranscript.names(for: remote + duplicatedMic, cues: cues, offset: -100), ["Rowan Kim", nil, nil])
+        XCTAssertEqual(ZoomTranscript.names(for: remote + turns([(0, 6)], channel: .microphone), cues: cues, offset: -100), [nil, nil])
     }
 
-    func testExplicitOwnerNameAndEqualVotesRemainUnnamed() {
+    func testExplicitOwnerNameAndCrossSpeakerOverlapRemainUnnamed() {
         let cues = [cue("Rowan Kim", 0, 10), cue("Rowan Kim", 20, 30)]
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 10)], cues: cues, ownerName: "rowan kim"), [nil])
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 10)], cues: cues + [
-            cue("Juniper Lee", 0, 10), cue("Juniper Lee", 20, 30)]), [nil])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 10)]), cues: cues, ownerName: "rowan kim"), [nil])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 10)]), cues: cues + [
+            cue("Juniper Lee", 9, 12), cue("Juniper Lee", 20, 30)]), [nil])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 10), (9, 12)]), cues: cues), [nil, nil])
+    }
+
+    func testPerTurnNamesRequireTextAndSubstantialOverlap() {
+        let cues = [cue("Rowan Kim", 0, 10), cue("Rowan Kim", 20, 30)]
+        let raw = [remote("Different sentence", 0, 10), remote("Synthetic words", 26, 34)]
+        XCTAssertEqual(ZoomTranscript.names(for: raw, cues: cues), [nil, nil])
+        let duplicate = cues + [cue("Rowan Kim", 0, 10)]
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 10)]), cues: duplicate), [nil])
     }
 
     func testColonProseAndSingleOccurrenceNamesKeepOriginalText() {
@@ -62,25 +75,27 @@ final class ZoomTranscriptFollowupTests: XCTestCase {
         let vtt = "1\n00:00:03 --> 00:00:02\nRowan Kim: no\n\n2\n00:00:01 --> inf:00:00\nRowan Kim: no"
         XCTAssertTrue(ZoomTranscript.parse(vtt).isEmpty)
         let cues = [cue("Rowan Kim", 0, 10), cue("Rowan Kim", 20, 30)]
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, .infinity), (.nan, 1)], cues: cues), [nil, nil])
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 1)], cues: cues, offset: .infinity), [nil])
-        XCTAssertEqual(ZoomTranscript.names(for: [(0, 1)], cues: [cue("Rowan Kim", 0, .infinity), cue("Rowan Kim", 0, .infinity)]), [nil])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, .infinity), (.nan, 1)]), cues: cues), [nil, nil])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 1)]), cues: cues, offset: .infinity), [nil])
+        XCTAssertEqual(ZoomTranscript.names(for: turns([(0, 1)]), cues: [cue("Rowan Kim", 0, .infinity), cue("Rowan Kim", 0, .infinity)]), [nil])
     }
 
     func testOversizedInputAndOverlappingWorkBudgetFailClosed() {
         XCTAssertTrue(ZoomTranscript.parse(String(repeating: "x", count: ZoomTranscript.maximumFileBytes + 1)).isEmpty)
         let cues = Array(repeating: cue("Rowan Kim", 0, 100), count: 1_000)
-        let names = ZoomTranscript.names(for: Array(repeating: (0, 100), count: 1_000), cues: cues)
+        let spans = (0..<1_000).map { (Double($0), Double($0 + 1)) }
+        let broadCues = Array(repeating: cue("Rowan Kim", 0, 1_000), count: 1_000)
+        let names = ZoomTranscript.names(for: turns(spans), cues: cues + broadCues)
         XCTAssertTrue(names.allSatisfy { $0 == nil }, "Do not return partially matched names when the work budget is exhausted")
     }
 
     func testLargeSequentialInputsMatchWithoutCartesianScan() {
         let cues = (0..<10_000).map { cue("Rowan Kim", Double($0 * 2), Double($0 * 2 + 1)) }
-        let turns: [(Double, Double)] = (0..<10_000).map { index in
+        let spans: [(Double, Double)] = (0..<10_000).map { index in
             let start = Double(index) * 2
             return (start, start + 1)
         }
-        XCTAssertEqual(ZoomTranscript.names(for: turns, cues: cues).compactMap { $0 }.count, turns.count)
+        XCTAssertEqual(ZoomTranscript.names(for: turns(spans), cues: cues).compactMap { $0 }.count, spans.count)
     }
 
     private let startedAt = ISO8601DateFormatter().date(from: "2026-11-17T06:00:00Z")!
@@ -195,6 +210,23 @@ final class ZoomTranscriptFollowupTests: XCTestCase {
         XCTAssertEqual(first.names, ["Rowan Kim", "Rowan Kim", "Rowan Kim", nil])
         XCTAssertEqual(retry.names, first.names)
         XCTAssertEqual(retry.offset, first.offset)
+    }
+
+    func testClockTwoSecondsLateCannotShiftNamesToTheNextSpeaker() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let words = ["Review the schedule", "Send the comments", "Check the deadline", "Read the minutes"]
+        let names = ["Rowan", "Juniper", "Rowan", "Juniper"]
+        let blocks = words.indices.map { i in
+            let timing = String(format: "00:00:%02d.000 --> 00:00:%02d.000", i * 2, i * 2 + 2)
+            return "\(timing)\n\(names[i]): \(words[i])"
+        }
+        try write("WEBVTT\n\n" + blocks.joined(separator: "\n\n"), root: root,
+                  filename: "GMT20261117-060002_Recording.transcript.vtt")
+        let input = words.indices.map { remote(words[$0], Double($0 * 2), Double($0 * 2 + 2)) }
+        let match = ZoomTranscript.localNames(for: input, recordingStart: startedAt, duration: 8, root: root, ownerName: "Owner")
+        XCTAssertEqual(match.offset, 0)
+        XCTAssertEqual(match.names, names.map(Optional.some))
     }
 
     func testLocalFileRejectsUnrelatedTextOversizeAndNonUTF8() throws {

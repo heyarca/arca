@@ -93,82 +93,115 @@ public enum ZoomTranscript {
         return total.isFinite ? total : nil
     }
 
-    /// `offset` is the signed location of Zoom's zero on ARCA's clock.
-    /// Cues mostly covered by microphone speech cannot identify remote speech.
-    public static func names(for turns: [(start: TimeInterval, end: TimeInterval)], cues: [Cue],
-                             offset: TimeInterval = 0,
-                             microphone: [(start: TimeInterval, end: TimeInterval)] = [],
-                             ownerName: String = "") -> [String?] {
+    private static func overlapsEnough(_ start: TimeInterval, _ end: TimeInterval,
+                                       _ otherStart: TimeInterval, _ otherEnd: TimeInterval) -> Bool {
+        let overlap = min(end, otherEnd) - max(start, otherStart)
+        return overlap > max(end - start, otherEnd - otherStart) / 2
+    }
+
+    /// Ends must be sorted or prefix maxima. Find the first span that can overlap.
+    private static func firstEnd(after time: TimeInterval, ends: [TimeInterval]) -> Int {
+        var low = 0, high = ends.count
+        while low < high {
+            let middle = (low + high) / 2
+            if ends[middle] <= time { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// Alignment establishes the recording clock, not who spoke each line.
+    /// Each rename needs one corroborating cue and no conflicting cue or turn.
+    static func names(for turns: [SpeakerTurn], cues: [Cue], offset: TimeInterval = 0,
+                      ownerName: String = "") -> [String?] {
         let unnamed = [String?](repeating: nil, count: turns.count)
-        guard offset.isFinite, turns.count <= maximumTurns, cues.count <= maximumCues,
-              microphone.count <= maximumTurns else { return unnamed }
-        func valid(_ span: (start: TimeInterval, end: TimeInterval)) -> Bool {
-            span.start.isFinite && span.end.isFinite && span.end > span.start
+        guard offset.isFinite, turns.count <= maximumTurns, cues.count <= maximumCues else { return unnamed }
+        func valid(_ start: TimeInterval, _ end: TimeInterval) -> Bool {
+            start.isFinite && end.isFinite && end > start
         }
+        let ordered = turns.indices.filter { valid(turns[$0].start, turns[$0].end) }
+            .sorted { turns[$0].start < turns[$1].start }
         var mic: [(start: TimeInterval, end: TimeInterval)] = []
-        for span in microphone.filter({ valid($0) }).sorted(by: { $0.start < $1.start }) {
-            if let last = mic.last, span.start <= last.end {
-                mic[mic.count - 1].end = max(last.end, span.end)
-            } else { mic.append(span) }
-        }
-        // Sorted disjoint microphone spans and prefix-maximum cue ends allow
-        // binary searches without scanning the entire meeting for every line.
-        func firstEnd(after time: TimeInterval, ends: [TimeInterval]) -> Int {
-            var low = 0, high = ends.count
-            while low < high {
-                let middle = (low + high) / 2
-                if ends[middle] <= time { low = middle + 1 } else { high = middle }
+        var overlapping = Set<Int>()
+        var furthestRemote: Int?
+        for index in ordered {
+            let turn = turns[index]
+            if turn.channel == .microphone {
+                if let last = mic.last, turn.start <= last.end {
+                    mic[mic.count - 1].end = max(last.end, turn.end)
+                } else { mic.append((turn.start, turn.end)) }
+            } else if turn.channel == .systemAudio {
+                if let other = furthestRemote, turn.start < turns[other].end {
+                    overlapping.insert(index)
+                    overlapping.insert(other)
+                }
+                if furthestRemote.map({ turn.end > turns[$0].end }) ?? true { furthestRemote = index }
             }
-            return low
         }
+
         let micEnds = mic.map(\.end)
         var comparisons = 0
-        var eligible: [Cue] = []
+        var shifted: [(speaker: String?, text: TextSpan?, start: TimeInterval, end: TimeInterval)] = []
         var counts: [String: Int] = [:]
         for cue in cues {
-            if let name = cue.speaker, isNameLike(name), valid((cue.start, cue.end)) {
+            if let name = cue.speaker, isNameLike(name), valid(cue.start, cue.end) {
                 counts[name, default: 0] += 1
             }
         }
         for cue in cues {
-            guard let name = cue.speaker, counts[name, default: 0] >= 2,
-                  name.caseInsensitiveCompare(ownerName) != .orderedSame,
-                  valid((cue.start, cue.end)) else { continue }
             let start = cue.start + offset, end = cue.end + offset
-            guard valid((start, end)) else { continue }
-            var covered = 0.0
-            var index = firstEnd(after: start, ends: micEnds)
-            while index < mic.count && mic[index].start < end {
-                comparisons += 1
-                guard comparisons <= maximumComparisons else { return unnamed }
-                covered += max(0, min(end, mic[index].end) - max(start, mic[index].start))
-                if covered > (end - start) * 0.5 { break }
-                index += 1
+            guard valid(start, end) else { continue }
+            var name = cue.speaker.flatMap {
+                counts[$0, default: 0] >= 2 && $0.caseInsensitiveCompare(ownerName) != .orderedSame ? $0 : nil
             }
-            guard covered <= (end - start) * 0.5 else { continue }
-            eligible.append(Cue(speaker: name, text: cue.text, start: start, end: end))
+            if name != nil {
+                var covered = 0.0
+                var index = firstEnd(after: start, ends: micEnds)
+                while index < mic.count && mic[index].start < end {
+                    comparisons += 1
+                    guard comparisons <= maximumComparisons else { return unnamed }
+                    covered += min(end, mic[index].end) - max(start, mic[index].start)
+                    if covered > (end - start) / 2 { name = nil; break }
+                    index += 1
+                }
+            }
+            // Unnamed/owner cues cannot supply evidence, but can invalidate a
+            // turn that overlaps them; don't remove them from the time index.
+            let text = name == nil ? nil : textSpan(cue.text, start: start, end: end)
+            shifted.append((name, text, start, end))
         }
-        eligible.sort { $0.start < $1.start }
-        guard !eligible.isEmpty else { return unnamed }
-        var ends: [TimeInterval] = []
+        shifted.sort { $0.start < $1.start }
         var latest = -Double.infinity
-        for cue in eligible { latest = max(latest, cue.end); ends.append(latest) }
-        var result = unnamed
-        for (turnIndex, turn) in turns.enumerated() where valid(turn) {
-            var votes: [String: Double] = [:]
-            var index = firstEnd(after: turn.start, ends: ends)
-            while index < eligible.count && eligible[index].start < turn.end {
+        let ends = shifted.map { cue in
+            latest = max(latest, cue.end)
+            return latest
+        }
+        var matches: [Int: [Int]] = [:]
+        for index in ordered where turns[index].channel == .systemAudio && !overlapping.contains(index) {
+            let turn = turns[index]
+            guard let text = textSpan(turn.text, start: turn.start, end: turn.end) else { continue }
+            var candidate: Int?
+            var speaker: String?
+            var ambiguous = false
+            var cueIndex = firstEnd(after: turn.start, ends: ends)
+            while cueIndex < shifted.count && shifted[cueIndex].start < turn.end {
                 comparisons += 1
                 guard comparisons <= maximumComparisons else { return unnamed }
-                let cue = eligible[index]
-                let overlap = min(turn.end, cue.end) - max(turn.start, cue.start)
-                if overlap > 0, let name = cue.speaker { votes[name, default: 0] += overlap }
-                index += 1
+                let cue = shifted[cueIndex]
+                if cue.end > turn.start {
+                    guard let name = cue.speaker, speaker == nil || speaker == name else { ambiguous = true; break }
+                    speaker = name
+                    if let cueText = cue.text, overlapsEnough(turn.start, turn.end, cue.start, cue.end), similar(text, cueText) {
+                        guard candidate == nil else { ambiguous = true; break }
+                        candidate = cueIndex
+                    }
+                }
+                cueIndex += 1
             }
-            let ranked = votes.sorted { $0.value > $1.value }
-            if let winner = ranked.first, ranked.count == 1 || winner.value > ranked[1].value {
-                result[turnIndex] = winner.key
-            }
+            if !ambiguous, let candidate { matches[candidate, default: []].append(index) }
+        }
+        var result = unnamed
+        for (cueIndex, indices) in matches where indices.count == 1 {
+            result[indices[0]] = shifted[cueIndex].speaker
         }
         return result
     }
@@ -282,23 +315,19 @@ public enum ZoomTranscript {
             return LocalMatch(file: file, names: unnamed, offset: nil, reason: "invalid or oversized UTF-8")
         }
         let cues = parse(vtt)
-        let remoteIndices = turns.indices.filter { turns[$0].channel == .systemAudio }
-        let remote = remoteIndices.map { turns[$0] }
+        let remote = turns.filter { $0.channel == .systemAudio }
         guard let offset = alignedOffset(cues: cues, remote: remote,
                                          proposed: candidate.origin?.timeIntervalSince(recordingStart)) else {
             return LocalMatch(file: file, names: unnamed, offset: nil, reason: "text alignment rejected")
         }
-        let names = names(for: remote.map { ($0.start, $0.end) }, cues: cues, offset: offset,
-                          microphone: turns.filter { $0.channel == .microphone }.map { ($0.start, $0.end) },
-                          ownerName: ownerName)
-        var result = unnamed
-        for (index, name) in zip(remoteIndices, names) { result[index] = name }
-        return LocalMatch(file: file, names: result, offset: offset, reason: "text alignment verified")
+        let names = names(for: turns, cues: cues, offset: offset, ownerName: ownerName)
+        return LocalMatch(file: file, names: names, offset: offset, reason: "text alignment verified")
     }
 
     private struct TextSpan {
         let text: String
         let pairs: Set<String>
+        let length: Int
         let start: TimeInterval
         let end: TimeInterval
     }
@@ -309,12 +338,19 @@ public enum ZoomTranscript {
         guard normalized.count >= 8 else { return nil }
         let chars = Array(normalized)
         let pairs = Set(zip(chars, chars.dropFirst()).map { String([$0, $1]) })
-        return TextSpan(text: normalized, pairs: pairs, start: start, end: end)
+        return TextSpan(text: normalized, pairs: pairs, length: chars.count, start: start, end: end)
+    }
+
+    private static func similar(_ lhs: TextSpan, _ rhs: TextSpan) -> Bool {
+        if lhs.text == rhs.text { return true }
+        guard Double(min(lhs.length, rhs.length)) >= 0.85 * Double(max(lhs.length, rhs.length)) else { return false }
+        let intersection = lhs.pairs.intersection(rhs.pairs).count
+        return Double(intersection) >= 0.85 * Double(max(lhs.pairs.count, rhs.pairs.count))
     }
 
     /// At least three long cues and 30% of all long cues must have near-identical
-    /// system text at the proposed time (+/-3 seconds). One median recovery is
-    /// allowed; ambiguous repeated text does not vote for a recovered offset.
+    /// system text with substantial overlap. One median recovery is allowed;
+    /// ambiguous repeated text does not vote for a recovered offset.
     static func alignedOffset(cues: [Cue], remote: [SpeakerTurn], proposed: TimeInterval?) -> TimeInterval? {
         guard cues.count <= maximumCues, remote.count <= maximumTurns else { return nil }
         let cueTexts = cues.compactMap { textSpan($0.text, start: $0.start, end: $0.end) }
@@ -327,28 +363,18 @@ public enum ZoomTranscript {
             latest = max(latest, turn.end)
             return latest
         }
-        func similar(_ lhs: TextSpan, _ rhs: TextSpan) -> Bool {
-            if lhs.text == rhs.text { return true }
-            let intersection = lhs.pairs.intersection(rhs.pairs).count
-            return Double(intersection) >= 0.85 * Double(max(lhs.pairs.count, rhs.pairs.count))
-        }
         func verifies(_ offset: TimeInterval) -> Bool {
             guard offset.isFinite else { return false }
             var matchedTurns: Set<Int> = []
             for cue in cueTexts {
                 let start = cue.start + offset, end = cue.end + offset
                 guard start.isFinite, end.isFinite else { return false }
-                var low = 0, high = turnEnds.count
-                while low < high {
-                    let middle = (low + high) / 2
-                    if turnEnds[middle] < start - 3 { low = middle + 1 } else { high = middle }
-                }
-                var index = low
-                while index < turnTexts.count && turnTexts[index].start <= end + 3 {
+                var index = firstEnd(after: start, ends: turnEnds)
+                while index < turnTexts.count && turnTexts[index].start < end {
                     comparisons += 1
                     guard comparisons <= maximumComparisons else { return false }
                     let turn = turnTexts[index]
-                    if !matchedTurns.contains(index), turn.end >= start - 3, similar(cue, turn) {
+                    if !matchedTurns.contains(index), overlapsEnough(start, end, turn.start, turn.end), similar(cue, turn) {
                         matchedTurns.insert(index)
                         break
                     }

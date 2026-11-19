@@ -80,9 +80,11 @@ final class ZoomTranscriptTests: XCTestCase {
         XCTAssertTrue(cues[2].text.hasPrefix("Agenda:"))
     }
 
-    func testNamesTurnsByOverlapWithAnOffset() {
+    func testNamesTurnsByTextAndOverlapWithAnOffset() {
         let cues = ZoomTranscript.parse(vtt)
-        let names = ZoomTranscript.names(for: [(11, 14.5), (15, 19), (40, 41)], cues: cues, offset: 10)
+        let turns = [(11.0, 14.5, cues[0].text), (15.0, 19.0, cues[1].text), (40.0, 41.0, "Synthetic speech")]
+            .map { SpeakerTurn(speakerKey: "Other", text: $0.2, start: $0.0, end: $0.1, channel: .systemAudio) }
+        let names = ZoomTranscript.names(for: turns, cues: cues, offset: 10)
         XCTAssertEqual(names, ["Rowan Kim", "박민성", nil])
     }
 }
