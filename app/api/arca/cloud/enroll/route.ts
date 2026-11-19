@@ -2,7 +2,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 import { dbErrorText } from "@/lib/arca/db-error";
-import { signGrant } from "@/lib/beta";
+import { existingProviderDevice, issueProviderGrant } from "@/lib/arca/provider-grants";
 import { deviceIdFromRequest } from "@/lib/arca/device";
 import { enrollmentEmail, enrollmentIdForDevice, inviteCode, isFreeTier, parseInvite } from "@/lib/cloud";
 import {
@@ -33,7 +33,7 @@ export async function POST(req: Request): Promise<Response> {
   const platform = typeof body?.platform === "string" ? body.platform.slice(0, 16) : null;
   const email = enrollmentEmail(deviceId);
   const existing = parseInvite(req.headers.get("x-arca-token") ?? req.headers.get("x-api-key"));
-  if (existing && isFreeTier(existing.email) && existing.email !== email) {
+  if (existing && isFreeTier(existing.email) && existing.email !== email && existingProviderDevice(existing.email) !== deviceId) {
     // No trusted mapping exists from a historical free-grant identity to d1.
     // Keep that grant usable until expiry without issuing a fresh allowance.
     return Response.json({ error: { code: "enrollment_recovery_required", message: "This cloud grant needs account recovery before it can be renewed." } }, {
@@ -41,9 +41,8 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
-  let grant: ReturnType<typeof signGrant>;
+  let grant: Awaited<ReturnType<typeof issueProviderGrant>>;
   try {
-    grant = signGrant(email, positiveInt(process.env.ARCA_FREE_GRANT_DAYS, DEFAULT_FREE_GRANT_DAYS));
     const decision = await enrollDevice({
       deviceId: enrollmentIdForDevice(deviceId),
       platform,
@@ -58,6 +57,7 @@ export async function POST(req: Request): Promise<Response> {
         headers: { "cache-control": "no-store", "retry-after": "3600" },
       });
     }
+    grant = await issueProviderGrant(deviceId, positiveInt(process.env.ARCA_FREE_GRANT_DAYS, DEFAULT_FREE_GRANT_DAYS));
   } catch (err) {
     console.error("arca.enroll.gate_failed", dbErrorText(err));
     return Response.json({ error: { type: "api_error", message: "ARCA Cloud enrollment is temporarily unavailable." } }, {

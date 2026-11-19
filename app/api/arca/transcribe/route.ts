@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { resolveIdentity } from "@/lib/arca/identity";
-import { authorizeInvite } from "@/lib/cloud";
+import { authorizeProvider } from "@/lib/arca/provider-grants";
 import { checkTranscribeCap } from "@/lib/arca/monthly-limits";
 import { reserveCloudUsage } from "@/lib/cloud-meter";
 import { reserveQuota } from "@/lib/arca/quota";
@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
   const identity = await resolveIdentity(request);
   // A logged-in tenant keeps its organization quota. A device credential
   // alongside a grant is optional entitlement proof, not a second meter.
-  const invite = identity?.kind === "tenant" ? null : authorizeInvite(request);
+  const invite = identity?.kind === "tenant" ? null : authorizeProvider(request);
   if (!identity && !invite) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
@@ -78,9 +78,9 @@ export async function POST(request: NextRequest) {
   }
 
   const admission = invite
-    ? await reserveCloudUsage(invite.email, "transcribe", {
+    ? await reserveCloudUsage(invite, "transcribe", {
       model,
-      checkMonthly: (tx, owner, now) => checkTranscribeCap(tx, owner, now, identity?.deviceId ?? undefined),
+      checkMonthly: (tx, owner, now, paid) => checkTranscribeCap(tx, owner, now, paid),
     })
     : await reserveQuota(identity!, { kind: "transcribe", model });
   if ("response" in admission) return admission.response;

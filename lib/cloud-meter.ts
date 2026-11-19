@@ -1,5 +1,6 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 
+import { checkProviderBinding, type ProviderAuth } from "@/lib/arca/provider-grants";
 import { dbErrorText } from "@/lib/arca/db-error";
 import { beginUsageAttempt, finishUsageAttempt, type UsageAttempt, type UsageKind } from "@/lib/arca/usage";
 import { isFreeTier } from "@/lib/cloud";
@@ -25,19 +26,24 @@ export function meterUnavailable(): Response {
 }
 
 export async function reserveCloudUsage(
-  email: string,
+  caller: string | ProviderAuth,
   kind: MeteredKind,
   opts: {
     model?: string;
-    checkMonthly?: (tx: DbTransaction, owner: string, now: Date) => Promise<Response | null>;
+    checkMonthly?: (tx: DbTransaction, owner: string, now: Date, paid: boolean) => Promise<Response | null>;
   } = {},
 ): Promise<UsageAdmission> {
   try {
     const database = db();
     if (!database) return { response: meterUnavailable() };
+    const { email, binding } = typeof caller === "string" ? { email: caller, binding: undefined } : caller;
     const owner = `email:${email.toLowerCase()}`;
     const limits = LIMITS[kind];
     return await withTransactionLock(database, `arca:cloud-usage:${kind}:${owner}`, async (tx) => {
+      const grant = binding ? await checkProviderBinding(tx, binding) : "free";
+      if (grant === "stale") {
+        return { response: Response.json({ type: "error", error: { type: "authentication_error", code: "provider_grant_stale", message: "Renew ARCA Cloud access in the app." } }, { status: 401, headers: { "cache-control": "no-store" } }) };
+      }
       const now = await transactionNow(tx);
       const minuteAgo = new Date(now.getTime() - 60_000);
       const dayAgo = new Date(now.getTime() - 86_400_000);
@@ -52,7 +58,7 @@ export async function reserveCloudUsage(
           { status: 429, headers: { "retry-after": "60", "cache-control": "no-store" } },
         ) };
       }
-      const capped = await opts.checkMonthly?.(tx, owner, now);
+      const capped = await opts.checkMonthly?.(tx, owner, now, grant === "paid");
       if (capped) return { response: capped };
       return { attempt: await beginUsageAttempt(tx, { at: now, owner, kind, model: opts.model }) };
     });
@@ -63,7 +69,7 @@ export async function reserveCloudUsage(
 }
 
 // The other invite proxies only use the short-window request brake.
-export async function meterCloud(email: string, kind: "delegate" | "realtime"): Promise<Response | null> {
+export async function meterCloud(email: string | ProviderAuth, kind: "delegate" | "realtime"): Promise<Response | null> {
   const result = await reserveCloudUsage(email, kind);
   if ("response" in result) return result.response;
   await finishUsageAttempt(result.attempt, { ok: true });
