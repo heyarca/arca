@@ -122,6 +122,27 @@ final class LibraryCardTests: XCTestCase {
         XCTAssertEqual(LibraryCard.lead(fromSummary: "Keep `**literal**` and `a_b` unchanged."), "Keep **literal** and a_b unchanged.")
     }
 
+    func testGistKeepsRangesAndBoldBeforeHangulParticles() {
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "매출이 **20%**로 올랐어요. **김 대표(Acme)**와 검토했어요."),
+                       "매출이 20%로 올랐어요. 김 대표(Acme)와 검토했어요.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "__초안__을 검토하고 ***30%***로 정했어요."),
+                       "초안을 검토하고 30%로 정했어요.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "10~20명이 참석했고 30~40분 진행했어요."),
+                       "10~20명이 참석했고 30~40분 진행했어요.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "회의는 3~4주 뒤로 잡았어요. 예산은 100~200만 원이에요."),
+                       "회의는 3~4주 뒤로 잡았어요. 예산은 100~200만 원이에요.")
+        XCTAssertEqual(LibraryCard.lead(fromSummary: "**10% ~ 20%**가 목표예요. ~~Old~~ Revised."),
+                       "10% ~ 20%가 목표예요. Old Revised.")
+    }
+
+    func testGistLeavesInlineAndEscapedLiteralsAlone() {
+        let markdown = #"```let x = "**20%**로"```를 사용했어요. `10~20`과 `30~40`은 예시예요."#
+        XCTAssertEqual(LibraryCard.lead(fromSummary: markdown),
+                       #"let x = "**20%**로"를 사용했어요. 10~20과 30~40은 예시예요."#)
+        XCTAssertEqual(LibraryCard.lead(fromSummary: #"\*\*20%\*\*로 표기하고 [정책](https://example.com/a_(b))을 확인해요."#),
+                       "**20%**로 표기하고 정책을 확인해요.")
+    }
+
     func testGistSkipsListsAndDividersButKeepsDigitFirstProse() {
         let prose = "3명이 모여 11월 출시 일정을 정했어요. 다음 주에 다시 확인해요."
         XCTAssertEqual(LibraryCard.lead(fromSummary: prose), prose)

@@ -174,10 +174,56 @@ public enum LibraryCard {
         // "**결정 사항**" alone on its line is a section label.
         if first.hasPrefix("**"), first.hasSuffix("**"), lines.count > 1 || first.count < 40 { return nil }
         let joined = lines.joined(separator: " ")
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        let parsed = try? AttributedString(markdown: joined, options: options)
-        let plain = parsed.map { String($0.characters) } ?? joined
+        let plain = plainMarkdown(joined)
         return plain.isEmpty ? nil : plain
+    }
+
+    // Match escapes, code spans and link destinations before looking at prose delimiters.
+    private static let inlinePreviewTokens = try! NSRegularExpression(pattern:
+        #"\\.|(`++).*?(?<!`)\1(?!`)|`++|<[^\s>]+>|\]\((?:\\.|[^()\s\\]|\([^()\s]*\))*"#
+        + #"|(?<=\d|\d%)\h*~{1,2}\h*(?=[+-]?\d)|(?<!\*)\*{2,3}(?!\*)|(?<!_)_{2,3}(?!_)"#)
+
+    private static func plainMarkdown(_ source: String) -> String {
+        var open = Set<Substring>()
+        var edits: [(range: NSRange, replacement: String)] = []
+        var boundary = ""
+        for match in inlinePreviewTokens.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
+            guard let range = Range(match.range, in: source) else { continue }
+            let token = source[range]
+            if token.trimmingCharacters(in: .whitespaces).hasPrefix("~") {
+                // Foundation treats pairs of range separators as strikethrough.
+                edits.append((match.range, token.replacingOccurrences(of: "~", with: #"\~"#)))
+            } else if token.hasPrefix("**") || token.hasPrefix("__") {
+                let before = source[..<range.lowerBound].last ?? " "
+                let after = source[range.upperBound...].first ?? " "
+                let beforePunctuation = before.isPunctuation || before.isSymbol
+                let afterPunctuation = after.isPunctuation || after.isSymbol
+                let leftFlanking = !after.isWhitespace && (!afterPunctuation || before.isWhitespace || beforePunctuation)
+                let rightFlanking = !before.isWhitespace && (!beforePunctuation || after.isWhitespace || afterPunctuation)
+                let underscore = token.hasPrefix("_")
+                let canClose = rightFlanking && (!underscore || !leftFlanking || afterPunctuation)
+                let hangul = after.unicodeScalars.first.map { (0xAC00...0xD7A3).contains($0.value)
+                    || (0x1100...0x11FF).contains($0.value) } ?? false
+                if open.contains(token), canClose || (!before.isWhitespace && hangul) {
+                    open.remove(token)
+                    if !canClose {
+                        // A temporary Markdown space lets strong emphasis close directly before a particle.
+                        if boundary.isEmpty {
+                            boundary = String(repeating: "\u{2009}", count: source.filter { $0 == "\u{2009}" || $0 == "&" }.count + 1)
+                        }
+                        edits.append((NSRange(location: NSMaxRange(match.range), length: 0), boundary))
+                    }
+                } else if leftFlanking && (!underscore || !rightFlanking || beforePunctuation) {
+                    open.insert(token)
+                }
+            }
+        }
+        let normalized = NSMutableString(string: source)
+        for (range, replacement) in edits.reversed() { normalized.replaceCharacters(in: range, with: replacement) }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard let parsed = try? AttributedString(markdown: normalized as String, options: options) else { return source }
+        let plain = String(parsed.characters)
+        return boundary.isEmpty ? plain : plain.replacingOccurrences(of: boundary, with: "")
     }
 
     private static func proseOutsideFences(_ markdown: String) -> String {
@@ -194,7 +240,8 @@ public enum LibraryCard {
                 }
                 continue
             }
-            if let marker, (marker == "`" || marker == "~"), count >= 3 {
+            if let marker, (marker == "`" || marker == "~"), count >= 3,
+               marker != "`" || !trimmed.dropFirst(count).contains("`") {
                 fence = (marker, count)
                 lines.append("")
             } else {
