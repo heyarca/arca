@@ -21,9 +21,10 @@ public final class LibraryPhotoCache {
         loading.insert(address)
         defer { loading.remove(address) }
         do {
-            switch try await Self.download(url, session: session) {
+            let result = try await Self.download(url, session: session)
+            try Task.checkCancellation()
+            switch result {
             case .data(let data):
-                try Task.checkCancellation()
                 if let image = Self.thumbnail(data) { images[address] = image }
                 else { rejected.insert(address) }
             case .rejected: rejected.insert(address)
@@ -42,12 +43,14 @@ public final class LibraryPhotoCache {
         let (bytes, response) = try await session.bytes(from: url, delegate: HTTPSRedirects())
         defer { bytes.task.cancel() }
         guard let response = response as? HTTPURLResponse else { return .retry }
+        if response.statusCode == 408 || response.statusCode == 429 { return .retry }
         if (400..<500).contains(response.statusCode) { return .rejected }
-        guard (200..<300).contains(response.statusCode), response.expectedContentLength <= maxBytes else { return .retry }
+        guard (200..<300).contains(response.statusCode) else { return .retry }
+        guard response.expectedContentLength <= maxBytes else { return .rejected }
         var data = Data()
         for try await byte in bytes {
             try Task.checkCancellation()
-            guard data.count < maxBytes else { return .retry }
+            guard data.count < maxBytes else { return .rejected }
             data.append(byte)
         }
         return .data(data)

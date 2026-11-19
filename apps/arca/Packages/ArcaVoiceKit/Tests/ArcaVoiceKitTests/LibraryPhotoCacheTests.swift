@@ -12,10 +12,11 @@ final class LibraryPhotoCacheTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         let cache = LibraryPhotoCache(session: session)
         PhotoProtocol.reset()
-        for path in ["offline", "cancelled", "server"] {
+        for path in ["offline", "cancelled", "server", "timed-out", "rate-limited"] {
             let url = "https://example.test/\(path)"
             await cache.load(url)
             XCTAssertNil(cache.image(url))
+            XCTAssertEqual(PhotoProtocol.count(path), 1, path)
             await cache.load(url)
             XCTAssertNotNil(cache.image(url))
             XCTAssertEqual(PhotoProtocol.count(path), 2)
@@ -33,7 +34,9 @@ final class LibraryPhotoCacheTests: XCTestCase {
         for path in ["large-header", "large-body"] {
             let url = "https://example.test/\(path)"
             await cache.load(url)
+            await cache.load(url)
             XCTAssertNil(cache.image(url))
+            XCTAssertEqual(PhotoProtocol.count(path), 1, path)
         }
         await cache.load("http://example.test/insecure")
         XCTAssertEqual(PhotoProtocol.count("insecure"), 0)
@@ -78,7 +81,13 @@ private final class PhotoProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(path == "offline" ? .notConnectedToInternet : .cancelled))
             return
         }
-        let status = path == "missing" ? 404 : (path == "server" && attempt == 1 ? 503 : 200)
+        let status = switch (path, attempt) {
+        case ("missing", _): 404
+        case ("server", 1): 503
+        case ("timed-out", 1): 408
+        case ("rate-limited", 1): 429
+        default: 200
+        }
         let headers = path == "large-header" ? ["Content-Length": String(LibraryPhotoCache.maxBytes + 1)] : [:]
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
