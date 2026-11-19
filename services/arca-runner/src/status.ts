@@ -18,7 +18,7 @@ export type StatusEvent = {
 };
 
 export function statusEvent(event: MaxEventRow): StatusEvent | null {
-  if ((event.kind !== "worker_started" && event.kind !== "worker_done") || !event.projectId) return null;
+  if ((event.kind !== "worker_started" && event.kind !== "worker_done") || !event.projectId || event.projectId.length > 64) return null;
   const workerId = event.payload.workerId;
   if (typeof workerId !== "string" || workerId.length === 0 || workerId.length > 64) return null;
   return { projectId: event.projectId, workerId, kind: event.kind };

@@ -49,7 +49,14 @@ export class Relay {
   }
 
   async post(e: MaxEventInput): Promise<MaxEventRow> {
-    const send = async () => (await (await this.request("/api/arca/max/events", JSON.stringify(e))).json()).event;
+    const send = async () => {
+      const { event } = await (await this.request("/api/arca/max/events", JSON.stringify(e))).json();
+      if (!Number.isSafeInteger(event?.id) || event.id <= 0) throw new Error("Max relay did not confirm the requested event");
+      if (event.kind !== e.kind || event.actor !== e.actor || event.clientId !== (e.clientId ?? null) || event.payload?.forId !== e.payload.forId) {
+        throw new RelayRequestError("Max event receipt conflicts with the request", 409);
+      }
+      return event;
+    };
     // Only API requests with an idempotency key may be repeated after an ambiguous network failure.
     return e.clientId ? this.retry(send) : send();
   }

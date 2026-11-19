@@ -12,11 +12,17 @@ function repository(t: { after: (cleanup: () => void) => void }) {
   const repo = join(home, "repo");
   mkdirSync(repo);
   const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" };
-  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env }).toString().trim();
+  const run = (args: string[], input?: string) => execFileSync("git", ["-C", repo, ...args], { env, input }).toString().trim();
+  const git = (...args: string[]) => run(args);
+  let previous: string | undefined;
   const commit = (message: string) => {
     git("add", "--all");
-    git("-c", "user.name=Synthetic Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
-    return git("rev-parse", "HEAD");
+    const identity = "Synthetic Fixture <fixture@example.invalid> 0 +0000";
+    const object = [`tree ${git("write-tree")}`, ...(previous ? [`parent ${previous}`] : []), `author ${identity}`, `committer ${identity}`, "", message, ""].join("\n");
+    const commitId = run(["hash-object", "-t", "commit", "-w", "--stdin"], object);
+    git("update-ref", "HEAD", commitId);
+    previous = commitId;
+    return commitId;
   };
   git("init", "-q");
   return { repo, commit, write: (rel: string, text: string | Buffer) => writeFileSync(join(repo, rel), text) };

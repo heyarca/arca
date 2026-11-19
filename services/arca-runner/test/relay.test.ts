@@ -19,7 +19,7 @@ test("follow yields new events in order and survives a network error", async () 
 
 test("post sends bearer token and returns the row", async () => {
   let auth = "";
-  const fake: typeof fetch = async (_u, init) => { auth = String((init?.headers as Record<string,string>).authorization); return new Response(JSON.stringify({ event: { id: 9 } }), { status: 201 }); };
+  const fake: typeof fetch = async (_u, init) => { auth = String((init?.headers as Record<string,string>).authorization); return new Response(JSON.stringify({ event: { id: 9, kind: "ack", actor: "coordinator", clientId: null, payload: {} } }), { status: 201 }); };
   const r = await new Relay("https://x", "tok", fake).post({ kind: "ack", actor: "coordinator", payload: {} });
   assert.equal(auth, "Bearer tok"); assert.equal(r.id, 9);
 });
@@ -34,6 +34,17 @@ test("idempotent replies retry transient failures but not permanent rejections",
   const relay = new Relay("https://relay.invalid", "synthetic-token", fake, { backoffMs: () => 0 });
   await assert.rejects(relay.post({ kind: "ack", actor: "coordinator", payload: {}, clientId: "test-id" }), /HTTP 401/);
   assert.equal(posts, 2);
+});
+
+test("a valid but conflicting receipt is not mistaken for acceptance", async () => {
+  let posts = 0;
+  const fake: typeof fetch = async () => {
+    posts++;
+    return new Response(JSON.stringify({ event: { id: 9, kind: "ack", actor: "coordinator", clientId: "test-id", payload: { forId: 7 } } }), { status: 201 });
+  };
+  const relay = new Relay("https://relay.invalid", "synthetic-token", fake, { backoffMs: () => 0 });
+  await assert.rejects(relay.post({ kind: "ack", actor: "coordinator", payload: { forId: 8 }, clientId: "test-id" }), /receipt conflicts/);
+  assert.equal(posts, 1);
 });
 
 test("runner tokens are accepted only for an HTTPS relay origin", () => {
