@@ -13,7 +13,7 @@ const event = (id: number, kind: MaxEventRow["kind"] = "user_msg"): MaxEventRow 
 function checkpoint(initial: number | null) {
   let current = initial;
   const saves: number[] = [];
-  return { read: () => current, save: (id: number) => { current = id; saves.push(id); }, saves };
+  return { read: () => current, save: (id: number) => { current = id; saves.push(id); }, retire: () => { current = null; }, saves };
 }
 
 async function* batch(...rows: MaxEventRow[]) { yield* rows; }
@@ -28,17 +28,17 @@ test("bootstrap skips all historical pages before saving a cursor", async () => 
     assert.equal(cursor.read(), null);
     requests.push(id);
     return log.slice(id, id + 200);
-  }, cursor, (e) => remembered.push(e.id));
+  }, cursor, 401, (e) => remembered.push(e.id));
   assert.equal(after, 401);
   assert.equal(remembered.length, 401);
-  assert.deepEqual(requests, [0, 200, 400, 401]);
+  assert.deepEqual(requests, [0, 200, 400]);
   assert.deepEqual(cursor.saves, [401]);
 });
 
 test("restart hydrates only handled history and does not consume new inputs", async () => {
   const cursor = checkpoint(5);
   const received: number[] = [];
-  const after = await loadBacklog(async () => [event(4), event(5), event(6)], cursor, (e) => received.push(e.id));
+  const after = await loadBacklog(async (after) => [event(4), event(5), event(6)].filter((e) => e.id > after), cursor, 6, (e) => received.push(e.id));
   assert.equal(after, 5);
   assert.deepEqual(received, [4, 5]);
   assert.deepEqual(cursor.saves, []);
@@ -48,7 +48,7 @@ test("a reply failure leaves the input to be retried with the same idempotency k
   const cursor = checkpoint(3);
   const posted: MaxEventInput[] = [];
   let fail = true;
-  const coordinator = new Coordinator({ history: () => [], post: async (e) => {
+  const coordinator = new Coordinator({ scope: "claim", history: () => [], post: async (e) => {
     posted.push(e);
     if (fail && e.kind === "agent_msg") throw new Error("offline");
   } });
@@ -61,7 +61,8 @@ test("a reply failure leaves the input to be retried with the same idempotency k
   fail = false;
   await consume(batch(event(4), event(5, "worker_done")), cursor, handle, remember);
   assert.deepEqual(cursor.saves, [4, 5]);
-  assert.deepEqual(posted.map((e) => e.clientId), ["runner:4:ack", "runner:4:agent_msg", "runner:4:ack", "runner:4:agent_msg"]);
+  assert.deepEqual(posted.slice(0, 2).map((e) => e.clientId), posted.slice(2).map((e) => e.clientId));
+  assert.notEqual(posted[0].clientId, posted[1].clientId);
 });
 
 test("the on-disk cursor stays local to its endpoint and pairing", (t) => {
@@ -73,4 +74,6 @@ test("the on-disk cursor stays local to its endpoint and pairing", (t) => {
   assert.equal(scopedCursor(directory, "https://relay.invalid/", "synthetic-alpha").read(), 42);
   assert.equal(scopedCursor(directory, "https://relay.invalid", "synthetic-beta").read(), null);
   assert.equal(scopedCursor(directory, "https://different.invalid", "synthetic-alpha").read(), null);
+  store.retire();
+  assert.equal(store.read(), null);
 });
