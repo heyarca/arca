@@ -11,23 +11,11 @@ import UIKit
 // Everything visible is a pure function of time (`PetLife`) plus a few event
 // timestamps (last tap, mood change). No timers, no animation state to drift —
 // and the preview harness renders the exact same frames the phone shows.
-// Plain SwiftUI only (no ArcaTheme) so the harness can compile this file alone.
+// The main app and Arca Max share the renderer but supply their own theme ink.
 
 enum PetMood: Equatable, Sendable {
     case idle, listening, thinking, working, done, sleeping, excited, needsYou
 
-    /// The old pixel face's states, for surfaces that still think in them.
-    init(_ face: ArcaFace.Mood) {
-        switch face {
-        case .idle: self = .idle
-        case .listening: self = .listening
-        case .thinking: self = .thinking
-        case .working: self = .working
-        case .happy: self = .done
-        case .zone: self = .sleeping
-        case .needsYou: self = .needsYou
-        }
-    }
 }
 
 enum PetSprite: String, CaseIterable, Sendable {
@@ -294,7 +282,7 @@ struct ArcaPetFrame: View {
     /// 0…1 live mic level — listening rings swell with it.
     var level: Double = 0
     var showsShadow = true
-    var ornamentInk: Color? = nil
+    var ornamentInk: Color = .petOrnamentInk
 
     var body: some View {
         let s = size
@@ -482,7 +470,7 @@ struct ArcaPetFrame: View {
                 let b = max(0, sin((t * 4 - Double(i) * 0.7)))
                 Circle()
                     #if os(iOS)
-                    .fill((ornamentInk ?? ArcaTheme.ink).opacity(0.55 + b * 0.45))
+                    .fill(ornamentInk.opacity(0.55 + b * 0.45))
                     #else
                     .fill(.white.opacity(0.55 + b * 0.45))
                     #endif
@@ -513,7 +501,7 @@ struct ArcaPetFrame: View {
                 Text("z")
                     .font(.system(size: s * (0.07 + p * 0.06), weight: .heavy, design: .rounded))
                     #if os(iOS)
-                    .foregroundStyle((ornamentInk ?? ArcaTheme.ink).opacity(sin(p * .pi) * 0.8))
+                    .foregroundStyle(ornamentInk.opacity(sin(p * .pi) * 0.8))
                     #else
                     .foregroundStyle(.white.opacity(sin(p * .pi) * 0.8))
                     #endif
@@ -771,24 +759,3 @@ final class PetTilt {
     func stop() { motion.stopDeviceMotionUpdates() }
 }
 #endif
-
-/// The small round avatar beside ARCA's words. Static unless a caller supplies a pose.
-struct ArcaPetAvatar: View {
-    var size: CGFloat = 30
-    var mood: PetMood = .idle
-    var t: Double = 0
-    var pose = PetPose()
-
-    var body: some View {
-        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false,
-                     ornamentInk: Color(hex: 0x101113))
-            .offset(y: size * 0.03)
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),
-                                                        Color(red: 1, green: 221.0 / 255, blue: 194.0 / 255)],
-                                       startPoint: .top, endPoint: .bottom), in: Circle())
-            .overlay(Circle().strokeBorder(Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.07), lineWidth: 1))
-            .shadow(color: Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.1), radius: 10, y: 3)
-            .accessibilityHidden(true)
-    }
-}

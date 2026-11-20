@@ -1,6 +1,42 @@
 import SwiftUI
 import ArcaVoiceKit
 
+extension PetMood {
+    /// The old pixel face's states, for surfaces that still think in them.
+    init(_ face: ArcaFace.Mood) {
+        switch face {
+        case .idle: self = .idle
+        case .listening: self = .listening
+        case .thinking: self = .thinking
+        case .working: self = .working
+        case .happy: self = .done
+        case .zone: self = .sleeping
+        case .needsYou: self = .needsYou
+        }
+    }
+}
+
+/// The small round avatar beside ARCA's words. Static unless a caller supplies a pose.
+struct ArcaPetAvatar: View {
+    var size: CGFloat = 30
+    var mood: PetMood = .idle
+    var t: Double = 0
+    var pose = PetPose()
+
+    var body: some View {
+        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false,
+                     ornamentInk: Color(hex: 0x101113))
+            .offset(y: size * 0.03)
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),
+                                                        Color(red: 1, green: 221.0 / 255, blue: 194.0 / 255)],
+                                       startPoint: .top, endPoint: .bottom), in: Circle())
+            .overlay(Circle().strokeBorder(Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.07), lineWidth: 1))
+            .shadow(color: Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.1), radius: 10, y: 3)
+            .accessibilityHidden(true)
+    }
+}
+
 /// ARCA — the round spirit from the brand site (app/arca/page.tsx Spirit):
 /// a glossy gradient orb with side fins, a tilted horn, and cream dome eyes.
 /// Parametric size, skinnable, animates by mood, eyes can track a point.

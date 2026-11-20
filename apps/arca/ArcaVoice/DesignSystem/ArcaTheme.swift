@@ -6,6 +6,10 @@ import UIKit
 import AppKit
 #endif
 
+extension Color {
+    static var petOrnamentInk: Color { ArcaTheme.ink }
+}
+
 // Adaptive colors for light and dark appearances.
 enum ArcaTheme {
     static let bg = Color.adaptive(light: 0xFFFFFF, dark: 0x101113)

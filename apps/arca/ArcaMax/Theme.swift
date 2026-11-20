@@ -2,6 +2,10 @@ import SwiftUI
 import AppKit
 import CoreText
 
+extension Color {
+  static var petOrnamentInk: Color { MaxTheme.ink }
+}
+
 /// Mirrors ArcaTheme.ember (0xFF7A2E). ArcaTheme.swift itself drags in half of ArcaVoice (PetMood, MarkdownBlockParser), so it is not compiled into this target.
 /// Light first, spacious: white page, #F4F4F4 agent bubbles and cards, black primary buttons; the warmth comes from ember and the pet.
 enum MaxTheme {

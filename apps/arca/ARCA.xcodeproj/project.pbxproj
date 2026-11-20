@@ -124,6 +124,7 @@
 		3067A772CB30AFA09427DA6E /* MacGrowingTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D4ED8E3168AD45FD851E551 /* MacGrowingTextEditor.swift */; };
 		30DC4A93431EFB7D0473B1B1 /* TaskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56B192B6C772E42CB6713D0 /* TaskEngine.swift */; };
 		3183F8E4165DF3D2BDEB5797 /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37C83D49E48C2C908912BF5 /* NotchView.swift */; };
+		31D70A35C16FD48E3AFED9F6 /* ArcaInteractiveCursor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0A5253DEAAC580BEC86FCC /* ArcaInteractiveCursor.swift */; };
 		31E2B8888A98B97DEEAC9B3A /* ScreenGrab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944F799FBFBD4F5DCE3019C7 /* ScreenGrab.swift */; };
 		32337036BDBBBD87CA30E7BA /* SkillsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCB81A6577D769549369CE27 /* SkillsView.swift */; };
 		327C390E9EB82EC1888FDD5B /* SpiritFace.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF7E68E616D117C86DBBEAF2 /* SpiritFace.swift */; };
@@ -2898,6 +2899,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				31D70A35C16FD48E3AFED9F6 /* ArcaInteractiveCursor.swift in Sources */,
 				D5393BAFEA45E2339134A318 /* ArcaMaxApp.swift in Sources */,
 				5F567D4B203CEA2DAA75C60D /* ArcaPet.swift in Sources */,
 				8D02992C660061F846100C54 /* Cards.swift in Sources */,

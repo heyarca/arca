@@ -26,6 +26,7 @@ targets:
       - path: ArcaMax
       # The live pet, shared with ARCA (plain SwiftUI, no ArcaTheme). Sprites are copied into ArcaMax/Assets.xcassets.
       - path: ArcaVoice/DesignSystem/ArcaPet.swift
+      - path: ArcaVoice/DesignSystem/ArcaInteractiveCursor.swift
     dependencies:
       - package: ArcaMaxKit
         product: ArcaMaxKit
