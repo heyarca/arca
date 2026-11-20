@@ -30,11 +30,19 @@ final class ArcaTapSweepTests: XCTestCase {
     }
 
     func testRepliesNoticeOpensActions() {
-        tap(app.buttons["notices-button"])
-        let replyNotice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "reply to approve")).firstMatch
-        tap(replyNotice)
+        let bell = app.buttons["notices-button"]
+        XCTAssertTrue(bell.waitForExistence(timeout: 8))
+        XCTAssertTrue(bell.isHittable)
+        XCTAssertGreaterThanOrEqual(bell.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(bell.frame.height, 44)
+        bell.tap()
+
+        let notifications = app.navigationBars["Notifications"]
+        XCTAssertTrue(notifications.waitForExistence(timeout: 5))
+        tap(app.buttons["notice-replies"])
         XCTAssertTrue(app.buttons["Add a task"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Needs you"].exists)
+        XCTAssertFalse(notifications.exists)
+        XCTAssertTrue(app.staticTexts["Email · Juniper"].exists)
     }
 
     func testLibraryRecorderAndBack() {
