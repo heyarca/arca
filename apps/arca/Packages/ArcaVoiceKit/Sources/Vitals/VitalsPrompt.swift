@@ -35,7 +35,7 @@ public enum VitalsPrompt {
         if let energy = today.metrics.dietaryEnergyKcal, energy > 0 {
             lines.append("- 오늘 섭취 \(Int(energy))kcal (건강 앱 합계)")
         } else if today.loggedCalories > 0 {
-            lines.append("- 오늘 ARCA에 기록된 섭취 \(Int(today.loggedCalories))kcal")
+            lines.append("- 오늘 Arca에 기록된 섭취 \(Int(today.loggedCalories))kcal")
         }
         if !today.meals.isEmpty {
             let meals = today.meals

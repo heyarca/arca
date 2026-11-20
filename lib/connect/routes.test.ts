@@ -65,8 +65,8 @@ describe("without a database", { skip: DB_URL ? "database configured" : false },
     it(`${name}: 401 without credentials`, async () => {
       assert.deepEqual(await json(await route.POST(anonymous())), { status: 401, body: { error: "unauthorized" } });
     });
-    it(`${name}: 403 for an unlinked device and an invite owner`, async () => {
-      assert.deepEqual(await json(await route.POST(asDevice())), { status: 403, body: { error: "sign_in_required" } });
+    it(`${name}: 503 for a device whose claim cannot be checked and 403 for an invite owner`, async () => {
+      assert.deepEqual(await json(await route.POST(asDevice())), { status: 503, body: { error: "unavailable" } });
       assert.deepEqual(await json(await route.POST(asInvite())), { status: 403, body: { error: "sign_in_required" } });
     });
     it(`${name}: 503 unavailable when the account cannot be checked`, async () => {

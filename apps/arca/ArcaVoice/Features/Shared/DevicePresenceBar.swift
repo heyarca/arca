@@ -103,12 +103,12 @@ struct DevicePresenceBar: View {
 
     private func tooltip(for device: DeviceHeartbeat) -> String {
         if device.isSelf {
-            return L("지금 쓰고 있는 기기 · ARCA \(device.appVersion)",
-                     "The device you're using · ARCA \(device.appVersion)")
+            return L("지금 쓰고 있는 기기 · Arca \(device.appVersion)",
+                     "The device you're using · Arca \(device.appVersion)")
         }
         let ago = Self.relativeLabel(device.lastSeenAt)
-        return L("\(device.displayName) · \(ago) 접속 · ARCA \(device.appVersion)",
-                 "\(device.displayName) · seen \(ago) · ARCA \(device.appVersion)")
+        return L("\(device.displayName) · \(ago) 접속 · Arca \(device.appVersion)",
+                 "\(device.displayName) · seen \(ago) · Arca \(device.appVersion)")
     }
 
     /// "3분 전" / "3 minutes ago", in whichever language ARCA is speaking.
@@ -123,11 +123,11 @@ struct DevicePresenceBar: View {
 
     private static var soloHint: String {
         #if os(macOS)
-        return L("아이폰에서 ARCA를 열면 여기에 함께 보여요",
-                 "Open ARCA on your iPhone and it shows up here")
+        return L("아이폰에서 Arca를 열면 여기에 함께 보여요",
+                 "Open Arca on your iPhone and it shows up here")
         #else
-        return L("맥에서 ARCA를 열면 여기에 함께 보여요",
-                 "Open ARCA on your Mac and it shows up here")
+        return L("맥에서 Arca를 열면 여기에 함께 보여요",
+                 "Open Arca on your Mac and it shows up here")
         #endif
     }
 }

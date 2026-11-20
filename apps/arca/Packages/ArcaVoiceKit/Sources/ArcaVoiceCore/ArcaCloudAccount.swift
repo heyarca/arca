@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// This install's identity with ARCA Cloud (`app/api/arca/*` in the Next.js
 /// repo).
@@ -19,8 +22,8 @@ import Foundation
 /// hasn't shipped these routes, the device may be offline, or the deployment
 /// may have no `ARCA_DEVICE_SECRET` (503) — all three are ordinary, and all
 /// three surface as `nil`, which the UI renders as "연결 안 됨". Nothing on this
-/// path runs at launch: a token is only minted when the user actually opens the
-/// ARCA Cloud section, so a cold start never waits on the network.
+/// path mints at launch: a token is only minted from a deliberate Cloud setup
+/// or sign-in action.
 public enum ArcaCloudAccount {
     /// Whether this device is attached to an account, plus what the backend
     /// knows about that account. Absent fields simply weren't returned —
@@ -83,11 +86,12 @@ public enum ArcaCloudAccount {
     /// The code the user pastes into web onboarding, minting one on first use.
     /// nil when the cloud is unreachable or doesn't serve these routes.
     public static func linkCode() async -> String? {
-        if let existing = storedToken {
+        let accountId = AccountStore.currentAccountId()
+        if let existing = KeychainStore.get(.arcaDevice, accountId: accountId), isWellFormed(existing) {
             SharedAccountBridge.publish(existing)
             return existing
         }
-        return await mint()
+        return await mint(accountId: accountId)
     }
 
     /// Re-publishes the token this install already holds for ARCA Connect.
@@ -102,19 +106,27 @@ public enum ArcaCloudAccount {
     /// fresh one — which is a *different* device to the backend, so the account
     /// link is left behind with the old id.
     public static func forget() {
-        if let token = storedToken { SharedAccountBridge.withdraw(ifMatching: token) }
+        if let token = storedToken {
+            SharedAccountBridge.withdraw(ifMatching: token)
+            #if os(iOS)
+            if NowCardStore.shared?.withdrawToken(ifMatching: token) == true {
+                WidgetCenter.shared.reloadTimelines(ofKind: NowCardStore.widgetKind)
+            }
+            #endif
+        }
         KeychainStore.delete(.arcaDevice)
     }
 
-    private static func mint() async -> String? {
+    private static func mint(accountId: String) async -> String? {
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/device"))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await ArcaCloudProofTransport.mintDevice(request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let token = decodeMintedToken(from: data)
+              let token = decodeMintedToken(from: data), AccountStore.currentAccountId() == accountId
         else { return nil }
-        try? KeychainStore.set(token, for: .arcaDevice)
+        do { try KeychainStore.set(token, for: .arcaDevice, accountId: accountId) }
+        catch { return nil }
         SharedAccountBridge.publish(token)
         return token
     }
@@ -136,16 +148,15 @@ public enum ArcaCloudAccount {
 
     // MARK: - Link status
 
-    /// Asks `/api/arca/me` who, if anyone, this device belongs to. Mints a
-    /// token first if there isn't one, so a fresh install has a code to show
-    /// the moment the section is opened.
+    /// Asks `/api/arca/me` who the existing device identity belongs to.
+    /// Passive status checks never mint a new identity.
     public static func refreshLinkStatus() async -> LinkStatus? {
-        guard let token = await linkCode() else { return nil }
+        guard let token = storedToken else { return nil }
         var request = URLRequest(url: ArcaConfig.cloudEndpoint("api/arca/me"))
         request.setValue(token, forHTTPHeaderField: "x-arca-device")
         request.timeoutInterval = timeout
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200
+              (response as? HTTPURLResponse)?.statusCode == 200, token == storedToken
         else { return nil }
         return decodeLinkStatus(from: data)
     }

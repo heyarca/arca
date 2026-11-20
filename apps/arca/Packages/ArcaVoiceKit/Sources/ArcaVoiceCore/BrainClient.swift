@@ -234,27 +234,112 @@ public enum BrainClient {
     static let eventQueueKey = "brainEventQueue"
 
     struct EventBody: Encodable {
-        struct E: Encodable { let kind: String }
+        struct E: Encodable {
+            let kind: String
+            /// Only on failures, so success events encode exactly as before.
+            var ok: Bool?
+            var error: String?
+        }
         let events: [E]
+    }
+
+    /// Closed categories only; errors must never carry provider text or local paths.
+    public enum EventFailure: String, Codable, Sendable {
+        case transcriptionFailed = "transcription_failed"
+    }
+
+    struct QueuedEvent: Codable, Equatable, Sendable {
+        let kind: String
+        let failure: EventFailure?
+
+        init(kind: String, failure: EventFailure? = nil) {
+            self.kind = kind
+            self.failure = failure
+        }
+
+        init(from decoder: Decoder) throws {
+            if let kind = try? decoder.singleValueContainer().decode(String.self) {
+                self.init(kind: kind)
+                return
+            }
+            let keyed = try decoder.container(keyedBy: CodingKeys.self)
+            let kind = try keyed.decode(String.self, forKey: .kind)
+            // Old builds queued a free-form diagnostic under `error`. Preserve
+            // the failure count without persisting or forwarding the diagnostic.
+            let hadLegacyError = try keyed.contains(.error) && !keyed.decodeNil(forKey: .error)
+            self.init(kind: kind, failure: (try? keyed.decode(EventFailure.self, forKey: .failure))
+                ?? (hadLegacyError ? .transcriptionFailed : nil))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            if let failure {
+                var keyed = encoder.container(keyedBy: CodingKeys.self)
+                try keyed.encode(kind, forKey: .kind)
+                try keyed.encode(failure, forKey: .failure)
+            } else {
+                var single = encoder.singleValueContainer()
+                try single.encode(kind)
+            }
+        }
+
+        private enum CodingKeys: String, CodingKey { case kind, failure, error }
     }
 
     /// Pure: the request body for a batch of event kinds (the server stamps `at`).
     static func eventsPayload(_ kinds: [String]) -> Data? {
-        guard !kinds.isEmpty else { return nil }
-        return try? encoder.encode(EventBody(events: kinds.map { .init(kind: $0) }))
+        eventsPayload(events: kinds.map { QueuedEvent(kind: $0) })
     }
 
-    static func pendingEventKinds() -> [String] {
-        guard let text = AccountDefaults.string(eventQueueKey), let data = text.data(using: .utf8) else { return [] }
-        return (try? decoder.decode([String].self, from: data)) ?? []
+    static func eventsPayload(events: [QueuedEvent]) -> Data? {
+        guard !events.isEmpty else { return nil }
+        return try? encoder.encode(EventBody(events: events.map {
+            .init(kind: $0.kind, ok: $0.failure == nil ? nil : false, error: $0.failure?.rawValue)
+        }))
     }
 
-    private static func saveQueue(_ kinds: [String]) {
-        let capped = Array(kinds.suffix(500))
-        if let data = try? encoder.encode(capped), let text = String(data: data, encoding: .utf8) {
-            AccountDefaults.set(text, for: eventQueueKey)
+    actor EventOutbox {
+        private let defaults: UserDefaults
+        private var inFlight: [String: Int] = [:]
+
+        init(suiteName: String? = nil) {
+            defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        }
+
+        func append(_ event: QueuedEvent, key: String) {
+            let queue = load(key)
+            let pinned = inFlight[key, default: 0]
+            let unsent = Array(queue.dropFirst(pinned)) + [event]
+            save(Array(queue.prefix(pinned)) + unsent.suffix(500 - pinned), key: key)
+        }
+
+        private func load(_ key: String) -> [QueuedEvent] {
+            guard let text = defaults.string(forKey: key) else { return [] }
+            return (try? decoder.decode([QueuedEvent].self, from: Data(text.utf8))) ?? []
+        }
+
+        private func save(_ events: [QueuedEvent], key: String) {
+            if let data = try? encoder.encode(events) {
+                defaults.set(String(decoding: data, as: UTF8.self), forKey: key)
+            }
+        }
+
+        func flush(key: String, using send: @Sendable ([QueuedEvent]) async -> Int?) async -> Int? {
+            guard inFlight[key] == nil else { return nil }
+            defer { inFlight[key] = nil }
+            var accepted: Int?
+            while !Task.isCancelled {
+                let batch = Array(load(key).prefix(100))
+                guard !batch.isEmpty else { break }
+                inFlight[key] = batch.count
+                guard let count = await send(batch) else { break }
+                save(Array(load(key).dropFirst(batch.count)), key: key)
+                accepted = (accepted ?? 0) + count
+            }
+            return accepted
         }
     }
+
+    private static let outbox = EventOutbox()
 
     /// Records one traction event (`app_open`, `proposal_approved`, `loop_closed`, …).
     /// Never blocks and never throws: the kind is queued in AccountDefaults so an
@@ -264,26 +349,44 @@ public enum BrainClient {
     nonisolated(unsafe) public static var onTrack: (@Sendable (String) -> Void)?
 
     public static func track(_ kind: String) {
-        onTrack?(kind)
-        guard isAvailable else { return }
-        saveQueue(pendingEventKinds() + [kind])
-        Task.detached(priority: .utility) { await flushEvents() }
+        queue(QueuedEvent(kind: kind))
     }
 
-    /// Sends up to 100 queued events. Returns the server's accepted count, nil on
-    /// failure — in which case the queue is kept for the next attempt.
+    public static func trackFailure(_ kind: String, failure: EventFailure) {
+        queue(QueuedEvent(kind: kind, failure: failure))
+    }
+
+    private static func queue(_ event: QueuedEvent) {
+        onTrack?(event.kind)
+        let key = AccountDefaults.key(eventQueueKey)
+        guard let request = request("events", method: "POST"), key == AccountDefaults.key(eventQueueKey) else { return }
+        Task.detached(priority: .utility) {
+            await outbox.append(event, key: key)
+            await flushEvents(key: key, request: request)
+        }
+    }
+
+    /// One flush per account. A successful response drops only the sent prefix;
+    /// a failed response leaves that batch for a later attempt.
     @discardableResult
     public static func flushEvents() async -> Int? {
-        let queued = pendingEventKinds()
-        guard !queued.isEmpty, var request = request("events", method: "POST") else { return nil }
-        let batch = Array(queued.prefix(100))
-        guard let body = eventsPayload(batch) else { return nil }
-        request.httpBody = body
-        struct Reply: Decodable { let accepted: Int }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let reply = try? decoder.decode(Reply.self, from: data) else { return nil }
-        saveQueue(Array(queued.dropFirst(batch.count)))
-        return reply.accepted
+        let key = AccountDefaults.key(eventQueueKey)
+        guard let request = request("events", method: "POST"), key == AccountDefaults.key(eventQueueKey) else { return nil }
+        return await flushEvents(key: key, request: request)
+    }
+
+    @discardableResult
+    private static func flushEvents(key: String, request: URLRequest) async -> Int? {
+        await outbox.flush(key: key) { batch in
+            guard key == AccountDefaults.key(eventQueueKey), let body = eventsPayload(events: batch) else { return nil }
+            var request = request
+            request.httpBody = body
+            struct Reply: Decodable { let accepted: Int }
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let reply = try? decoder.decode(Reply.self, from: data),
+                  (0...batch.count).contains(reply.accepted) else { return nil }
+            return reply.accepted
+        }
     }
 }

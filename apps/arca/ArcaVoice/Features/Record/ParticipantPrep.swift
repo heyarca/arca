@@ -165,8 +165,8 @@ final class ParticipantPrep {
             // macOS only applies a Screen Recording grant to processes launched
             // after the grant — a long-running ARCA still reads as ungranted
             // even right after the user flips it on in Settings.
-            status = L("화면 기록 권한을 켜면 읽을 수 있어요. 이미 켰다면 ARCA를 다시 시작해주세요.",
-                       "Turn on Screen Recording to read names. If it's already on, restart ARCA.")
+            status = L("화면 기록 권한을 켜면 읽을 수 있어요. 이미 켰다면 Arca를 다시 시작해주세요.",
+                       "Turn on Screen Recording to read names. If it's already on, restart Arca.")
             return
         }
         isPulling = true

@@ -1,7 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-import { authorizeInvite } from "@/lib/cloud";
+import { authorizeProvider } from "@/lib/arca/provider-grants";
 import { meterCloud } from "@/lib/cloud-meter";
 
 const OPENAI_CLIENT_SECRETS = "https://api.openai.com/v1/realtime/client_secrets";
@@ -11,7 +11,7 @@ const OPENAI_CLIENT_SECRETS = "https://api.openai.com/v1/realtime/client_secrets
 // server adds THE ZONE's key and forwards. The secret expires in minutes and
 // only opens a realtime session, so handing it to the device is fine.
 export async function POST(req: Request): Promise<Response> {
-  const auth = authorizeInvite(req);
+  const auth = authorizeProvider(req);
   if (!auth) {
     return Response.json({ error: { message: "invalid or expired ARCA invite code" } }, { status: 401 });
   }
@@ -20,7 +20,7 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: { message: "ARCA Cloud has no OpenAI key configured" } }, { status: 500 });
   }
 
-  const limited = await meterCloud(auth.email, "realtime");
+  const limited = await meterCloud(auth, "realtime");
   if (limited) return limited;
 
   let body: Record<string, unknown>;

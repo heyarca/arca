@@ -166,7 +166,7 @@ enum NotchCraftPreviews {
                 desktop(scheme)
                 VStack(alignment: .leading, spacing: 36) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Floating ARCA. Hover shows Record and Chat; click opens the chat window.")
+                        Text("Floating Arca. Hover shows Record and Chat; click opens the chat window.")
                             .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
                         HStack {
                             Spacer()

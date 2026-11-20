@@ -328,7 +328,9 @@ struct MeetingNoteEditRow: View {
         case .refused(.notAllowed):
             return L("결정과 할 일은 한 줄씩 고치기만 할 수 있어요", "Decisions and action items can only be changed line by line")
         case .refused(.turnLimit):
-            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. ARCA asks before changing more.")
+            return L("이번 답에서는 더 바꾸지 않았어요. 더 고칠지 물어볼게요.", "No more changes in this reply. Arca asks before changing more.")
+        case .refused(.noChange):
+            return L("이미 같은 내용이라 바꾸지 않았어요", "Already the same, so nothing changed")
         case .refused(.tooManyEdits), .refused(.tooLarge), .refused(.tooManyReplacedLines):
             return L("바꿀 내용이 너무 커서 바꾸지 않았어요", "Too large a change, so nothing changed")
         case .refused(let refusal):

@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 import ArcaVoiceCore
 
 /// Cuts a recording into upload-sized speech chunks, at quiet moments.
@@ -28,6 +29,11 @@ enum SpeechChunker {
         /// Loudness of each `windowSamples` window of the chunk's audio (lead-in
         /// excluded) — how `SpeechGaps` finds speech the transcript skipped.
         var windowRMS: [Float] = []
+        /// SHA-256 of the samples in this chunk (lead-in excluded). The m4a
+        /// bytes differ on every export (the container stamps its creation
+        /// time), the decoded samples don't — so this is what lets a retried
+        /// pass recognize a chunk it already paid to transcribe.
+        var fingerprint: String = ""
     }
 
     static var windowSeconds: TimeInterval { Double(windowSamples) / sampleRate }
@@ -115,6 +121,7 @@ enum SpeechChunker {
         private var windowRMS: [Float] = []
         private var windowPower: Float = 0
         private var windowFill = 0
+        private var hasher = SHA256()
 
         init(directory: URL, format: AVAudioFormat, targetSamples: Int, maxTailSamples: Int) {
             self.directory = directory
@@ -190,6 +197,7 @@ enum SpeechChunker {
                 buffer.floatChannelData![0].update(from: source.baseAddress!, count: samples.count)
             }
             try current!.write(from: buffer)
+            samples.withUnsafeBytes { hasher.update(bufferPointer: $0) }
             currentSamples += samples.count
             for sample in samples {
                 windowPower += sample * sample
@@ -213,8 +221,10 @@ enum SpeechChunker {
                                 start: Double(currentStart) / SpeechChunker.sampleRate,
                                 duration: Double(currentSamples) / SpeechChunker.sampleRate,
                                 url: url,
-                                windowRMS: windowRMS))
+                                windowRMS: windowRMS,
+                                fingerprint: hasher.finalize().map { String(format: "%02x", $0) }.joined()))
             windowRMS = []
+            hasher = SHA256()
             currentStart += currentSamples
             currentSamples = 0
             current = nil

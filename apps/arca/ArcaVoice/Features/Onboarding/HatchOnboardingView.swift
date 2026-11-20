@@ -489,7 +489,7 @@ struct HatchOnboardingView: View {
 
     private func skipAll() {
         if spec == nil { spec = CompanionGenesis.generate(profile: profile, salt: salt) }
-        if companionName.isEmpty { companionName = spec?.nameCandidates.first ?? "ARCA" }
+        if companionName.isEmpty { companionName = spec?.nameCandidates.first ?? "Arca" }
         scene = .done
     }
 
@@ -595,11 +595,13 @@ private struct PowerCard: View {
     @State private var anthropicKey = ""
     @State private var openAIKey = ""
     @State private var coach = MacPermissionCoach.shared
+    @State private var cloudSetupFailed = false
 
     var body: some View {
         OnboardingPowerCard(power: power, tint: tint, status: status,
                             needsAnthropicKey: power == .brain && status != .awake && ArcaCloud.anthropicKey == nil,
                             needsOpenAIKey: power == .ears && KeychainStore.get(.openAI) == nil,
+                            cloudSetupFailed: cloudSetupFailed,
                             anthropicKey: $anthropicKey, openAIKey: $openAIKey,
                             onTap: tap, onSaveOpenAI: saveOpenAI)
         .onAppear(perform: autoWake)
@@ -611,12 +613,6 @@ private struct PowerCard: View {
     private func autoWake() {
         switch power {
         case .brain where ArcaCloud.anthropicKey != nil: wake()
-        case .brain:
-            // Nothing configured: enroll this device on the free tier, then wake.
-            status = .waking
-            Task { @MainActor in
-                if await ArcaCloud.enrollIfNeeded() { wake() } else { status = .locked }
-            }
         case .ears where MicrophonePermission.isGranted: saveOpenAI(); wake()
         case .eyes where MacPermission.screenRecording.isGranted: enableDayLog(); wake()
         case .wiki: wake()
@@ -628,7 +624,19 @@ private struct PowerCard: View {
         switch power {
         case .brain:
             let key = anthropicKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !key.isEmpty else { return }
+            cloudSetupFailed = false
+            if key.isEmpty {
+                status = .waking
+                Task {
+                    if await CloudModelSetup.authorize() {
+                        wake()
+                    } else {
+                        cloudSetupFailed = true
+                        status = .locked
+                    }
+                }
+                return
+            }
             if key.hasPrefix("sk-ant") {
                 try? KeychainStore.set(key, for: .anthropic)
             } else if ArcaCloud.setInviteToken(key) == nil {
@@ -693,6 +701,7 @@ struct OnboardingPowerCard: View {
     let status: Status
     let needsAnthropicKey: Bool
     let needsOpenAIKey: Bool
+    var cloudSetupFailed = false
     @Binding var anthropicKey: String
     @Binding var openAIKey: String
     let onTap: () -> Void
@@ -735,13 +744,17 @@ struct OnboardingPowerCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(status == .waking
                      ? L("무료 크레딧으로 연결하는 중이에요", "Connecting with free credits")
-                     : L("키 없이 바로 쓸 수 있어요. 무료 크레딧으로 연결해요. 내 키나 초대 코드가 있으면 아래에 넣어주세요.",
-                         "Works without a key on free credits. Have your own key or an invite code? Enter it below."))
+                     : L("Arca Cloud를 설정하거나 내 API 키 또는 초대 코드를 입력하세요. 클라우드를 쓰지 않아도 녹음할 수 있어요.",
+                         "Set up Arca Cloud, or enter your own API key or invite. You can record without Cloud."))
                     .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
                 SecureField(L("Anthropic 키나 초대 코드 (선택)", "Anthropic key or invite code (optional)"), text: $anthropicKey)
                     .macSettingsField(L("Anthropic 키나 초대 코드 (선택)", "Anthropic key or invite code (optional)"))
                     .frame(maxWidth: 360)
-                if status == .needsSettings {
+                if cloudSetupFailed {
+                    Text(L("Arca Cloud에 연결하지 못했어요. 다시 시도하거나 키 또는 초대 코드를 입력해 주세요.",
+                           "Couldn't connect to Arca Cloud. Retry or enter an API key or invite."))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
+                } else if status == .needsSettings {
                     Text(L("코드 형식이 맞지 않아요. 메일에 있는 코드를 그대로 붙여 넣어주세요.", "That code doesn't look right. Paste it exactly as it appears in the email."))
                         .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
                 }
@@ -756,8 +769,8 @@ struct OnboardingPowerCard: View {
                     .onSubmit { onSaveOpenAI() }
             }
         case .eyes where status == .needsSettings:
-            Text(L("시스템 설정 › 화면 기록에서 ARCA를 켜면 바로 깨어나요.",
-                   "Turn on ARCA in System Settings › Screen Recording to wake it."))
+            Text(L("시스템 설정 › 화면 기록에서 Arca를 켜면 바로 깨어나요.",
+                   "Turn on Arca in System Settings › Screen Recording to wake it."))
                 .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
         default:
             EmptyView()
@@ -777,7 +790,11 @@ struct OnboardingPowerCard: View {
             ProgressView().controlSize(.small)
         case .locked, .needsSettings:
             Button(action: onTap) {
-                Text(status == .needsSettings && power != .brain ? L("설정 열기", "Open Settings") : L("깨우기", "Wake up"))
+                if power == .brain, anthropicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(L("Arca Cloud 설정", "Set up Arca Cloud"))
+                } else {
+                    Text(status == .needsSettings && power != .brain ? L("설정 열기", "Open Settings") : L("깨우기", "Wake up"))
+                }
             }
             .buttonStyle(MacSettingsButtonStyle())
         }

@@ -101,7 +101,7 @@ struct ContextView: View {
             RecordingActivityController.shared.note(
                 count > 0
                     ? L("할 일 \(count)개를 찾았어요", "Found \(count) task\(count == 1 ? "" : "s")")
-                    : L("다 읽었어요. ARCA에서 확인해 보세요", "Done reading. Check it in ARCA"),
+                    : L("다 읽었어요. Arca에서 확인해 보세요", "Done reading. Check it in Arca"),
                 for: 20)
         }
     }

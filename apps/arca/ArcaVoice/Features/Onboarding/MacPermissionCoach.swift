@@ -219,7 +219,7 @@ private struct PermissionDragPanelView: View {
     private var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? "ARCA"
+            ?? "Arca"
     }
 
     var body: some View {

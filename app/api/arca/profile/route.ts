@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
-import { deviceIdFromRequest } from "@/lib/arca/device";
 import { ensureDeviceUser } from "@/lib/arca/identity";
-import { sessionFromRequest } from "@/lib/arca/session";
+import { privateCredentials } from "@/lib/arca/private-credentials";
 import { AVATAR_DATA_MAX, confirmProfile, deleteProfile, getProfile } from "@/lib/commitments/profile";
 
 export const runtime = "nodejs";
@@ -31,17 +30,24 @@ const Body = z.object({
 
 /** Session first; otherwise the app's device token (the Swift app never has a
  *  session unless it signed in with Google). */
-async function profileOwner(request: NextRequest): Promise<{ userId: string; email: string | null } | NextResponse> {
-  const session = await sessionFromRequest(request);
+async function profileOwner(request: NextRequest): Promise<{ userId: string; email: string | null } | Response> {
+  const identity = await privateCredentials(request);
+  if (identity instanceof Response) return identity;
+  const { session, deviceId, account } = identity;
   if (session) return { userId: session.userId, email: session.email };
-  const deviceId = deviceIdFromRequest(request);
-  const owner = deviceId ? await ensureDeviceUser(deviceId) : null;
-  if (!owner) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
-  return { userId: owner.userId, email: null };
+  if (account) return { userId: account.userId, email: null };
+  if (!deviceId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  try {
+    const owner = await ensureDeviceUser(deviceId);
+    if (owner) return { userId: owner.userId, email: null };
+  } catch {
+    console.error("arca.profile.device_owner_failed");
+  }
+  return NextResponse.json({ error: "Profile is temporarily unavailable." }, { status: 503 });
 }
 
-function isResponse(x: unknown): x is NextResponse {
-  return x instanceof NextResponse;
+function isResponse(x: unknown): x is Response {
+  return x instanceof Response;
 }
 
 export async function GET(request: NextRequest) {

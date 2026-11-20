@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { verifyDeviceToken } from "@/lib/arca/device";
-import { claimDevice } from "@/lib/arca/identity";
+import { claimDeviceForMember } from "@/lib/arca/identity";
 import { sessionFromRequest } from "@/lib/arca/session";
 
 export const runtime = "nodejs";
@@ -42,6 +42,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid device token." }, { status: 401 });
   }
 
-  await claimDevice(deviceId, session.userId, session.organizationId);
-  return NextResponse.json({ deviceId, claimed: true });
+  try {
+    if (!await claimDeviceForMember(deviceId, session.userId)) {
+      return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    }
+    return NextResponse.json({ deviceId, claimed: true });
+  } catch {
+    console.error("arca.device.link_failed");
+    return NextResponse.json({ error: "unavailable" }, { status: 503 });
+  }
 }

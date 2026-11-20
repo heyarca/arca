@@ -174,7 +174,7 @@ struct MacActionsContent: View {
                         }
                     }
                     if segment == .needsYou, !suggested.isEmpty {
-                        ActionsSectionHeader(title: L("ARCA의 제안", "ARCA suggestions"), count: suggested.count)
+                        ActionsSectionHeader(title: L("Arca의 제안", "Arca suggestions"), count: suggested.count)
                             .frame(height: 16).padding(.top, 4)
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(suggested) { card(.task($0)).frame(maxWidth: 342) }
@@ -239,7 +239,7 @@ struct MacActionsContent: View {
                             selection = .task(task)
                         } label: {
                             pillText(muted: ActionsTaskInfo.urgencyAndDue(task) + " · ",
-                                     title: L("맡기기", "Let ARCA do it"))
+                                     title: L("맡기기", "Let Arca do it"))
                         }.buttonStyle(.plain)
                         .arcaInteractiveCursor(enabled: task.isTossable(at: level) && task.state == .open)
                     } else {

@@ -39,6 +39,9 @@ public struct FallbackTranscriber: FinalTranscriber {
             if !transcript.segments.isEmpty || !fallbackOnEmpty { return transcript }
             log?("transcribe: primary returned no speech on \(channel.rawValue), trying fallback")
         } catch {
+            // A cancelled pass is being replaced; running the on-device engine
+            // over the whole file now would only burn the battery.
+            if error is CancellationError || Task.isCancelled { throw CancellationError() }
             primaryFailure = error
             log?("transcribe: primary failed on \(channel.rawValue) — \(error.localizedDescription), trying fallback")
         }

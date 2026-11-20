@@ -4,7 +4,7 @@ import ActivityKit
 import AppIntents
 import ArcaVoiceKit
 
-/// ARCA's quiet presence in the Dynamic Island: a companion and elapsed time,
+/// Arca's quiet presence in the Dynamic Island: a companion and elapsed time,
 /// with explicit stop controls and interruption notices when needed.
 /// This is the iPhone analog of the Mac notch agent.
 /// The views themselves live in LiveActivityViews.swift.
@@ -17,9 +17,8 @@ struct RecordingLiveActivity: Widget {
             let look = context.state.look(stale: context.isStale)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    CompanionGlyph(pose: look.restingPose)
-                        .frame(width: 44, height: 44)
-                        .padding(.leading, 4)
+                    IslandExpandedLeading(look: look)
+                        .dynamicIsland(verticalPlacement: .belowIfTooWide)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     IslandExpandedTrailing(look: look)
@@ -28,8 +27,7 @@ struct RecordingLiveActivity: Widget {
                     IslandExpandedBottom(look: look)
                 }
             } compactLeading: {
-                CompanionGlyph(pose: look.restingPose)
-                    .frame(width: 22, height: 22)
+                IslandCompactDot(look: look)
             } compactTrailing: {
                 IslandCompactTrailing(look: look)
             } minimal: {

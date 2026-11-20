@@ -135,7 +135,7 @@ struct MorningMomentCard: View {
         if recovered.zoneMinutes > 0 {
             result.append(Line(
                 symbol: "hourglass",
-                text: L("이번 주 ZONE \(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) · ARCA가 방해 \(recovered.absorbed)건을 막았어요",
+                text: L("이번 주 ZONE \(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) · Arca가 방해 \(recovered.absorbed)건을 막았어요",
                         "\(VitalsFormat.hoursMinutes(recovered.zoneMinutes)) in the ZONE this week · \(recovered.absorbed) interruptions blocked"),
                 tint: ArcaTheme.pixel))
         }
@@ -170,7 +170,7 @@ struct RecoveredTimeCard: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: ArcaSpacing.md) {
-            Label(L("이번 주 ARCA가 한 일", "What ARCA did this week"), systemImage: "shield.lefthalf.filled")
+            Label(L("이번 주 Arca가 한 일", "What Arca did this week"), systemImage: "shield.lefthalf.filled")
                 #if os(macOS)
                 .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
                 .foregroundStyle(ArcaTheme.ink)
@@ -225,8 +225,8 @@ struct RecoveredTimeCard: View {
                 }
 
                 if let rate = ledger.absorbRate {
-                    Text(L("들어온 것 중 \(Int(rate * 100))%를 ARCA가 대신 처리했어요.",
-                           "ARCA handled \(Int(rate * 100))% of what came in."))
+                    Text(L("들어온 것 중 \(Int(rate * 100))%를 Arca가 대신 처리했어요.",
+                           "Arca handled \(Int(rate * 100))% of what came in."))
                         #if os(macOS)
                         .arcaTypography(size: 13, lineHeight: 18)
                         .foregroundStyle(ArcaTheme.dim)
@@ -353,7 +353,7 @@ enum MorningNotifier {
         }
 
         let content = UNMutableNotificationContent()
-        content.title = L("오늘의 ARCA", "ARCA today")
+        content.title = L("오늘의 Arca", "Arca today")
         content.body = body()
         content.sound = .default
 

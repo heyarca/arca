@@ -27,7 +27,7 @@ struct ChatPanel: View {
     private var header: some View {
         HStack(spacing: 8) {
             miniFace
-            Text("ARCA")
+            Text("Arca")
                 .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                 .foregroundStyle(ArcaTheme.ink)
             if chat.isThinking {
@@ -78,7 +78,7 @@ struct ChatPanel: View {
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)
                 .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
-                .arcaPlaceholder(L("ARCA에게 물어보기", "Ask ARCA"), isEmpty: chat.draftText.isEmpty)
+                .arcaPlaceholder(L("Arca에게 물어보기", "Ask Arca"), isEmpty: chat.draftText.isEmpty)
                 .foregroundStyle(ArcaTheme.ink)
                 .focused($inputFocused)
                 .onSubmit { chat.send() }

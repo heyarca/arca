@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>ARCA</string>
+	<string>Arca</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -21,11 +21,11 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>ARCA reads your heart rate while you measure a focus session, so it can tell you how deep you actually got.</string>
+	<string>Arca reads your heart rate while you measure a focus session, so it can tell you how deep you got.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>ARCA saves each focus measurement to Apple Health as mindful minutes.</string>
+	<string>Arca saves each focus measurement to Apple Health as mindful minutes.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ARCA records voice notes from your wrist.</string>
+	<string>Arca records voice notes from your wrist.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

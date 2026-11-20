@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { compatClient } from "@/lib/anthropic-compat";
 
 import { resolveIdentity } from "@/lib/arca/identity";
-import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
-import { record } from "@/lib/arca/usage";
+import { reserveQuota } from "@/lib/arca/quota";
+import { finishUsageAttempt } from "@/lib/arca/usage";
 import { openAiKey } from "@/lib/config";
 
 export const runtime = "nodejs";
@@ -39,16 +39,6 @@ export async function POST(request: NextRequest) {
   if (!identity) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
-  const deviceId = identity.kind === "device" ? identity.deviceId : identity.deviceId ?? undefined;
-  const organizationId = identity.kind === "tenant" ? identity.organizationId : undefined;
-  const userId = identity.kind === "tenant" ? identity.userId : undefined;
-
-  const quotaSubject = await resolveQuotaSubject(identity);
-  const denial = await checkQuota(quotaSubject);
-  if (denial) {
-    return NextResponse.json(quotaDenialResponseBody(denial), { status: 429 });
-  }
-
   const key = openAiKey();
   if (!key) {
     return NextResponse.json(
@@ -74,6 +64,9 @@ export async function POST(request: NextRequest) {
   const system = typeof body.system === "string" ? body.system : undefined;
   const model = process.env.ARCA_CHAT_MODEL?.trim() || "";
 
+  const admission = await reserveQuota(identity, { kind: "chat", model });
+  if ("response" in admission) return admission.response;
+  const { attempt } = admission;
   try {
     const client = compatClient();
     const response = await client.messages.create({
@@ -88,15 +81,10 @@ export async function POST(request: NextRequest) {
       .map((block: { text?: string }) => block.text)
       .join("");
 
-    await record({
-      deviceId,
-      userId,
-      organizationId,
-      kind: "chat",
-      model: response.model,
+    await finishUsageAttempt(attempt, {
+      ok: true, model: response.model,
       inputTokens: response.usage.input_tokens,
       outputTokens: response.usage.output_tokens,
-      ok: true,
     });
 
     return NextResponse.json({
@@ -110,15 +98,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    await record({
-      deviceId,
-      userId,
-      organizationId,
-      kind: "chat",
-      model,
-      ok: false,
-      error: message.slice(0, 200),
-    });
+    await finishUsageAttempt(attempt, { ok: false, error: "upstream request failed" });
     // Provider errors are relayed as 502 — the request was fine, the upstream
     // wasn't, and the app should retry rather than treat it as its own bug.
     return NextResponse.json({ error: message }, { status: 502 });

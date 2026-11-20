@@ -88,12 +88,12 @@ private struct MacSettingsPreviewScene: View {
                             HStack { Text(title); Spacer(); Image(systemName: "chevron.right") }
                         }
                     }
-                    Toggle("Floating ARCA (drag anywhere)", isOn: $enabled)
+                    Toggle("Floating Arca (drag anywhere)", isOn: $enabled)
                     Button { } label: {
                         Label("Open chat in its own window (⇧⌘J)", systemImage: "macwindow.on.rectangle")
                     }
                 } footer: {
-                    Text("Link Gmail, Calendar, Drive and Slack so ARCA knows the context ahead of time.")
+                    Text("Link Gmail, Calendar, Drive and Slack so Arca knows the context ahead of time.")
                 }
                 cloud(linked: true)
             } else if scene == "cloud" {
@@ -129,13 +129,13 @@ private struct MacSettingsPreviewScene: View {
                     Toggle("Save meeting notes to Obsidian automatically", isOn: $enabled)
                     Button("Run now") { }.disabled(true)
                 } header: { Text("Summary email") } footer: {
-                    Text("Sent with ARCA's Gmail connection (Composio) in ~/.arca. It includes the summary, decisions and action plan.")
+                    Text("Sent with Arca's Gmail connection (Composio) in ~/.arca. It includes the summary, decisions and action plan.")
                 }
             } else {
                 Section {
                     MacSettingsAccountSummary(name: "Preview account with a deliberately long display name",
                         isDefault: true, email: "synthetic-preview@example.invalid",
-                        notice: "Restart ARCA to switch accounts.")
+                        notice: "Restart Arca to switch accounts.")
                     Button("Restart now") { }
                 } header: { Text("Account") }
                 cloud(linked: false)
@@ -155,7 +155,7 @@ private struct MacSettingsPreviewScene: View {
             code: linked ? "PREVIEW-ONLY-NOT-A-DEVICE-LINK-CODE" : nil,
             status: linked ? .init(linked: true, email: "preview@example.invalid", plan: "free", sessionCount: 12, audioHours: 3.5) : nil,
             loading: false, copied: false, plan: linked ? "Companion" : nil,
-            footer: linked ? "이 기기는 ARCA Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요." : "지금은 ARCA Cloud에 연결할 수 없어요. 녹음과 요약은 그대로 쓸 수 있어요.",
+            footer: linked ? "이 기기는 Arca Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요." : "지금은 Arca Cloud에 연결할 수 없어요. 녹음과 요약은 그대로 쓸 수 있어요.",
             onCopy: { _ in }, onOpen: { })
     }
 }

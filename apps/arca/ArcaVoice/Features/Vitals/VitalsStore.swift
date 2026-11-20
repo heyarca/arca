@@ -26,13 +26,8 @@ enum VitalsStore {
     static var root: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        #if ARCA_TEST_BUILD
-        return support
-            .appendingPathComponent("ArcaVoiceTest", isDirectory: true)
-            .appendingPathComponent("vitals", isDirectory: true)
-        #else
-        let base = support.appendingPathComponent("ArcaVoice", isDirectory: true)
-        let accountId = AccountStore.currentAccountId()
+        let base = support.appendingPathComponent(ArcaEdition.dataFolderName, isDirectory: true)
+        let accountId = ArcaVoiceApp.activeAccountId
         guard !AccountStore.isDefault(accountId) else {
             return base.appendingPathComponent("vitals", isDirectory: true)
         }
@@ -40,7 +35,6 @@ enum VitalsStore {
             .appendingPathComponent("accounts", isDirectory: true)
             .appendingPathComponent(accountId, isDirectory: true)
             .appendingPathComponent("vitals", isDirectory: true)
-        #endif
     }
 
     // MARK: - Days

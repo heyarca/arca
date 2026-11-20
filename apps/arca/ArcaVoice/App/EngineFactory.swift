@@ -25,8 +25,8 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
             return L("기기 안에서 무료로 받아 적어요. 인터넷이 없어도 되고 오디오가 밖으로 나가지 않아요. 나와 상대는 구분하지만, 상대가 여러 명이면 서로 나누지는 못해요.",
                      "Transcribes on this device for free. Works offline, and audio never leaves the device. It tells you apart from others, but can't separate several other speakers.")
         case .cloudDiarized:
-            return L("녹음이 끝나면 오디오를 ARCA 클라우드로 보내서 더 정확하게 받아 적어요. 한국어·영어·일본어·중국어가 섞여도 말한 언어 그대로 적고, 누가 말했는지는 목소리와 대화 흐름으로 나눠요. 인터넷이 없으면 기기 받아쓰기를 먼저 쓰고, 연결되면 다시 받아 적어요.",
-                     "When a recording ends, the audio goes to ARCA Cloud for a more accurate transcript. Korean, English, Japanese and Chinese are each written in the language spoken, and speakers are told apart from voices and the conversation. Offline, the on-device transcript is used first and redone once you're online.")
+            return L("녹음이 끝나면 오디오를 Arca 클라우드로 보내서 더 정확하게 받아 적어요. 한국어·영어·일본어·중국어가 섞여도 말한 언어 그대로 적고, 누가 말했는지는 목소리와 대화 흐름으로 나눠요. 인터넷이 없으면 기기 받아쓰기를 먼저 쓰고, 연결되면 다시 받아 적어요.",
+                     "When a recording ends, the audio goes to Arca Cloud for a more accurate transcript. Korean, English, Japanese and Chinese are each written in the language spoken, and speakers are told apart from voices and the conversation. Offline, the on-device transcript is used first and redone once you're online.")
         }
     }
 }
@@ -69,12 +69,14 @@ enum EngineFactory {
     /// on the invite), then whisper (the user's own OpenAI key, else ARCA
     /// Cloud) when Scribe fails. Scribe leads even with an OpenAI key — see
     /// `OpenAIDiarizedTranscriber.cloudEngines`. nil when no engine can run.
-    static func cloudTranscriber(loopFallback: (any FinalTranscriber)? = nil) -> (any FinalTranscriber)? {
+    static func cloudTranscriber(loopFallback: (any FinalTranscriber)? = nil,
+                                 cacheAccountId: String? = nil) -> (any FinalTranscriber)? {
         let engines = OpenAIDiarizedTranscriber.cloudEngines(
             openAIKey: KeychainStore.get(.openAI), elevenLabsKey: KeychainStore.get(.elevenLabs),
             inviteToken: ArcaCloud.inviteToken,
             arcaCloudURL: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
-            loopFallback: loopFallback)
+            loopFallback: loopFallback,
+            cacheAccountId: cacheAccountId)
         guard let base = engines.scribe else { return engines.whisper }
         var scribe: any FinalTranscriber = base
         if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {
@@ -148,7 +150,8 @@ enum EngineFactory {
     ///   duplicated work; promoting the stored segments is free. See
     ///   `FinalPassRunner`, which makes that call per session.
     static func processingPipeline(engine: TranscriptionEngine? = nil,
-                                   includeOnDeviceFallback: Bool = true) -> ProcessingPipeline? {
+                                   includeOnDeviceFallback: Bool = true,
+                                   accountId: String) -> ProcessingPipeline? {
         let finalTranscriber: any FinalTranscriber
         switch (engine ?? transcriptionEngine, includeOnDeviceFallback) {
         case (.localFree, true):
@@ -161,7 +164,10 @@ enum EngineFactory {
         case let (.cloudDiarized, includeFallback):
             // A looped whisper chunk goes on-device on its own; without the
             // on-device engine it fails the pass and the live transcript stays.
-            guard let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil)
+            // ARCA, ARCA Beta and ARCA-Test do not share the launch store.
+            let cacheAccountId = "\(ArcaEdition.dataFolderName):\(accountId)"
+            guard let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
+                                               cacheAccountId: cacheAccountId)
             else { return nil }
             finalTranscriber = includeFallback
                 ? FallbackTranscriber(primary: cloud,

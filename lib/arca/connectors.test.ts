@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { composioEntity } from "../cloud.ts";
+import { createConnectorHandler } from "./connectors.ts";
+
+const free = "synthetic-legacy@arca.device";
+const linked = "linked@example.test";
+const invited = "invited@example.test";
+const origin = "https://arca.example.test/api/arca/cloud/composio/";
+const list = ["connected_accounts"];
+const execute = ["tools", "execute", "GMAIL_GET_PROFILE"];
+const newReq = (path: string[], args?: Record<string, unknown>) => new Request(origin + path.join("/"), {
+  method: args ? "POST" : "GET",
+  body: args ? JSON.stringify(args) : undefined,
+});
+
+function harness({ invite, device, session }: { invite?: string; device?: string; session?: string } = {}) {
+  const calls: { url: URL; init: RequestInit }[] = [];
+  const handle = createConnectorHandler({
+    credentials: async () => ({ sessionEmail: session ?? null, deviceEmail: device ?? null }),
+    inviteEmail: () => invite ?? null,
+    apiKey: () => "synthetic-provider-key",
+    meter: async () => null,
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      calls.push({ url, init: init! });
+      if (url.pathname.endsWith("/connected_accounts")) {
+        const owner = url.searchParams.get("user_ids");
+        return Response.json({ items: [
+          { id: "own-id", user_id: owner, status: "ACTIVE", toolkit: { slug: "gmail" }, details: "not returned" },
+          { id: "different-user", user_id: "different-entity", status: "ACTIVE", toolkit: { slug: "gmail" } },
+          { id: "missing-owner", status: "ACTIVE", toolkit: { slug: "gmail" } },
+        ] });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  return { handle, calls };
+}
+
+test("no private provider call is made for anonymous or synthetic account grants", async () => {
+  for (const option of [{}, { invite: free }, { invite: free, device: free }, { invite: free, session: free }]) {
+    const { handle, calls } = harness(option);
+    const response = await handle(newReq(list), list);
+    assert.equal(response.status, 401);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("a valid invite is scoped to its own entity and never returns connector credentials", async () => {
+  const { handle, calls } = harness({ invite: invited });
+  const response = await handle(new Request(origin + "connected_accounts?user_ids=ignored"), list);
+  assert.deepEqual(await response.json(), { items: [{ id: "own-id", status: "ACTIVE", toolkit: { slug: "gmail" } }] });
+  assert.equal(calls[0].url.searchParams.get("user_ids"), composioEntity(invited));
+  assert.equal(calls[0].init.redirect, "error");
+});
+
+test("linked device and explicit session use their account instead of a grant's namespace", async () => {
+  for (const [credentials, email] of [
+    [{ device: linked, invite: free }, linked],
+    [{ device: linked, invite: invited }, linked],
+    [{ device: linked, invite: invited, session: "session@example.test" }, "session@example.test"],
+  ] as const) {
+    const { handle, calls } = harness(credentials);
+    assert.equal((await handle(newReq(list), list)).status, 200);
+    assert.equal(calls[0].url.searchParams.get("user_ids"), composioEntity(email));
+  }
+});
+
+test("tool selection is limited to the caller's scoped active accounts", async () => {
+  const { handle, calls } = harness({ device: linked });
+  const response = await handle(newReq(execute, { connected_account_id: "own-id", user_id: "ignored", arguments: {} }), execute);
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)), { user_id: composioEntity(linked), connected_account_id: "own-id", arguments: {} });
+  const refused = await handle(newReq(execute, { connected_account_id: "different-user", arguments: {} }), execute);
+  assert.equal(refused.status, 404);
+  assert.equal(calls.filter((call) => call.init.method === "POST").length, 1);
+});
+
+test("the connector route does not forward arbitrary project operations or malformed JSON", async () => {
+  const { handle, calls } = harness({ invite: invited });
+  assert.equal((await handle(newReq(["unsupported"]), ["unsupported"])).status, 404);
+  assert.equal((await handle(new Request(origin + "connected_accounts/link", { method: "POST", body: "null" }), ["connected_accounts", "link"])).status, 400);
+  assert.deepEqual(calls, []);
+});

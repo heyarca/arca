@@ -135,7 +135,12 @@ public struct ClaudeAgent: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+        if let protected = try await ArcaCloudProofTransport.streamMessage(request) {
+            (bytes, response) = protected
+        } else {
+            (bytes, response) = try await URLSession.shared.bytes(for: request)
+        }
         guard let http = response as? HTTPURLResponse else { throw ClaudeChat.ChatError.badResponse }
         guard (200..<300).contains(http.statusCode) else {
             var errorText = ""

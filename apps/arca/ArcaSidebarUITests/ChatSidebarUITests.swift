@@ -1,0 +1,136 @@
+#if DEBUG && targetEnvironment(simulator)
+import XCTest
+
+/// Drives the iPhone chat drawer by real taps and swipes on a simulator.
+/// `TEST_RUNNER_ARCA_SHOTS=<dir>` saves a PNG per step there. Fixtures are
+/// inert (`-arcaSidebarFixture`): rows are written locally, nothing is sent.
+final class ChatSidebarUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    private func launch(_ extra: [String] = [], korean: Bool = true) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments += ["-onboarded", "YES", "-arcaSidebarFixture",
+                                "-ownerName", korean ? "제갈민" : "Min Jegal",
+                                "-AppleLanguages", korean ? "(ko)" : "(en)",
+                                "-AppleLocale", korean ? "ko_KR" : "en_US",
+                                "-appLanguage", korean ? "korean" : "english"] + extra
+        app.launch()
+    }
+
+    private func shot(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["ARCA_SHOTS"] else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: url)
+    }
+
+    private func settle() { Thread.sleep(forTimeInterval: 0.9) }
+
+    func testMenuButtonOpensDrawerAndRowResumesConversation() {
+        launch()
+        let menu = app.buttons["대화 목록"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15), "top-left menu button")
+        menu.tap()
+        settle()
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "제주항공,")).firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 5), "project header in drawer")
+        XCTAssertTrue(app.buttons["SK텔링크 00700 국제전화 환불 재요청"].exists, "ungrouped recent chat")
+        shot("ios-02-menu-open")
+
+        // Collapse, then expand again: the project's chats hide and return.
+        let child = app.buttons["제주항공 무료취소 문의"]
+        XCTAssertTrue(child.exists)
+        project.tap(); settle()
+        XCTAssertFalse(app.buttons["제주항공 무료취소 문의"].exists, "collapsed hides chats")
+        shot("ios-03-project-collapsed")
+        project.tap(); settle()
+        XCTAssertTrue(app.buttons["제주항공 무료취소 문의"].waitForExistence(timeout: 3), "expanded shows chats")
+        shot("ios-04-project-expanded")
+
+        // Search filters without leaving the drawer.
+        app.buttons["대화 검색"].tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText("병원")
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(app.buttons["나사렛국제병원 예약 문의"].exists)
+        XCTAssertFalse(app.buttons["SK텔링크 00700 국제전화 환불 재요청"].exists, "search filters")
+        shot("ios-05-search")
+        app.buttons["검색 닫기"].tap(); settle()
+
+        // Opening a row closes the drawer and resumes that chat.
+        app.buttons["제주항공 무료취소 문의"].tap()
+        settle()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "무료취소는 출발 24시간 전까지")).firstMatch
+            .waitForExistence(timeout: 5), "resumed conversation shows its reply")
+        shot("ios-06-continued-conversation")
+    }
+
+    func testLeftEdgeSwipeOpensAndSwipeBackCloses() {
+        launch()
+        XCTAssertTrue(app.buttons["대화 목록"].waitForExistence(timeout: 15))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45)))
+        settle()
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "제주항공,")).firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 4), "edge swipe opens drawer")
+        shot("ios-07-swipe-open")
+
+        let dimmed = app.buttons["대화로 돌아가기"]
+        XCTAssertTrue(dimmed.exists, "chat stays visible, dimmed, as a close target")
+        dimmed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+        settle()
+        XCTAssertFalse(project.isHittable, "swipe back closes drawer")
+        shot("ios-08-swipe-closed")
+    }
+
+    func testFirstExchangeOffersProjectAndAddPlacesIt() {
+        launch(["-arcaSidebarSuggest"])
+        let add = app.buttons["넣기"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "inline project suggestion")
+        XCTAssertTrue(app.staticTexts["이 대화 제주항공 프로젝트에 넣을까요?"].exists)
+        XCTAssertTrue(app.buttons["다른 프로젝트"].exists)
+        XCTAssertTrue(app.buttons["새로 만들기"].exists)
+        XCTAssertTrue(app.buttons["그냥 두기"].exists, "× in the corner")
+        shot("ios-09-suggestion-prompt")
+        add.tap(); settle()
+        XCTAssertFalse(app.buttons["넣기"].exists, "prompt goes away after a decision")
+        app.buttons["대화 목록"].tap(); settle()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "제주항공, 3")).firstMatch
+            .waitForExistence(timeout: 4), "project count went to 3")
+        shot("ios-10-after-add")
+    }
+
+    func testSavedExchangeUsesLocalGroupingWithProviderCredentialPresent() {
+        launch(["-arcaSidebarSuggest", "-arcaAssertNoSidebarHTTP", "-currentAccountId", "default",
+                "-arcaInviteToken", "fixture@example.invalid.4102444800.not-a-real-secret-00000000"], korean: false)
+        let add = app.buttons["Add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "Local suggestion remains available")
+        add.tap()
+        let menu = app.buttons["Conversations"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Jeju Air, 3")).firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 5), "Local grouping was saved")
+        XCTAssertEqual(app.state, .runningForeground, "No outbound request was attempted")
+    }
+
+    func testEnglishSuggestionCopy() {
+        launch(["-arcaSidebarSuggest"], korean: false)
+        let add = app.buttons["Add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "English Add chip")
+        shot("ios-11-suggestion-prompt-en")
+        let question = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Add this chat to")).firstMatch
+        XCTAssertTrue(question.exists, "English question")
+        XCTAssertEqual(question.label, "Add this chat to the Jeju Air project?")
+        // × leaves the chat where it is, and the offer goes away.
+        let leave = app.buttons["Leave it"]
+        XCTAssertTrue(leave.exists)
+        XCTAssertGreaterThanOrEqual(leave.frame.width, 44, "× hit area")
+        XCTAssertGreaterThanOrEqual(leave.frame.height, 44, "× hit area")
+        leave.tap(); settle()
+        XCTAssertFalse(app.buttons["Add"].exists, "× dismisses the prompt")
+    }
+}
+#endif

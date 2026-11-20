@@ -99,7 +99,7 @@ enum TodoTriage {
         var retired = 0
         var seenTitles: [String: TodoTask] = [:]
         for task in open.sorted(by: { $0.createdAt > $1.createdAt }) {
-            guard !isHuman(task) else { continue }
+            guard !isHuman(task), !task.isMacMiniHandoff else { continue }
 
             // Same harvest surfacing twice (e.g. two CI-failure emails about
             // the same broken deploy) — keep the newest only.

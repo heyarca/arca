@@ -48,7 +48,7 @@ private struct MacProfileEditorFixture: View {
     /// The two notices ProfileView sets after a failed load or a failed save.
     private var notice: String? {
         switch state {
-        case "unreachable": L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach ARCA right now. Try saving again later.")
+        case "unreachable": L("지금은 연결할 수 없어요. 저장은 나중에 다시 눌러주세요.", "Can't reach Arca right now. Try saving again later.")
         case "error", "korean": L("저장하지 못했어요. 다시 눌러주세요.", "Couldn't save. Tap to try again.")
         default: nil
         }

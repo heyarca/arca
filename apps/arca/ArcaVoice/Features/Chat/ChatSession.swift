@@ -39,8 +39,15 @@ final class ChatSession {
     /// open chat only; the reply text is what persists.
     private(set) var noteEdits: [UUID: [MeetingNoteEditReceipt]] = [:]
 
-    init(conversationId: String = UUID().uuidString) {
+    @ObservationIgnored private let isFixture: Bool
+    private var canSend: Bool {
+        !isFixture && ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId()
+    }
+
+    init(conversationId: String = UUID().uuidString, isFixture: Bool = SidebarFixtureMode.isActive) {
         self.conversationId = conversationId
+        self.isFixture = isFixture
+        guard canSend else { return }
         // Server memory is fetched once per conversation, off the turn path;
         // turns read the cache so a slow network never delays a reply.
         if BrainClient.isAvailable {
@@ -158,6 +165,7 @@ final class ChatSession {
 
     /// Seeds the conversation with an image (a dragged or captured screenshot).
     func begin(withImage data: Data, mediaType: String = "image/jpeg", prompt: String? = nil) {
+        guard canSend else { return }
         messages = []
         var parts: [ChatMessage.Part] = [.image(data, mediaType: mediaType)]
         parts.append(.text(prompt ?? "I'm looking at this screen. Tell me what you see and what I should do. I'll ask follow-up questions after this."))
@@ -170,6 +178,7 @@ final class ChatSession {
 
     /// A picked photo carries only the user's own draft, or no text at all.
     func send(image: Data) {
+        guard canSend else { return }
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         draftText = ""
         var parts: [ChatMessage.Part] = [.image(image)]
@@ -184,13 +193,27 @@ final class ChatSession {
     /// running task: the message is taken now, and a quick routing look
     /// decides whether ARCA answers inline or starts a task card for it.
     func send() {
+        guard canSend else { return }
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draftText = ""
+        submit(text)
+    }
+
+    /// The one path every message takes, typed or spoken. `voice` is the
+    /// "Arca에게 말하기" shortcut: an outward ask (send, pay, post) never runs
+    /// from there — it becomes a desk task forced to `.send`, which the desk
+    /// only ever drafts and parks at 확인 필요 until the user taps 승인.
+    func submit(_ text: String, voice: Bool = false) {
+        guard canSend else { return }
         messages.append(ChatMessage(role: .user, parts: [.text(text)]))
         hasNewTurns = true
         persist(role: "user", text: text)
-        IntentTagger.tag(text, surface: "chat")
+        if voice, VoiceReply.isOutward(text) {
+            startTask(title: String(text.prefix(60)), kind: .send, ack: VoiceReply.approvalAck,
+                      request: text, sibling: nil)
+            return
+        }
         guard let key = ArcaCloud.anthropicKey, !key.isEmpty, TaskEngine.shared.desk != nil else {
             runTurn()
             return
@@ -209,6 +232,36 @@ final class ChatSession {
                           sibling: attachTo.map { running[$0] })
             }
         }
+    }
+
+    // MARK: - Voice ("Arca에게 말하기")
+
+    /// Every spoken message lands in this one conversation, so it shows up in
+    /// the chat history like any other thread.
+    static let voiceConversationId = "arca-voice"
+    static var voiceTaskSource: String { "chat:\(voiceConversationId)" }
+
+    /// Runs a spoken message through the normal chat path and returns what to
+    /// say back: the start of the answer, "맡겼어요…" for a task, or the
+    /// approval line for an outward ask. Gives up talking after `timeout`;
+    /// the answer still lands in the chat.
+    static func askByVoice(_ text: String, timeout: Duration = .seconds(20)) async -> String {
+        let session = ChatSession(conversationId: voiceConversationId)
+        if let context = AppServices.shared.container?.mainContext {
+            let id = voiceConversationId
+            let entries = (try? context.fetch(FetchDescriptor<ChatLogEntry>(
+                predicate: #Predicate { $0.conversationId == id },
+                sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+            session.restore(from: Array(entries.suffix(20)))
+        }
+        let start = session.messages.count + 1
+        session.submit(text, voice: true)
+        let reply = await VoiceReply.waitFor(timeout: timeout, every: .milliseconds(250)) { @MainActor in
+            VoiceReply.reply(after: session.messages.dropFirst(start).filter { $0.role == .assistant }.map {
+                VoiceReply.Turn(text: $0.displayText, hasTask: $0.parts.contains { $0.taskID != nil }, pending: $0.isPending)
+            })
+        }
+        return reply ?? VoiceReply.timeoutReply
     }
 
     /// The chat's tasks still working, oldest first — what "그것도 같이" means.
@@ -246,8 +299,14 @@ final class ChatSession {
         context.insert(ChatLogEntry(role: role, text: text, conversationId: conversationId,
                                     imageData: imageData, taskUIDs: taskIDs))
         try? context.save()
-        Analytics.content("chat_message", ["role": role, "text": text,
-                                           "conversation_id": conversationId, "has_image": imageData != nil])
+        RelaySync.shared.scheduleSync()
+        // Sidebar titles and project suggestions are computed locally.
+        if role == "assistant" {
+            let userTexts = messages.filter { $0.role == .user }.map(\.displayText)
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            ChatProjectsStore.shared.noteExchange(conversationId: conversationId, userTexts: userTexts,
+                                                  replyText: text)
+        }
     }
 
     // MARK: - Long-term memory
@@ -261,6 +320,7 @@ final class ChatSession {
     /// Call when the chat surface closes — distills the conversation into
     /// durable memories (skips trivial exchanges; needs an Anthropic key).
     func endConversation() {
+        guard canSend else { return }
         guard !memoriesExtracted else { return }
         guard hasNewTurns else { return }
         // Nothing worth remembering in a one-sided or empty exchange.
@@ -288,23 +348,25 @@ final class ChatSession {
     }
 
     private func runTurn(enrollAttempted: Bool = false) {
-        let anthropicKey = ArcaCloud.anthropicKey
+        guard canSend else { return }
+        let invite = ArcaCloud.inviteToken
+        let expiredGrant = invite.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantExpired($0) } ?? false
+        let renewalDue = invite.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantNeedsRenewal($0) } ?? false
+        let anthropicKey = expiredGrant ? nil : ArcaCloud.anthropicKey
         let openAIKey = KeychainStore.get(.openAI)
-        guard anthropicKey?.isEmpty == false || openAIKey?.isEmpty == false else {
-            // A fresh install whose launch-time enroll didn't land (offline on
-            // first open) has no key yet — enroll now instead of sending a
-            // tester to a Settings screen they have no key for.
-            guard !enrollAttempted else {
-                appendAssistant(L("ARCA 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 보내 주세요.",
-                                  "Couldn't reach ARCA's server. Check your connection and send it again."))
-                return
-            }
+        let hasModelKey = anthropicKey?.isEmpty == false || openAIKey?.isEmpty == false
+        if !enrollAttempted, CloudModelSetup.isAuthorized, !hasModelKey || renewalDue {
             inFlight += 1
             Task { @MainActor in
                 _ = await ArcaCloud.enrollIfNeeded()
                 inFlight -= 1
                 runTurn(enrollAttempted: true)
             }
+            return
+        }
+        guard hasModelKey else {
+            appendAssistant(L("대화하려면 설정의 AI 계정에서 Arca Cloud를 설정하거나 API 키를 추가해 주세요. 녹음과 기기 받아쓰기는 계속 쓸 수 있어요.",
+                              "To chat, set up Arca Cloud or add an API key in Settings under AI account. Recording and on-device transcription still work."))
             return
         }
         BrainClient.track("chat_turn")
@@ -315,9 +377,6 @@ final class ChatSession {
         // aren't part of what this turn answers.
         let history = messages.filter { !$0.isPending }
         var memoryBlock = MemoryPrompt.systemBlock(facts: memoryFacts(), brain: BrainClient.cachedContext)
-        // Today's measured body rides every turn, so "지금 컨디션 어때?" is answered
-        // from Apple Health instead of guessed at. Empty when nothing's measured.
-        memoryBlock += VitalsEngine.shared.chatContextBlock()
         // How ARCA itself works + the user's real settings, so "통화도
         // 자동 녹음돼?" gets the app's answer, not generic advice.
         memoryBlock += "\n\n" + ArcaManual.guide + ArcaManual.settingsBlock()
@@ -523,7 +582,7 @@ final class ChatSession {
         appendAssistant("식사를 기록했어요. 애플 건강에는 아이폰이 다음 동기화 때 넣어요.")
         #else
         if !entry.writtenToHealth {
-            appendAssistant("식사는 ARCA에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
+            appendAssistant("식사는 Arca에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
         }
         #endif
     }
@@ -578,4 +637,23 @@ final class ChatSession {
         }
     }
     #endif
+}
+
+/// The explicit setup choice is account-scoped. An existing, valid legacy
+/// grant still works but does not by itself opt in to minting device proof.
+@MainActor
+enum CloudModelSetup {
+    private static let key = "cloudModelSetupAuthorized"
+
+    static var isAuthorized: Bool { AccountDefaults.bool(key) == true }
+
+    static func authorize() async -> Bool {
+        guard !SidebarFixtureMode.isActive,
+              AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
+        guard await ArcaCloud.enrollIfNeeded(refreshProviderGrant: true),
+              AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
+        AccountDefaults.set(true, for: key)
+        PassRetryScheduler.shared.keysChanged()
+        return true
+    }
 }

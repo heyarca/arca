@@ -34,6 +34,7 @@ extension View {
 }
 
 struct ArcaFloatingHeader<Leading: View, Center: View, Trailing: View>: View {
+    var wingWidth: CGFloat = 74
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var center: () -> Center
     @ViewBuilder var trailing: () -> Trailing
@@ -41,18 +42,18 @@ struct ArcaFloatingHeader<Leading: View, Center: View, Trailing: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                Color.clear.frame(width: 74, height: 0)
+                Color.clear.frame(width: wingWidth, height: 0)
                 leading()
             }
-            .frame(width: 74, alignment: .leading)
+            .frame(width: wingWidth, alignment: .leading)
             Spacer(minLength: 0)
             center()
             Spacer(minLength: 0)
             ZStack(alignment: .topTrailing) {
-                Color.clear.frame(width: 74, height: 0)
+                Color.clear.frame(width: wingWidth, height: 0)
                 trailing()
             }
-            .frame(width: 74, alignment: .trailing)
+            .frame(width: wingWidth, alignment: .trailing)
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink)
         .frame(maxWidth: 408)
@@ -444,6 +445,7 @@ struct ArcaFloatingTabBar: View {
                     }
                     .frame(width: selection == tab ? selectedWidth : (geometry.size.width - 8 - selectedWidth) / 3)
                     .accessibilityLabel(tab.title)
+                    .accessibilityIdentifier("tab-\(tab.rawValue)")
                     .accessibilityAddTraits(selection == tab ? .isSelected : [])
                 }
             }

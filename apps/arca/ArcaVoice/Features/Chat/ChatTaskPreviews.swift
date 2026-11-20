@@ -252,7 +252,7 @@ enum ChatTaskPreviews {
             ArcaFloatingHeader {
                 ArcaHeaderRoundButton(label: "Conversations", action: {})
             } center: {
-                ArcaHeaderIdentity(name: "ARCA") { ArcaPetAvatar(size: 58) }
+                ArcaHeaderIdentity(name: "Arca") { ArcaPetAvatar(size: 58) }
                     .allowsHitTesting(false)
             } trailing: {
                 ArcaHeaderCapsuleButton(title: "New", action: {})

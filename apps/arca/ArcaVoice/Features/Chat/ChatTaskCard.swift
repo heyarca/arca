@@ -370,7 +370,7 @@ struct TaskDetailView: View {
 
                     if let result = task.resultMarkdown, !result.isEmpty, task.state != .running {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(task.state == .needsUser ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
+                            Text(task.state == .needsUser && !task.isMacMiniHandoff ? L("보낼 내용", "Draft to send") : L("결과", "Report"))
                                 .arcaTypography(size: 13, lineHeight: 16)
                                 .foregroundStyle(ArcaTheme.dim)
                             MarkdownText(result, font: ArcaFont.font(16), tint: ArcaTheme.link)
@@ -393,6 +393,20 @@ struct TaskDetailView: View {
 
     @ViewBuilder
     private func actions(_ task: TodoTask) -> some View {
+        if task.isMacMiniHandoff {
+            if task.state == .needsUser || task.state == .failed {
+                Text(L("Mac mini에서 실행 내역과 결과를 확인한 뒤 직접 처리해 주세요.",
+                       "Check the run and its report on the Mac mini, then finish the task yourself."))
+                    .arcaText(.body)
+                    .foregroundStyle(ArcaTheme.dim)
+            }
+        } else if steps.last?.kind != .sending && steps.last?.kind != .sendUnconfirmed {
+            localActions(task)
+        }
+    }
+
+    @ViewBuilder
+    private func localActions(_ task: TodoTask) -> some View {
         switch task.state {
         case .needsUser:
             HStack(spacing: 10) {
@@ -441,7 +455,7 @@ private struct StepRow: View {
     private var color: Color {
         switch step.kind {
         case .draft: return ArcaTheme.ember
-        case .failed, .cancelled, .interrupted: return ArcaTheme.o1
+        case .failed, .cancelled, .interrupted, .sendUnconfirmed: return ArcaTheme.o1
         default: return isLast ? ArcaTheme.ink : ArcaTheme.faint
         }
     }
@@ -556,7 +570,7 @@ struct ChatComposer: View {
             .accessibilityLabel(L("말하기", "Talk"))
             ArcaPrimaryRoundButton(
                 symbol: text.isEmpty && attachment == nil && !listening ? "waveform" : "arrow.up",
-                label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to ARCA") : L("보내기", "Send"),
+                label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to Arca") : L("보내기", "Send"),
                 action: listening ? onMic : onSend)
         }
         #if os(iOS)
@@ -587,13 +601,13 @@ struct ChatComposer: View {
 
     @ViewBuilder private var field: some View {
         if snapshot {
-            Text(L("아카에게 말하기", "Talk to ARCA"))
+            Text(L("아카에게 말하기", "Talk to Arca"))
                 .arcaTypography(size: 16, lineHeight: 20)
                 .foregroundStyle(ArcaTheme.placeholder)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             TextField("", text: $text,
-                      prompt: Text(L("아카에게 말하기", "Talk to ARCA")).foregroundStyle(ArcaTheme.placeholder),
+                      prompt: Text(L("아카에게 말하기", "Talk to Arca")).foregroundStyle(ArcaTheme.placeholder),
                       axis: .vertical)
                 .textFieldStyle(.plain)
                 .arcaTypography(size: 16, lineHeight: 20)

@@ -100,7 +100,8 @@ public struct ProcessingPipeline: Sendable {
         hints: TranscriptHints = TranscriptHints(),
         speakerParticipants: [String]? = nil,
         userNotes: String? = nil,
-        liveFallback: AttributedTranscript? = nil
+        liveFallback: AttributedTranscript? = nil,
+        onTranscribed: (@Sendable (AttributedTranscript) async -> Void)? = nil
     ) async throws -> Output {
         // One dead channel (empty mic file, corrupt tap) must not sink the
         // whole pass — transcribe per channel, keep what succeeds, and only
@@ -113,9 +114,9 @@ public struct ProcessingPipeline: Sendable {
                 let transcriber = finalTranscriber
                 group.addTask {
                     // A header-only file means the channel never captured.
-                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                    guard size > 4096 else { return .noAudio(channel) }
                     do {
+                        let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
+                        guard size > 4096 else { return .noAudio(channel) }
                         let transcript = try await transcriber.transcribe(
                             fileURL: url, channel: channel, hints: hints)
                         return .turns(channel, Self.turns(from: transcript, channel: channel,
@@ -178,6 +179,15 @@ public struct ProcessingPipeline: Sendable {
                           notes: nil,
                           emptyReason: transcribedChannels == 0 ? .noAudioCaptured : .noSpeechFound,
                           channelErrors: channelErrors)
+        }
+
+        try Task.checkCancellation()
+        // Only a complete final pass can be resumed as summary-only. A partial
+        // pass must retry failed channels even if another channel has text.
+        if source == .finalPass, channelErrors.isEmpty, let onTranscribed {
+            var early = merged
+            if !groupSegments { early.turns = Self.grouped(early.turns) }
+            await onTranscribed(early)
         }
 
         var attributed = false

@@ -64,7 +64,7 @@ struct UserWikiView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(WikiTitle.display(ownerName))
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                Text(L("ARCA가 기록한 내 이야기", "Your story, as ARCA recorded it"))
+                Text(L("Arca가 기록한 내 이야기", "Your story, as Arca recorded it"))
                     .font(.system(.callout, design: .rounded))
                     .foregroundStyle(ArcaTheme.dim)
                 if let generatedDate {
@@ -96,8 +96,8 @@ struct UserWikiView: View {
             ArcaMascot.full.image(width: 118)
             Text(isGenerating
                  ? L("위키를 만드는 중이에요", "Writing your wiki")
-                 : L("ARCA가 알게 된 내용으로 여기에 위키를 만들어요.",
-                     "Your wiki appears here, built from what ARCA knows about you."))
+                 : L("Arca가 알게 된 내용으로 여기에 위키를 만들어요.",
+                     "Your wiki appears here, built from what Arca knows about you."))
                 .font(.system(.title3, design: .rounded, weight: .semibold))
                 .foregroundStyle(ArcaTheme.ink)
                 .multilineTextAlignment(.center)
@@ -152,7 +152,7 @@ struct UserWikiView: View {
                             }
                         }
                             .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
-                        Text(L("ARCA가 기록한 내 이야기", "Your story, as ARCA recorded it"))
+                        Text(L("Arca가 기록한 내 이야기", "Your story, as Arca recorded it"))
                             .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
                         if let generatedDate {
                             Text(L("\(generatedDate.formatted(date: .abbreviated, time: .shortened))에 만들었어요",
@@ -170,8 +170,8 @@ struct UserWikiView: View {
                     if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         VStack(spacing: 16) {
                             ArcaMascot.full.image(width: 118)
-                            Text(L("ARCA가 알게 된 내용으로 여기에 위키를 만들어요.",
-                                   "Your wiki appears here, built from what ARCA knows about you."))
+                            Text(L("Arca가 알게 된 내용으로 여기에 위키를 만들어요.",
+                                   "Your wiki appears here, built from what Arca knows about you."))
                                 .arcaTypography(size: 16, lineHeight: 22).multilineTextAlignment(.center)
                             Button(action: generate) {
                                 Label(L("위키 만들기", "Create wiki"), systemImage: "sparkles")

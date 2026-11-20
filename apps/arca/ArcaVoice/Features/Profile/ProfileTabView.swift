@@ -98,12 +98,12 @@ struct ProfileTabView: View {
                             .scrollContentBackground(.hidden)
                             .background(ArcaTheme.bg)
                             #endif
-                            .navigationTitle(L("ARCA 계정", "ARCA account"))
+                            .navigationTitle(L("Arca 계정", "Arca account"))
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
                             #endif
                     } label: {
-                        ProfileSettingsRow(title: L("ARCA 계정", "ARCA account"), value: accountLabel)
+                        ProfileSettingsRow(title: L("Arca 계정", "Arca account"), value: accountLabel)
                     }
                     NavigationLink { ProfileVoiceSettingsView() } label: {
                         ProfileSettingsRow(title: L("내 목소리", "Your voice"), value: L("받아쓰기", "Transcription"))
@@ -137,6 +137,7 @@ struct ProfileTabView: View {
                     .onDisappear { Task { await connect.load() } }
             }
             .task {
+                guard !SidebarFixtureMode.isActive else { return }
                 #if DEBUG
                 if let scene = UserDefaults.standard.string(forKey: "arcaProfileScene"), scene != "unpaired", previewPath.isEmpty {
                     previewPath = [scene]
@@ -410,8 +411,8 @@ struct ProfilePeopleView: View {
                     ArcaInfoCard {
                         ProfileCardTitle(title: failed ? L("불러오지 못했어요", "Couldn't load people") : L("아직 만난 사람이 없어요", "No people yet"), symbol: "person.2")
                         Text(failed
-                             ? L("연결 상태와 ARCA 계정을 확인한 뒤 다시 시도해주세요.", "Check your connection and ARCA account, then try again.")
-                             : (query.isEmpty ? L("회의 참가자를 연결하거나 ARCA Connect에서 만난 사람이 여기에 보여요.", "People linked to meeting speakers or met in ARCA Connect appear here.") : L("검색 조건에 맞는 사람이 없어요.", "No people match your search.")))
+                             ? L("연결 상태와 Arca 계정을 확인한 뒤 다시 시도해주세요.", "Check your connection and Arca account, then try again.")
+                             : (query.isEmpty ? L("회의 참가자를 연결하거나 Arca Connect에서 만난 사람이 여기에 보여요.", "People linked to meeting speakers or met in Arca Connect appear here.") : L("검색 조건에 맞는 사람이 없어요.", "No people match your search.")))
                             .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
                         if failed { Button(L("다시 시도", "Try again")) { Task { await load(reset: true) } } }
                     }
@@ -443,11 +444,11 @@ struct ProfilePeopleView: View {
         #if os(iOS)
         if loadedQuery == query, nextOffset == nil {
             return query.isEmpty
-                ? L("\(people.count)명 · ARCA 계정에 저장했어요", people.count == 1 ? "1 person · kept in your ARCA account" : "\(people.count) people · kept in your ARCA account")
+                ? L("\(people.count)명 · Arca 계정에 저장했어요", people.count == 1 ? "1 person · kept in your Arca account" : "\(people.count) people · kept in your Arca account")
                 : L("검색 결과 \(people.count)명", people.count == 1 ? "1 person found" : "\(people.count) people found")
         }
         #endif
-        return L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account")
+        return L("Arca 계정에 저장한 사람들", "People kept in your Arca account")
     }
 
     private func load(reset: Bool) async {
@@ -506,8 +507,8 @@ private struct MacPeopleListContent: View {
                     ArcaInfoCard {
                         ProfileCardTitle(title: failed ? L("불러오지 못했어요", "Couldn't load people") : L("아직 만난 사람이 없어요", "No people yet"), symbol: "person.2")
                         Text(failed
-                             ? L("연결 상태와 ARCA 계정을 확인한 뒤 다시 시도해주세요.", "Check your connection and ARCA account, then try again.")
-                             : (query.isEmpty ? L("회의 참가자를 연결하거나 ARCA Connect에서 만난 사람이 여기에 보여요.", "People linked to meeting speakers or met in ARCA Connect appear here.") : L("검색 조건에 맞는 사람이 없어요.", "No people match your search.")))
+                             ? L("연결 상태와 Arca 계정을 확인한 뒤 다시 시도해주세요.", "Check your connection and Arca account, then try again.")
+                             : (query.isEmpty ? L("회의 참가자를 연결하거나 Arca Connect에서 만난 사람이 여기에 보여요.", "People linked to meeting speakers or met in Arca Connect appear here.") : L("검색 조건에 맞는 사람이 없어요.", "No people match your search.")))
                             .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
                         if failed {
                             Button(L("다시 시도", "Try again")) { onLoad(true) }
@@ -1376,7 +1377,7 @@ enum ProfileCraftPreviews {
         let scenes: [(String, AnyView)] = [
             ("profile", AnyView(ProfileTabView())),
             ("people", AnyView(ProfilePage { ProfileBackHeader(title: L("사람들", "People")) } content: {
-                Text(L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account"))
+                Text(L("Arca 계정에 저장한 사람들", "People kept in your Arca account"))
                     .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute).frame(maxWidth: .infinity)
                 ProfilePeopleGroups(people: ProfileCraftFixtures.people)
             })),
@@ -1418,7 +1419,7 @@ extension ProfilePeopleView {
                                  searching: ["search", "empty", "korean"].contains(state), loading: ["busy", "pagination"].contains(state),
                                  failed: ["error", "page-error"].contains(state), failedReset: state != "page-error",
                                  nextOffset: state == "pagination" ? 3 : nil,
-                                 caption: L("ARCA 계정에 저장한 사람들", "People kept in your ARCA account")) { _ in }
+                                 caption: L("Arca 계정에 저장한 사람들", "People kept in your Arca account")) { _ in }
         }
         .allowsHitTesting(false)
     }

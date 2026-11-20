@@ -10,6 +10,7 @@ struct ActionItemsCard: View {
     @Environment(\.modelContext) private var modelContext
     @State private var editing: EditingDraft?
     @State private var linkingIndices: Set<Int> = []
+    @Query private var tasks: [TodoTask]
     @State private var calendarErrors: [Int: String] = [:]
 
     private var ownerName: String {
@@ -260,10 +261,15 @@ struct ActionItemsCard: View {
                 .accessibilityLabel(L("할 일 고치기", "Edit to-do"))
             }
 
-            if item.todoTaskUID != nil {
-                Label(L("할 일에 넣었어요", "Added to your to-dos"), systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let handoff = handoffTask(for: item) {
+                HandoffStatusLine(taskID: handoff.uid)
+                    .padding(.leading, 22)
+            } else {
+                if item.todoTaskUID != nil {
+                    Label(L("할 일에 넣었어요", "Added to your to-dos"), systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             if let message = calendarErrors[entry.index] {
                 Text(message)
@@ -336,6 +342,16 @@ struct ActionItemsCard: View {
             save(next)
             linkingIndices.remove(index)
         }
+    }
+
+    private func linkedTask(for item: MeetingNotes.ActionItem) -> TodoTask? {
+        guard let raw = item.todoTaskUID, let uid = UUID(uuidString: raw) else { return nil }
+        return tasks.first { $0.uid == uid }
+    }
+
+    private func handoffTask(for item: MeetingNotes.ActionItem) -> TodoTask? {
+        guard let task = linkedTask(for: item), task.isMacMiniHandoff else { return nil }
+        return task
     }
 
     private func createCalendarEvent(title: String, due: Date, description: String) async throws -> String {

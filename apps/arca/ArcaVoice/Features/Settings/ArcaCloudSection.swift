@@ -30,6 +30,7 @@ struct ArcaCloudSection: View {
     @State private var status: ArcaCloudAccount.LinkStatus?
     @State private var loading = true
     @State private var copied = false
+    @State private var triedCreatingCode = false
 
     var body: some View {
         Group {
@@ -37,7 +38,8 @@ struct ArcaCloudSection: View {
         MacSettingsCloudSection(isFreeTier: ArcaCloud.isFreeTier, code: code,
             status: status, loading: loading, copied: copied,
             plan: status?.plan.map(planLabel), footer: footer,
-            onCopy: copy, onOpen: { openExternal(ArcaCloudAccount.onboardingURL) })
+            onCopy: copy, onOpen: { openExternal(ArcaCloudAccount.onboardingURL) },
+            onGenerateCode: generateCode)
         #else
         Section {
             if ArcaCloud.isFreeTier {
@@ -52,8 +54,10 @@ struct ArcaCloudSection: View {
                 Button {
                     openExternal(ArcaCloudAccount.onboardingURL)
                 } label: {
-                    Label("온보딩 열기", systemImage: "safari")
+                    Label(L("계정 연결 페이지 열기", "Open account linking"), systemImage: "safari")
                 }
+            } else if !loading {
+                Button(L("기기 연결 코드 만들기", "Generate device link code"), action: generateCode)
             }
 
             if let status, status.linked {
@@ -65,7 +69,7 @@ struct ArcaCloudSection: View {
                 }
             }
         } header: {
-            Text("ARCA Cloud")
+            Text("Arca Cloud")
         } footer: {
             Text(footer)
         }
@@ -107,9 +111,10 @@ struct ArcaCloudSection: View {
         } else if status != nil {
             Label("연결 안 됨", systemImage: "circle.dashed")
                 .foregroundStyle(.secondary)
+        } else if code == nil, !triedCreatingCode {
+            Label(L("연결 안 됨", "Not linked"), systemImage: "circle.dashed").foregroundStyle(.secondary)
         } else {
-            Label("연결할 수 없어요", systemImage: "wifi.slash")
-                .foregroundStyle(.secondary)
+            Label(L("연결할 수 없어요", "Couldn't connect"), systemImage: "wifi.slash").foregroundStyle(.secondary)
         }
     }
 
@@ -139,10 +144,11 @@ struct ArcaCloudSection: View {
     #endif
     private var footer: String {
         if let status, status.linked {
-            return "이 기기는 ARCA Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
+            return "이 기기는 Arca Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
         }
         if code == nil {
-            return "지금은 ARCA Cloud에 연결할 수 없어요. 녹음과 요약은 그대로 쓸 수 있어요."
+            return L("계정을 연결하려면 이 기기 전용 코드를 만드세요. 연결하지 않아도 녹음과 기기 받아쓰기는 할 수 있어요.",
+                     "Generate this device's link code to connect an account. Recording and on-device transcription work without a link.")
         }
         return "온보딩을 열고 로그인한 뒤 기기 연결 단계에서 위 코드를 붙여 넣으면 연결돼요. 이 기기 전용 코드라서 다른 사람과 나누면 안 돼요."
     }
@@ -158,10 +164,21 @@ struct ArcaCloudSection: View {
     }
 
     private func load() async {
+        guard !SidebarFixtureMode.isActive else { loading = false; return }
         loading = true
-        code = await ArcaCloudAccount.linkCode()
+        code = ArcaCloudAccount.storedToken
         status = await ArcaCloudAccount.refreshLinkStatus()
         loading = false
+    }
+
+    private func generateCode() {
+        guard !loading, !SidebarFixtureMode.isActive else { return }
+        loading = true
+        triedCreatingCode = true
+        Task {
+            _ = await ArcaCloudAccount.linkCode()
+            await load()
+        }
     }
 
     private func copy(_ text: String) {
@@ -201,6 +218,7 @@ struct MacSettingsCloudSection: View {
     let footer: String
     let onCopy: (String) -> Void
     let onOpen: () -> Void
+    var onGenerateCode: (() -> Void)? = nil
 
     var body: some View {
         Section {
@@ -224,7 +242,9 @@ struct MacSettingsCloudSection: View {
                             .labelStyle(.titleAndIcon)
                     }
                 }
-                Button(action: onOpen) { Label("온보딩 열기", systemImage: "safari") }
+                Button(action: onOpen) { Label(L("계정 연결 페이지 열기", "Open account linking"), systemImage: "safari") }
+            } else if !loading, let onGenerateCode {
+                Button(L("기기 연결 코드 만들기", "Generate device link code"), action: onGenerateCode)
             }
             if let status, status.linked {
                 if let sessions = status.sessionCount {
@@ -235,7 +255,7 @@ struct MacSettingsCloudSection: View {
                 }
             }
         } header: {
-            Text("ARCA Cloud")
+            Text("Arca Cloud")
         } footer: {
             Text(footer)
         }
@@ -259,8 +279,8 @@ struct MacSettingsCloudSection: View {
                         .background(ArcaTheme.surface2, in: Capsule())
                 }
             }
-        } else if status != nil {
-            Label("연결 안 됨", systemImage: "circle.dashed").foregroundStyle(ArcaTheme.dim)
+        } else if status != nil || code == nil {
+            Label(L("연결 안 됨", "Not linked"), systemImage: "circle.dashed").foregroundStyle(ArcaTheme.dim)
         } else {
             Label("연결할 수 없어요", systemImage: "wifi.slash").foregroundStyle(ArcaTheme.dim)
         }

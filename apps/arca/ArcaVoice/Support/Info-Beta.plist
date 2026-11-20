@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>ARCA Beta</string>
+	<string>Arca Beta</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -36,16 +36,16 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>다른 앱의 회의 소리를 함께 녹음해서, 봇 없이도 상대방 말까지 받아적어요.</string>
+	<string>Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>메일에 온 일정을 캘린더에 넣고, 이미 있는 일정과 겹치지 않는지 확인해요.</string>
+	<string>Arca adds events from your email to your calendar and checks they don't clash with what's already there.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>메일에 온 일정을 캘린더에 넣어요.</string>
+	<string>Arca adds events from your email to your calendar.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>회의와 음성 메모를 녹음해요. 녹음은 누를 때만 시작해요.</string>
+	<string>Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>녹음한 말을 글로 받아적어요.</string>
+	<string>Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable.</string>
 </dict>
 </plist>

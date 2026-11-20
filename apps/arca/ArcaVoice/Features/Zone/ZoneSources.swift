@@ -35,7 +35,7 @@ enum ZoneSources {
             "arguments": ["max_results": limit, "query": "is:unread newer_than:1d"],
         ]
         guard let payload = try? JSONSerialization.data(withJSONObject: args),
-              let (data, response) = try? await uploadBody(URLSession.shared, for: request, body: payload),
+              let (data, response) = try? await ArcaConnectorAuthorization.data(for: request, body: payload),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let dataDict = json["data"] as? [String: Any] else {

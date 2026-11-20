@@ -29,8 +29,8 @@ public enum AutonomyLevel: Int, Codable, Sendable, CaseIterable, Comparable {
     public var detail: String {
         switch self {
         case .off:
-            return L("ARCA won't act on its own. It only suggests.",
-                     ko: "ARCA는 직접 움직이지 않아요. 제안만 해요.")
+            return L("Arca won't act on its own. It only suggests.",
+                     ko: "Arca는 직접 움직이지 않아요. 제안만 해요.")
         case .readOnly:
             return L("Only gathers, summarizes and researches. Sends nothing out.",
                      ko: "정보를 모으고 요약하고 찾아보기만 해요. 밖으로 보내는 일은 하지 않아요.")
@@ -190,6 +190,37 @@ public final class TodoTask {
     }
 }
 
+// MARK: - Hand-off to ARCA on the Mac mini
+
+/// "ARCA한테 시키기": the phone is the remote, the always-on Mac mini runs the
+/// work. Contract on the relay (no schema change):
+/// - `sourceRaw` starts with `arca:` (e.g. `arca:meeting:<session>`) — the Mac
+///   mini pickup (`pickle_pickup.py`) dispatches open `arca:*` tasks to the
+///   Hermes ARCA agent exactly once.
+/// - `autonomyRationale` is non-empty, so a Mac running the ARCA app never
+///   classifies or auto-runs it (`runRelayedTasks` only takes empty ones).
+/// - The Mac mini writes `running` when it starts, then `done`, `needsUser`
+///   (waiting on approval) or `failed` — all higher merge ranks than `open`,
+///   so its writes always win the relay merge.
+extension TodoTask {
+    public static let macMiniHandoffPrefix = "arca:"
+
+    public var isMacMiniHandoff: Bool { sourceRaw.hasPrefix(Self.macMiniHandoffPrefix) }
+
+    /// Still with the Mac mini (sent, or being worked on).
+    public var isHandoffInFlight: Bool {
+        isMacMiniHandoff && (state == .open || state == .running || state == .tossed)
+    }
+
+    /// Marks this task for the Mac mini. The caller saves and syncs.
+    public func handToMacMini() {
+        if !isMacMiniHandoff { sourceRaw = Self.macMiniHandoffPrefix + sourceRaw }
+        state = .open
+        autonomyRationale = L("Mac mini Arca가 처리", "Arca on the Mac mini handles this")
+        touch()
+    }
+}
+
 /// Wire format for the relay (JSON in the arca-brain repo).
 public struct TaskWire: Codable, Sendable {
     public var uid: UUID
@@ -268,7 +299,7 @@ public final class ChatLogEntry {
 }
 
 public enum TaskStepKind: String, Codable, Sendable {
-    case plan, step, draft, done, failed, interrupted, cancelled
+    case plan, step, draft, done, failed, interrupted, cancelled, sending, sendUnconfirmed
 }
 
 /// One line in a task's work log — what ARCA did and when. Local to the

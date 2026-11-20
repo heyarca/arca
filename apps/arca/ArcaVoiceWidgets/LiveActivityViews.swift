@@ -32,7 +32,7 @@ struct ActivityLook {
     /// The second line. Never empty: recording always says what's happening.
     var subtitle: String {
         if isRecording {
-            if isStale { return WidgetCopy.pick("앱을 열어 확인해 주세요", "Open ARCA to check") }
+            if isStale { return WidgetCopy.pick("앱을 열어 확인해 주세요", "Open Arca to check") }
             if isPaused { return WidgetCopy.pick("잠깐 멈췄어요, 다시 붙이는 중", "Paused, reconnecting") }
             // Short on purpose: the timer and stop button share this row.
             return WidgetCopy.pick("녹음 중", "Recording")
@@ -41,8 +41,8 @@ struct ActivityLook {
     }
 
     var subtitleColor: Color {
-        if isRecording { return isPaused || isStale ? .orange : .white.opacity(0.72) }
-        return ArcaTint.orange
+        if isRecording && (isPaused || isStale) { return .orange }
+        return .white.opacity(0.85)
     }
 }
 
@@ -73,18 +73,52 @@ struct ElapsedTimer: View {
     }
 }
 
-/// The same jelly companion as the app, rendered statically for WidgetKit.
+/// The app's matte companion (PetBody), rendered statically for WidgetKit.
+/// The body art is eyeless like in the app, so the two warm-white pill eyes
+/// are drawn on top at the same sockets ArcaPet uses.
 /// Keep tiny island glyphs free of badges; pose metadata belongs in the expanded row.
 /// Inset rotated poses so their pixels stay inside the compact/minimal allocation.
 struct CompanionGlyph: View {
     var pose: String? = nil
 
     var body: some View {
-        WidgetPetImage()
-            .scaledToFit()
-            .rotationEffect(.degrees(pose == "music" ? 9 : pose == "sleep" ? -10 : pose == "stretch" ? -5 : 0))
-            .scaleEffect(pose == nil ? 1 : 0.84)
-            .accessibilityHidden(true)
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack {
+                WidgetPetImage().scaledToFit()
+                // PetBody sockets (fractions of the square art), nudged together
+                // and down like the app's B+ eyes.
+                ForEach([(0.255, 0.635), (0.545, 0.645)], id: \.0) { x, y in
+                    let w = s * 0.11, h = pose == "sleep" ? s * 0.035 : s * 0.15
+                    Capsule()
+                        .fill(Color(red: 1, green: 0.97, blue: 0.9))
+                        .frame(width: w, height: h)
+                        .position(x: s * x, y: s * y)
+                }
+            }
+            .frame(width: s, height: s)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .rotationEffect(.degrees(pose == "music" ? 9 : pose == "sleep" ? -10 : pose == "stretch" ? -5 : 0))
+        .scaleEffect(pose == nil ? 1 : 0.84)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The two bottom-row buttons share one size so they read as a pair.
+struct IslandActionLabel: View {
+    let title: String
+    let symbol: String
+    let fill: Color
+
+    var body: some View {
+        Label(title, systemImage: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(fill, in: Capsule())
     }
 }
 
@@ -113,7 +147,7 @@ struct LockScreenActivityView: View {
             CompanionGlyph(pose: look.restingPose)
                 .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text("ARCA")
+                Text("Arca")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -153,63 +187,70 @@ struct LockScreenActivityView: View {
     }
 }
 
-/// Dynamic Island expanded, trailing region.
+/// Dynamic Island expanded, leading region: the companion with its status
+/// right beside it, as one group.
+struct IslandExpandedLeading: View {
+    let look: ActivityLook
+
+    var body: some View {
+        HStack(spacing: 10) {
+            CompanionGlyph(pose: look.restingPose)
+                .frame(width: 40, height: 40)
+            HStack(spacing: 5) {
+                if look.showsTimer && !look.isPaused {
+                    Circle().fill(Color.red).frame(width: 6, height: 6)
+                }
+                Text(look.subtitle)
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(look.subtitleColor)
+            }
+        }
+        .padding(.leading, 4)
+    }
+}
+
+/// Dynamic Island expanded, trailing region: the elapsed time while recording.
 struct IslandExpandedTrailing: View {
     let look: ActivityLook
 
     var body: some View {
-        if look.isRecording {
-            if look.showsTimer {
-                ElapsedTimer(since: look.startedAt, size: 20)
-                    .foregroundStyle(.white)
-            }
-        } else {
-            Button(intent: ArcaStartRecordingIntent()) {
-                Label(WidgetCopy.pick("녹음", "Record"), systemImage: "mic.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(ArcaTint.orange.opacity(0.45), in: Capsule())
-            }
-            .buttonStyle(.plain)
+        if look.showsTimer {
+            ElapsedTimer(since: look.startedAt, size: 20)
+                .foregroundStyle(.white)
         }
     }
 }
 
-/// Dynamic Island expanded, bottom region.
+/// Dynamic Island expanded, bottom region: Record and Talk side by side,
+/// same size. While recording the record button becomes Stop.
 struct IslandExpandedBottom: View {
     let look: ActivityLook
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 10) {
             if look.isRecording {
-                Image(systemName: look.isPaused ? "pause.circle" : "waveform")
-                    .foregroundStyle(look.isPaused ? Color.orange : Color.red)
-                Text(look.subtitle)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .foregroundStyle(look.subtitleColor)
-                Spacer()
-                StopRecordingButton(diameter: 28)
-            } else {
-                Image(systemName: look.detail == nil ? Pose.symbol(look.pose) : "brain.head.profile")
-                    .foregroundStyle(ArcaTint.orange)
-                    .symbolEffect(.pulse, isActive: look.detail != nil)
-                Text(look.subtitle)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                Link(destination: URL(string: "arca://talk")!) {
-                    Label(WidgetCopy.pick("대화", "Talk"), systemImage: "waveform.and.mic")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.white.opacity(0.16), in: Capsule())
+                Button(intent: ArcaStopRecordingIntent()) {
+                    IslandActionLabel(title: WidgetCopy.pick("멈추기", "Stop"), symbol: "stop.fill",
+                                      fill: .white.opacity(0.15))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(WidgetCopy.pick("녹음 끝내기", "Stop recording"))
+            } else {
+                Button(intent: ArcaStartRecordingIntent()) {
+                    IslandActionLabel(title: WidgetCopy.pick("녹음", "Record"), symbol: "mic.fill",
+                                      fill: ArcaTint.orange)
+                }
+                .buttonStyle(.plain)
+                Button(intent: ArcaTalkIntent()) {
+                    IslandActionLabel(title: WidgetCopy.pick("대화", "Talk"), symbol: "bubble.left.fill",
+                                      fill: .white.opacity(0.15))
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.top, 2)
+        .padding(.top, 6)
     }
 }
 
@@ -222,6 +263,19 @@ struct IslandCompactTrailing: View {
             ElapsedTimer(since: look.startedAt, size: 12, width: 50)
                 .foregroundStyle(.white.opacity(0.8))
         }
+    }
+}
+
+/// Dynamic Island compact, leading side: one subtle dot — red while
+/// recording, a dim orange while resting — instead of a second mascot.
+struct IslandCompactDot: View {
+    let look: ActivityLook
+
+    var body: some View {
+        Circle()
+            .fill(look.showsTimer && !look.isPaused ? Color.red : ArcaTint.orange.opacity(0.7))
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
     }
 }
 

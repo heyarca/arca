@@ -1,99 +1,80 @@
-/**
- * Quota + rate-limit enforcement (Phase 4), keyed by the same subject usage
- * is recorded against: an organization for a signed-in tenant, a device id
- * for anonymous use (see `lib/arca/identity.ts` — a bare device is metered
- * as the implicit free tier so quota can't be dodged by skipping sign-in).
- *
- * Both checks query `usage_events` directly rather than a counter table or
- * Redis. That's a `count(*)` per request on top of the insert this route
- * already does, which is fine at this app's scale (a small team's beta) and
- * reuses infra that's already there instead of adding a new dependency.
- *
- * ponytail: DB-backed counting, not a proper token bucket — a burst right at
- * a minute boundary can slip through. Upgrade path if throughput ever
- * matters: Upstash Redis with a sliding-window or token-bucket algorithm.
- */
+/** Shared request quota for organization and device provider routes. */
 
 import { and, eq, gte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import { organizations, usageEvents } from "@/lib/db/schema";
-import type { Identity } from "@/lib/arca/identity";
+import { usageEvents } from "@/lib/db/schema";
+import { beginUsageAttempt, type UsageAttempt } from "@/lib/arca/usage";
+import { meterUnavailable, type UsageAdmission } from "@/lib/cloud-meter";
+import { lockTransaction, transactionNow, type DbTransaction } from "@/lib/db/lock";
+import { lockCurrentMembership, type Identity } from "@/lib/arca/identity";
 import { limitsFor, type Plan } from "@/lib/arca/plans";
 
-export interface QuotaSubject {
+interface QuotaSubject {
   scope: "organization" | "device";
   id: string;
   plan: Plan;
 }
 
-export async function resolveQuotaSubject(identity: Identity): Promise<QuotaSubject> {
+async function resolveQuotaSubject(tx: DbTransaction, identity: Identity): Promise<QuotaSubject | null> {
   if (identity.kind === "device") {
     return { scope: "device", id: identity.deviceId, plan: "free" };
   }
-  const database = db();
-  let plan: Plan = "free";
-  if (database) {
-    try {
-      const [org] = await database
-        .select({ plan: organizations.plan })
-        .from(organizations)
-        .where(eq(organizations.id, identity.organizationId))
-        .limit(1);
-      if (org) plan = org.plan;
-    } catch (err) {
-      // A transient DB error shouldn't crash the request — fall back to the
-      // most restrictive plan rather than silently trusting an unverified one.
-      console.error("arca.quota.resolve_subject_failed", err instanceof Error ? err.message : err);
-    }
-  }
-  return { scope: "organization", id: identity.organizationId, plan };
+  // Hold the membership through the debit so a team move cannot land between
+  // deciding which organization pays and writing the usage event.
+  const membership = await lockCurrentMembership(tx, identity.userId);
+  return membership ? { scope: "organization", id: membership.organizationId, plan: membership.plan } : null;
 }
 
 export type QuotaDenial =
   | { reason: "rate_limited"; retryAfterSeconds: number; limit: number }
   | { reason: "quota_exceeded"; limit: number; plan: Plan };
 
-/** Returns null when the request may proceed, or the reason it can't. */
-export async function checkQuota(subject: QuotaSubject): Promise<QuotaDenial | null> {
-  const database = db();
-  // No DB configured: usage isn't durable, so there's nothing to count
-  // against — fail open, same posture as usage.ts's own degradation.
-  if (!database) return null;
-
+async function readQuota(database: DbTransaction, subject: QuotaSubject, now: Date): Promise<QuotaDenial | null> {
   const limits = limitsFor(subject.plan);
-  const subjectFilter =
-    subject.scope === "organization"
-      ? eq(usageEvents.organizationId, subject.id)
-      : and(eq(usageEvents.deviceId, subject.id), sql`${usageEvents.organizationId} is null`);
-
-  // A query failure here (network blip, pool exhaustion) must not 500 every
-  // metered route — fail open, same posture as a missing DATABASE_URL above
-  // and as usage.ts's own degradation. The alternative (fail closed) would
-  // turn a transient DB hiccup into a beta-wide outage for one count(*).
-  try {
-    const oneMinuteAgo = new Date(Date.now() - 60_000);
-    const [{ value: recentCount }] = await database
-      .select({ value: sql<number>`count(*)::int` })
-      .from(usageEvents)
-      .where(and(subjectFilter, gte(usageEvents.at, oneMinuteAgo)));
-    if (recentCount >= limits.requestsPerMinute) {
-      return { reason: "rate_limited", retryAfterSeconds: 60, limit: limits.requestsPerMinute };
-    }
-
-    const startOfMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-    const [{ value: monthCount }] = await database
-      .select({ value: sql<number>`count(*)::int` })
-      .from(usageEvents)
-      .where(and(subjectFilter, gte(usageEvents.at, startOfMonth)));
-    if (monthCount >= limits.monthlyRequests) {
-      return { reason: "quota_exceeded", limit: limits.monthlyRequests, plan: subject.plan };
-    }
-  } catch (err) {
-    console.error("arca.quota.check_failed", err instanceof Error ? err.message : err);
+  const subjectFilter = subject.scope === "organization"
+    ? eq(usageEvents.organizationId, subject.id)
+    : and(eq(usageEvents.deviceId, subject.id), sql`${usageEvents.organizationId} is null`);
+  const oneMinuteAgo = new Date(now.getTime() - 60_000);
+  const [{ value: recentCount }] = await database
+    .select({ value: sql<number>`count(*)::int` })
+    .from(usageEvents)
+    .where(and(subjectFilter, gte(usageEvents.at, oneMinuteAgo)));
+  if (recentCount >= limits.requestsPerMinute) {
+    return { reason: "rate_limited", retryAfterSeconds: 60, limit: limits.requestsPerMinute };
   }
+  const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const [{ value: monthCount }] = await database
+    .select({ value: sql<number>`count(*)::int` })
+    .from(usageEvents)
+    .where(and(subjectFilter, gte(usageEvents.at, startOfMonth)));
+  return monthCount >= limits.monthlyRequests
+    ? { reason: "quota_exceeded", limit: limits.monthlyRequests, plan: subject.plan }
+    : null;
+}
 
-  return null;
+/** Atomically debit one request against the existing organization/device limits. */
+export async function reserveQuota(identity: Identity, event: Pick<UsageAttempt, "kind" | "model">): Promise<UsageAdmission> {
+  try {
+    const database = db();
+    if (!database) return { response: meterUnavailable() };
+    return await database.transaction(async (tx) => {
+      const subject = await resolveQuotaSubject(tx, identity);
+      if (!subject) return { response: Response.json({ error: "Not signed in." }, { status: 401, headers: { "cache-control": "no-store" } }) };
+      await lockTransaction(tx, `arca:plan-usage:${subject.scope}:${subject.id}`);
+      const now = await transactionNow(tx);
+      const denial = await readQuota(tx, subject, now);
+      if (denial) return { response: Response.json(quotaDenialResponseBody(denial), { status: 429 }) };
+      return { attempt: await beginUsageAttempt(tx, {
+        ...event, at: now,
+        deviceId: identity.deviceId ?? undefined,
+        ...(identity.kind === "tenant" ? { userId: identity.userId, organizationId: subject.id } : {}),
+      }) };
+    }, { isolationLevel: "read committed" });
+  } catch {
+    console.error("arca.quota.reserve_failed");
+    return { response: meterUnavailable() };
+  }
 }
 
 /** Shared 429 body shape for both chat and transcribe. */

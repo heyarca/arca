@@ -151,8 +151,8 @@ final class ZoneEngine {
                                 "label": ["type": "string", "description": "Short choice label, in English"],
                                 "explanation": ["type": "string", "description": "One-line explanation of what this choice does, in English"],
                                 "isRecommended": ["type": "boolean"],
-                                "arcaCanDo": ["type": "boolean", "description": "Whether ARCA can execute this choice on the user's behalf"],
-                                "executionPlan": ["type": "string", "description": "If arcaCanDo is true, the instruction ARCA should follow; otherwise an empty string"],
+                                "arcaCanDo": ["type": "boolean", "description": "Whether Arca can execute this choice on the user's behalf"],
+                                "executionPlan": ["type": "string", "description": "If arcaCanDo is true, the instruction Arca should follow; otherwise an empty string"],
                             ],
                             "required": ["label", "explanation", "isRecommended", "arcaCanDo", "executionPlan"],
                         ],
@@ -211,7 +211,7 @@ final class ZoneEngine {
                 context: L("ZER01NE 스프린트 계약서 v3 검토 후 금요일까지 회신", "Review ZER01NE sprint contract v3 and reply by Friday"),
                 choices: [
                     Choice(label: L("답장 초안 맡기기", "Delegate a draft reply"),
-                           explanation: L("ARCA가 검토 포인트를 정리하고 답장 초안을 준비해요", "ARCA will summarize the review points and prepare a draft reply"),
+                           explanation: L("Arca가 검토 포인트를 정리하고 답장 초안을 준비해요", "Arca will summarize the review points and prepare a draft reply"),
                            isRecommended: true, executionPlan: "Draft a reply with a summary of key contract clauses and a list of questions"),
                     Choice(label: L("직접 확인할게요", "I'll check it myself"),
                            explanation: L("원본을 열어 직접 처리해요", "Open the original and handle it directly"),
@@ -222,7 +222,7 @@ final class ZoneEngine {
                 context: L("상대방이 오전 11시로 옮겨도 되는지 물어왔어요", "The other party asked if 11am works instead"),
                 choices: [
                     Choice(label: L("오전 11시로 옮기기", "Move to 11am"),
-                           explanation: L("ARCA가 캘린더 일정을 옮기고 수락 답장을 보내요", "ARCA will move the calendar event and send the acceptance reply"),
+                           explanation: L("Arca가 캘린더 일정을 옮기고 수락 답장을 보내요", "Arca will move the calendar event and send the acceptance reply"),
                            isRecommended: true, executionPlan: "Move the calendar event to 11am and send an acceptance reply"),
                     Choice(label: L("직접 확인할게요", "I'll check it myself"),
                            explanation: L("원본을 열어 직접 처리해요", "Open the original and handle it directly"),

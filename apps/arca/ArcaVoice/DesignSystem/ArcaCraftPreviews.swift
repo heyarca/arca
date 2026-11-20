@@ -112,7 +112,7 @@ enum ArcaCraftPreviews {
                 ArcaFloatingHeader {
                     ArcaHeaderRoundButton(label: "Conversations", action: {})
                 } center: {
-                    ArcaHeaderIdentity(name: "ARCA") { ArcaPetAvatar(size: 58) }
+                    ArcaHeaderIdentity(name: "Arca") { ArcaPetAvatar(size: 58) }
                 } trailing: {
                     ArcaHeaderCapsuleButton(title: "New", action: {})
                 }
@@ -141,7 +141,7 @@ enum ArcaCraftPreviews {
                 Spacer(minLength: 0)
                 ArcaComposerShell {
                     Image(systemName: "plus").frame(width: 24)
-                    Text("Talk to ARCA").font(ArcaFont.font(16)).foregroundStyle(ArcaTheme.placeholder)
+                    Text("Talk to Arca").font(ArcaFont.font(16)).foregroundStyle(ArcaTheme.placeholder)
                     Spacer(minLength: 0)
                     Image(systemName: "mic").frame(width: 22)
                     ArcaPrimaryRoundButton(symbol: "waveform", label: "Talk", action: {})

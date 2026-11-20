@@ -175,7 +175,7 @@ struct WikiIndexView: View {
                 .padding(.bottom, 28)
             ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
                                    "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
-                         ember: L("ARCA가 쓴 책.", "by ARCA."), style: .title1)
+                         ember: L("Arca가 쓴 책.", "by Arca."), style: .title1)
             Text(meta).arcaText(.caption).monospacedDigit()
                 .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
 
@@ -308,8 +308,8 @@ struct TodayDigestCard: View {
                 ArcaPet(size: 56, mood: .idle, animated: false)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L("오늘 정리", "Today")).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
-                    Text(L("오늘은 아직 기록이 없어요. 라이브러리에서 ARCA를 눌러 녹음해보세요.",
-                           "Nothing recorded yet today. Tap ARCA in Library to record."))
+                    Text(L("오늘은 아직 기록이 없어요. 라이브러리에서 Arca를 눌러 녹음해보세요.",
+                           "Nothing recorded yet today. Tap Arca in Library to record."))
                         .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }

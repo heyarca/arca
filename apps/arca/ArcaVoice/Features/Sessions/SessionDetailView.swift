@@ -204,12 +204,15 @@ struct SessionDetailView: View {
                             if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
                                 SessionAudioBar(session: session)
                             }
-                            if session.state == .processing || session.state == .recording {
+                            if let phase = FinalPassStatus.shared.phase(session.directoryName), !session.segments.isEmpty, !FinalPassRunner.isStalled(session.directoryName) {
+                                ShimmerText(text: FinalPassStatus.line(for: phase), font: ArcaFont.font(15, weight: .medium), base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                                    .padding(.vertical, 24)
+                            } else if session.state == .processing || session.state == .recording {
                                 ShimmerText(text: processingLine, font: ArcaFont.font(15, weight: .medium),
                                             base: ArcaTheme.mute, highlight: ArcaTheme.ink)
                                     .padding(.vertical, 24)
                             }
-                            if let error = session.processingError {
+                            if let error = session.processingError, FinalPassStatus.shared.phase(session.directoryName) == nil || FinalPassRunner.isStalled(session.directoryName) {
                                 ArcaInfoCard {
                                     Label(error, systemImage: "exclamationmark.triangle.fill")
                                         .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
@@ -382,7 +385,7 @@ struct SessionDetailView: View {
             ArcaHeaderTitlePill(title: displayTitle, desktop: true)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask ARCA about this"), desktop: true) {
+                ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask Arca about this"), desktop: true) {
                     showingMeetingChat = true
                 }
                 ShareLink(item: SessionClipboardText.markdown(for: session)) {
@@ -491,12 +494,18 @@ struct SessionDetailView: View {
                         SessionAudioBar(session: session)
                     }
 
-                    if session.state == .processing || session.state == .recording {
+                    let stalled = FinalPassRunner.isStalled(session.directoryName)
+                    let phase = stalled ? nil : FinalPassStatus.shared.phase(session.directoryName)
+                    if let phase, !session.segments.isEmpty {
+                        ShimmerText(text: FinalPassStatus.line(for: phase), base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    } else if session.state == .processing || session.state == .recording {
                         ShimmerText(text: processingLine, base: ArcaTheme.mute, highlight: ArcaTheme.ink)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                     }
-                    if let error = session.processingError {
+                    if let error = session.processingError, phase == nil {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .arcaText(.body)
                             .foregroundStyle(ArcaTheme.o1)
@@ -904,7 +913,31 @@ struct SessionDetailView: View {
             // nothing in it, or the pass still owes it a transcript. The second
             // one is recoverable, so it gets a button instead of a shrug.
             #if os(macOS)
-            if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+            if let phase = FinalPassStatus.shared.phase(session.directoryName),
+               !FinalPassRunner.isStalled(session.directoryName) {
+                // The pass is running right now. Saying "no transcript yet,
+                // retry" over a live upload is what made the button look dead.
+                ContentUnavailableView {
+                    Label(L("받아 적는 중이에요", "Transcribing"), systemImage: "waveform")
+                } description: {
+                    Text(FinalPassStatus.line(for: phase))
+                } actions: {
+                    if phase == .queued {
+                        // Other owed recordings are ahead in the line; the one
+                        // the user is looking at is the one they want.
+                        Button(L("이 녹음 먼저 받아쓰기", "Do this one first")) {
+                            FinalPassRunner.retry(
+                                record: session,
+                                ownerName: AppServices.shared.ownerName,
+                                languageHints: TranscriptionPrefs.languageHints,
+                                userInitiated: true)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            } else if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
                 MacTranscriptMissingState(
                     title: L("받아쓰기가 아직 없어요", "No transcript yet"),
                     symbol: "arrow.trianglehead.2.clockwise",
@@ -923,13 +956,38 @@ struct SessionDetailView: View {
                                           symbol: "waveform.slash")
             }
             #else
-            if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+            if let phase = FinalPassStatus.shared.phase(session.directoryName),
+               !FinalPassRunner.isStalled(session.directoryName) {
+                // The pass is running right now. Saying "no transcript yet,
+                // retry" over a live upload is what made the button look dead.
+                ContentUnavailableView {
+                    Label(L("받아 적는 중이에요", "Transcribing"), systemImage: "waveform")
+                } description: {
+                    Text(FinalPassStatus.line(for: phase))
+                } actions: {
+                    if phase == .queued {
+                        // Other owed recordings are ahead in the line; the one
+                        // the user is looking at is the one they want.
+                        Button(L("이 녹음 먼저 받아쓰기", "Do this one first")) {
+                            FinalPassRunner.retry(
+                                record: session,
+                                ownerName: AppServices.shared.ownerName,
+                                languageHints: TranscriptionPrefs.languageHints,
+                                userInitiated: true)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            } else if session.qualityPassPending || FinalPassRunner.hasRecoverableAudio(session) {
+
                 ContentUnavailableView {
                     Label(L("받아쓰기가 아직 없어요", "No transcript yet"),
                           systemImage: "arrow.trianglehead.2.clockwise")
                 } description: {
-                    Text(L("오디오는 이 기기에 있어요. 인터넷이 연결되면 다시 시도해요. 지금 바로 시작해도 돼요.",
-                           "The audio is still on this device. It retries once you're online, or you can start now."))
+                    Text(L("오디오는 이 기기에 있어요. 앱을 열어두면 자동으로 다시 받아 적어요. 지금 바로 시작해도 돼요.",
+                           "The audio is still on this device. With Arca open it retries on its own, or you can start now."))
                         + Text(verbatim: "\n")
                         + Text(recoveryCostHint)
                 } actions: {

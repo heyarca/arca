@@ -26,7 +26,7 @@ struct OnboardingView: View {
     @FocusState private var nameFocused: Bool
     @FocusState private var companionFocused: Bool
 
-    private let pageCount = 7
+    private let pageCount = 8
 
     #if DEBUG
     /// `-onboardingPage 2` opens straight to that page. Reviewing this flow
@@ -57,7 +57,8 @@ struct OnboardingView: View {
                 // The beta is the core loop (talk, record, "대신 처리할까요?"),
                 // so the Health ask waits for the condition screen itself.
                 CalendarPage(action: advance).tag(5)
-                CreditPage(action: finish).tag(6)
+                ActionButtonPage(action: advance).tag(6)
+                CreditPage(action: finish).tag(7)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .padding(.top, 16)
@@ -114,7 +115,7 @@ struct OnboardingView: View {
     /// leave a half-chosen creature persisted.
     private func commitCompanion() {
         let trimmed = typedCompanion.trimmingCharacters(in: .whitespacesAndNewlines)
-        companionName = trimmed.isEmpty ? "ARCA" : trimmed
+        companionName = trimmed.isEmpty ? "Arca" : trimmed
         companionFocused = false
         advance()
     }
@@ -144,7 +145,7 @@ private struct MeetPage: View {
     @State private var arrived = false
 
     var body: some View {
-        OneJobPage(title: L("저는 ARCA예요", "I'm ARCA"),
+        OneJobPage(title: L("저는 Arca예요", "I'm Arca"),
                    sub: L("회의와 대화를 녹음하고 정리해요.", "I record your meetings and talks, then write them up."),
                    cta: L("시작하기", "Get started"), action: action) {
             ArcaMascot.full.image(width: 200)
@@ -172,12 +173,26 @@ private struct AccountPage: View {
     }
 
     var body: some View {
-        OneJobPage(title: signedInAs == nil ? L("구글 계정으로 시작할까요?", "Start with Google?") : L("연결했어요", "You're in"),
+        OneJobPage(title: signedInAs == nil ? L("계정으로 시작할까요?", "Start with an account?") : L("연결했어요", "You're in"),
                    sub: sub,
                    cta: working ? L("여는 중이에요", "Opening") : L("Google로 계속하기", "Continue with Google"),
                    ctaDisabled: working || signedInAs != nil,
                    action: signIn,
-                   secondary: signedInAs == nil ? (L("나중에 할게요", "Not now"), { onDone(nil) }) : nil)
+                   secondary: signedInAs == nil ? (L("나중에 할게요", "Not now"), { onDone(nil) }) : nil) {
+            // Sign in with Apple, offered as an equal option (App Review 4.8).
+            if signedInAs == nil {
+                VStack { Spacer(); AppleSignInButton(onDone: appleDone).disabled(working) }
+            }
+        }
+    }
+
+    private func appleDone(_ email: String?) {
+        guard let email else { failed = true; return }
+        signedInAs = email
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            onDone(AccountDefaults.string("cloudAccountName"))
+        }
     }
 
     private func signIn() {
@@ -225,11 +240,11 @@ private struct HatchPage: View {
 
     var body: some View {
         OneJobPage(title: L("제 이름을 지어주세요", "Give me a name"),
-                   sub: L("비워두면 ARCA라고 불러요.", "Leave it empty and I'm ARCA."),
+                   sub: L("비워두면 Arca라고 불러요.", "Leave it empty and I'm Arca."),
                    cta: L("이 이름으로 할게요", "That's my name"), action: action) {
             VStack(spacing: 24) {
                 ArcaMascot.full.image(width: 140)
-                OnboardingField(text: $name, prompt: "ARCA", focused: focused, onSubmit: action)
+                OnboardingField(text: $name, prompt: "Arca", focused: focused, onSubmit: action)
             }
         }
     }
@@ -244,7 +259,9 @@ private struct MicPage: View {
     var body: some View {
         OneJobPage(title: L("마이크를 켜주세요", "Turn on the mic"),
                    sub: L("녹음은 누를 때만 시작해요.", "Recording starts only when you tap."),
-                   cta: asked ? L("다음", "Next") : L("마이크 허용하기", "Allow mic"), action: action) {
+                   // App Review 5.1.1(iv): the pre-permission button reads
+                   // Continue and always leads straight to the system prompt.
+                   cta: L("계속", "Continue"), action: action) {
             Image(systemName: "mic.fill")
                 .font(.system(size: 64, weight: .regular))
                 .foregroundStyle(ArcaTheme.ember)
@@ -263,9 +280,10 @@ private struct CalendarPage: View {
     var body: some View {
         OneJobPage(title: L("캘린더를 연결해주세요", "Connect your calendar"),
                    sub: L("메일에 온 일정은 묻지 않고 바로 넣어둘게요.", "Dates from your mail go straight in, no questions."),
-                   cta: asked ? L("다음", "Next") : L("아이폰 캘린더 연결하기", "Connect iPhone Calendar"),
-                   action: connect,
-                   secondary: asked ? nil : (L("나중에 할게요", "Later"), action)) {
+                   // App Review 5.1.1(iv): Continue, no skip — the system
+                   // prompt is where the user says yes or no.
+                   cta: L("계속", "Continue"),
+                   action: connect) {
             Image(systemName: "calendar.badge.checkmark")
                 .font(.system(size: 64, weight: .regular))
                 .foregroundStyle(ArcaTheme.ember)
@@ -282,16 +300,56 @@ private struct CalendarPage: View {
     }
 }
 
-// MARK: - Page 7 · ready
+// MARK: - Page 7 · Action Button
 
-private struct CreditPage: View {
+/// Optional. Apple lets no app assign the Action Button itself, so this is the
+/// shortest honest path: a looping coach mark, then one tap into Settings.
+private struct ActionButtonPage: View {
     let action: () -> Void
 
     var body: some View {
+        OneJobPage(title: L("동작 버튼에 연결할까요?", "Put Arca on the Action Button?"),
+                   sub: L("누르고 말하면 앱을 열지 않아도 대답해요. 잠금 화면에서도요.",
+                          "Press and talk. Arca answers without opening the app, even locked."),
+                   cta: L("설정 열기", "Open Settings"),
+                   action: { ActionButtonSetup.openSettings(); UserDefaults.standard.set(true, forKey: "arca.actionButtonCard.dismissed"); action() },
+                   secondary: (L("나중에 할게요", "Later"), action)) {
+            VStack(spacing: 16) {
+                ActionButtonCoach()
+                GetShortcutButton()
+            }
+        }
+    }
+}
+
+// MARK: - Page 8 · ready
+
+private struct CreditPage: View {
+    let action: () -> Void
+    @State private var connecting = false
+    @State private var failed = false
+
+    var body: some View {
         OneJobPage(title: L("준비됐어요", "You're all set"),
-                   sub: L("녹음은 무제한이에요. 비용은 ARCA가 내요.", "Recording is unlimited. ARCA pays for it."),
-                   cta: L("첫 녹음 하기", "Make your first recording"), action: action) {
+                   sub: failed
+                    ? L("Arca Cloud에 연결하지 못했어요. 다시 시도하거나 나중에 설정할 수 있어요.",
+                        "Couldn't connect to Arca Cloud. Try again or set it up later.")
+                    : L("Arca Cloud를 설정하면 무료 한도 안에서 대화와 회의 요약을 쓸 수 있어요. 설정하지 않아도 녹음과 기기 받아쓰기는 쓸 수 있어요.",
+                        "Set up Arca Cloud for chat and meeting notes within the free limits. You can record and transcribe on your device without setting up Cloud."),
+                   cta: connecting ? L("연결하는 중", "Connecting") : L("Arca Cloud 설정", "Set up Arca Cloud"),
+                   ctaDisabled: connecting, action: connect,
+                   secondary: connecting ? nil : (L("나중에 설정", "Set up later"), action)) {
             ArcaMascot.full.image(width: 180)
+        }
+    }
+
+    private func connect() {
+        connecting = true
+        Task {
+            let connected = await CloudModelSetup.authorize()
+            connecting = false
+            failed = !connected
+            if connected { action() }
         }
     }
 }

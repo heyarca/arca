@@ -16,7 +16,7 @@ struct VitalsWidget: Widget {
                     Color(red: 0.03, green: 0.05, blue: 0.09)
                 }
         }
-        .configurationDisplayName("ARCA")
+        .configurationDisplayName("Arca")
         .description(widgetDescription)
         .supportedFamilies([
             .systemSmall, .systemMedium,
@@ -76,11 +76,11 @@ enum WidgetCopy {
     static var readyLabel: String { pick("몰입하기 좋아요", "Ready to focus") }
     static var noData: String { pick("아직 측정하지 않았어요", "Not measured yet") }
     static var connectHint: String {
-        pick("ARCA에서 건강을 연결해 주세요", "Open ARCA to connect Health")
+        pick("Arca에서 건강을 연결해 주세요", "Open Arca to connect Health")
     }
     static var nextWindow: String { pick("다음 골든타임", "Next good hour") }
     static var thisWeek: String { pick("이번 주 몰입", "Focus this week") }
-    static var absorbed: String { pick("ARCA가 막은 방해", "Interruptions blocked") }
+    static var absorbed: String { pick("Arca가 막은 방해", "Interruptions blocked") }
     static var focusDepth: String { pick("몰입 깊이", "Focus depth") }
     static var readiness: String { pick("몰입 준비도", "Readiness") }
 
@@ -227,7 +227,7 @@ struct VitalsWidgetView: View {
                 Image(systemName: "bolt.heart.fill")
                     .font(.system(size: 10))
                 Text(snapshot.map { $0.isLive ? WidgetCopy.focusDepth : WidgetCopy.readiness }
-                     ?? "ARCA")
+                     ?? "Arca")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
             }
             Text(snapshot?.ringScore.map { "\($0) · \(snapshot?.label ?? "")" }

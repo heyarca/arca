@@ -102,7 +102,15 @@ describe("syncPairings", () => {
         init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
       })) as unknown as typeof fetch;
     const { store, rows } = memoryStore();
-    const out = await syncPairings(ME, () => fetchMyOwners("p", { baseUrl: "http://relay.test", fetchImpl: hang, timeoutMs: 50 }), store);
+    // AbortSignal.timeout uses an unref'ed timer; keep Node alive while this
+    // fake fetch waits, as a real network socket would.
+    const keepAlive = setTimeout(() => {}, 1000);
+    let out;
+    try {
+      out = await syncPairings(ME, () => fetchMyOwners("p", { baseUrl: "http://relay.test", fetchImpl: hang, timeoutMs: 50 }), store);
+    } finally {
+      clearTimeout(keepAlive);
+    }
     assert.equal(out, null);
     assert.equal(rows.size, 0);
   });

@@ -6,6 +6,10 @@ import UIKit
 import AppKit
 #endif
 
+extension Color {
+    static var petOrnamentInk: Color { ArcaTheme.ink }
+}
+
 // Adaptive colors for light and dark appearances.
 enum ArcaTheme {
     static let bg = Color.adaptive(light: 0xFFFFFF, dark: 0x101113)
@@ -92,6 +96,21 @@ extension Color {
                   blue: Double(hex & 0xFF) / 255,
                   opacity: opacity)
     }
+}
+
+// Compatibility tokens for mac-sync surfaces not redesigned in PR #13.
+enum ChatInk {
+    static let primary = ArcaTheme.ink
+    static let secondary = ArcaTheme.dim
+    static let tertiary = ArcaTheme.mute
+    static let muted = ArcaTheme.faint
+    static let accent = ArcaTheme.ember
+    static let onAccent = Color.black
+}
+
+enum ChatType {
+    static let body = ArcaFont.font(16)
+    static let small = ArcaFont.font(13)
 }
 
 // MARK: - Spacing / radius

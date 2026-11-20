@@ -9,13 +9,17 @@ public struct GitHubRelay: Sendable {
     let repo: String
 
     /// nil when the device has no relay token/repo configured.
-    public init?() {
-        guard let token = KeychainStore.get(.github), !token.isEmpty,
-              let repo = UserDefaults.standard.string(forKey: "relayRepo"), !repo.isEmpty
+    public init?(accountId: String = AccountStore.currentAccountId()) {
+        guard let token = KeychainStore.get(.github, accountId: accountId), !token.isEmpty,
+              let repo = UserDefaults.standard.string(forKey: AccountDefaults.key("relayRepo", accountId: accountId)),
+              !repo.isEmpty
         else { return nil }
         self.token = token
         self.repo = repo
     }
+
+    /// GitHub owner/repository names are case-insensitive.
+    public var repositoryScope: String { repo.lowercased() }
 
     public struct Remote<T: Codable & Sendable>: Sendable {
         public var value: T?
@@ -80,20 +84,37 @@ public struct GitHubRelay: Sendable {
 
     /// Fetches and decodes a JSON file from the repo (value nil on 404).
     public func pull<T: Codable & Sendable>(_ type: T.Type, path: String) async throws -> Remote<T> {
+        let remote = try await pullRawWithSha(path: path)
+        guard let blob = remote.data else { return Remote(value: nil, sha: remote.sha) }
+        let value = try Self.decoder().decode(T.self, from: blob)
+        return Remote(value: value, sha: remote.sha)
+    }
+
+    /// A file's bytes and blob sha, undecoded (both nil on 404) — for files
+    /// with their own encoding rules, like `chat-projects.json`.
+    public func pullRawWithSha(path: String) async throws -> (data: Data?, sha: String?) {
         let (data, response) = try await URLSession.shared.data(for: request(path))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 404 { return Remote(value: nil, sha: nil) }
+        if status == 404 { return (nil, nil) }
         guard (200..<300).contains(status) else {
             throw RelayError.api(status, String(data: data, encoding: .utf8) ?? "")
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let sha = json["sha"] as? String,
-              let b64 = (json["content"] as? String)?
-                  .replacingOccurrences(of: "\n", with: ""),
-              let blob = Data(base64Encoded: b64)
+              let sha = json["sha"] as? String
         else { throw RelayError.api(status, "unexpected contents payload") }
-        let value = try Self.decoder().decode(T.self, from: blob)
-        return Remote(value: value, sha: sha)
+        let blob: Data
+        if let b64 = (json["content"] as? String)?.replacingOccurrences(of: "\n", with: ""),
+           !b64.isEmpty, let inline = Data(base64Encoded: b64) {
+            blob = inline
+        } else if let raw = try await pullRaw(path: path) {
+            // Over 1 MiB the contents API answers `encoding: "none"` with an
+            // empty body. Throwing here used to abort the whole sync, so one
+            // fat tasks.json stopped every recording from leaving the phone.
+            blob = raw
+        } else {
+            throw RelayError.api(status, "unexpected contents payload")
+        }
+        return (blob, sha)
     }
 
     /// Fetches a file's raw bytes (nil on 404). Uses the raw media type so

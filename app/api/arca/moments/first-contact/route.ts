@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { compatClient } from "@/lib/anthropic-compat";
 
 import { resolveIdentity } from "@/lib/arca/identity";
-import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
+import { reserveQuota } from "@/lib/arca/quota";
+import { finishUsageAttempt } from "@/lib/arca/usage";
 import { openAiKey } from "@/lib/config";
 import {
   buildFirstContactMoment,
@@ -42,12 +43,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
 
-  const quotaSubject = await resolveQuotaSubject(identity);
-  const denial = await checkQuota(quotaSubject);
-  if (denial) {
-    return NextResponse.json(quotaDenialResponseBody(denial), { status: 429 });
-  }
-
   let body: FirstContactBody;
   try {
     body = (await request.json()) as FirstContactBody;
@@ -65,6 +60,9 @@ export async function POST(request: NextRequest) {
   const key = openAiKey();
   const hook = pickHook(signals, new Date());
   if (key && body.polish === true && hook) {
+    const admission = await reserveQuota(identity, { kind: "chat" });
+    if ("response" in admission) return admission.response;
+    const { attempt } = admission;
     try {
       const client = compatClient();
       const response = await client.messages.create({
@@ -74,6 +72,11 @@ export async function POST(request: NextRequest) {
         messages: [
           { role: "user", content: buildFirstContactUserMessage({ name, hook, commitment: moment.commitment, lang }) },
         ],
+      });
+      await finishUsageAttempt(attempt, {
+        ok: true, model: response.model,
+        inputTokens: response.usage.input_tokens,
+        outputTokens: response.usage.output_tokens,
       });
       const text = response.content
         .filter((block: { type: string }) => block.type === "text")
@@ -90,6 +93,7 @@ export async function POST(request: NextRequest) {
         provider = "claude";
       }
     } catch {
+      await finishUsageAttempt(attempt, { ok: false, error: "polish failed" });
       // Fall through to the deterministic message — a first hello that
       // arrives beats a polished one that doesn't.
     }

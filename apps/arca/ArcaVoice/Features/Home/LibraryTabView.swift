@@ -116,9 +116,9 @@ struct LibraryTabView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { inbox.refresh() }
+            if !SidebarFixtureMode.isActive, phase == .active { inbox.refresh() }
         }
-        .task { inbox.refresh() }
+        .task { if !SidebarFixtureMode.isActive { inbox.refresh() } }
         .safeAreaInset(edge: .bottom) {
             if let item = inbox.offering {
                 SharedOfferBanner(

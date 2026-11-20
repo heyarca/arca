@@ -114,15 +114,53 @@ public enum ArcaCloud {
         return id
     }
 
-    /// True when the app can reach a model afterwards (own key, invite, or a
-    /// fresh free-tier grant). Safe to call on every launch — it's a no-op once
-    /// anything is configured, and a failure just leaves things as they were.
+    /// Use only after a user explicitly asks to use ARCA Cloud. Enrollment
+    /// may mint a device credential; passive startup or reads must not call it.
+    /// An unavailable renewal never erases an existing grant.
     @discardableResult
-    public static func enrollIfNeeded() async -> Bool {
-        if inviteToken != nil { return true }
+    public static func enrollIfNeeded(refreshProviderGrant: Bool = false) async -> Bool {
+        // A personal invite is never touched. Sending the existing free grant
+        // lets the server distinguish a renewal from a fresh enrollment.
+        if let token = inviteToken {
+            guard isFreeTier, refreshProviderGrant || freeGrantNeedsRenewal(token) else { return true }
+            if await enroll() { return true }
+            return !freeGrantExpired(token)
+        }
         if KeychainStore.get(.anthropic)?.isEmpty == false { return true }
-        var request = URLRequest(url: baseURL.appendingPathComponent("enroll"))
+        return await enroll()
+    }
+
+    public static let freeGrantRenewalWindow: TimeInterval = 30 * 86_400
+
+    public static func freeGrantExpiry(_ code: String) -> Date? {
+        let parts = code.split(separator: ".")
+        guard parts.count >= 3, let exp = TimeInterval(parts[parts.count - 2]) else { return nil }
+        return Date(timeIntervalSince1970: exp)
+    }
+
+    public static func freeGrantNeedsRenewal(_ code: String, now: Date = .now) -> Bool {
+        guard let expiry = freeGrantExpiry(code) else { return false }
+        return expiry.timeIntervalSince(now) < freeGrantRenewalWindow
+    }
+
+    public static func freeGrantExpired(_ code: String, now: Date = .now) -> Bool {
+        guard let expiry = freeGrantExpiry(code) else { return false }
+        return expiry <= now
+    }
+
+    private static func enroll() async -> Bool {
+        let accountId = AccountStore.currentAccountId()
+        let existing = inviteToken
+        let url = baseURL.appendingPathComponent("enroll")
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        guard ArcaCloudProofTransport.matches(request, scope: .enroll),
+              let proof = await ArcaCloudAccount.linkCode(),
+              AccountStore.currentAccountId() == accountId, inviteToken == existing,
+              ArcaCloudAccount.storedToken == proof, !Task.isCancelled else { return false }
+        if let existing {
+            request.setValue(existing, forHTTPHeaderField: "x-arca-token")
+        }
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.timeoutInterval = 15
         #if os(macOS)
@@ -136,14 +174,29 @@ public enum ArcaCloud {
             return false
         }
         do {
-            let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+            let (data, response) = try await ArcaCloudProofTransport.enroll(request, body: payload, proof: proof)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let code = json["code"] as? String else { return false }
-            return setInviteToken(code) != nil
+            return acceptEnrollmentCode(code, accountId: accountId, previousGrant: existing,
+                                        proof: proof, currentProof: ArcaCloudAccount.storedToken)
         } catch {
             return false
         }
+    }
+
+    /// Accept only if the initiating account and its prior grant are still active.
+    static func acceptEnrollmentCode(_ code: String, accountId: String, previousGrant: String?,
+                                     proof: String, currentProof: String?, defaults: UserDefaults = .standard) -> Bool {
+        let key = AccountDefaults.key(inviteKey, accountId: accountId)
+        let stored = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existing = stored?.isEmpty == false ? stored : nil
+        guard let email = email(fromInvite: code), email.hasSuffix("@arca.device"),
+              AccountStore.currentAccountId(defaults: defaults) == accountId,
+              existing == previousGrant, currentProof == proof, !Task.isCancelled
+        else { return false }
+        defaults.set(code, forKey: key)
+        return true
     }
 
     /// The same derivation the server uses: one connector identity per email.

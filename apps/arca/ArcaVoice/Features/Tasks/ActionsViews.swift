@@ -111,9 +111,13 @@ struct ActionsNeedsYouCard: View {
                      emphasis: p.sourceRaw == "gmail" ? ChatDraftLabels.reviewEmail
                         : ChatDraftLabels.review) { onEvent(.reviewProposal(p)) }
             }
+        case .draftTask(let t) where t.isMacMiniHandoff:
+            pill(emphasis: L("결과 보기", "View report")) { onEvent(.openTask(t)) }
         case .draftTask(let t):
             pill(muted: ChatDraftLabels.status + " · ",
                  emphasis: ChatDraftLabels.review) { onEvent(.reviewTask(t)) }
+        case .failedTask(let t) where ActionsTaskInfo.hasUnconfirmedDelivery(t) || t.isMacMiniHandoff:
+            pill(emphasis: L("자세히 보기", "View details")) { onEvent(.openTask(t)) }
         case .failedTask(let t):
             pill(muted: nil, emphasis: L("다시 시도", "Try again")) { retry(t) }
         case .manualTask(let t):
@@ -174,7 +178,8 @@ struct ActionsTaskMenu: View {
         Button { onEvent(.openTask(task)) } label: {
             Label(L("자세히 보기", "Details"), systemImage: "info.circle")
         }
-        if task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task)) {
+        if !task.isMacMiniHandoff, !ActionsTaskInfo.hasUnconfirmedDelivery(task),
+           task.state == .needsUser || (task.state == .failed && ActionsTaskInfo.hasDraftInLatestRun(task)) {
             Button { onEvent(.reviewTask(task)) } label: {
                 Label(L("초안 검토", "Review draft"), systemImage: "envelope.open")
             }
@@ -345,10 +350,10 @@ struct ActionsWorkingRow: View {
     private var statusLine: some View {
         switch task.state {
         case .running:
-            Text(L("ARCA가 처리하는 중이에요", "ARCA is working on it"))
+            Text(L("Arca가 처리하는 중이에요", "Arca is working on it"))
                 .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
         case .tossed:
-            Text(L("맥으로 보냈어요. 맥의 ARCA가 처리해요.", "Sent to your Mac. ARCA will run it there."))
+            Text(L("맥으로 보냈어요. 맥의 Arca가 처리해요.", "Sent to your Mac. Arca will run it there."))
                 .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
         default:
             if let plan = ActionsTaskInfo.planLine(task) {
@@ -376,7 +381,6 @@ struct ActionsAskRow: View {
                 arcaImpact(.rigid)
                 #endif
                 BrainClient.track("proposal_rejected")
-                Self.report("rejected", task)
                 task.actionKind = .manual
                 task.autonomyRationale = L("직접 하기로 했어요.", "You're handling this one.")
                 task.touch()
@@ -398,7 +402,6 @@ struct ActionsAskRow: View {
                 arcaImpact(.medium)
                 #endif
                 BrainClient.track("proposal_approved")
-                Self.report("approved", task)
                 TaskEngine.shared.toss(task, approved: true)
             } label: {
                 Text(L("맡길게요", "Go ahead"))
@@ -422,12 +425,6 @@ struct ActionsAskRow: View {
         guard asked.insert(task.uid.uuidString).inserted else { return }
         UserDefaults.standard.set(Array(asked.suffix(500)), forKey: key)
         BrainClient.track("proposal_shown")
-        report("shown", task)
-    }
-
-    static func report(_ phase: String, _ task: TodoTask) {
-        Analytics.proposal(phase, id: task.uid, kind: task.actionKindRaw, title: task.title,
-                           source: task.sourceRaw, since: task.createdAt)
     }
 }
 
@@ -478,6 +475,12 @@ enum ActionsTaskInfo {
     }
 
     @MainActor
+    static func hasUnconfirmedDelivery(_ task: TodoTask) -> Bool {
+        let last = currentSteps(task).last?.kind
+        return last == .sending || last == .sendUnconfirmed
+    }
+
+    @MainActor
     static func hasDraftInLatestRun(_ task: TodoTask) -> Bool {
         guard task.resultMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return false }
         let allSteps = loggedSteps(task)
@@ -516,7 +519,8 @@ enum ActionsTaskInfo {
     /// an earlier run. In TaskDesk a `.draft` writes a draft and a run's `.done`
     /// a report; a run's `.failed` writes a diagnostic. An approval (a run that
     /// already holds a `.draft`) writes nothing when it fails and appends send
-    /// evidence when it succeeds. Plan and step lines never write.
+    /// evidence when it succeeds. Sending and unconfirmed-delivery steps only
+    /// change status; the stored draft retains its original provenance.
     ///
     /// A quick run (`TaskEngine.toss`) writes the result but logs nothing, so a
     /// stop or relaunch can land on a run the log never opened. A desk run is
@@ -538,7 +542,7 @@ enum ActionsTaskInfo {
             case .interrupted where previous == .plan || previous == .step: continue
             case .cancelled where previous == .plan || previous == .step || previous == .draft: continue
             case .interrupted, .cancelled: return false
-            case .plan, .step: continue
+            case .plan, .step, .sending, .sendUnconfirmed: continue
             }
         }
         return false

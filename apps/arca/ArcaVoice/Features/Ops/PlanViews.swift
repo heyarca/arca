@@ -228,8 +228,8 @@ struct CalendarConnectView: View {
                 working = true
                 let granted = await connection.connectApple()
                 working = false
-                note = granted ? nil : L("설정 > ARCA > 캘린더에서 '전체 접근'을 켜주세요.",
-                                         "Turn on Full Access in Settings > ARCA > Calendars.")
+                note = granted ? nil : L("설정 > Arca > 캘린더에서 '전체 접근'을 켜주세요.",
+                                         "Turn on Full Access in Settings > Arca > Calendars.")
             }, connectGoogle: {
                 if connection.googleConnected { connection.useGoogle(); return }
                 await connectGoogle()
@@ -251,12 +251,12 @@ struct CalendarConnectView: View {
                    detail: L("이 기기의 캘린더에 넣고, 겹치는 일정이 있는지 읽어요.",
                              "Adds to this device's calendar and checks it for overlaps."),
                    active: connection.provider == .apple && connection.appleConnected,
-                   cta: connection.appleCanRead ? L("이걸로 쓸게요", "Use this") : L("연결하기", "Connect")) {
+                   cta: connection.appleCanRead ? L("이걸로 쓸게요", "Use this") : L("계속", "Continue")) {
                 working = true
                 let granted = await connection.connectApple()
                 working = false
-                note = granted ? nil : L("설정 > ARCA > 캘린더에서 '전체 접근'을 켜주세요.",
-                                         "Turn on Full Access in Settings > ARCA > Calendars.")
+                note = granted ? nil : L("설정 > Arca > 캘린더에서 '전체 접근'을 켜주세요.",
+                                         "Turn on Full Access in Settings > Arca > Calendars.")
             }
 
             option(symbol: "g.circle.fill", title: L("Google 캘린더", "Google Calendar"),
@@ -379,7 +379,7 @@ struct MacCalendarConnectContent: View {
                    detail: L("이 기기의 캘린더에 넣고, 겹치는 일정이 있는지 읽어요.",
                              "Adds to this device's calendar and checks it for overlaps."),
                    active: appleActive,
-                   cta: appleCanRead ? L("이걸로 쓸게요", "Use this") : L("연결하기", "Connect"),
+                   cta: appleCanRead ? L("이걸로 쓸게요", "Use this") : L("계속", "Continue"),
                    action: connectApple)
             option(symbol: "g.circle.fill", title: L("Google 캘린더", "Google Calendar"),
                    detail: L("Google 계정의 기본 캘린더에 넣어요.", "Adds to your Google account's primary calendar."),

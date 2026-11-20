@@ -48,15 +48,28 @@ final class RecordingActivityController {
         }
     }
 
-    private func send(_ state: RecordingActivityAttributes.ContentState) {
+    /// `alert` expands the island (and lights the Lock Screen) for this update.
+    private func send(_ state: RecordingActivityAttributes.ContentState, alert: String? = nil) {
         let previous = chain
         let target = activity
         chain = Task { @MainActor in
             await previous?.value
             guard !Task.isCancelled, let target, Self.isAlive(target) else { return }
             await target.update(ActivityContent(
-                state: state, staleDate: LiveActivityPlanner.staleDate(recording: state.isRecording)))
+                state: state, staleDate: LiveActivityPlanner.staleDate(recording: state.isRecording)),
+                alertConfiguration: alert.map { Self.alert($0) })
         }
+    }
+
+    private static func alert(_ body: String) -> AlertConfiguration {
+        AlertConfiguration(title: "Arca", body: LocalizedStringResource(stringLiteral: body), sound: .default)
+    }
+
+    /// A recording started without the app on screen (Action Button, Control,
+    /// Back Tap): pop the island open once so the user sees it took.
+    func announceListening() {
+        guard let activity, Self.isAlive(activity), activity.content.state.isRecording else { return }
+        send(activity.content.state, alert: L("Arca가 듣고 있어요!", "Arca is listening!"))
     }
 
     private static func isAlive(_ activity: Activity<RecordingActivityAttributes>) -> Bool {
@@ -154,7 +167,7 @@ final class RecordingActivityController {
             send(state)
             return
         }
-        request(state, title: "ARCA")
+        request(state, title: "Arca")
     }
 
     private func request(_ state: RecordingActivityAttributes.ContentState, title: String) {
@@ -208,7 +221,7 @@ final class RecordingActivityController {
             lastRequestAttempt = .now
             request(RecordingActivityAttributes.ContentState(
                 mode: "recording", startedAt: startedAt, isPaused: isPaused,
-                segmentCount: segmentCount), title: "ARCA")
+                segmentCount: segmentCount), title: "Arca")
             return
         }
         // Each update pushes the stale date out, so only send them when
@@ -224,13 +237,13 @@ final class RecordingActivityController {
 
     /// A transient life sign in the island while ARCA works — reverts to the
     /// resting line after `seconds`. No-op during a recording.
-    func note(_ text: String, for seconds: TimeInterval = 10) {
+    func note(_ text: String, for seconds: TimeInterval = 10, alert: Bool = false) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         reconcile()
         if activity == nil { startCompanion() }
         guard let activity, !activity.content.state.isRecording else { return }
         noteTask?.cancel()
-        send(resting(detail: String(text.prefix(80))))
+        send(resting(detail: String(text.prefix(80))), alert: alert ? String(text.prefix(80)) : nil)
         noteTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled,

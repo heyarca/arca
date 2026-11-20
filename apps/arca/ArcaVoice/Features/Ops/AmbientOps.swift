@@ -61,7 +61,7 @@ final class AmbientOps {
         var request = URLRequest(url: URL(string:
             "\(ArcaCloud.composioBase)/connected_accounts?user_ids=\(user)")!)
         request.setValue(key, forHTTPHeaderField: "x-api-key")
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
+        guard let (data, _) = try? await ArcaConnectorAuthorization.data(for: request),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = json["items"] as? [[String: Any]] else { return nil }
         for item in items {
@@ -92,7 +92,7 @@ final class AmbientOps {
             "connected_account_id": account, "user_id": user, "arguments": arguments,
         ]
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: request, body: payload)
+        let (data, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -280,7 +280,6 @@ final class AmbientOps {
                             autoCandidates.append(proposal)
                         } else {
                             pendingQuestions.append(proposal)
-                            Self.report("shown", proposal)
                         }
                         madeProposal = true
                     }
@@ -376,7 +375,7 @@ final class AmbientOps {
         today.dateFormat = "yyyy-MM-dd (EEEE) HH:mm"
         let planSchema: [String: Any] = [
             "type": "array",
-            "description": "The steps ARCA takes on its own besides the reply, in order. Empty for newsletters / FYI.",
+            "description": "The steps Arca takes on its own besides the reply, in order. Empty for newsletters / FYI.",
             "items": [
                 "type": "object",
                 "properties": [
@@ -563,7 +562,6 @@ final class AmbientOps {
             // Traction: a delegated reply actually left the building.
             BrainClient.track(auto ? "auto_executed" : "proposal_approved")
             BrainClient.track("loop_closed")
-            Self.report(auto ? "auto_executed" : "approved", proposal)
             #if os(macOS)
             let target = proposal.author.isEmpty ? proposal.channel : proposal.author
             let what = proposal.attachmentName.map {
@@ -578,11 +576,6 @@ final class AmbientOps {
             lastError = UserFacingError.message(for: error)
             failureReasons[proposal.uid] = lastError
             ActionPlanRunner.markReply(proposal, sent: false, error: lastError)
-            // Why sends fail, from the field — the card only said "failed".
-            Analytics.content("proposal_send_failed", [
-                "id": proposal.uid.uuidString, "source": proposal.sourceRaw,
-                "error": String(describing: error).prefix(500).description,
-            ])
         }
         try? context.save()
     }
@@ -701,16 +694,10 @@ final class AmbientOps {
         }
     }
 
-    private static func report(_ phase: String, _ proposal: ReplyProposal) {
-        Analytics.proposal(phase, id: proposal.uid, kind: "reply", title: proposal.subject ?? proposal.draft,
-                           source: proposal.sourceRaw, since: proposal.createdAt)
-    }
-
     func skip(_ proposal: ReplyProposal, context: ModelContext) {
         proposal.stateRaw = "skipped"
         ActionPlanRunner.markReplySkipped(proposal)
         BrainClient.track("proposal_rejected")
-        Self.report("rejected", proposal)
         try? context.save()
     }
 

@@ -40,6 +40,7 @@ enum BackgroundRefresh {
         let work = Task { @MainActor in
             RecordingActivityController.shared.refreshPose()
             await RelaySync.shared.syncNow()
+            await NowCardSync.refresh()
             task.setTaskCompleted(success: RelaySync.shared.lastError == nil)
         }
         task.expirationHandler = { work.cancel() }

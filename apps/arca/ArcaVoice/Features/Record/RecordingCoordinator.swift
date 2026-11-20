@@ -120,7 +120,6 @@ final class RecordingCoordinator {
     /// transcriber counts from 0 again.
     private var segmentOffset: TimeInterval = 0
     private var segmentFlushTask: Task<Void, Never>?
-
     /// Utterances buffered before a write, and the deadline that flushes a
     /// partial batch. A kill then costs a few seconds of transcript instead of
     /// the whole session, without touching SwiftData on every word.

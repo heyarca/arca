@@ -7,6 +7,9 @@ import UIKit
 
 @main
 struct ArcaVoiceApp: App {
+    // The database stays tied to this account until relaunch, even after a
+    // different account is selected in Settings.
+    nonisolated static let activeAccountId = AccountStore.currentAccountId()
     let container: ModelContainer
     @State private var language = ArcaLanguage.shared
     #if os(macOS)
@@ -24,12 +27,40 @@ struct ArcaVoiceApp: App {
             MainActor.assumeIsolated { ChatTaskPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
             exit(0)
         }
+        // `-arcaRenderChatSidebar <dir>`: the Mac chat column with projects, then quit.
+        if let flag = args.firstIndex(of: "-arcaRenderChatSidebar"), args.indices.contains(flag + 1) {
+            URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
+            MainActor.assumeIsolated { MacChatSidebarPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
+            exit(0)
+        }
+        #endif
+        #if DEBUG
+        if SidebarFixtureMode.isActive {
+            URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
+            container = try! Self.makeFixtureContainer()
+            MainActor.assumeIsolated {
+                #if os(iOS) && targetEnvironment(simulator)
+                if SidebarFixtureURLProtocol.assertNoRequests {
+                    // Exercise the disk-backed save path with a fake invite
+                    // supplied by XCTest, without using the live sidecar.
+                    precondition(ArcaCloud.inviteToken != nil, "Missing sidebar test credential")
+                    let scratch = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("arca-sidebar-fixture-\(UUID())", isDirectory: true)
+                    ChatProjectsStore.override = ChatProjectsStore(
+                        fileURL: scratch.appendingPathComponent("chat-projects.json"), deviceId: "fixture")
+                    return
+                }
+                #endif
+                ChatProjectsStore.override = ChatProjectsStore(persists: false)
+            }
+            return
+        }
         #endif
         do {
             container = try Self.makeContainer()
         } catch {
             NSLog("[ArcaVoice] persistent store failed, falling back to in-memory store: %@", "\(error)")
-            AppServices.shared.startupNotice = L("저장된 데이터를 열지 못해서 임시 공간으로 실행했어요. 앱을 다시 켜주세요.", "Couldn't open your saved data, so ARCA is using temporary storage. Restart the app.")
+            AppServices.shared.startupNotice = L("저장된 데이터를 열지 못해서 임시 공간으로 실행했어요. 앱을 다시 켜주세요.", "Couldn't open your saved data, so Arca is using temporary storage. Restart the app.")
             do {
                 let schema = Schema([
                     RecordingSession.self,
@@ -97,7 +128,7 @@ struct ArcaVoiceApp: App {
 
         #if os(macOS)
         // The chat in its own window — opened from the floating ARCA.
-        Window(L("ARCA 채팅", "ARCA Chat"), id: "arca-chat") {
+        Window(L("Arca 채팅", "Arca Chat"), id: "arca-chat") {
             ChatWindowView()
                 .id(language.generation)
         }
@@ -109,8 +140,30 @@ struct ArcaVoiceApp: App {
         #endif
     }
 
+    #if DEBUG
+    private static func makeFixtureContainer() throws -> ModelContainer {
+        let schema = Schema([
+            RecordingSession.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self, SessionNote.self,
+            TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self,
+        ])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        #if os(iOS) && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureReplyNotice") {
+            try MainActor.assumeIsolated {
+                let reply = ReplyProposal(source: "gmail", channel: "juniper@example.invalid", author: "Juniper",
+                    original: "Fictional follow-up", draft: "This fixture never sends a message.")
+                reply.subject = "Fictional follow-up"
+                container.mainContext.insert(reply)
+                try container.mainContext.save()
+            }
+        }
+        #endif
+        return container
+    }
+    #endif
+
     private static func makeContainer() throws -> ModelContainer {
-        let accountId = AccountStore.currentAccountId()
+        let accountId = activeAccountId
         if AccountStore.isDefault(accountId) {
             #if ARCA_TEST_BUILD || ARCA_BETA
             // 테스트/베타 앱은 본편의 default.store를 절대 공유하지 않는다 —
@@ -191,6 +244,39 @@ struct ArcaVoiceApp: App {
     }
 }
 
+/// The sidebar render/simulator path is an in-memory launch, not a setting
+/// that can change a production build's behavior.
+enum SidebarFixtureMode {
+    static let isActive: Bool = {
+        #if DEBUG && os(macOS)
+        let flags = ["-arcaRenderChatSidebar", "-arcaSidebarFixture", "-arcaSidebarSuggest"]
+        #elseif DEBUG && targetEnvironment(simulator)
+        let flags = ["-arcaUITestFixture", "-arcaSidebarFixture", "-arcaSidebarSuggest"]
+        #else
+        let flags: [String] = []
+        #endif
+        return ProcessInfo.processInfo.arguments.contains { flags.contains($0) }
+    }()
+}
+
+#if DEBUG
+/// Fail closed for shared URLSession calls if a preview view accidentally
+/// reaches a live HTTP client. Background services are not configured at all.
+private final class SidebarFixtureURLProtocol: URLProtocol {
+    static let assertNoRequests = ProcessInfo.processInfo.arguments.contains("-arcaAssertNoSidebarHTTP")
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.scheme == "http" || request.url?.scheme == "https"
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        precondition(!Self.assertNoRequests, "The isolated sidebar exchange attempted an HTTP request")
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
+}
+#endif
+
 #if os(iOS)
 /// Exists for exactly one reason SwiftUI cannot express: a background
 /// `URLSession` reports completions it finished while the app was suspended (or
@@ -202,7 +288,7 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        guard identifier == BackgroundUploader.sessionIdentifier else {
+        guard !SidebarFixtureMode.isActive, identifier == BackgroundUploader.sessionIdentifier else {
             completionHandler()
             return
         }

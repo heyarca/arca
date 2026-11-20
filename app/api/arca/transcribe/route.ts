@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { resolveIdentity } from "@/lib/arca/identity";
-import { authorizeInvite } from "@/lib/cloud";
-import { meterCloud } from "@/lib/cloud-meter";
-import { checkQuota, quotaDenialResponseBody, resolveQuotaSubject } from "@/lib/arca/quota";
-import { record } from "@/lib/arca/usage";
+import { authorizeProvider } from "@/lib/arca/provider-grants";
+import { admitInviteTranscription } from "@/lib/arca/monthly-limits";
+import { MAX_AUDIO_UPLOAD } from "@/lib/arca/canonical-audio";
+import { dispatchMeteredAudio } from "@/lib/arca/metered-audio";
+import { reserveQuota } from "@/lib/arca/quota";
+import { finishUsageAttempt } from "@/lib/arca/usage";
 import { elevenLabsKey, elevenLabsModel, openAiKey } from "@/lib/config";
 import { sanitizeKeyterms, scribeSegments, type AppSegment, type ScribeWord } from "@/lib/transcription/scribe-segments";
 
@@ -16,7 +18,7 @@ export const maxDuration = 300;
  * Vercel refuses request bodies over 4.5MB before this code runs, so the app
  * sends ~5-minute 32kbps chunks (~1.2MB) cut at pauses (`SpeechChunker.swift`).
  */
-const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_BYTES = MAX_AUDIO_UPLOAD;
 
 /**
  * Transcription proxy.
@@ -42,28 +44,15 @@ export async function POST(request: NextRequest) {
   // same credential the Anthropic and Composio proxies take — that is how the
   // cloud pass works for people who own no OpenAI key.
   const identity = await resolveIdentity(request);
-  const invite = identity ? null : authorizeInvite(request);
+  // A logged-in tenant keeps its organization quota. A device credential
+  // alongside a grant is optional entitlement proof, not a second meter.
+  const invite = identity?.kind === "tenant" ? null : authorizeProvider(request);
   if (!identity && !invite) {
     return NextResponse.json({ error: "Unknown device." }, { status: 401 });
   }
-  const deviceId = identity?.kind === "device" ? identity.deviceId : identity?.deviceId ?? undefined;
-  const organizationId = identity?.kind === "tenant" ? identity.organizationId : undefined;
-  const userId = identity?.kind === "tenant" ? identity.userId : undefined;
-
-  if (identity) {
-    const quotaSubject = await resolveQuotaSubject(identity);
-    const denial = await checkQuota(quotaSubject);
-    if (denial) {
-      return NextResponse.json(quotaDenialResponseBody(denial), { status: 429 });
-    }
-  }
-
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
-  }
+  const parsed = await boundedFormData(request);
+  if (parsed instanceof Response) return parsed;
+  const form = parsed;
 
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) {
@@ -76,68 +65,82 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // `engine=scribe` is the app's default since 2026-10 (bench/asr/RESULTS-v2.md):
-  // whisper-1 pinned to Korean transcribed Japanese, Chinese and English
-  // speech as Korean, while Scribe v2 with language auto-detect kept every
-  // script and diarizes. Whisper stays as the app's fallback path.
   const scribe = asString(form.get("engine")) === "scribe";
-  const audioSeconds = Number(asString(form.get("audioSeconds")) ?? "") || undefined;
-  const model = scribe
-    ? elevenLabsModel()
-    : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
+  const model = scribe ? elevenLabsModel() : process.env.ARCA_TRANSCRIBE_MODEL?.trim() || "whisper-1";
   const key = scribe ? elevenLabsKey() : openAiKey();
   if (!key) {
-    // A missing Scribe key answers 501, which the app doesn't retry: it goes
-    // straight to its whisper fallback instead of waiting out four retries.
     return NextResponse.json(
       { error: "ARCA Cloud has no transcription key configured." },
       { status: scribe ? 501 : 503 },
     );
   }
 
-  // Invite and free-tier callers ride the same spend brake as the other cloud
-  // proxies; that call is also their usage record, so the ones below skip them.
-  if (invite) {
-    const limited = await meterCloud(invite.email, "transcribe", { model, audioSeconds });
-    if (limited) return limited;
-  }
+  const admission = invite
+    ? await admitInviteTranscription(invite, model)
+    : await reserveQuota(identity!, { kind: "transcribe", model });
+  if ("response" in admission) return admission.response;
+  const { attempt } = admission;
+  const monthlySeconds = "monthlySeconds" in admission && typeof admission.monthlySeconds === "number"
+    ? admission.monthlySeconds : 0;
+  const capped = Boolean(invite && monthlySeconds);
+  const dispatch = (input: File) => scribe
+    ? transcribeScribe(input, key, model, form)
+    : transcribeWhisper(input, key, model, form);
 
   try {
-    const result = scribe
-      ? await transcribeScribe(file, key, model, form)
-      : await transcribeWhisper(file, key, model, form);
-
+    let result: Upstream;
+    if (invite && capped) {
+      const metered = await dispatchMeteredAudio({ file, signal: request.signal, attempt, invite, monthlySeconds, dispatch });
+      if ("response" in metered) return metered.response;
+      result = metered.result;
+    } else {
+      result = await dispatch(file);
+    }
     if (!result.ok) {
-      if (!invite) {
-        await record({
-          deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
-          error: `HTTP ${result.status}: ${result.detail}`,
-        });
-      }
-      // A 4xx (bad or too-short audio) will fail the same way on retry, so it
-      // passes through as-is; only upstream trouble becomes a retryable 502.
+      if (!capped) await finishUsageAttempt(attempt, { ok: false, error: `HTTP ${result.status}` });
+      // Bad input won't get better on retry; only upstream trouble becomes 502.
       const status = result.status >= 400 && result.status < 500 && result.status !== 429 ? 400 : 502;
       return NextResponse.json({ error: result.detail }, { status });
     }
-
-    if (!invite) {
-      await record({
-        deviceId, userId, organizationId, kind: "transcribe", model,
-        audioSeconds: audioSeconds ?? result.body.duration,
-        ok: true,
-      });
-    }
+    // Scribe returns word timestamps, not the decoded clip length. Its text
+    // duration remains in the API response for stitching, but is not a bill.
+    if (!capped) await finishUsageAttempt(attempt, { ok: true, audioSeconds: scribe ? undefined : billableDuration(result.body.duration) });
     return NextResponse.json(result.body);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (!invite) {
-      await record({
-        deviceId, userId, organizationId, kind: "transcribe", model, audioSeconds, ok: false,
-        error: message.slice(0, 200),
-      });
-    }
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    if (!capped) await finishUsageAttempt(attempt, { ok: false, error: "upstream request failed" });
+    return NextResponse.json({ error: "ARCA Cloud could not reach its transcription provider." }, { status: 502 });
   }
+}
+
+async function boundedFormData(request: Request): Promise<FormData | Response> {
+  const body = request.body?.getReader();
+  if (!body) return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // The extra room is for the multipart envelope, not additional audio.
+  const maxFormBytes = MAX_BYTES + 256 * 1024;
+  try {
+    for (;;) {
+      const { done, value } = await body.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxFormBytes) {
+        void body.cancel().catch(() => {});
+        return NextResponse.json({ error: "Upload is too large. Split the clip or transcribe on this device." }, { status: 413 });
+      }
+      parts.push(value);
+    }
+    const bytes = Uint8Array.from(Buffer.concat(parts, size));
+    return await new Response(bytes, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
+  } catch {
+    return NextResponse.json({ error: "multipart/form-data body required." }, { status: 400 });
+  } finally {
+    body.releaseLock();
+  }
+}
+
+function billableDuration(seconds: number | undefined): number | undefined {
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 type Upstream =
@@ -161,6 +164,7 @@ async function transcribeScribe(file: File, key: string, model: string, form: Fo
 
   const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
+    redirect: "error",
     headers: { "xi-api-key": key },
     body: upstream,
   });
@@ -200,6 +204,7 @@ async function transcribeWhisper(file: File, key: string, model: string, form: F
 
   const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",
+    redirect: "error",
     headers: { Authorization: `Bearer ${key}` },
     body: upstream,
   });

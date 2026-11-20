@@ -145,8 +145,8 @@ struct MacRecordingNotesCard: View {
                     .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
             }
             MacGrowingTextEditor(text: $notes, focusRequest: focusRequest)
-            Text(L("이야기하며 메모하세요. 녹음을 멈추면 ARCA가 정리해요.",
-                   "Type while you talk. ARCA cleans this up after you stop."))
+            Text(L("이야기하며 메모하세요. 녹음을 멈추면 Arca가 정리해요.",
+                   "Type while you talk. Arca cleans this up after you stop."))
                 .arcaTypography(size: 13, lineHeight: 16)
                 .foregroundStyle(ArcaTheme.mute)
         }

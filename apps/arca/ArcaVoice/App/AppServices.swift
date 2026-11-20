@@ -68,12 +68,9 @@ final class AppServices {
         CaptureTrace.sink = { message in DebugTrace.log("capture: \(message)") }
         RelaySync.shared.configure(container: container)
         TaskEngine.shared.configureDesk(context: container.mainContext)
-        // No key, no code → a free-tier grant on THE ZONE's key, so the first
-        // chat and the first summary just work. No-op once anything is set.
-        // Traction: one row per launch → WAU / D1·D7 on /arca/metrics. After
-        // enrolling, so a brand-new install's very first open is counted too.
+        // Passive launch restores existing credentials. Device proof and
+        // Cloud enrollment are obtained only from an explicit setup action.
         Task {
-            _ = await ArcaCloud.enrollIfNeeded()
             Analytics.identify()
             BrainClient.track("app_open")
             ArcaCloudAccount.publishStoredTokenForConnect()
@@ -81,6 +78,18 @@ final class AppServices {
             #if DEBUG
             MeetingDelegation.seedIfRequested(context: container.mainContext)
             ActionPlanRunner.seedIfRequested(context: container.mainContext)
+            // `-arcaVoiceAsk "<text>"`: run the Arca에게 말하기 shortcut's own
+            // function end to end and write what it would say to
+            // Documents/voice-ask.txt (simulator checks against the real backend).
+            if let text = UserDefaults.standard.string(forKey: "arcaVoiceAsk"), !text.isEmpty {
+                let started = Date()
+                let reply = await ChatSession.askByVoice(text)
+                let line = String(format: "%.1fs\t%@\n", Date().timeIntervalSince(started), reply)
+                let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("voice-ask.txt")
+                let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                try? (old + line).write(to: url, atomically: true, encoding: .utf8)
+            }
             #endif
         }
         // Body + focus tracking. Starts read-only and battery-free: on iOS it
@@ -104,13 +113,9 @@ final class AppServices {
         // Island buttons: LiveActivityIntents run in this process, and the
         // intent awaits the whole stop so iOS keeps us alive until the mic is
         // released and the Live Activity is gone. A stop button only stops.
-        RecordingIntentBridge.handler = { [weak self] stop in
-            guard let self else { return }
-            if stop {
-                await self.stopRecordingNow()
-            } else {
-                self.startRecording()
-            }
+        RecordingIntentBridge.handler = { [weak self] command in
+            guard let self else { return true }
+            return await self.handleIntent(command)
         }
         NotificationCenter.default.addObserver(
             forName: .arcaRecordingCommand, object: nil, queue: .main
@@ -468,34 +473,82 @@ final class AppServices {
 
     func startRecording(meetingApp: String? = nil,
                         participants: [MeetingParticipant] = []) {
+        Task { @MainActor in
+            await startRecordingNow(meetingApp: meetingApp, participants: participants)
+        }
+    }
+
+    /// Starts a recording and returns once the microphone is open (or the
+    /// start failed). False only when a start was attempted and nothing is
+    /// recording — an ignored repeat tap is not a failure.
+    @discardableResult
+    func startRecordingNow(meetingApp: String? = nil,
+                           participants: [MeetingParticipant] = []) async -> Bool {
         // One rule for every entry point (island, home face, notch, intents):
         // no second capture while one is opening, none right after a stop.
         guard RecordingControl.decide(.start, phase: coordinator.controlPhase,
                                       lastStopAt: coordinator.lastStopAt) == .start else {
             DebugTrace.log("record: start ignored (\(coordinator.controlPhase))")
-            return
+            return true
         }
-        Task { @MainActor in
-            guard let mainContext else {
-                // Without a store the recording could not be persisted at all,
-                // and an unpersisted recording is the data loss this whole path
-                // exists to prevent. Say so instead of recording into the void.
-                coordinator.errorMessage = L(
-                    "저장 공간을 열지 못해서 녹음을 시작하지 않았어요. 앱을 다시 열어 주세요.",
-                    "Couldn't open storage, so recording didn't start. Reopen the app.")
-                return
+        guard let mainContext else {
+            // Without a store the recording could not be persisted at all,
+            // and an unpersisted recording is the data loss this whole path
+            // exists to prevent. Say so instead of recording into the void.
+            coordinator.errorMessage = L(
+                "저장 공간을 열지 못해서 녹음을 시작하지 않았어요. 앱을 다시 열어 주세요.",
+                "Couldn't open storage, so recording didn't start. Reopen the app.")
+            return false
+        }
+        // Set before `start` — the live transcriber is built inside it and
+        // takes the names as expected vocabulary.
+        coordinator.plannedParticipants = participants
+        await coordinator.start(
+            modelContext: mainContext,
+            locale: TranscriptionPrefs.liveLocale,
+            languageHints: TranscriptionPrefs.languageHints,
+            meetingApp: meetingApp)
+        reportRecordingState()
+        return coordinator.phase != .idle
+    }
+
+    #if os(iOS)
+    /// Every App Intent lands here (island buttons, Action Button, Control,
+    /// Back Tap shortcut). Returns false when the work needs the app in the
+    /// foreground — iOS refused the microphone in the background — so the
+    /// intent can bring the app forward and run it again there.
+    func handleIntent(_ command: ArcaIntentCommand) async -> Bool {
+        let foreground = UIApplication.shared.applicationState == .active
+        switch command {
+        case .stop:
+            await stopRecordingNow()
+            return true
+        case .start:
+            return await startRecordingNow()
+        case .toggle:
+            switch RecordingControl.decide(.toggle, phase: coordinator.controlPhase,
+                                           lastStopAt: coordinator.lastStopAt) {
+            case .stop:
+                await stopRecordingNow()
+                return true
+            case .start:
+                let started = await startRecordingNow()
+                if started { RecordingActivityController.shared.announceListening() }
+                // In the foreground a failure already shows its alert in the app.
+                return started || foreground
+            case .stopAfterStart, .cleanUpOnly, .ignore:
+                return true
             }
-            // Set before `start` — the live transcriber is built inside it and
-            // takes the names as expected vocabulary.
-            coordinator.plannedParticipants = participants
-            await coordinator.start(
-                modelContext: mainContext,
-                locale: TranscriptionPrefs.liveLocale,
-                languageHints: TranscriptionPrefs.languageHints,
-                meetingApp: meetingApp)
-            reportRecordingState()
+        case .talk:
+            if foreground {
+                // The app is open: the full voice turn in the Chat tab.
+                pendingRoute = "talk"
+                return true
+            }
+            return await IslandTalk.run()
         }
     }
+    #endif
 
     /// Mirrors recording state into the device heartbeat so the other device can
     /// show it. Reads the coordinator rather than assuming, because a start can

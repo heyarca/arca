@@ -62,7 +62,7 @@ enum CrashNoteSync {
         defaults.set(newestSeen, forKey: cursorKey)
         if written > 0 {
             AppServices.shared.notch.showNotice(
-                "옵시디언 ARCA 폴더에 크래시 리포트 \(written)개를 저장했어요", seconds: 7)
+                "옵시디언 Arca 폴더에 크래시 리포트 \(written)개를 저장했어요", seconds: 7)
         }
     }
 
@@ -120,7 +120,7 @@ enum CrashNoteSync {
             "type: crash",
             "---",
             "",
-            "# ARCA 크래시 리포트 - \(dayString(from: date)) \(device)",
+            "# Arca 크래시 리포트 - \(dayString(from: date)) \(device)",
             "",
             "- 종류: \(isHang ? "행(응답 없음)" : "크래시")",
         ]
