@@ -2,8 +2,8 @@
  * Resolves "who is calling" for the metered routes (chat, transcribe),
  * across both credential types this app now accepts:
  *
- *  - A session Bearer token (Phase 2): a signed-in tenant. Usage is
- *    attributed to the organization and can be gated by its plan (Phase 4).
+ *  - A session Bearer token (Phase 2): a signed-in tenant. The session
+ *    identifies the user; quota reads their current organization from the DB.
  *  - A device token (unchanged from the original device.ts model): an
  *    anonymous install with no account. Usage is attributed to the device id
  *    and treated as the implicit free tier — otherwise Phase 4's quota would
@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
+import type { DbTransaction } from "@/lib/db/lock";
 import { devices, organizations, users } from "@/lib/db/schema";
 import { deviceIdFromRequest } from "@/lib/arca/device";
 import { FREE_TIER_DOMAIN } from "@/lib/cloud";
@@ -24,7 +25,7 @@ import type { Plan } from "@/lib/arca/plans";
 import { sessionFromRequest } from "@/lib/arca/session";
 
 export type Identity =
-  | { kind: "tenant"; userId: string; organizationId: string; deviceId: string | null }
+  | { kind: "tenant"; userId: string; deviceId: string | null }
   | { kind: "device"; deviceId: string };
 
 export async function resolveIdentity(request: Request): Promise<Identity | null> {
@@ -33,7 +34,6 @@ export async function resolveIdentity(request: Request): Promise<Identity | null
     return {
       kind: "tenant",
       userId: session.userId,
-      organizationId: session.organizationId,
       deviceId: deviceIdFromRequest(request),
     };
   }
@@ -44,6 +44,17 @@ export async function resolveIdentity(request: Request): Promise<Identity | null
 
 type Database = NonNullable<ReturnType<typeof db>>;
 type ClaimReceipt = { deviceId: string; userId: string; organizationId: string; epoch: string };
+
+/** Keep a membership decision valid through the transaction's write. */
+export async function lockCurrentMembership(tx: DbTransaction, userId: string) {
+  const [membership] = await tx
+    .select({ organizationId: organizations.id, plan: organizations.plan })
+    .from(users)
+    .innerJoin(organizations, eq(organizations.id, users.organizationId))
+    .where(eq(users.id, userId))
+    .for("share", { of: users });
+  return membership ?? null;
+}
 
 /** Persists the current device owner; callers may include this write in their transaction. */
 export async function writeDeviceClaim(
@@ -101,6 +112,19 @@ export async function claimDevice(deviceId: string, userId: string, organization
   if (!database) return;
   const claim = await writeDeviceClaim(database, deviceId, userId, organizationId);
   await promoteClaimedDevice(claim);
+}
+
+/** Explicit links from an existing session must not copy its old organization claim. */
+export async function claimDeviceForMember(deviceId: string, userId: string): Promise<boolean> {
+  const database = db();
+  if (!database) throw new Error("Membership storage unavailable.");
+  const claim = await database.transaction(async (tx) => {
+    const membership = await lockCurrentMembership(tx, userId);
+    return membership ? writeDeviceClaim(tx, deviceId, userId, membership.organizationId) : null;
+  });
+  if (!claim) return false;
+  await promoteClaimedDevice(claim);
+  return true;
 }
 
 export interface DeviceAccount {

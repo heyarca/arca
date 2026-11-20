@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { privateCredentials, privateDeviceAccount } from "@/lib/arca/private-credentials";
-import { lifetimeStats } from "@/lib/arca/digest";
+import { privateCredentials } from "@/lib/arca/private-credentials";
+import { memberLifetimeStats } from "@/lib/arca/digest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,41 +20,35 @@ export const dynamic = "force-dynamic";
  * they did on the web worked. An unclaimed device is a normal answer
  * (`linked: false`), not an error: that's every install before onboarding.
  *
- * Both paths carry the "memory count" lifetime stats when there are any —
- * omitted entirely for a brand-new account with no usage yet.
+ * Both linked paths can return the organization's "memory count" lifetime stats.
  */
 export async function GET(request: NextRequest) {
   const identity = await privateCredentials(request);
   if (identity instanceof Response) return identity;
   const { session, deviceId, account: claim } = identity;
-  if (session) {
-    const stats = await lifetimeStats(session.organizationId);
-    return NextResponse.json({
-      linked: true,
-      userId: session.userId,
-      organizationId: session.organizationId,
-      email: session.email,
-      ...(stats ? { stats } : {}),
-    });
-  }
-
-  if (!deviceId) {
-    return NextResponse.json({ error: "Not signed in." }, { status: 401 });
-  }
-
-  if (!claim) {
+  const linkedDevice = deviceId && claim ? { id: deviceId, ...claim } : undefined;
+  const principal = session ?? linkedDevice;
+  if (!principal) {
+    if (!deviceId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
     return NextResponse.json({ linked: false, deviceId });
   }
-  const account = await privateDeviceAccount(deviceId, claim);
-  if (account instanceof Response) return account;
-  const stats = await lifetimeStats(account.organizationId);
-  return NextResponse.json({
-    linked: true,
-    deviceId,
-    userId: account.userId,
-    organizationId: account.organizationId,
-    email: account.email,
-    plan: account.plan,
-    ...(stats ? { stats } : {}),
-  });
+
+  try {
+    const membership = await memberLifetimeStats(principal.userId, session ? undefined : linkedDevice);
+    if (!membership) {
+      const error = session ? "Not signed in." : "account_identity_conflict";
+      return NextResponse.json({ error }, { status: session ? 401 : 403, headers: { "cache-control": "no-store" } });
+    }
+    return NextResponse.json({
+      linked: true,
+      userId: principal.userId,
+      organizationId: membership.organizationId,
+      email: session?.email ?? membership.email,
+      stats: membership.stats,
+      ...(session ? {} : { deviceId, plan: membership.plan }),
+    });
+  } catch {
+    console.error("arca.me.membership_lookup_failed");
+    return NextResponse.json({ error: "unavailable" }, { status: 503, headers: { "cache-control": "no-store" } });
+  }
 }
