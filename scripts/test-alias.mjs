@@ -29,6 +29,8 @@ if (typeof registerHooks !== "function") {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    // Next's bundler accepts this extensionless package subpath; Node ESM doesn't.
+    if (specifier === "next/server") return nextResolve("next/server.js", context);
     if (specifier.startsWith("@/")) {
       const file = resolveFile(path.join(ROOT, specifier.slice(2)));
       if (file) return { url: pathToFileURL(file).href, shortCircuit: true };

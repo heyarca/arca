@@ -3,11 +3,11 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import { organizations, usageEvents } from "@/lib/db/schema";
+import { usageEvents } from "@/lib/db/schema";
 import { beginUsageAttempt, type UsageAttempt } from "@/lib/arca/usage";
 import { meterUnavailable, type UsageAdmission } from "@/lib/cloud-meter";
-import { transactionNow, withTransactionLock, type DbTransaction } from "@/lib/db/lock";
-import type { Identity } from "@/lib/arca/identity";
+import { lockTransaction, transactionNow, type DbTransaction } from "@/lib/db/lock";
+import { lockCurrentMembership, type Identity } from "@/lib/arca/identity";
 import { limitsFor, type Plan } from "@/lib/arca/plans";
 
 interface QuotaSubject {
@@ -16,27 +16,14 @@ interface QuotaSubject {
   plan: Plan;
 }
 
-async function resolveQuotaSubject(identity: Identity): Promise<QuotaSubject> {
+async function resolveQuotaSubject(tx: DbTransaction, identity: Identity): Promise<QuotaSubject | null> {
   if (identity.kind === "device") {
     return { scope: "device", id: identity.deviceId, plan: "free" };
   }
-  const database = db();
-  let plan: Plan = "free";
-  if (database) {
-    try {
-      const [org] = await database
-        .select({ plan: organizations.plan })
-        .from(organizations)
-        .where(eq(organizations.id, identity.organizationId))
-        .limit(1);
-      if (org) plan = org.plan;
-    } catch (err) {
-      // A transient DB error shouldn't crash the request — fall back to the
-      // most restrictive plan rather than silently trusting an unverified one.
-      console.error("arca.quota.resolve_subject_failed", err instanceof Error ? err.message : err);
-    }
-  }
-  return { scope: "organization", id: identity.organizationId, plan };
+  // Hold the membership through the debit so a team move cannot land between
+  // deciding which organization pays and writing the usage event.
+  const membership = await lockCurrentMembership(tx, identity.userId);
+  return membership ? { scope: "organization", id: membership.organizationId, plan: membership.plan } : null;
 }
 
 export type QuotaDenial =
@@ -71,19 +58,21 @@ export async function reserveQuota(identity: Identity, event: Pick<UsageAttempt,
   try {
     const database = db();
     if (!database) return { response: meterUnavailable() };
-    const subject = await resolveQuotaSubject(identity);
-    return await withTransactionLock(database, `arca:plan-usage:${subject.scope}:${subject.id}`, async (tx) => {
+    return await database.transaction(async (tx) => {
+      const subject = await resolveQuotaSubject(tx, identity);
+      if (!subject) return { response: Response.json({ error: "Not signed in." }, { status: 401, headers: { "cache-control": "no-store" } }) };
+      await lockTransaction(tx, `arca:plan-usage:${subject.scope}:${subject.id}`);
       const now = await transactionNow(tx);
       const denial = await readQuota(tx, subject, now);
       if (denial) return { response: Response.json(quotaDenialResponseBody(denial), { status: 429 }) };
       return { attempt: await beginUsageAttempt(tx, {
         ...event, at: now,
         deviceId: identity.deviceId ?? undefined,
-        ...(identity.kind === "tenant" ? { userId: identity.userId, organizationId: identity.organizationId } : {}),
+        ...(identity.kind === "tenant" ? { userId: identity.userId, organizationId: subject.id } : {}),
       }) };
-    });
-  } catch (err) {
-    console.error("arca.quota.reserve_failed", err instanceof Error ? err.message : err);
+    }, { isolationLevel: "read committed" });
+  } catch {
+    console.error("arca.quota.reserve_failed");
     return { response: meterUnavailable() };
   }
 }

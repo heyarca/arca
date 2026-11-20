@@ -11,10 +11,10 @@
  */
 
 import { SignJWT, jwtVerify } from "jose";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, exists, gte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
-import { organizations, users, usageEvents } from "@/lib/db/schema";
+import { devices, organizations, users, usageEvents } from "@/lib/db/schema";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 // Re-send guard: a week's cron firing twice (retry, manual trigger) must not
@@ -174,25 +174,31 @@ export interface LifetimeStats {
   audioHours: number;
 }
 
-/** Lifetime totals for `/api/arca/me` — the "memory count" surface, sourced
- *  from the same usage_events truth the digest and quota checks use. */
-export async function lifetimeStats(organizationId: string): Promise<LifetimeStats | null> {
+/** Resolve membership and its totals in one statement, from the same DB snapshot. */
+export async function memberLifetimeStats(userId: string, expectedDevice?: { id: string; organizationId: string }) {
   const database = db();
-  if (!database) return null;
-  try {
-    const [row] = await database
-      .select({
-        sessionCount: sql<number>`count(*) filter (where ${usageEvents.kind} = 'transcribe')::int`,
-        audioSeconds: sql<number>`coalesce(sum(${usageEvents.audioSeconds}), 0)`,
-      })
-      .from(usageEvents)
-      .where(eq(usageEvents.organizationId, organizationId));
-    return {
-      sessionCount: row?.sessionCount ?? 0,
-      audioHours: Math.round(((row?.audioSeconds ?? 0) / 3600) * 10) / 10,
-    };
-  } catch (err) {
-    console.error("arca.digest.lifetime_stats_failed", err instanceof Error ? err.message : err);
-    return null;
-  }
+  if (!database) throw new Error("Membership storage unavailable.");
+  // Recheck a device-only principal's exact claim before reading totals. A
+  // device row can still name an old organization after a membership change.
+  const deviceMatches = expectedDevice && exists(database.select({ id: devices.id }).from(devices).where(and(
+    eq(devices.id, expectedDevice.id), eq(devices.userId, users.id),
+    eq(devices.organizationId, users.organizationId), eq(devices.organizationId, expectedDevice.organizationId),
+  )));
+  const [row] = await database
+    .select({
+      organizationId: organizations.id,
+      email: users.email,
+      plan: organizations.plan,
+      sessionCount: sql<number>`count(*) filter (where ${usageEvents.kind} = 'transcribe')::int`,
+      audioSeconds: sql<number>`coalesce(sum(${usageEvents.audioSeconds}), 0)`,
+    })
+    .from(users)
+    .innerJoin(organizations, eq(organizations.id, users.organizationId))
+    .leftJoin(usageEvents, eq(usageEvents.organizationId, users.organizationId))
+    .where(and(eq(users.id, userId), deviceMatches))
+    .groupBy(users.id, organizations.id);
+  if (!row) return null;
+  const { sessionCount, audioSeconds, ...membership } = row;
+  const stats: LifetimeStats = { sessionCount, audioHours: Math.round((audioSeconds / 3600) * 10) / 10 };
+  return { ...membership, stats };
 }

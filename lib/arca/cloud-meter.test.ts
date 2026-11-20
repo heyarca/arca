@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { NextRequest } from "next/server";
 import postgres from "postgres";
 
 import { POST as enroll } from "../../app/api/arca/cloud/enroll/route.ts";
+import { POST as linkDevice } from "../../app/api/arca/device/link/route.ts";
+import { GET as me } from "../../app/api/arca/me/route.ts";
+import { POST as transcribe } from "../../app/api/arca/transcribe/route.ts";
 import { signGrant } from "../beta.ts";
 import { authorizeInvite, enrollmentEmail, inviteCode } from "../cloud.ts";
 import { issueDeviceToken } from "./device.ts";
@@ -17,7 +22,9 @@ import { AudioPreflightError } from "./canonical-audio.ts";
 import { dispatchMeteredAudio } from "./metered-audio.ts";
 import { admitInviteTranscription, checkChatCap } from "./monthly-limits.ts";
 import { authorizeProvider, issueProviderGrant } from "./provider-grants.ts";
+import { PLAN_LIMITS } from "./plans.ts";
 import { reserveQuota } from "./quota.ts";
+import { issueSession } from "./session.ts";
 import { finishUsageAttempt } from "./usage.ts";
 import { reserveCloudUsage } from "../cloud-meter.ts";
 import { db } from "../db/client.ts";
@@ -48,7 +55,6 @@ before(async () => {
   const pg = (command: string, args: string[]) => execFileSync(command, args, { env, cwd: state, stdio: "pipe" });
   const passFile = join(state, "password");
   const { writeFileSync } = await import("node:fs");
-  const { randomUUID } = await import("node:crypto");
   const password = randomUUID();
   writeFileSync(passFile, password + "\n", { mode: 0o600 });
   pg("initdb", ["-D", data, "-U", "meter_test", "--auth-local=trust", "--auth-host=scram-sha-256", "--pwfile", passFile, "--no-locale"]);
@@ -61,7 +67,7 @@ before(async () => {
   peer = raw;
   independent = drizzle(raw, { schema });
   database = db()!;
-  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0004_traction_events", "0007_kpi_events", "0009_arca_max", "0010_cloud_enrollments", "0014_private_service_tables"]) {
+  for (const name of ["0000_aromatic_shen", "0001_married_namora", "0003_dashing_tattoo", "0004_traction_events", "0007_kpi_events", "0009_arca_max", "0010_cloud_enrollments", "0014_private_service_tables"]) {
     const file = new URL(`../../drizzle/${name}.sql`, import.meta.url);
     await raw.unsafe(readFileSync(file, "utf8")).simple();
   }
@@ -234,6 +240,118 @@ test("chat, transcribe and delegate share one device allowance", async () => {
   const rows = await database.select().from(schema.usageEvents).where(eq(schema.usageEvents.deviceId, identity.deviceId));
   assert.deepEqual(new Set(rows.map(({ kind }) => kind)), new Set(kinds));
   assert.ok(rows.every(({ owner, organizationId }) => owner === null && organizationId === null));
+});
+
+const whoami = (headers?: HeadersInit) => me(new NextRequest("http://arca.test/api/arca/me", { headers }));
+const requestDeviceLink = (headers: HeadersInit, deviceToken: string) => linkDevice(new NextRequest("http://arca.test/api/arca/device/link", {
+  method: "POST", headers, body: JSON.stringify({ deviceToken }),
+}));
+
+function requestTranscription(headers: HeadersInit) {
+  const form = new FormData();
+  form.set("file", new File(["mock audio"], "synthetic.mp3", { type: "audio/mpeg" }));
+  return transcribe(new NextRequest("http://arca.test/api/arca/transcribe", { method: "POST", headers, body: form }));
+}
+
+test("a pre-move session reads and spends only in the current organization", async (t) => {
+  process.env.ARCA_SESSION_SECRET = "local-synthetic-session";
+  process.env.ARCA_DEVICE_SECRET = "local-synthetic-device";
+  process.env.OPENAI_API_KEY = "local-synthetic-provider";
+  const provider = t.mock.method(globalThis, "fetch", async () => Response.json({ text: "synthetic" }));
+  const [previous, current] = await peer!`INSERT INTO organizations (name, plan)
+    VALUES ('Previous fixture', 'free'), ('Current fixture', 'pro') RETURNING id`;
+  const [mover, remaining] = await peer!`INSERT INTO users (email, organization_id)
+    VALUES ('mover@example.test', ${previous.id}), ('remaining@example.test', ${previous.id}) RETURNING id, email`;
+  const beforeMove = await issueSession({ userId: mover.id, organizationId: previous.id, email: mover.email });
+  const stays = await issueSession({ userId: remaining.id, organizationId: previous.id, email: remaining.email });
+  const cookie = { cookie: `arca_session=${beforeMove}` };
+  const bearer = { authorization: `Bearer ${beforeMove}` };
+  const unclaimed = issueDeviceToken();
+  const claimed = issueDeviceToken();
+  const moverDevice = issueDeviceToken();
+  await peer!`INSERT INTO devices (id, user_id, organization_id, claimed_at) VALUES
+    (${claimed.deviceId}, ${remaining.id}, ${previous.id}, now()),
+    (${moverDevice.deviceId}, ${mover.id}, ${previous.id}, now())`;
+
+  const fixtures = [[previous.id, [3600]], [current.id, [7200, 3600]]] as const;
+  await database.insert(schema.usageEvents).values(fixtures.flatMap(([organizationId, recordings]) =>
+    Array.from({ length: PLAN_LIMITS.free.requestsPerMinute }, (_, i) => ({
+      organizationId, kind: i < recordings.length ? "transcribe" as const : "chat" as const,
+      audioSeconds: recordings[i] ?? null, ok: true,
+    })),
+  ));
+  assert.equal((await requestTranscription(bearer)).status, 429);
+  assert.equal(provider.mock.callCount(), 0);
+
+  await peer!`UPDATE users SET organization_id = ${current.id} WHERE id = ${mover.id}`;
+  const profile = await whoami(cookie);
+  assert.equal(profile.status, 200);
+  assert.deepEqual(await profile.json(), {
+    linked: true, userId: mover.id, email: mover.email, organizationId: current.id,
+    stats: { sessionCount: 2, audioHours: 3 },
+  });
+  assert.equal((await requestTranscription(bearer)).status, 200);
+  assert.equal(provider.mock.callCount(), 1);
+  const debits = await peer!`SELECT organization_id, ok FROM usage_events WHERE user_id = ${mover.id}`;
+  assert.deepEqual([...debits], [{ organization_id: current.id, ok: true }]);
+
+  const other = await whoami({ cookie: `arca_session=${stays}` });
+  assert.equal(other.status, 200);
+  assert.equal((await other.json()).organizationId, previous.id);
+  assert.equal((await whoami({ ...cookie, "x-arca-device": claimed.token })).status, 403);
+  const deviceOnly = await whoami({ "x-arca-device": claimed.token });
+  assert.equal(deviceOnly.status, 200);
+  assert.equal((await deviceOnly.json()).organizationId, previous.id);
+  assert.deepEqual(await (await whoami({ "x-arca-device": unclaimed.token })).json(), { linked: false, deviceId: unclaimed.deviceId });
+
+  // A signed device whose DB claim still names the previous org cannot read it.
+  const moverDeviceHeaders = { "x-arca-device": moverDevice.token };
+  assert.equal((await whoami(moverDeviceHeaders)).status, 403);
+  assert.equal((await whoami({ ...cookie, ...moverDeviceHeaders })).status, 200);
+  assert.equal((await requestDeviceLink(cookie, moverDevice.token)).status, 200);
+  const [persisted] = await peer!`SELECT user_id, organization_id FROM devices WHERE id = ${moverDevice.deviceId}`;
+  assert.deepEqual(persisted, { user_id: mover.id, organization_id: current.id });
+  const currentDevice = await whoami(moverDeviceHeaders);
+  assert.equal(currentDevice.status, 200);
+  assert.equal((await currentDevice.json()).organizationId, current.id);
+});
+
+test("membership absence and lookup errors do not downgrade a signed session to a device or invite", async (t) => {
+  process.env.ARCA_SESSION_SECRET = "local-synthetic-session";
+  process.env.ARCA_DEVICE_SECRET = "local-synthetic-device";
+  process.env.ARCA_BETA_SIGNING_SECRET = "local-synthetic-grant";
+  process.env.OPENAI_API_KEY = "local-synthetic-provider";
+  const provider = t.mock.method(globalThis, "fetch", async () => assert.fail("must not dispatch without verified membership"));
+  const [{ id: organizationId }] = await peer!`INSERT INTO organizations (name) VALUES ('Lookup fixture') RETURNING id`;
+  const [{ id: userId, email }] = await peer!`INSERT INTO users (email, organization_id)
+    VALUES ('lookup@example.test', ${organizationId}) RETURNING id, email`;
+  const active = await issueSession({ userId, organizationId, email });
+  const missing = await issueSession({ userId: randomUUID(), organizationId, email });
+  const grant = signGrant("membership-fallback@example.test");
+  const credentials = (session: string) => ({
+    authorization: `Bearer ${session}`, "x-arca-device": issueDeviceToken().token,
+    "x-api-key": inviteCode(grant.email, grant.exp, grant.sig),
+  });
+  assert.ok(authorizeProvider(new Request("http://arca.test", { headers: credentials(missing) })));
+  const tally = async () => (await peer!`SELECT count(*)::int AS n FROM usage_events`)[0].n;
+  const before = await tally();
+  const unclaimed = issueDeviceToken();
+  assert.equal((await whoami(credentials(missing))).status, 401);
+  assert.equal((await requestTranscription(credentials(missing))).status, 401);
+  assert.equal((await requestDeviceLink(credentials(missing), unclaimed.token)).status, 401);
+
+  // Inject a PostgreSQL lookup error while keeping existing orgs and usage FKs intact.
+  await peer!`ALTER TABLE users RENAME TO unavailable_fixture_users`;
+  try {
+    assert.equal((await whoami({ authorization: `Bearer ${active}` })).status, 503);
+    assert.equal((await requestTranscription(credentials(active))).status, 503);
+    assert.equal((await requestDeviceLink(credentials(active), unclaimed.token)).status, 503);
+  } finally {
+    await peer!`ALTER TABLE unavailable_fixture_users RENAME TO users`;
+  }
+  assert.equal(provider.mock.callCount(), 0);
+  assert.equal(await tally(), before);
+  assert.equal((await peer!`SELECT id FROM devices WHERE id = ${unclaimed.deviceId}`).length, 0);
 });
 
 test("enrollment preserves the proof-bound ledger and declines legacy reassignment", async () => {
