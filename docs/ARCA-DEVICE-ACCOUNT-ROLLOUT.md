@@ -63,6 +63,8 @@ Runner discovery uses `x-arca-max-runner: 1` and the independent `x-arca-max-run
 
 ## Operator action and release limits
 
+Before promoting the server, complete [capped transcription acceptance](ARCA-CAPPED-TRANSCRIPTION.md) in the exact Linux function artifact. The code does not bundle the required decoder.
+
 This patch is not credential revocation or an incident backfill. Do not copy historical installation identifiers into tickets or reports. Separately determine where older grants were issued/used, expire or revoke affected grants under the beta signing setup (a shared signing key rotation also invalidates unaffected invites), and reissue verified personal credentials as needed. If existing provider connections might have been exposed, revoke those connections with the provider and re-pair after the fix. Inspect previously created install-linked private state for authorized handling; do not migrate it automatically. Likewise, older Max relay event history may already contain invalid payloads or recognizable secret shapes; check existing data before reusing it and follow the appropriate retention/revocation procedure rather than deleting append-only records silently.
 
 Synthetic checks cover server auth matrices, current device ownership, idempotency, migrations, client credential destinations, and redirect refusal. They do not confirm deployed Apple/Composio behavior, an installed client, operator migration execution, or incident closure. The provider allowlist was mapped to the native connector call sites; production provider compatibility still requires release validation with an approved sandbox/test account outside this change session.
