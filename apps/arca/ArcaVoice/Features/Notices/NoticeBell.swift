@@ -149,6 +149,7 @@ struct NoticeBellButton: View {
                     .foregroundStyle(ArcaTheme.ink)
                     .frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: Circle())
+                    .contentShape(Rectangle())
             } else {
                 bell
             }
@@ -183,6 +184,7 @@ struct NoticeSheet: View {
                     ForEach(rows) { row in
                         Button { tap(row) } label: { card(row.notice) }
                             .buttonStyle(.arcaPress)
+                            .accessibilityIdentifier("notice-\(row.id)")
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
