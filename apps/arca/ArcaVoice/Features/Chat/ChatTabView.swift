@@ -9,13 +9,30 @@ import ArcaVoiceKit
 /// history restores into the same shapes; the empty state is the pet, one
 /// question, and three starter prompts.
 struct ChatTabView: View {
-    @Environment(\.modelContext) private var context
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
-    @FocusState private var inputFocused: Bool
     @State private var projects = ChatProjectsStore.shared
+
+    var body: some View {
+        let entries = log
+        // The persisted history stays live while the drawer is closed. Keep its
+        // snapshot out of the view that updates as the drawer follows the finger.
+        ChatTabContent(log: entries, chat: $chat, voice: voice, projects: projects)
+            .onChange(of: entries.map(ChatSidebarLogSnapshot.init), initial: true) { _, snapshot in
+                projects.refresh(fromSnapshot: snapshot)
+            }
+    }
+}
+
+private struct ChatTabContent: View {
+    let log: [ChatLogEntry]
+    @Binding var chat: ChatSession
+    let voice: VoiceTalk
+    let projects: ChatProjectsStore
+    @Environment(\.modelContext) private var context
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @FocusState private var inputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 0 = closed, 1 = open; follows the finger while dragging.
     @State private var drawerProgress: CGFloat = 0
@@ -37,7 +54,7 @@ struct ChatTabView: View {
             let width = min(proxy.size.width * 0.84, 360)
             ZStack(alignment: .leading) {
                 if drawerProgress > 0 {
-                    ChatSidebarView(ownerName: SidebarFixtureMode.isActive
+                    ChatSidebarView(store: projects, ownerName: SidebarFixtureMode.isActive
                                         ? (UserDefaults.standard.string(forKey: "ownerName") ?? "Arca")
                                         : (AppServices.shared.ownerDisplayName.isEmpty
                                             ? AppServices.shared.ownerName : AppServices.shared.ownerDisplayName),
@@ -81,9 +98,6 @@ struct ChatTabView: View {
                 }
             }
         }
-        .onChange(of: log.map(ChatSidebarLogSnapshot.init), initial: true) {
-            projects.refresh(from: log)
-        }
         #if DEBUG && targetEnvironment(simulator)
         .task {
             let args = ProcessInfo.processInfo.arguments
@@ -115,7 +129,6 @@ struct ChatTabView: View {
     private func openDrawer() {
         inputFocused = false
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        projects.refresh(from: log)
         withAnimation(drawerAnimation) { drawerProgress = 1 }
     }
 
