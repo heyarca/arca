@@ -48,11 +48,20 @@ final class ArcaTapSweepTests: XCTestCase {
     func testLibraryRecorderAndBack() {
         tap(app.buttons["tab-library"])
         let mic = app.buttons["New Recording"]
+        let ready = app.staticTexts["Ready to record"]
+        let back = app.buttons["Back"]
+
         tap(mic)
-        XCTAssertTrue(app.staticTexts["Ready to record"].waitForExistence(timeout: 5))
-        tap(app.buttons["Back"])
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        tap(back)
         XCTAssertTrue(mic.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Ready to record"].exists)
+        XCTAssertFalse(ready.exists)
+
+        tap(mic)
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        tap(back)
+        XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        XCTAssertFalse(ready.exists)
     }
 
     func testProfileAndActionsTabsReturnToChat() {
