@@ -15,6 +15,7 @@ struct SessionListView: View {
     @Environment(RecordingCoordinator.self) private var coordinator
     #endif
     #if os(iOS)
+    @State private var summarySearch = MarkdownSearchIndex<PersistentIdentifier>()
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
     #endif
@@ -104,18 +105,47 @@ struct SessionListView: View {
     var body: some View {
         #if os(macOS)
         if embedded {
-            embeddedList
+            embeddedList(filteredSessions)
         } else {
             macList
         }
         #else
-        embeddedList
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = summarySearch.filter(sessions, query: query, id: \.persistentModelID, title: {
+            SessionTitle.display($0.title, createdAt: $0.createdAt)
+        }, markdown: { $0.note?.summaryMarkdown })
+        let work = SearchWork(sessionIDs: query.isEmpty ? [] : sessions.map(\.persistentModelID), pending: results.pending)
+        embeddedList(results.matches, isSearchPending: !work.pending.isEmpty)
+            .task(id: work) { await projectSearchSummaries(work) }
         #endif
     }
 
-    private var embeddedList: some View {
-        let filteredSessions = filteredSessions
-        return LazyVStack(alignment: .leading, spacing: 12) {
+    #if os(iOS)
+    private struct SearchWork: Equatable, Sendable {
+        let sessionIDs: [PersistentIdentifier]
+        let pending: [MarkdownSearchIndex<PersistentIdentifier>.Pending]
+    }
+
+    @MainActor
+    private func projectSearchSummaries(_ work: SearchWork) async {
+        guard !Task.isCancelled else { return }
+        summarySearch.retain(work.sessionIDs)
+        guard !work.pending.isEmpty else { return }
+        let worker = Task.detached(priority: .userInitiated) {
+            try MarkdownSearchIndex<PersistentIdentifier>.project(work.pending)
+        }
+        let projected = await withTaskCancellationHandler {
+            try? await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard let projected, !Task.isCancelled else { return }
+        summarySearch.merge(projected)
+    }
+    #endif
+
+    private func embeddedList(_ filteredSessions: [RecordingSession], isSearchPending: Bool = false) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
             if !recoverable.isEmpty { recoveryBanner }
             if !silent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -134,7 +164,11 @@ struct SessionListView: View {
                         .foregroundStyle(ArcaTheme.o1)
                 }
             }
-            if !sessions.isEmpty && filteredSessions.isEmpty {
+            if isSearchPending && filteredSessions.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            } else if !sessions.isEmpty && filteredSessions.isEmpty {
                 ArcaInfoCard {
                     Text(L("검색 결과가 없어요", "No matching recordings"))
                         .arcaText(.headline)

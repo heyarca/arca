@@ -120,6 +120,82 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(MarkdownInlineParser.compact("```\n  **raw.**은\n```")), "  **raw.**은")
     }
 
+    func testSearchMatchesRenderedMarkdownInInputOrder() throws {
+        var index = SearchIndex()
+        let rows = [
+            SearchRow(id: 9, title: "First", summary: "Intro\n\n- [Café **agenda**](https://example.test/hidden-target)\n\n```swift\nlet draft_v2 = 1\n```"),
+            SearchRow(id: 2, title: "Second", summary: "**Café** agenda"),
+            SearchRow(id: 6, title: "Third", summary: nil)
+        ]
+        index.retain(rows.map(\.id))
+        let first = search(index, rows, "cafe AGENDA")
+        XCTAssertTrue(first.matches.isEmpty)
+        XCTAssertEqual(first.pending.map(\.id), [9, 2])
+        index.merge(try SearchIndex.project(first.pending))
+
+        let ready = search(index, rows, "cafe AGENDA")
+        XCTAssertEqual(ready.matches.map(\.id), [9, 2])
+        XCTAssertTrue(ready.pending.isEmpty)
+        XCTAssertEqual(search(index, rows, "draft_v2").matches.map(\.id), [9])
+        XCTAssertTrue(search(index, rows, "hidden-target").matches.isEmpty)
+        XCTAssertTrue(search(index, rows, "absent").matches.isEmpty)
+    }
+
+    func testSearchUsesLiveSummaryWhileAnUpdatedProjectionIsPending() throws {
+        var index = SearchIndex()
+        var rows = [SearchRow(id: 1, title: "Same title", summary: "Old plan"),
+                    SearchRow(id: 2, title: "Other", summary: "Old plan")]
+        index.retain(rows.map(\.id))
+        index.merge(try SearchIndex.project(search(index, rows, "old plan").pending))
+
+        rows[0].summary = "New plan"
+        let updated = search(index, rows, "old plan")
+        XCTAssertEqual(updated.matches.map(\.id), [2])
+        XCTAssertEqual(updated.pending.map(\.source), ["New plan"])
+        index.merge(try SearchIndex.project(updated.pending))
+        XCTAssertEqual(search(index, rows, "new plan").matches.map(\.id), [1])
+        rows[0].summary = nil
+        XCTAssertTrue(search(index, rows, "new plan").matches.isEmpty)
+    }
+
+    func testSearchDropsDeletedAndClosedSearchProjections() throws {
+        var index = SearchIndex()
+        let rows = [SearchRow(id: 1, title: "title", summary: "Plan")]
+        index.retain([1])
+        let projected = try SearchIndex.project(search(index, rows, "plan").pending)
+        index.merge(projected)
+        index.retain([])
+        index.merge(projected) // A worker completion after the row or search was removed.
+        XCTAssertTrue(search(index, [], "plan").matches.isEmpty)
+        index.retain([1])
+        XCTAssertEqual(search(index, rows, "plan").pending.map(\.id), [1])
+    }
+
+    func testEmptyAndTitleMatchedSearchDoNotReadSummary() {
+        let index = SearchIndex()
+        let rows = [SearchRow(id: 1, title: "Café meeting", summary: "Note")]
+        for query in ["", "CAFE"] {
+            let results = index.filter(rows, query: query, id: \.id, title: \.title, markdown: { _ in
+                XCTFail("A title match or empty query must not read the summary")
+                return nil
+            })
+            XCTAssertEqual(results.matches.map(\.id), [1])
+            XCTAssertTrue(results.pending.isEmpty)
+        }
+    }
+
+    private typealias SearchIndex = MarkdownSearchIndex<Int>
+
+    private struct SearchRow {
+        let id: Int
+        let title: String
+        var summary: String?
+    }
+
+    private func search(_ index: SearchIndex, _ rows: [SearchRow], _ query: String) -> SearchIndex.Results<SearchRow> {
+        index.filter(rows, query: query, id: \.id, title: \.title, markdown: \.summary)
+    }
+
     func testNoninteractiveInlineContentKeepsFormattingWithoutLinks() {
         let source = "**Ready** [document](https://example.test/draft) and `draft_v2`"
         let linked = MarkdownInlineParser.compact(source)
