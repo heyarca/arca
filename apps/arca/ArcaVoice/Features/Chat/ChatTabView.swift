@@ -36,8 +36,8 @@ private struct ChatTabContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 0 = closed, 1 = open; follows the finger while dragging.
     @State private var drawerProgress: CGFloat = 0
-    @State private var drawerDragging = false
-    @State private var drawerDragStart: CGFloat = 0
+    @State private var drawerDragStart: CGFloat?
+    @GestureState private var drawerGestureActive = false
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
@@ -73,8 +73,9 @@ private struct ChatTabContent: View {
                     .clipShape(RoundedRectangle(cornerRadius: drawerProgress > 0 ? 28 : 0, style: .continuous))
                     .shadow(color: .black.opacity(0.10 * drawerProgress), radius: 18, x: -4)
                     .overlay {
-                        // The chat stays in view, dimmed; a tap or a swipe back closes.
-                        if drawerProgress > 0 {
+                        // Keep the closing gesture attached even if the finger has
+                        // already moved the drawer fully closed before lifting.
+                        if drawerProgress > 0 || (drawerDragStart ?? 0) > 0 {
                             ArcaTheme.bg.opacity(0.55 * drawerProgress)
                                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                                 .contentShape(Rectangle())
@@ -84,11 +85,12 @@ private struct ChatTabContent: View {
                                 .accessibilityLabel(L("대화로 돌아가기", "Back to chat"))
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAction { closeDrawer() }
+                                .accessibilityHidden(drawerProgress == 0)
                         }
                     }
                     .offset(x: drawerProgress * width)
                 // Left-edge swipe opens, like going back a page.
-                if drawerProgress == 0 || drawerDragging && drawerDragStart == 0 {
+                if (drawerDragStart ?? drawerProgress) == 0 {
                     Color.clear
                         .frame(width: 20)
                         .frame(maxHeight: .infinity)
@@ -97,6 +99,12 @@ private struct ChatTabContent: View {
                         .accessibilityHidden(true)
                 }
             }
+        }
+        .onChange(of: drawerGestureActive) { _, active in
+            // Unlike onEnded, gesture state also resets when the system cancels.
+            guard !active, let start = drawerDragStart else { return }
+            drawerDragStart = nil
+            withAnimation(drawerAnimation) { drawerProgress = start }
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
@@ -138,18 +146,19 @@ private struct ChatTabContent: View {
 
     private func drawerDrag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($drawerGestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                if !drawerDragging {
-                    drawerDragging = true
-                    drawerDragStart = drawerProgress
+                let start = drawerDragStart ?? drawerProgress
+                if drawerDragStart == nil {
+                    drawerDragStart = start
                     inputFocused = false
                 }
-                drawerProgress = min(1, max(0, drawerDragStart + value.translation.width / width))
+                drawerProgress = min(1, max(0, start + value.translation.width / width))
             }
             .onEnded { value in
-                guard drawerDragging else { return }
-                drawerDragging = false
+                guard drawerDragStart != nil else { return }
+                drawerDragStart = nil
                 let projected = drawerProgress + (value.predictedEndTranslation.width - value.translation.width) / width
                 if projected > 0.5 {
                     if drawerProgress < 1 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
