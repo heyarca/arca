@@ -21,6 +21,11 @@ import UIKit
 final class PassRetryScheduler {
     static let shared = PassRetryScheduler()
 
+    private enum SweepTrigger {
+        case recoveryEvent
+        case heartbeat
+    }
+
     private var container: ModelContainer?
     private var ownerName: () -> String = { "Me" }
     private var languageHints: () -> [String] = { [] }
@@ -44,7 +49,7 @@ final class PassRetryScheduler {
 
         // Launch sweep also reclaims sessions stranded in `.processing` by a
         // previous run that was killed mid-upload.
-        sweep(resetStuckPasses: true, force: true)
+        sweep(trigger: .recoveryEvent, resetStuckPasses: true, force: true)
         startHeartbeat()
 
         let monitor = NWPathMonitor()
@@ -55,7 +60,7 @@ final class PassRetryScheduler {
                 let cameBack = satisfied && !self.isOnline
                 self.isOnline = satisfied
                 guard cameBack else { return }
-                self.sweep()
+                self.sweep(trigger: .recoveryEvent)
             }
         }
         monitor.start(queue: DispatchQueue(label: "com.thezone.arca.passretry"))
@@ -66,12 +71,12 @@ final class PassRetryScheduler {
     /// key" are now fixable, and making the user wait for a relaunch to find
     /// that out is the kind of thing that makes a key feel like it didn't work.
     func keysChanged() {
-        sweep(force: true)
+        sweep(trigger: .recoveryEvent, force: true)
     }
 
     /// Foreground/scene-activation hook, for a phone that stayed open for days.
     func appBecameActive() {
-        sweep()
+        sweep(trigger: .recoveryEvent)
     }
 
     /// While the app is open, a recording that's still owed a transcript gets
@@ -90,12 +95,12 @@ final class PassRetryScheduler {
                 #if os(iOS)
                 guard UIApplication.shared.applicationState == .active else { continue }
                 #endif
-                self.sweep()
+                self.sweep(trigger: .heartbeat)
             }
         }
     }
 
-    private func sweep(resetStuckPasses: Bool = false, force: Bool = false) {
+    private func sweep(trigger: SweepTrigger, resetStuckPasses: Bool = false, force: Bool = false) {
         guard let context = container?.mainContext else { return }
         if !force, Date.now.timeIntervalSince(lastSweep) < minimumInterval { return }
         lastSweep = .now
@@ -104,6 +109,10 @@ final class PassRetryScheduler {
             ownerName: ownerName(),
             languageHints: languageHints(),
             resetStuckPasses: resetStuckPasses)
+        #if os(iOS)
+        // The timer retries transcripts; recovery events still discover leftover CAFs.
+        guard trigger == .recoveryEvent else { return }
+        #endif
         FinalPassRunner.compactLeftoverRecordings(context: context)
     }
 }
