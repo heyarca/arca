@@ -14,9 +14,7 @@ import UIKit
 /// the delay has to end by itself: waiting for the next cold launch leaves a
 /// day of meetings un-summarized for as long as the user never quits ARCA.
 ///
-/// Three triggers, because there are three reasons a pass is outstanding:
-/// connectivity came back, an API key was just added, or the app came back to
-/// the foreground after a long sleep.
+/// Retries on launch, when connectivity or credentials change, and on a timer.
 @MainActor
 final class PassRetryScheduler {
     static let shared = PassRetryScheduler()
@@ -33,10 +31,12 @@ final class PassRetryScheduler {
     /// Starts pessimistic so the first satisfied path counts as "came back" and
     /// sweeps whatever the last offline stretch left behind.
     private var isOnline = false
-    private var lastSweep: Date = .distantPast
+    private var lastRetrySweep: Date = .distantPast
+    #if os(iOS)
+    private var lastRecoverySweep: Date = .distantPast
+    #endif
 
-    /// Two consecutive sweeps can't be closer than this. A flapping Wi-Fi link
-    /// fires the path handler repeatedly, and each sweep can start an upload.
+    /// Throttle repeated work when Wi-Fi flaps, except for forced sweeps.
     private let minimumInterval: TimeInterval = 30
 
     func start(container: ModelContainer,
@@ -74,10 +74,12 @@ final class PassRetryScheduler {
         sweep(trigger: .recoveryEvent, force: true)
     }
 
-    /// Foreground/scene-activation hook, for a phone that stayed open for days.
+    #if os(iOS)
     func appBecameActive() {
-        sweep(trigger: .recoveryEvent)
+        guard let context = container?.mainContext else { return }
+        discoverLeftoverRecordingsIfDue(context: context, now: .now)
     }
+    #endif
 
     /// While the app is open, a recording that's still owed a transcript gets
     /// re-offered every minute (subject to each session's own backoff), and a
@@ -102,17 +104,34 @@ final class PassRetryScheduler {
 
     private func sweep(trigger: SweepTrigger, resetStuckPasses: Bool = false, force: Bool = false) {
         guard let context = container?.mainContext else { return }
-        if !force, Date.now.timeIntervalSince(lastSweep) < minimumInterval { return }
-        lastSweep = .now
-        FinalPassRunner.retryPending(
-            context: context,
-            ownerName: ownerName(),
-            languageHints: languageHints(),
-            resetStuckPasses: resetStuckPasses)
+        let now = Date.now
+        let retryDue = force || now.timeIntervalSince(lastRetrySweep) >= minimumInterval
+        if retryDue {
+            lastRetrySweep = now
+            FinalPassRunner.retryPending(
+                context: context,
+                ownerName: ownerName(),
+                languageHints: languageHints(),
+                resetStuckPasses: resetStuckPasses)
+        }
         #if os(iOS)
-        // The timer retries transcripts; recovery events still discover leftover CAFs.
-        guard trigger == .recoveryEvent else { return }
+        if trigger == .recoveryEvent {
+            discoverLeftoverRecordingsIfDue(context: context, now: now, force: force)
+        }
+        #else
+        if retryDue {
+            FinalPassRunner.compactLeftoverRecordings(context: context)
+        }
         #endif
+    }
+
+    #if os(iOS)
+    private func discoverLeftoverRecordingsIfDue(context: ModelContext, now: Date, force: Bool = false) {
+        // Retry-only work must not delay recovery on the next activation or network change.
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              force || now.timeIntervalSince(lastRecoverySweep) >= minimumInterval else { return }
+        lastRecoverySweep = now
         FinalPassRunner.compactLeftoverRecordings(context: context)
     }
+    #endif
 }
