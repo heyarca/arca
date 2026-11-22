@@ -172,10 +172,10 @@ struct ChatTabView: View {
             chat.endConversation()
         }
         // Speak replies aloud while in a voice back-and-forth.
-        .onChange(of: chat.messages.last?.id) {
-            guard voiceReplySession === chat, !chat.isThinking,
-                  let last = chat.messages.last, last.role == .assistant else { return }
-            voice.speak(last.displayText)
+        .onChange(of: voiceReplyUpdate) { previous, current in
+            guard previous.session === current.session, voiceReplySession === chat,
+                  let reply = latestFinishedAssistantReply else { return }
+            voice.speak(reply.displayText)
         }
         // arca://talk (island / Action Button) and a hold on the home face
         // drop straight into voice — whether or not this tab existed yet.
@@ -244,6 +244,12 @@ struct ChatTabView: View {
                   ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixtureShare") else { return }
             NotificationCenter.default.post(name: .arcaChatWithShare, object: nil,
                                             userInfo: ["conversationId": "sidebar-fixture-sk"])
+        }
+        .task(id: chat.draftText) {
+            if VoiceTalk.scriptedDelay != nil, chat.draftText == VoiceTalk.scriptedWords,
+               ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixtureStream") {
+                await chat.playVoiceReplyFixture()
+            }
         }
         .task {
             if ProcessInfo.processInfo.arguments.contains("-arcaChatFocus") {
@@ -531,6 +537,25 @@ struct ChatTabView: View {
     }
 
     // MARK: - Voice turn
+
+    private struct VoiceReplyUpdate: Equatable {
+        let session: ChatSession
+        let messageID: UUID?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.session === rhs.session && lhs.messageID == rhs.messageID
+        }
+    }
+
+    private var voiceReplyUpdate: VoiceReplyUpdate {
+        VoiceReplyUpdate(session: chat, messageID: latestFinishedAssistantReply?.id)
+    }
+
+    private var latestFinishedAssistantReply: ChatMessage? {
+        guard !chat.isThinking, let last = chat.messages.last,
+              last.role == .assistant, !last.isPending else { return nil }
+        return last
+    }
 
     private func beginVoiceTurn() async {
         #if DEBUG && targetEnvironment(simulator)

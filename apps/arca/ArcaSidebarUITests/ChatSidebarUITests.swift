@@ -265,5 +265,16 @@ final class VoiceTurnUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
                        "Opening history called speak on its stored assistant reply")
     }
+
+    func testCompletedStreamingReplyIsSpoken() {
+        launch(["-arcaVoiceFixtureStream"])
+        beginListening()
+        let finalWords = "The preview is complete."
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", finalWords)).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: resultDeadline), "The pending assistant reply finalized in chat")
+        let spoke = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", finalWords), object: menu)
+        XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
+                       "Finalizing the existing assistant message should call speak with its completed text")
+    }
 }
 #endif
