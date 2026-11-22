@@ -88,8 +88,9 @@ final class ArcaTapSweepTests: XCTestCase {
         // Gather both surfaces before asserting so the result records each one even on the old build.
         let texts = "Library: \(libraryText)\nDetail: \(detailText)"
         XCTAssertTrue([libraryText, detailText].allSatisfy {
-            $0.contains("microphone permission for Arca") && $0.contains("short test recording")
+            $0.contains("Bluetooth device") && $0.contains("short test recording with the built-in microphone")
                 && !$0.contains("System Settings") && !$0.contains("BlackHole")
+                && !$0.contains("permission") && !$0.contains("iPhone")
         }, texts)
     }
 

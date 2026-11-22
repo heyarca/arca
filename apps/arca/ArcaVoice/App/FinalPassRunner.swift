@@ -1007,8 +1007,8 @@ enum FinalPassRunner {
 
     static var silentRecordingGuidance: String {
         #if os(iOS)
-        L("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 설정에서 이 앱의 마이크 권한을 확인해 주세요. 이어폰이나 블루투스 기기가 연결되어 있다면 연결을 해제하고 아이폰 마이크로 짧게 시험 녹음을 해보세요.",
-          "No sound reached this recording, and it can't be recovered. Check the microphone permission for Arca in Settings. If earphones or a Bluetooth device are connected, disconnect them to try the iPhone microphone. Then make a short test recording.")
+        L("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 이어폰이나 블루투스 기기가 연결되어 있으면 연결을 끊고, 기기 마이크로 짧게 시험 녹음을 해보세요.",
+          "No sound reached this recording, and it can't be recovered. If earphones or a Bluetooth device are connected, disconnect them and make a short test recording with the built-in microphone.")
         #else
         silentRecordingMessage
         #endif
