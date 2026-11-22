@@ -4,6 +4,8 @@ import SwiftData
 import ArcaVoiceKit
 
 struct LibraryTabView: View {
+    let isSelected: Bool
+
     @State private var services = AppServices.shared
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
@@ -14,6 +16,28 @@ struct LibraryTabView: View {
     @State private var inbox = SharedInboxProcessor()
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+
+    @AppStorage(EngineFactory.engineDefaultsKey) private var configuredEngine = ""
+    @State private var warningRefresh: WarningRefresh?
+
+    private struct WarningRefresh {
+        let hasFinalPassKey: Bool
+        let revision: Int
+    }
+
+    private var warningInputs: LibraryRecordingWarnings.Inputs? {
+        guard let warningRefresh else { return nil }
+        return .init(
+            engine: EngineFactory.resolveTranscriptionEngine(configuredEngine, hasFinalPassKey: warningRefresh.hasFinalPassKey),
+            hasFinalPassKey: warningRefresh.hasFinalPassKey,
+            revision: warningRefresh.revision)
+    }
+
+    private func refreshWarnings() {
+        // Resolving cloud availability reads the Keychain; never do it from the search body.
+        warningRefresh = WarningRefresh(hasFinalPassKey: EngineFactory.hasFinalPassKey,
+                                         revision: (warningRefresh?.revision ?? 0) + 1)
+    }
 
     private var coordinator: RecordingCoordinator { services.coordinator }
 
@@ -115,7 +139,14 @@ struct LibraryTabView: View {
                 services.sessionToOpen = nil
             }
         }
+        .onChange(of: isSelected, initial: true) { _, selected in
+            if selected { refreshWarnings() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
+            if isSelected { refreshWarnings() }
+        }
         .onChange(of: scenePhase) { _, phase in
+            if isSelected, phase == .active { refreshWarnings() }
             #if DEBUG && targetEnvironment(simulator)
             if phase == .background && warningFixtureMode == "remove-audio",
                let silent = try? SessionListView.warningPreviewRecord(silent: true, in: modelContext),
@@ -149,7 +180,7 @@ struct LibraryTabView: View {
     private var libraryList: some View {
         HomeView(selection: Binding(
             get: { selectedSession },
-            set: { selectedSession = $0; showRecorder = false }), searchText: searchText, isSearching: isSearching)
+            set: { selectedSession = $0; showRecorder = false }), searchText: searchText, isSearching: isSearching, warningInputs: warningInputs)
             .analyticsScreen("홈")
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 8) {

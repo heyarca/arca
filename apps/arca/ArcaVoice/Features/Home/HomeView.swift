@@ -9,13 +9,16 @@ struct HomeView: View {
     private enum Pane: Hashable { case meetings, wiki }
     @State private var pane: Pane = .meetings
 
-    var searchText: String
-    var isSearching: Bool
+    let searchText: String
+    let isSearching: Bool
+    let warningInputs: LibraryRecordingWarnings.Inputs?
 
-    init(selection: Binding<RecordingSession?>, searchText: String = "", isSearching: Bool = false) {
+    init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool,
+         warningInputs: LibraryRecordingWarnings.Inputs?) {
         _selection = selection
         self.searchText = searchText
         self.isSearching = isSearching
+        self.warningInputs = warningInputs
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -169,7 +172,7 @@ struct HomeView: View {
                 }
                 if isSearching || pane == .meetings {
                     VStack(alignment: .leading, spacing: 0) {
-                        LibraryRecordingWarnings().equatable()
+                        LibraryRecordingWarnings(inputs: warningInputs).equatable()
                         SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
                     }
                 } else {

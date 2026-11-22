@@ -581,7 +581,10 @@ struct SessionListView: View {
     private var embeddedRecoveryBanner: some View {
         let records = recoverable
         let minutes = max(1, Int((FinalPassRunner.billableAudioSeconds(records) / 60).rounded()))
-        return recoveryBanner(count: records.count, minutes: minutes, modelContext: modelContext)
+        let engine = EngineFactory.transcriptionEngine
+        return recoveryBanner(count: records.count, minutes: minutes, engine: engine,
+                              hasFinalPassKey: engine == .localFree && EngineFactory.hasFinalPassKey,
+                              modelContext: modelContext)
     }
 
     private var macRecoveryBanner: some View {
@@ -612,37 +615,44 @@ struct SessionListView: View {
 
 #if os(iOS)
 struct LibraryRecordingWarnings: View, Equatable {
-    // Without this boundary, one typed character reran the scan (21 file checks
-    // in the 300-recording simulator fixture). There are no search inputs to compare;
-    // SwiftData and scene changes still refresh the view through its own observations.
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { true }
+    struct Inputs: Equatable {
+        let engine: TranscriptionEngine
+        let hasFinalPassKey: Bool
+        let revision: Int
+    }
+
+    let inputs: Inputs?
+
+    // Without this boundary, a typed character caused 21 file checks in the
+    // 300-recording fixture. Compare the inputs that actually change the notices.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
 
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        // Recheck local audio when the scene returns even if no model changed.
-        let _ = scenePhase
-        let warnings = FinalPassRunner.libraryWarnings(for: sessions)
-        if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
-            VStack(alignment: .leading, spacing: 12) {
-                if warnings.recoverableCount > 0 {
-                    let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
-                    recoveryBanner(count: warnings.recoverableCount, minutes: minutes, modelContext: modelContext)
-                }
-                if warnings.silentCount > 0 {
-                    let count = warnings.silentCount
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
-                              systemImage: "speaker.slash")
-                            .arcaText(.headline)
-                        Text(FinalPassRunner.silentRecordingMessage)
-                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+        if let inputs {
+            let warnings = FinalPassRunner.libraryWarnings(for: sessions)
+            if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
+                VStack(alignment: .leading, spacing: 12) {
+                    if warnings.recoverableCount > 0 {
+                        let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
+                        recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: inputs.engine,
+                                       hasFinalPassKey: inputs.hasFinalPassKey, modelContext: modelContext)
+                    }
+                    if warnings.silentCount > 0 {
+                        let count = warnings.silentCount
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
+                                  systemImage: "speaker.slash")
+                                .arcaText(.headline)
+                            Text(FinalPassRunner.silentRecordingMessage)
+                                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                        }
                     }
                 }
+                .padding(.bottom, 12)
             }
-            .padding(.bottom, 12)
         }
     }
 }
@@ -650,8 +660,8 @@ struct LibraryRecordingWarnings: View, Equatable {
 
 /// Quotes the estimated audio minutes, then leaves the rebuild decision to the user.
 @MainActor
-private func recoveryBanner(count: Int, minutes: Int, modelContext: ModelContext) -> some View {
-    let engine = EngineFactory.transcriptionEngine
+private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngine,
+                            hasFinalPassKey: Bool, modelContext: ModelContext) -> some View {
     return VStack(alignment: .leading, spacing: 8) {
         Label(L("받아쓰기가 빠진 녹음 \(count)개가 있어요. 오디오는 남아 있어요",
                 count == 1 ? "1 recording has no transcript. The audio is still here" : "\(count) recordings have no transcript. The audio is still here"),
@@ -680,7 +690,7 @@ private func recoveryBanner(count: Int, minutes: Int, modelContext: ModelContext
             }
             .buttonStyle(.borderedProminent)
 
-            if engine == .localFree, EngineFactory.hasFinalPassKey {
+            if engine == .localFree, hasFinalPassKey {
                 Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)")) {
                     FinalPassRunner.recoverAll(
                         context: modelContext,

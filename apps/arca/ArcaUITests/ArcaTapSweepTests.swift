@@ -136,10 +136,47 @@ final class ArcaLibrarySearchUITests: XCTestCase {
         XCTAssertTrue(silent.waitForExistence(timeout: 5))
 
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
         app.activate()
         XCTAssertTrue(silent.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["1 recording has no transcript. The audio is still here"].exists)
         XCTAssertTrue(app.staticTexts["No matching recordings"].exists)
+    }
+
+    func testWarningChangesAfterSelectingCloudEngineInProfile() {
+        let app = warningFixture("engine")
+        defer {
+            app.terminate()
+            app.launch() // The fixture clears its preference again before launch.
+            app.terminate()
+        }
+        let free = app.buttons["Rebuild all for free"]
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
+        let localMessage = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Free, works offline")).firstMatch
+        let cloudMessage = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "goes to the cloud")).firstMatch
+        XCTAssertTrue(localMessage.exists)
+
+        app.textFields["Search recordings"].typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["tab-profile"].tap()
+        let voice = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Your voice")).firstMatch
+        for _ in 0..<6 where !voice.isHittable { app.swipeUp() }
+        XCTAssertTrue(voice.isHittable)
+        voice.tap()
+        let picker = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Transcription engine")).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.tap()
+        let cloud = app.buttons["Cloud (more accurate)"]
+        XCTAssertTrue(cloud.waitForExistence(timeout: 5))
+        cloud.tap()
+        let selectedCloud = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Cloud (more accurate)")).firstMatch
+        XCTAssertTrue(selectedCloud.exists)
+
+        app.buttons["tab-library"].tap()
+        XCTAssertTrue(app.buttons["Rebuild all"].waitForExistence(timeout: 5))
+        XCTAssertTrue(cloudMessage.exists)
+        XCTAssertFalse(free.exists)
+        XCTAssertFalse(localMessage.exists)
     }
 
     private func warningFixture(_ mode: String) -> XCUIApplication {

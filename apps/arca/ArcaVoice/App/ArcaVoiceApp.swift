@@ -40,6 +40,9 @@ struct ArcaVoiceApp: App {
             container = try! Self.makeFixtureContainer()
             MainActor.assumeIsolated {
                 #if os(iOS) && targetEnvironment(simulator)
+                if UserDefaults.standard.string(forKey: "arcaLibraryWarningFixture") == "engine" {
+                    UserDefaults.standard.removeObject(forKey: EngineFactory.engineDefaultsKey)
+                }
                 if SidebarFixtureURLProtocol.assertNoRequests {
                     // Exercise the disk-backed save path with a fake invite
                     // supplied by XCTest, without using the live sidecar.
