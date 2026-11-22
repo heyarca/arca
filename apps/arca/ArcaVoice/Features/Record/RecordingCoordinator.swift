@@ -194,6 +194,14 @@ final class RecordingCoordinator {
         let directory = SessionPaths.directory(for: dirName)
 
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if SidebarFixtureMode.isActive {
+                if ProcessInfo.processInfo.arguments.contains("-arcaFixtureMicrophoneDenied") {
+                    throw CaptureError.microphonePermissionDenied
+                }
+                return
+            }
+            #endif
             // Every part of this recording — including restarts after the mic
             // died — goes through one `ContinuousCapture`; only `stop()` ends it.
             let session = ContinuousCapture(

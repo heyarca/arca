@@ -112,6 +112,25 @@ final class ArcaTapSweepTests: XCTestCase {
                       && !banner.label.contains("시스템 설정") && !banner.label.contains("System Settings"), banner.label)
     }
 
+    func testMicrophonePermissionAlertNamesIPhoneSettings() {
+        app.terminate()
+        app.launchArguments += ["-arcaFixtureMicrophoneDenied"]
+        app.launch()
+        tap(app.buttons["tab-library"])
+        tap(app.buttons["New Recording"])
+        tap(app.buttons["Record"])
+
+        let alert = app.alerts["Couldn't record"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let body = alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Microphone to record")).firstMatch
+        XCTAssertTrue(body.exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Microphone permission alert"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertTrue(body.label.contains("in Settings") && !body.label.contains("System Settings"), body.label)
+    }
+
     func testProfileAndActionsTabsReturnToChat() {
         tap(app.buttons["tab-profile"])
         XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
