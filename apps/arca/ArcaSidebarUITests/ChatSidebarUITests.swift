@@ -133,4 +133,82 @@ final class ChatSidebarUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Add"].exists, "× dismisses the prompt")
     }
 }
+
+/// Replaces Speech with a delayed final result but uses the real chat controls.
+final class VoiceTurnUITests: XCTestCase {
+    private let scriptDelay = 8
+    private let scriptedWords = "Scripted voice result"
+    private let storedReply = "Refund ticket filed; three business days."
+    private var app: XCUIApplication!
+
+    private func launch(_ extra: [String] = []) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-arcaSidebarFixture", "-appLanguage", "english",
+                               "-arcaVoiceFixture", "\(scriptDelay)"] + extra
+        app.launch()
+    }
+
+    private var mic: XCUIElement { app.buttons["Talk"] }
+    private var menu: XCUIElement { app.buttons["Conversations"] }
+    private var listening: XCUIElement { app.staticTexts["Listening"] }
+    private var composer: XCUIElement { app.textFields.firstMatch }
+    private var resultInComposer: NSPredicate { NSPredicate(format: "value == %@", scriptedWords) }
+    private var resultDeadline: TimeInterval { TimeInterval(scriptDelay) + 2 }
+
+    private func beginListening() {
+        XCTAssertTrue(mic.waitForExistence(timeout: 15))
+        mic.tap()
+        XCTAssertTrue(listening.waitForExistence(timeout: 3), "The turn started before navigating")
+    }
+
+    private func openStoredChat() {
+        menu.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "SK Telink 00700 refund")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.staticTexts[storedReply].waitForExistence(timeout: 5))
+    }
+
+    private func assertNoResultInComposer() {
+        XCTAssertTrue(composer.waitForExistence(timeout: 3))
+        let result = XCTNSPredicateExpectation(predicate: resultInComposer, object: composer)
+        result.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: resultDeadline), .completed,
+                       "Voice words from the previous chat reached this composer")
+        XCTAssertFalse(listening.exists)
+    }
+
+    func testOpeningConversationDiscardsOutstandingVoiceResult() {
+        launch()
+        beginListening()
+        openStoredChat()
+        assertNoResultInComposer()
+    }
+
+    func testNewChatDiscardsOutstandingVoiceResult() {
+        launch()
+        beginListening()
+        app.buttons["New chat"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "New chat focused its composer")
+        assertNoResultInComposer()
+    }
+
+    func testShareOpenDiscardsOutstandingVoiceResult() {
+        launch(["-arcaVoiceFixtureShare"])
+        XCTAssertTrue(mic.waitForExistence(timeout: 15))
+        mic.tap()
+        XCTAssertTrue(app.staticTexts[storedReply].waitForExistence(timeout: 5), "Share opened its stored chat")
+        assertNoResultInComposer()
+    }
+
+    func testSameChatAcceptsAutomaticVoiceResult() {
+        launch()
+        beginListening()
+        let ownResult = XCTNSPredicateExpectation(predicate: resultInComposer, object: composer)
+        XCTAssertEqual(XCTWaiter.wait(for: [ownResult], timeout: resultDeadline), .completed,
+                       "A final result reaches the composer when the chat does not change")
+        XCTAssertFalse(listening.exists)
+    }
+}
 #endif
