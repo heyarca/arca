@@ -68,6 +68,8 @@ struct LibraryTabView: View {
                 SessionListView.seedWarningsPreview(in: modelContext)
                 searchText = UserDefaults.standard.string(forKey: "arcaLibrarySearch") ?? "unmatched fixture query"
                 isSearching = true
+            case "recording-no-input" where SidebarFixtureMode.isActive:
+                coordinator.prepareInertRecordingPreview(health: MicOnlyCaptureEngine.silentInputPreviewHealth)
             #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()

@@ -93,6 +93,24 @@ final class ArcaTapSweepTests: XCTestCase {
         }, texts)
     }
 
+    func testLiveNoInputOffersIPhoneMicrophoneSteps() {
+        app.terminate()
+        app.launchArguments += ["-arcaLibraryPreview", "recording-no-input"]
+        app.launch()
+        tap(app.buttons["tab-library"])
+
+        let predicate = NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@",
+                                    "마이크에서 소리가 들어오지 않아요", "No sound is coming from the microphone")
+        let banner = app.staticTexts.containing(predicate).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Live recording no-input banner"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertTrue(banner.label.contains("Bluetooth device") && banner.label.contains("built-in microphone")
+                      && !banner.label.contains("시스템 설정") && !banner.label.contains("System Settings"), banner.label)
+    }
+
     func testProfileAndActionsTabsReturnToChat() {
         tap(app.buttons["tab-profile"])
         XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))

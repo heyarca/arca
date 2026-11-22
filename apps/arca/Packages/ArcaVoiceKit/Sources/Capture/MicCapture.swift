@@ -244,8 +244,17 @@ final class MicCapture: @unchecked Sendable {
         silentSeconds = 0
         silenceEscalated = false
         CaptureTrace.log("mic: still digital silence on the active input — notifying")
-        report(.interrupted(
-            reason: "마이크에서 소리가 들어오지 않아요. 시스템 설정 › 사운드 › 입력을 확인해주세요."))
+        report(Self.deadInputHealth)
+    }
+
+    fileprivate static var deadInputHealth: CaptureHealth {
+        #if os(iOS)
+        .interrupted(reason: L(
+            "마이크에서 소리가 들어오지 않아요. 이어폰이나 블루투스 기기가 연결되어 있으면 연결을 끊고, 기기 마이크를 사용해 보세요.",
+            "No sound is coming from the microphone. If earphones or a Bluetooth device are connected, disconnect them to try the built-in microphone."))
+        #else
+        .interrupted(reason: "마이크에서 소리가 들어오지 않아요. 시스템 설정 › 사운드 › 입력을 확인해주세요.")
+        #endif
     }
 
     #if os(macOS)
@@ -623,3 +632,9 @@ final class MicCapture: @unchecked Sendable {
         return (writer.fileURL, writer.elapsed)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension MicOnlyCaptureEngine {
+    public static var silentInputPreviewHealth: CaptureHealth { MicCapture.deadInputHealth }
+}
+#endif
