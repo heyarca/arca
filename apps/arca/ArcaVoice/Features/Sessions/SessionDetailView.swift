@@ -511,6 +511,7 @@ struct SessionDetailView: View {
                             .foregroundStyle(ArcaTheme.o1)
                             .padding(18)
                             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+                            .accessibilityIdentifier("session-processing-error")
                     }
 
                     if isResummarizing {

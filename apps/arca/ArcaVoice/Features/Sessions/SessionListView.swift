@@ -127,6 +127,7 @@ struct SessionListView: View {
                         .arcaText(.headline)
                     Text(FinalPassRunner.silentRecordingGuidance)
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                        .accessibilityIdentifier("library-silent-recording-guidance")
                 }
             }
             if sessions.isEmpty {

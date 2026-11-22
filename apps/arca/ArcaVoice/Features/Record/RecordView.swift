@@ -258,6 +258,7 @@ struct RecordView: View {
             Image(systemName: systemImage)
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("recording-capture-health-message")
             Spacer(minLength: 0)
         }
         .font(.caption)
