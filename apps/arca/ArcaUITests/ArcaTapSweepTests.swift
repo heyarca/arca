@@ -130,7 +130,7 @@ final class ArcaTapSweepTests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         let message = body.label
-        XCTAssertFalse(message.isEmpty)
+        XCTAssertTrue(message.contains("Settings"), message)
         XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
     }
 
