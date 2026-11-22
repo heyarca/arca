@@ -506,7 +506,9 @@ struct SessionDetailView: View {
                             .padding(.vertical, 24)
                     }
                     if let error = session.processingError, phase == nil {
-                        Label(FinalPassRunner.recordingErrorForDisplay(error), systemImage: "exclamationmark.triangle.fill")
+                        let message = SessionRecovery.isStoredSilentRecordingError(error)
+                            ? FinalPassRunner.silentRecordingGuidance : error
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
                             .arcaText(.body)
                             .foregroundStyle(ArcaTheme.o1)
                             .padding(18)

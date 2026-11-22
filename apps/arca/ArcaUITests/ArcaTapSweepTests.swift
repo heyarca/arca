@@ -58,13 +58,13 @@ final class ArcaTapSweepTests: XCTestCase {
 
     func testLibraryAndDetailsUseIPhoneSilentRecordingGuidance() {
         app.terminate()
-        app.launchArguments += ["-arcaLibraryPreview", "warnings-search", "-arcaLibrarySearch", "recording"]
+        app.launchArguments += ["-arcaLibraryPreview", "warnings"]
         app.launch()
         tap(app.buttons["tab-library"])
 
         let guidance = app.staticTexts["library-silent-recording-guidance"]
         XCTAssertTrue(guidance.waitForExistence(timeout: 5))
-        tap(app.keyboards.buttons["Search"])
+        if !guidance.isHittable { app.scrollViews.firstMatch.swipeUp() }
         let libraryText = guidance.label
         let libraryScreenshot = XCTAttachment(screenshot: app.screenshot())
         libraryScreenshot.name = "Library silence notice"
@@ -72,6 +72,7 @@ final class ArcaTapSweepTests: XCTestCase {
         add(libraryScreenshot)
 
         let silentRow = app.buttons.containing(.staticText, identifier: "Fictional silent recording").firstMatch
+        if !silentRow.isHittable { app.scrollViews.firstMatch.swipeUp() }
         tap(silentRow)
         let processingError = app.staticTexts["session-processing-error"]
         XCTAssertTrue(processingError.waitForExistence(timeout: 5))
@@ -82,7 +83,9 @@ final class ArcaTapSweepTests: XCTestCase {
         add(detailScreenshot)
 
         tap(app.buttons["Back"])
-        tap(app.buttons.containing(.staticText, identifier: "Fictional recoverable recording").firstMatch)
+        let recoverableRow = app.buttons.containing(.staticText, identifier: "Fictional recoverable recording").firstMatch
+        if !recoverableRow.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        tap(recoverableRow)
         XCTAssertTrue(processingError.waitForExistence(timeout: 5))
         XCTAssertEqual(processingError.label, "Fictional unrelated processing error.")
 

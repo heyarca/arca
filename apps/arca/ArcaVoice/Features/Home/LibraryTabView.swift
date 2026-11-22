@@ -62,12 +62,15 @@ struct LibraryTabView: View {
         .environment(coordinator)
         #if DEBUG
         .task {
-            switch UserDefaults.standard.string(forKey: "arcaLibraryPreview") {
+            let preview = UserDefaults.standard.string(forKey: "arcaLibraryPreview")
+            switch preview {
             #if targetEnvironment(simulator)
-            case "warnings-search":
+            case "warnings", "warnings-search":
                 SessionListView.seedWarningsPreview(in: modelContext)
-                searchText = UserDefaults.standard.string(forKey: "arcaLibrarySearch") ?? "unmatched fixture query"
-                isSearching = true
+                if preview == "warnings-search" {
+                    searchText = UserDefaults.standard.string(forKey: "arcaLibrarySearch") ?? "unmatched fixture query"
+                    isSearching = true
+                }
             case "recording-no-input" where SidebarFixtureMode.isActive:
                 coordinator.prepareInertRecordingPreview(health: MicOnlyCaptureEngine.silentInputPreviewHealth)
             #endif
