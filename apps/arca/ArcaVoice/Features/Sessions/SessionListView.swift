@@ -612,7 +612,9 @@ struct SessionListView: View {
 
 #if os(iOS)
 struct LibraryRecordingWarnings: View, Equatable {
-    // There are no inputs from the search list; only the view's own observations refresh it.
+    // Without this boundary, one typed character reran the scan (21 file checks
+    // in the 300-recording simulator fixture). There are no search inputs to compare;
+    // SwiftData and scene changes still refresh the view through its own observations.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { true }
 
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
@@ -623,19 +625,24 @@ struct LibraryRecordingWarnings: View, Equatable {
         // Recheck local audio when the scene returns even if no model changed.
         let _ = scenePhase
         let warnings = FinalPassRunner.libraryWarnings(for: sessions)
-        if warnings.recoverableCount > 0 {
-            let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
-            recoveryBanner(count: warnings.recoverableCount, minutes: minutes, modelContext: modelContext)
-        }
-        if warnings.silentCount > 0 {
-            let count = warnings.silentCount
-            VStack(alignment: .leading, spacing: 6) {
-                Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
-                      systemImage: "speaker.slash")
-                    .arcaText(.headline)
-                Text(FinalPassRunner.silentRecordingMessage)
-                    .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+        if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                if warnings.recoverableCount > 0 {
+                    let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
+                    recoveryBanner(count: warnings.recoverableCount, minutes: minutes, modelContext: modelContext)
+                }
+                if warnings.silentCount > 0 {
+                    let count = warnings.silentCount
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
+                              systemImage: "speaker.slash")
+                            .arcaText(.headline)
+                        Text(FinalPassRunner.silentRecordingMessage)
+                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                    }
+                }
             }
+            .padding(.bottom, 12)
         }
     }
 }

@@ -168,7 +168,7 @@ struct HomeView: View {
                     ])
                 }
                 if isSearching || pane == .meetings {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 0) {
                         LibraryRecordingWarnings().equatable()
                         SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
                     }
