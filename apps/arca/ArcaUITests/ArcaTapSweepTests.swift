@@ -55,6 +55,44 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Ready to record"].exists)
     }
 
+    func testLibraryAndDetailsUseIPhoneSilentRecordingGuidance() {
+        app.terminate()
+        app.launchArguments += ["-arcaLibraryPreview", "warnings-search", "-arcaLibrarySearch", "recording"]
+        app.launch()
+        tap(app.buttons["tab-library"])
+
+        let noSound = app.staticTexts["1 recording has no sound"]
+        XCTAssertTrue(noSound.waitForExistence(timeout: 5))
+        tap(app.keyboards.buttons["Search"])
+        let guidance = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "No sound reached this recording")).firstMatch
+        XCTAssertTrue(guidance.exists)
+        let libraryText = guidance.label
+        let libraryScreenshot = XCTAttachment(screenshot: app.screenshot())
+        libraryScreenshot.name = "Library silence notice"
+        libraryScreenshot.lifetime = .keepAlways
+        add(libraryScreenshot)
+
+        let silentRow = app.buttons.containing(.staticText, identifier: "Fictional silent recording").firstMatch
+        tap(silentRow)
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        let detailText = guidance.label
+        let detailScreenshot = XCTAttachment(screenshot: app.screenshot())
+        detailScreenshot.name = "Silent recording detail"
+        detailScreenshot.lifetime = .keepAlways
+        add(detailScreenshot)
+
+        tap(app.buttons["Back"])
+        tap(app.buttons.containing(.staticText, identifier: "Fictional recoverable recording").firstMatch)
+        XCTAssertTrue(app.staticTexts["Fictional unrelated processing error."].waitForExistence(timeout: 5))
+
+        // Gather both surfaces before asserting so the result records each one even on the old build.
+        let texts = "Library: \(libraryText)\nDetail: \(detailText)"
+        XCTAssertTrue([libraryText, detailText].allSatisfy {
+            $0.contains("microphone permission for Arca") && $0.contains("short test recording")
+                && !$0.contains("System Settings") && !$0.contains("BlackHole")
+        }, texts)
+    }
+
     func testProfileAndActionsTabsReturnToChat() {
         tap(app.buttons["tab-profile"])
         XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))

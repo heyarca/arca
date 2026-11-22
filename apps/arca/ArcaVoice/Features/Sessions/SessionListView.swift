@@ -64,6 +64,9 @@ struct SessionListView: View {
                         session.duration = max(3, Double(bytes) * 8 / 4_000)
                         asset.duration = session.duration
                     }
+                    session.processingError = silent
+                        ? "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected."
+                        : "Fictional unrelated processing error."
                     assert(silent ? FinalPassRunner.isDigitallySilent(session) : FinalPassRunner.hasRecoverableAudio(session))
                     context.insert(session)
                 }
@@ -122,7 +125,7 @@ struct SessionListView: View {
                     Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                           systemImage: "speaker.slash")
                         .arcaText(.headline)
-                    Text(FinalPassRunner.silentRecordingMessage)
+                    Text(FinalPassRunner.silentRecordingGuidance)
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 }
             }
@@ -198,7 +201,7 @@ struct SessionListView: View {
                             Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                                   systemImage: "speaker.slash")
                                 .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-                            Text(FinalPassRunner.silentRecordingMessage)
+                            Text(FinalPassRunner.silentRecordingGuidance)
                                 .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                         }
                         .padding(12)

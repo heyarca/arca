@@ -999,9 +999,30 @@ enum FinalPassRunner {
         return hasBytes && !isDigitallySilent(files: urls, duration: record.duration)
     }
 
-    static let silentRecordingMessage = L(
-        "녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 시스템 설정 › 사운드 › 입력에서 BlackHole이나 Zoom/Teams 같은 가상 장치가 골라져 있는지 확인해주세요.",
-        "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.")
+    private static let storedSilentRecordingCopy = (
+        ko: "녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 시스템 설정 › 사운드 › 입력에서 BlackHole이나 Zoom/Teams 같은 가상 장치가 골라져 있는지 확인해주세요.",
+        en: "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.")
+
+    private static let silentRecordingMessage = L(storedSilentRecordingCopy.ko, storedSilentRecordingCopy.en)
+
+    static var silentRecordingGuidance: String {
+        #if os(iOS)
+        L("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 설정에서 이 앱의 마이크 권한을 확인해 주세요. 이어폰이나 블루투스 기기가 연결되어 있다면 연결을 해제하고 아이폰 마이크로 짧게 시험 녹음을 해보세요.",
+          "No sound reached this recording, and it can't be recovered. Check the microphone permission for Arca in Settings. If earphones or a Bluetooth device are connected, disconnect them to try the iPhone microphone. Then make a short test recording.")
+        #else
+        silentRecordingMessage
+        #endif
+    }
+
+    #if os(iOS)
+    static func recordingErrorForDisplay(_ storedError: String) -> String {
+        // The original message may be stored in either language, even after audio is deleted.
+        guard storedError == storedSilentRecordingCopy.ko || storedError == storedSilentRecordingCopy.en else {
+            return storedError
+        }
+        return silentRecordingGuidance
+    }
+    #endif
 
     /// Recordings that are exact digital zeros on every channel.
     ///
