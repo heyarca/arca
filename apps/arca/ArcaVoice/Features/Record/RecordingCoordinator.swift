@@ -195,11 +195,8 @@ final class RecordingCoordinator {
 
         do {
             #if DEBUG && targetEnvironment(simulator)
-            if SidebarFixtureMode.isActive {
-                if ProcessInfo.processInfo.arguments.contains("-arcaFixtureMicrophoneDenied") {
-                    throw CaptureError.microphonePermissionDenied
-                }
-                return
+            if SidebarFixtureMode.isActive, ProcessInfo.processInfo.arguments.contains("-arcaFixtureMicrophoneDenied") {
+                throw CaptureError.microphonePermissionDenied
             }
             #endif
             // Every part of this recording — including restarts after the mic
