@@ -97,5 +97,58 @@ final class ArcaLibrarySearchUITests: XCTestCase {
         field.typeText("Friday")
         XCTAssertTrue(recording.waitForExistence(timeout: 5))
     }
+
+
+    func testWarningsStayVisibleDuringUnmatchedSearchAndUpdateAfterRebuildAndDeletion() {
+        let app = warningFixture("rebuild")
+        let unmatched = app.staticTexts["No matching recordings"]
+        XCTAssertTrue(unmatched.waitForExistence(timeout: 5))
+        let recoverable = app.staticTexts["1 recording has no transcript. The audio is still here"]
+        let silent = app.staticTexts["1 recording has no sound"]
+        XCTAssertTrue(recoverable.waitForExistence(timeout: 5))
+        XCTAssertTrue(silent.waitForExistence(timeout: 5))
+        let minutes = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "About 1 min of audio")).firstMatch
+        XCTAssertTrue(minutes.exists)
+
+        let search = app.textFields["Search recordings"]
+        search.typeText("x")
+        XCTAssertTrue(unmatched.exists)
+        XCTAssertTrue(recoverable.exists)
+        XCTAssertTrue(silent.exists)
+
+        app.buttons["fixture-finish-warning-rebuild"].tap()
+        XCTAssertTrue(recoverable.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(silent.exists)
+
+        app.buttons["Clear search"].tap()
+        search.tap()
+        search.typeText("silent")
+        let recording = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Fictional silent recording")).firstMatch
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        recording.press(forDuration: 1)
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(silent.waitForNonExistence(timeout: 5))
+    }
+
+    func testWarningRefreshesAfterAudioIsRemovedWhileInBackground() {
+        let app = warningFixture("remove-audio")
+        let silent = app.staticTexts["1 recording has no sound"]
+        XCTAssertTrue(silent.waitForExistence(timeout: 5))
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(silent.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 recording has no transcript. The audio is still here"].exists)
+        XCTAssertTrue(app.staticTexts["No matching recordings"].exists)
+    }
+
+    private func warningFixture(_ mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english", "-arcaLibraryPreview", "warnings-search",
+                               "-arcaLibraryWarningFixture", mode]
+        app.launch()
+        app.buttons["tab-library"].tap()
+        return app
+    }
 }
 #endif

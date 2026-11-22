@@ -168,7 +168,10 @@ struct HomeView: View {
                     ])
                 }
                 if isSearching || pane == .meetings {
-                    SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                    VStack(alignment: .leading, spacing: 12) {
+                        LibraryRecordingWarnings().equatable()
+                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                    }
                 } else {
                     WikiIndexView()
                 }
