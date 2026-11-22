@@ -225,5 +225,18 @@ final class VoiceTurnUITests: XCTestCase {
         XCTAssertNotEqual(composer.value as? String, scriptedWords, "The hidden chat consumed the final result")
         XCTAssertFalse(listening.exists)
     }
+
+    func testOpeningHistoryDoesNotSpeakItsLastReply() {
+        launch()
+        beginListening()
+        let ownResult = XCTNSPredicateExpectation(predicate: resultInComposer, object: composer)
+        XCTAssertEqual(XCTWaiter.wait(for: [ownResult], timeout: resultDeadline), .completed,
+                       "A final result still reaches the composer when the chat does not change")
+        openStoredChat()
+        let spoke = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", storedReply), object: menu)
+        spoke.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
+                       "Opening history called speak on its stored assistant reply")
+    }
 }
 #endif

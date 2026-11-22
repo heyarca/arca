@@ -19,8 +19,6 @@ final class VoiceTalk: NSObject {
     var permissionProblem: String?
     /// Anything else worth a word: one short line, no Settings button.
     var notice: String?
-    /// While on, assistant replies are spoken aloud.
-    var voiceRepliesOn = false
     /// Recognition ended on its own (pause after speaking, server time limit)
     /// with words in hand — the chat sends them instead of dropping them.
     var onAutoFinish: ((String) -> Void)?

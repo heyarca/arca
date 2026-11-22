@@ -14,6 +14,7 @@ struct ChatTabView: View {
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
+    @State private var voiceReplySession: ChatSession?
     @FocusState private var inputFocused: Bool
     @State private var projects = ChatProjectsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -171,7 +172,7 @@ struct ChatTabView: View {
         }
         // Speak replies aloud while in a voice back-and-forth.
         .onChange(of: chat.messages.last?.id) {
-            guard voice.voiceRepliesOn, !chat.isThinking,
+            guard voiceReplySession === chat, !chat.isThinking,
                   let last = chat.messages.last, last.role == .assistant else { return }
             voice.speak(last.displayText)
         }
@@ -500,7 +501,7 @@ struct ChatTabView: View {
                         Task { await beginVoiceTurn() }
                     } else {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        voice.voiceRepliesOn = false
+                        voiceReplySession = nil
                         sendDraft()
                     }
                 },
@@ -537,7 +538,7 @@ struct ChatTabView: View {
         guard !SidebarFixtureMode.isActive else { return }
         #endif
         guard !voice.isListening else { return }
-        voice.voiceRepliesOn = true
+        voiceReplySession = chat
         voice.onAutoFinish = { [session = chat] text in
             voice.onAutoFinish = nil
             guard session === chat else { return }
@@ -548,6 +549,7 @@ struct ChatTabView: View {
     }
 
     private func stopConversationVoice() {
+        voiceReplySession = nil
         voice.onAutoFinish = nil
         voice.stopListening()
         voice.stopSpeaking()
