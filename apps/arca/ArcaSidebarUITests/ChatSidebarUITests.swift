@@ -210,5 +210,20 @@ final class VoiceTurnUITests: XCTestCase {
                        "A final result reaches the composer when the chat does not change")
         XCTAssertFalse(listening.exists)
     }
+
+    func testLeavingChatDiscardsOutstandingVoiceResult() {
+        launch()
+        beginListening()
+        app.buttons["tab-library"].tap()
+        XCTAssertTrue(app.buttons["New Recording"].waitForExistence(timeout: 5))
+        let returnedEarly = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: mic)
+        returnedEarly.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [returnedEarly], timeout: resultDeadline), .completed,
+                       "Stay in Library through the scripted final result")
+        app.buttons["tab-chat"].tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(composer.value as? String, scriptedWords, "The hidden chat consumed the final result")
+        XCTAssertFalse(listening.exists)
+    }
 }
 #endif

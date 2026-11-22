@@ -166,7 +166,7 @@ struct ChatTabView: View {
         }
         .background(ArcaBackground())
         .onDisappear {
-            voice.stopSpeaking()
+            stopConversationVoice()
             chat.endConversation()
         }
         // Speak replies aloud while in a voice back-and-forth.
