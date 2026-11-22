@@ -156,10 +156,25 @@ final class VoiceTurnUITests: XCTestCase {
     private var resultInComposer: NSPredicate { NSPredicate(format: "value == %@", scriptedWords) }
     private var resultDeadline: TimeInterval { TimeInterval(scriptDelay) + 2 }
 
-    private func beginListening() {
+    private func tapMicrophone() -> ContinuousClock.Instant {
         XCTAssertTrue(mic.waitForExistence(timeout: 15))
+        let start = ContinuousClock.now
         mic.tap()
+        return start
+    }
+
+    @discardableResult
+    private func beginListening() -> ContinuousClock.Instant {
+        let start = tapMicrophone()
         XCTAssertTrue(listening.waitForExistence(timeout: 3), "The turn started before navigating")
+        return start
+    }
+
+    private func assertListeningStoppedBeforeFinalResult(since start: ContinuousClock.Instant) {
+        let didStop = listening.waitForNonExistence(timeout: 1)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(scriptDelay),
+                          "Observe listening before the scripted recognizer could finish by itself")
+        XCTAssertTrue(didStop, "Navigation must stop listening before the recognizer finishes")
     }
 
     private func openStoredChat() {
@@ -181,24 +196,26 @@ final class VoiceTurnUITests: XCTestCase {
 
     func testOpeningConversationDiscardsOutstandingVoiceResult() {
         launch()
-        beginListening()
+        let start = beginListening()
         openStoredChat()
+        assertListeningStoppedBeforeFinalResult(since: start)
         assertNoResultInComposer()
     }
 
     func testNewChatDiscardsOutstandingVoiceResult() {
         launch()
-        beginListening()
+        let start = beginListening()
         app.buttons["New chat"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "New chat focused its composer")
+        assertListeningStoppedBeforeFinalResult(since: start)
         assertNoResultInComposer()
     }
 
     func testShareOpenDiscardsOutstandingVoiceResult() {
         launch(["-arcaVoiceFixtureShare"])
-        XCTAssertTrue(mic.waitForExistence(timeout: 15))
-        mic.tap()
+        let start = tapMicrophone()
         XCTAssertTrue(app.staticTexts[storedReply].waitForExistence(timeout: 5), "Share opened its stored chat")
+        assertListeningStoppedBeforeFinalResult(since: start)
         assertNoResultInComposer()
     }
 
@@ -209,6 +226,16 @@ final class VoiceTurnUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [ownResult], timeout: resultDeadline), .completed,
                        "A final result reaches the composer when the chat does not change")
         XCTAssertFalse(listening.exists)
+    }
+
+    func testLeavingChatStopsListeningBeforeFinalResult() {
+        launch()
+        let start = beginListening()
+        app.buttons["tab-library"].tap()
+        XCTAssertTrue(app.buttons["New Recording"].waitForExistence(timeout: 5))
+        app.buttons["tab-chat"].tap()
+        XCTAssertTrue(mic.waitForExistence(timeout: 3))
+        assertListeningStoppedBeforeFinalResult(since: start)
     }
 
     func testLeavingChatDiscardsOutstandingVoiceResult() {
