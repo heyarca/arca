@@ -97,6 +97,7 @@ struct ChatTabView: View {
                 let entries = ChatSidebarFixtures.seedSuggestion(context: context)
                 let next = ChatSession(conversationId: ChatSidebarFixtures.suggestionConversationId)
                 next.restore(from: entries)
+                stopConversationVoice()
                 chat = next
             }
             if let i = args.firstIndex(of: "-arcaOpenConversation"), args.indices.contains(i + 1) {
