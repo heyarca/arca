@@ -14,7 +14,6 @@ struct ChatTabView: View {
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
-    @State private var voiceReplySession: ChatSession?
     @FocusState private var inputFocused: Bool
     @State private var projects = ChatProjectsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,6 +25,7 @@ struct ChatTabView: View {
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
     @State private var pendingImage: Data?
+    @State private var voiceReplySession: ChatSession?
     private let headerClearance: CGFloat = 97
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
