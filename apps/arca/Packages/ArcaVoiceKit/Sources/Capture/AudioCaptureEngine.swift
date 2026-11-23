@@ -51,8 +51,13 @@ public enum CaptureError: Error, LocalizedError {
             return L("마이크를 쓰지 못했어요. 다른 앱이 마이크를 쓰고 있는지 확인해주세요.",
                      "Couldn't use the microphone. Check whether another app is using it.")
         case .microphonePermissionDenied:
+            #if os(iOS)
+            return L("설정 › 개인정보 보호 및 보안 › 마이크에서 Arca를 켜면 녹음할 수 있어요.",
+                     "Turn on Arca in Settings › Privacy & Security › Microphone to record.")
+            #else
             return L("시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 Arca를 켜면 녹음할 수 있어요.",
                      "Turn on Arca in System Settings › Privacy & Security › Microphone to record.")
+            #endif
         case .tapCreationFailed(let status):
             return L("상대방 소리를 녹음하지 못했어요 (\(status)). 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 Arca를 켜주세요.",
                      "Couldn't record the other side (\(status)). Turn on Arca in System Settings › Privacy & Security › Screen & System Audio Recording.")

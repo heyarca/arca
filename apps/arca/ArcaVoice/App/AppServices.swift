@@ -142,7 +142,11 @@ final class AppServices {
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.retryFailedFinalPasses() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.retryFailedFinalPasses()
+                PassRetryScheduler.shared.appBecameActive()
+            }
         }
         Task { @MainActor in await self.backfillDetailedSummaries() }
         #endif

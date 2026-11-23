@@ -20,9 +20,10 @@ final class RecordingCoordinator {
     private(set) var isInertPreview = false
 
     /// Screenshot-only state: no capture engine, audio session, persistence or network.
-    func prepareInertRecordingPreview() {
+    func prepareInertRecordingPreview(health: CaptureHealth = .capturing) {
         guard phase == .idle, !isStarting else { return }
         isInertPreview = true
+        captureHealth = health
         startedAt = .now.addingTimeInterval(-1_122)
         micLevel = 0.35
         finalizedSegments = [
@@ -42,6 +43,7 @@ final class RecordingCoordinator {
         startedAt = nil
         micLevel = 0
         finalizedSegments = []
+        captureHealth = .capturing
         phase = .idle
     }
     #endif
@@ -192,6 +194,11 @@ final class RecordingCoordinator {
         let directory = SessionPaths.directory(for: dirName)
 
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if SidebarFixtureMode.isActive, ProcessInfo.processInfo.arguments.contains("-arcaFixtureMicrophoneDenied") {
+                throw CaptureError.microphonePermissionDenied
+            }
+            #endif
             // Every part of this recording — including restarts after the mic
             // died — goes through one `ContinuousCapture`; only `stop()` ends it.
             let session = ContinuousCapture(

@@ -9,10 +9,11 @@ struct HomeView: View {
     private enum Pane: Hashable { case meetings, wiki }
     @State private var pane: Pane = .meetings
 
-    var searchText: String
-    var isSearching: Bool
+    let searchText: String
+    let isSearching: Bool
+    @State private var warningInputs: LibraryRecordingWarnings.Inputs?
 
-    init(selection: Binding<RecordingSession?>, searchText: String = "", isSearching: Bool = false) {
+    init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool) {
         _selection = selection
         self.searchText = searchText
         self.isSearching = isSearching
@@ -168,7 +169,10 @@ struct HomeView: View {
                     ])
                 }
                 if isSearching || pane == .meetings {
-                    SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                    VStack(alignment: .leading, spacing: 0) {
+                        LibraryRecordingWarnings(inputs: warningInputs).equatable()
+                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                    }
                 } else {
                     WikiIndexView()
                 }
@@ -214,6 +218,12 @@ struct HomeView: View {
         #endif
     }
 
+    private func refreshWarnings() {
+        warningInputs = .init(engine: EngineFactory.transcriptionEngine,
+                              hasFinalPassKey: EngineFactory.hasFinalPassKey,
+                              revision: (warningInputs?.revision ?? 0) + 1)
+    }
+
     var body: some View {
         page
         .scrollDismissesKeyboard(.interactively)
@@ -239,11 +249,21 @@ struct HomeView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { greetIfAway() }
-            else if phase == .background { petLastSeen = Date.now.timeIntervalSince1970 }
+            if phase == .active {
+                greetIfAway()
+                if isVisible { refreshWarnings() }
+            } else if phase == .background {
+                petLastSeen = Date.now.timeIntervalSince1970
+            }
         }
-        .onAppear { isVisible = true; greetIfAway() }
-        .onDisappear { isVisible = false }
+        .onAppear {
+            isVisible = true
+            greetIfAway()
+            refreshWarnings()
+        }
+        .onDisappear {
+            isVisible = false
+        }
         .onChange(of: services.pendingRoute) { _, route in
             if route == "talk" || route == "chat" || route == "home" {
                 openSection = nil

@@ -255,6 +255,71 @@ enum MarkdownInlineParser {
     }
 }
 
+/// Keeps rendered search text, never a result set for a previous query.
+struct MarkdownSearchIndex<Key: Hashable & Sendable> {
+    struct Pending: Equatable, Sendable {
+        let id: Key
+        let source: String
+    }
+
+    struct Projection: Sendable {
+        let source: String
+        let text: String
+    }
+
+    struct Results<Item> {
+        let matches: [Item]
+        let pending: [Pending]
+    }
+
+    private var projections: [Key: Projection] = [:]
+    private var activeIDs: Set<Key> = []
+
+    func filter<Item>(_ items: [Item], query: String, id: (Item) -> Key,
+                      title: (Item) -> String, markdown: (Item) -> String?) -> Results<Item> {
+        guard !query.isEmpty else { return Results(matches: items, pending: []) }
+
+        var pending: [Pending] = []
+        let matches = items.filter { item in
+            if title(item).localizedStandardContains(query) { return true }
+            guard let source = markdown(item) else { return false }
+            let key = id(item)
+            // Read the current summary before reusing text. The title and
+            // the recording's own timestamp need not change after a note edit.
+            if let projection = projections[key], projection.source == source {
+                return projection.text.localizedStandardContains(query)
+            }
+            pending.append(Pending(id: key, source: source))
+            return false
+        }
+        return Results(matches: matches, pending: pending)
+    }
+
+    /// No SwiftData models cross into the worker that calls this method.
+    static func project(_ pending: [Pending]) throws -> [Key: Projection] {
+        var projections: [Key: Projection] = [:]
+        for item in pending {
+            try Task.checkCancellation()
+            let text = String(MarkdownInlineParser.compact(item.source, allowsLinks: false).characters)
+            projections[item.id] = Projection(source: item.source, text: text)
+        }
+        return projections
+    }
+
+    mutating func merge(_ projected: [Key: Projection]) {
+        for (id, projection) in projected where activeIDs.contains(id) {
+            projections[id] = projection
+        }
+    }
+
+    mutating func retain(_ ids: [Key]) {
+        let retained = Set(ids)
+        guard retained != activeIDs else { return }
+        activeIDs = retained
+        projections = projections.filter { retained.contains($0.key) }
+    }
+}
+
 /// A small block grammar for generated prose, not a full GFM document parser.
 enum MarkdownBlockParser {
     enum Block: Equatable {
