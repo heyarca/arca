@@ -91,6 +91,7 @@ final class ArcaTapSweepTests: XCTestCase {
 
         // Gather both surfaces before asserting so the result records each one even on the old build.
         let texts = "Library: \(libraryText)\nDetail: \(detailText)"
+        XCTAssertEqual(detailText, libraryText)
         XCTAssertTrue([libraryText, detailText].allSatisfy { text in
             !text.isEmpty && !Self.macOnlyRecordingMarkers.contains(where: text.contains)
         }, texts)
@@ -111,6 +112,17 @@ final class ArcaTapSweepTests: XCTestCase {
         let message = banner.label
         XCTAssertFalse(message.isEmpty)
         XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
+        // The fixture runs in English; the former Korean-only banner ignored that setting.
+        let containsHangul = message.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x1100...0x11FF, 0x3130...0x318F, 0xA960...0xA97F,
+                 0xAC00...0xD7AF, 0xD7B0...0xD7FF, 0xFFA0...0xFFDC:
+                return true
+            default:
+                return false
+            }
+        }
+        XCTAssertFalse(containsHangul, message)
     }
 
     func testMicrophonePermissionAlertNamesIPhoneSettings() {
