@@ -20,6 +20,12 @@ final class ArcaTapSweepTests: XCTestCase {
         element.tap()
     }
 
+    private func assertBuiltInMicrophoneGuidance(_ message: String, line: UInt = #line) {
+        let text = message.lowercased()
+        XCTAssertTrue(text.contains("disconnect") && text.contains("built-in microphone")
+                      && (text.contains("earphones") || text.contains("bluetooth")), message, line: line)
+    }
+
     func testEmptyChatOpensEnglishActionButtonGuide() {
         tap(app.buttons["action-button-setup"])
         XCTAssertTrue(app.staticTexts["Call Arca with the Action Button"].waitForExistence(timeout: 5))
@@ -95,6 +101,7 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertTrue([libraryText, detailText].allSatisfy { text in
             !text.isEmpty && !Self.macOnlyRecordingMarkers.contains(where: text.contains)
         }, texts)
+        assertBuiltInMicrophoneGuidance(libraryText)
     }
 
     func testLiveNoInputOffersIPhoneMicrophoneSteps() {
@@ -112,17 +119,7 @@ final class ArcaTapSweepTests: XCTestCase {
         let message = banner.label
         XCTAssertFalse(message.isEmpty)
         XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
-        // The fixture runs in English; the former Korean-only banner ignored that setting.
-        let containsHangul = message.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x1100...0x11FF, 0x3130...0x318F, 0xA960...0xA97F,
-                 0xAC00...0xD7AF, 0xD7B0...0xD7FF, 0xFFA0...0xFFDC:
-                return true
-            default:
-                return false
-            }
-        }
-        XCTAssertFalse(containsHangul, message)
+        assertBuiltInMicrophoneGuidance(message)
     }
 
     func testMicrophonePermissionAlertNamesIPhoneSettings() {
