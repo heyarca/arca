@@ -5,7 +5,7 @@ import XCTest
 final class TranscriptSeekUITests: XCTestCase {
     private var app: XCUIApplication!
 
-    override func setUp() {
+    @MainActor private func launch() {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english",
@@ -14,15 +14,15 @@ final class TranscriptSeekUITests: XCTestCase {
         tap(app.buttons["tab-library"])
     }
 
-    private var playbackTime: XCUIElement { app.staticTexts["session-playback-time"] }
+    @MainActor private var playbackTime: XCUIElement { app.staticTexts["session-playback-time"] }
 
-    private func tap(_ element: XCUIElement) {
+    @MainActor private func tap(_ element: XCUIElement) {
         XCTAssertTrue(element.waitForExistence(timeout: 8))
         XCTAssertTrue(element.isHittable)
         element.tap()
     }
 
-    private func reveal(_ element: XCUIElement, towardTranscript: Bool) {
+    @MainActor private func reveal(_ element: XCUIElement, towardTranscript: Bool) {
         for _ in 0..<8 {
             if element.exists && element.isHittable { return }
             if towardTranscript { app.swipeUp(velocity: .slow) }
@@ -31,14 +31,15 @@ final class TranscriptSeekUITests: XCTestCase {
         XCTFail("Could not scroll to \(element)")
     }
 
-    private func position() -> Int? {
+    @MainActor private func position() -> Int? {
         guard let position = playbackTime.label.components(separatedBy: " / ").first else { return nil }
         let fields = position.split(separator: ":").compactMap { Int($0) }
         guard fields.count == 2 else { return nil }
         return fields[0] * 60 + fields[1]
     }
 
-    func testTranscriptTextSeeksWhilePausedAndPlaying() {
+    @MainActor func testTranscriptTextSeeksWhilePausedAndPlaying() {
+        launch()
         let play = app.buttons["Play"]
         let pause = app.buttons["Pause"]
         XCTAssertTrue(play.waitForExistence(timeout: 8))
@@ -67,18 +68,21 @@ final class TranscriptSeekUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(position() ?? -1, 48)
     }
 
-    func testTimestampSpeakerAndMissingAudioAfterSwitchingMeetings() {
+    @MainActor func testTimestampSpeakerAndMissingAudioAfterSwitchingMeetings() {
+        launch()
         let firstTimestamp = app.buttons["Seek to 0:03"]
         reveal(firstTimestamp, towardTranscript: true)
         tap(firstTimestamp)
         let segment = app.staticTexts["Fictional transcript segment 2."]
-        let speaker = app.buttons["Fictional speaker for segment two"]
+        let speaker = app.buttons.matching(identifier: "transcript-speaker")
+            .matching(NSPredicate(format: "label == %@", "Fictional speaker for segment two")).firstMatch
+        reveal(speaker, towardTranscript: true)
         tap(speaker)
         XCTAssertTrue(app.staticTexts["Assign speaker"].waitForExistence(timeout: 5))
         tap(app.buttons["Cancel"])
         reveal(segment, towardTranscript: true)
         segment.press(forDuration: 1)
-        tap(app.menuItems["Copy"])
+        tap(app.descendants(matching: .any).matching(identifier: "Copy").firstMatch)
         reveal(playbackTime, towardTranscript: false)
         XCTAssertEqual(position(), 3, "Editing a name or copying text must not change the playback position")
 

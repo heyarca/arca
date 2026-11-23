@@ -1340,6 +1340,7 @@ private struct TranscriptRow: View {
                             .underline(hoveringSpeaker, color: color)
                     }
                     .buttonStyle(.arcaPress)
+                    .accessibilityIdentifier("transcript-speaker")
                     #if os(macOS)
                     .onHover { hoveringSpeaker = $0 }
                     #endif
