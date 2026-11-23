@@ -125,7 +125,7 @@ struct SessionListView: View {
                     Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                           systemImage: "speaker.slash")
                         .arcaText(.headline)
-                    Text(FinalPassRunner.silentRecordingGuidance)
+                    Text(FinalPassRunner.silentRecordingMessage)
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                         .accessibilityIdentifier("library-silent-recording-guidance")
                 }
@@ -202,7 +202,7 @@ struct SessionListView: View {
                             Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
                                   systemImage: "speaker.slash")
                                 .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-                            Text(FinalPassRunner.silentRecordingGuidance)
+                            Text(FinalPassRunner.silentRecordingMessage)
                                 .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                         }
                         .padding(12)
