@@ -276,5 +276,24 @@ final class VoiceTurnUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
                        "Finalizing the existing assistant message should call speak with its completed text")
     }
+
+    func testFinishedReplyDoesNotInterruptNextVoiceTurn() {
+        launch(["-arcaVoiceFixtureStream", "-arcaVoiceFixtureOverlap"])
+        beginListening()
+        XCTAssertTrue(app.staticTexts["New preview reply. No request was sent."].waitForExistence(timeout: resultDeadline),
+                      "The first voice turn produced a pending reply before the second started")
+        let start = beginListening()
+        let finalWords = "The preview is complete."
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", finalWords)).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 3), "Starting the next turn released the pending reply")
+        XCTAssertLessThan(start.duration(to: .now), .seconds(scriptDelay))
+        XCTAssertTrue(listening.exists, "The next turn is still listening after the first reply completed")
+
+        let spoke = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", finalWords), object: menu)
+        spoke.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: resultDeadline), .completed,
+                       "Do not speak the earlier reply during or after the next voice turn")
+        XCTAssertFalse(listening.exists, "The next turn eventually finishes on its own")
+    }
 }
 #endif

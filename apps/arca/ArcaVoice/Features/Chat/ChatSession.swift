@@ -163,15 +163,24 @@ final class ChatSession {
     }
 
     #if os(iOS) && targetEnvironment(simulator)
-    func playVoiceReplyFixture() async {
-        guard isFixture else { return }
+    func playVoiceReplyFixture(waitForNextUtterance: Bool) async {
+        guard isFixture, !isThinking else { return }
         inFlight += 1
-        defer { inFlight -= 1 }
         appendPreviewMessage()
+        guard !waitForNextUtterance else { return }
         do {
             try await Task.sleep(for: .seconds(1))
-        } catch { return }
+        } catch {
+            inFlight -= 1
+            return
+        }
+        finishVoiceReplyFixture()
+    }
+
+    func finishVoiceReplyFixture() {
+        guard isFixture, isThinking, messages.last?.isPending == true else { return }
         expandPreviewMessage()
+        inFlight -= 1
     }
     #endif
     #endif

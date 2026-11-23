@@ -173,7 +173,7 @@ struct ChatTabView: View {
         }
         // Speak replies aloud while in a voice back-and-forth.
         .onChange(of: voiceReplyUpdate) { previous, current in
-            guard previous.session === current.session, voiceReplySession === chat,
+            guard previous.session === current.session, voiceReplySession === chat, !voice.isListening,
                   let reply = latestFinishedAssistantReply else { return }
             voice.speak(reply.displayText)
         }
@@ -240,15 +240,21 @@ struct ChatTabView: View {
             }
         }
         .task(id: voice.isListening) {
-            guard VoiceTalk.scriptedDelay != nil, voice.isListening,
-                  ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixtureShare") else { return }
-            NotificationCenter.default.post(name: .arcaChatWithShare, object: nil,
-                                            userInfo: ["conversationId": "sidebar-fixture-sk"])
+            guard VoiceTalk.scriptedDelay != nil, voice.isListening else { return }
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-arcaVoiceFixtureShare") {
+                NotificationCenter.default.post(name: .arcaChatWithShare, object: nil,
+                                                userInfo: ["conversationId": "sidebar-fixture-sk"])
+            }
+            if args.contains("-arcaVoiceFixtureOverlap") {
+                chat.finishVoiceReplyFixture()
+            }
         }
         .task(id: chat.draftText) {
+            let args = ProcessInfo.processInfo.arguments
             if VoiceTalk.scriptedDelay != nil, chat.draftText == VoiceTalk.scriptedWords,
-               ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixtureStream") {
-                await chat.playVoiceReplyFixture()
+               args.contains("-arcaVoiceFixtureStream") {
+                await chat.playVoiceReplyFixture(waitForNextUtterance: args.contains("-arcaVoiceFixtureOverlap"))
             }
         }
         .task {
