@@ -165,6 +165,23 @@ struct ArcaVoiceApp: App {
                 try container.mainContext.save()
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureZeroByteRecording") {
+            try MainActor.assumeIsolated {
+                let recording = RecordingSession(title: "Fictional incomplete audio meeting", source: .macMeeting)
+                recording.state = .ready
+                recording.duration = 60
+                recording.segments = [StoredSegment(text: "A fictional meeting transcript.", start: 0, end: 3,
+                                                    channel: .microphone, isFinal: true)]
+                let filename = "empty-fixture.caf"
+                let directory = SessionPaths.directory(for: recording.directoryName)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try Data().write(to: directory.appendingPathComponent(filename))
+                recording.audioAssets = [AudioAsset(channel: .microphone,
+                    relativePath: "\(recording.directoryName)/\(filename)", duration: recording.duration)]
+                container.mainContext.insert(recording)
+                try container.mainContext.save()
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-arcaFixtureReplyNotice") {
             try MainActor.assumeIsolated {
                 let reply = ReplyProposal(source: "gmail", channel: "juniper@example.invalid", author: "Juniper",

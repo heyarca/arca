@@ -43,6 +43,25 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertFalse(app.buttons["Send audio to your other devices"].exists)
     }
 
+    @MainActor
+    func testZeroByteRecordingOffersDownload() {
+        app.terminate()
+        app.launchArguments = ["-arcaUITestFixture", "-arcaFixtureZeroByteRecording", "-appLanguage", "english"]
+        app.launch()
+
+        tap(app.buttons["tab-library"])
+        tap(app.staticTexts["Fictional incomplete audio meeting"])
+        let play = app.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+
+        let download = app.buttons["session-audio-download"]
+        XCTAssertTrue(download.waitForExistence(timeout: 5),
+                      "Missing manual Download for a zero-byte file. Play enabled: \(play.isEnabled)")
+        XCTAssertTrue(download.isEnabled)
+        XCTAssertFalse(play.isEnabled)
+        XCTAssertFalse(app.buttons["Send audio to your other devices"].exists)
+    }
+
     func testEmptyChatOpensEnglishActionButtonGuide() {
         tap(app.buttons["action-button-setup"])
         XCTAssertTrue(app.staticTexts["Call Arca with the Action Button"].waitForExistence(timeout: 5))

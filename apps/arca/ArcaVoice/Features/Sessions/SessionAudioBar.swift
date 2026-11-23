@@ -381,7 +381,13 @@ private struct SessionWaveformFile: Hashable, Sendable {
     init(_ url: URL) {
         self.url = url
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        byteCount = (attributes?[.size] as? NSNumber)?.intValue
+        guard attributes?[.type] as? FileAttributeType == .typeRegular,
+              let size = (attributes?[.size] as? NSNumber)?.intValue, size > 0 else {
+            byteCount = nil
+            modified = nil
+            return
+        }
+        byteCount = size
         modified = attributes?[.modificationDate] as? Date
     }
 }
