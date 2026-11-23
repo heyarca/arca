@@ -219,12 +219,8 @@ struct HomeView: View {
     }
 
     private func refreshWarnings() {
-        // Read the key state once; the default engine uses that same availability.
-        let hasFinalPassKey = EngineFactory.hasFinalPassKey
-        let configured = UserDefaults.standard.string(forKey: EngineFactory.engineDefaultsKey)
-            .flatMap(TranscriptionEngine.init(rawValue:))
-        warningInputs = .init(engine: configured ?? (hasFinalPassKey ? .cloudDiarized : .localFree),
-                              hasFinalPassKey: hasFinalPassKey,
+        warningInputs = .init(engine: EngineFactory.transcriptionEngine,
+                              hasFinalPassKey: EngineFactory.hasFinalPassKey,
                               revision: (warningInputs?.revision ?? 0) + 1)
     }
 
