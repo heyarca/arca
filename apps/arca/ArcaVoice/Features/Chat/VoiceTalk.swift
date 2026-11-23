@@ -38,6 +38,7 @@ final class VoiceTalk: NSObject {
     }()
     static let scriptedWords = "Scripted voice result"
     private(set) var scriptedSpokenText = ""
+    private(set) var scriptedSpeechCount = 0
     #endif
 
     override init() {
@@ -264,6 +265,7 @@ final class VoiceTalk: NSObject {
         #if DEBUG && targetEnvironment(simulator)
         if Self.scriptedDelay != nil {
             scriptedSpokenText = text
+            scriptedSpeechCount += 1
             return
         }
         #endif

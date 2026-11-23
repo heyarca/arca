@@ -247,14 +247,15 @@ struct ChatTabView: View {
                                                 userInfo: ["conversationId": "sidebar-fixture-sk"])
             }
             if args.contains("-arcaVoiceFixtureOverlap") {
-                chat.finishVoiceReplyFixture()
+                chat.finishVoiceReplyFixture(holdPostReplyWork: holdsVoiceFixtureWork)
             }
         }
         .task(id: chat.draftText) {
             let args = ProcessInfo.processInfo.arguments
             if VoiceTalk.scriptedDelay != nil, chat.draftText == VoiceTalk.scriptedWords,
                args.contains("-arcaVoiceFixtureStream") {
-                await chat.playVoiceReplyFixture(waitForNextUtterance: args.contains("-arcaVoiceFixtureOverlap"))
+                await chat.playVoiceReplyFixture(waitForNextUtterance: args.contains("-arcaVoiceFixtureOverlap"),
+                                                 holdPostReplyWork: holdsVoiceFixtureWork)
             }
         }
         .task {
@@ -278,7 +279,7 @@ struct ChatTabView: View {
                 openDrawer()
             }
             #if DEBUG && targetEnvironment(simulator)
-            .accessibilityValue(Text(verbatim: voice.scriptedSpokenText), isEnabled: VoiceTalk.scriptedDelay != nil)
+            .accessibilityValue(Text(verbatim: scriptedSpeechMarker), isEnabled: VoiceTalk.scriptedDelay != nil)
             #endif
         } center: {
             ArcaHeaderIdentity(name: companionName) {
@@ -496,6 +497,12 @@ struct ChatTabView: View {
                     .padding(.horizontal, 4)
                     .transition(.opacity)
             }
+            #if DEBUG && targetEnvironment(simulator)
+            if holdsVoiceFixtureWork, chat.isThinking, chat.messages.last?.isPending == false {
+                Button(L("테스트 작업 끝내기", "Finish scripted work"), action: chat.finishVoiceFixtureWork)
+                    .accessibilityIdentifier("voice-fixture-finish-work")
+            }
+            #endif
             ChatComposer(
                 text: $chat.draftText,
                 listening: voice.isListening,
@@ -558,10 +565,20 @@ struct ChatTabView: View {
     }
 
     private var latestFinishedAssistantReply: ChatMessage? {
-        guard !chat.isThinking, let last = chat.messages.last,
+        guard let last = chat.messages.last,
               last.role == .assistant, !last.isPending else { return nil }
         return last
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var holdsVoiceFixtureWork: Bool {
+        VoiceTalk.scriptedDelay != nil && ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixturePostReplyWork")
+    }
+
+    private var scriptedSpeechMarker: String {
+        holdsVoiceFixtureWork ? "\(voice.scriptedSpeechCount): \(voice.scriptedSpokenText)" : voice.scriptedSpokenText
+    }
+    #endif
 
     private func beginVoiceTurn() async {
         #if DEBUG && targetEnvironment(simulator)
