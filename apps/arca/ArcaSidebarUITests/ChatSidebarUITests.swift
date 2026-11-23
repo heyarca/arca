@@ -275,5 +275,77 @@ final class VoiceTurnUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
                        "Opening history called speak on its stored assistant reply")
     }
+
+    func testCompletedStreamingReplyIsSpoken() {
+        launch(["-arcaVoiceFixtureStream"])
+        beginListening()
+        let finalWords = "The preview is complete."
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", finalWords)).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: resultDeadline), "The pending assistant reply finalized in chat")
+        let spoke = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", finalWords), object: menu)
+        XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
+                       "Finalizing the existing assistant message should call speak with its completed text")
+    }
+
+    func testFinishedReplyDoesNotInterruptNextVoiceTurn() {
+        launch(["-arcaVoiceFixtureStream", "-arcaVoiceFixtureOverlap"])
+        beginListening()
+        XCTAssertTrue(app.staticTexts["New preview reply. No request was sent."].waitForExistence(timeout: resultDeadline),
+                      "The first voice turn produced a pending reply before the second started")
+        let start = beginListening()
+        let finalWords = "The preview is complete."
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", finalWords)).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 3), "Starting the next turn released the pending reply")
+        XCTAssertLessThan(start.duration(to: .now), .seconds(scriptDelay))
+        XCTAssertTrue(listening.exists, "The next turn is still listening after the first reply completed")
+
+        let spoke = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", finalWords), object: menu)
+        spoke.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: resultDeadline), .completed,
+                       "Do not speak the earlier reply during or after the next voice turn")
+        XCTAssertFalse(listening.exists, "The next turn eventually finishes on its own")
+    }
+
+    func testReplyCompletedWhileListeningStaysSilentAfterPostReplyWork() {
+        launch(["-arcaVoiceFixtureStream", "-arcaVoiceFixtureOverlap", "-arcaVoiceFixturePostReplyWork"])
+        beginListening()
+        XCTAssertTrue(app.staticTexts["New preview reply. No request was sent."].waitForExistence(timeout: resultDeadline))
+        let start = beginListening()
+        let finishWork = app.buttons["voice-fixture-finish-work"]
+        XCTAssertTrue(finishWork.waitForExistence(timeout: 3), "The reply finished while its post-reply work was still held")
+        XCTAssertLessThan(start.duration(to: .now), .seconds(scriptDelay))
+        XCTAssertTrue(listening.exists, "The next voice turn is still listening")
+        XCTAssertTrue((menu.value as? String)?.hasPrefix("0:") == true, "No reply spoken during recognition")
+
+        XCTAssertTrue(listening.waitForNonExistence(timeout: resultDeadline), "Recognition finishes while work is still held")
+        XCTAssertTrue(finishWork.exists)
+        finishWork.tap()
+        XCTAssertTrue(finishWork.waitForNonExistence(timeout: 3))
+        assertSpeechCountStays(0)
+    }
+
+    func testCompletedReplySpeaksOnceWithoutWaitingForPostReplyWork() {
+        launch(["-arcaVoiceFixtureStream", "-arcaVoiceFixturePostReplyWork"])
+        beginListening()
+        let finishWork = app.buttons["voice-fixture-finish-work"]
+        XCTAssertTrue(finishWork.waitForExistence(timeout: resultDeadline))
+        XCTAssertFalse(listening.exists)
+        let spokeOnce = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@ AND value CONTAINS %@",
+                                                                         "1:", "The preview is complete."), object: menu)
+        XCTAssertEqual(XCTWaiter.wait(for: [spokeOnce], timeout: 2), .completed,
+                       "A finished reply speaks even while other work is in flight")
+        XCTAssertTrue(finishWork.exists)
+        finishWork.tap()
+        XCTAssertTrue(finishWork.waitForNonExistence(timeout: 3))
+        assertSpeechCountStays(1)
+    }
+
+    private func assertSpeechCountStays(_ count: Int) {
+        let unexpectedSpeech = XCTNSPredicateExpectation(predicate: NSPredicate(format: "NOT (value BEGINSWITH %@)", "\(count):"),
+                                                          object: menu)
+        unexpectedSpeech.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [unexpectedSpeech], timeout: 2), .completed,
+                       "Finishing post-reply work must not trigger speech for the same reply")
+    }
 }
 #endif

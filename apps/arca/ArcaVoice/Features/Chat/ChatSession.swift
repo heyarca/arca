@@ -161,6 +161,33 @@ final class ChatSession {
         messages[index].parts = [.text("New preview reply. No request was sent.\n\nThis reply grew after the first layout. The latest turn stays above the composer while older turns remain in chronological order.\n\nThe preview is complete.")]
         messages[index].isPending = false
     }
+
+    #if os(iOS) && targetEnvironment(simulator)
+    func playVoiceReplyFixture(waitForNextUtterance: Bool, holdPostReplyWork: Bool) async {
+        guard isFixture, !isThinking else { return }
+        inFlight += 1
+        appendPreviewMessage()
+        guard !waitForNextUtterance else { return }
+        do {
+            try await Task.sleep(for: .seconds(1))
+        } catch {
+            inFlight -= 1
+            return
+        }
+        finishVoiceReplyFixture(holdPostReplyWork: holdPostReplyWork)
+    }
+
+    func finishVoiceReplyFixture(holdPostReplyWork: Bool) {
+        guard isFixture, isThinking, messages.last?.isPending == true else { return }
+        expandPreviewMessage()
+        if !holdPostReplyWork { inFlight -= 1 }
+    }
+
+    func finishVoiceFixtureWork() {
+        guard isFixture, isThinking, messages.last?.isPending == false else { return }
+        inFlight -= 1
+    }
+    #endif
     #endif
 
     /// Seeds the conversation with an image (a dragged or captured screenshot).

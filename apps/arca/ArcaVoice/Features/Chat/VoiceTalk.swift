@@ -36,7 +36,9 @@ final class VoiceTalk: NSObject {
         let seconds = UserDefaults.standard.integer(forKey: "arcaVoiceFixture")
         return seconds > 0 ? .seconds(seconds) : nil
     }()
+    static let scriptedWords = "Scripted voice result"
     private(set) var scriptedSpokenText = ""
+    private(set) var scriptedSpeechCount = 0
     #endif
 
     override init() {
@@ -91,7 +93,7 @@ final class VoiceTalk: NSObject {
             Task { [weak self] in
                 try await Task.sleep(for: delay)
                 guard let self, self.turn.activeAttempt == attempt else { return }
-                self.liveTranscript = "Scripted voice result"
+                self.liveTranscript = Self.scriptedWords
                 await self.finish(attempt: attempt, failure: nil)
             }
             return
@@ -263,6 +265,7 @@ final class VoiceTalk: NSObject {
         #if DEBUG && targetEnvironment(simulator)
         if Self.scriptedDelay != nil {
             scriptedSpokenText = text
+            scriptedSpeechCount += 1
             return
         }
         #endif
