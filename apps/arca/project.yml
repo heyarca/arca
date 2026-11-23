@@ -68,6 +68,26 @@ targets:
       testTargets:
         - MarkdownTests
 
+  AudioRelayTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: AudioRelayTests
+      - path: ArcaVoice/Features/Sessions/AudioRelay.swift
+      - path: ArcaVoice/App/SessionPaths.swift
+      - path: ArcaVoice/App/ArcaEdition.swift
+    dependencies:
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - AudioRelayTests
+
   # Drives the iPhone chat drawer on a simulator; fixtures are local-only.
   ArcaSidebarUITests:
     type: bundle.ui-testing
