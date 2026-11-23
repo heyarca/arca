@@ -49,12 +49,17 @@ final class ChatSidebarUITests: XCTestCase {
 
         // Search filters without leaving the drawer.
         app.buttons["대화 검색"].tap()
-        let field = app.textFields.firstMatch
+        let field = app.textFields["대화와 프로젝트 검색"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.typeText("병원")
-        Thread.sleep(forTimeInterval: 0.6)
-        XCTAssertTrue(app.buttons["나사렛국제병원 예약 문의"].exists)
-        XCTAssertFalse(app.buttons["SK텔링크 00700 국제전화 환불 재요청"].exists, "search filters")
+        field.tap()
+        let hospital = app.buttons["나사렛국제병원 예약 문의"]
+        XCTAssertTrue(hospital.exists, "nonmatching chat is visible before typing")
+
+        let query = "00700"
+        field.typeText(query)
+        XCTAssertEqual(field.value as? String, query, "search field received the query")
+        XCTAssertTrue(hospital.waitForNonExistence(timeout: 0.6), "search excludes nonmatching chats")
+        XCTAssertTrue(app.buttons["SK텔링크 00700 국제전화 환불 재요청"].exists, "search keeps the matching chat")
         shot("ios-05-search")
         app.buttons["검색 닫기"].tap(); settle()
 
