@@ -66,10 +66,8 @@ struct SessionAudioBar: View {
             playerRow
             #endif
             if let files, previewWaveform == nil {
-                if session.audioAssets.isEmpty, session.duration > 0 {
-                    ArcaInfoCard { purgedRow }
-                } else if files.isEmpty {
-                    ArcaInfoCard { downloadRow }
+                if files.isEmpty {
+                    if canRequestDownload { ArcaInfoCard { downloadRow } }
                 } else {
                     #if os(iOS)
                     sendRow.padding(.horizontal, 8)
@@ -165,32 +163,14 @@ struct SessionAudioBar: View {
     }
 
     #if os(macOS)
-    /// The janitor removed this recording's audio after its retention period.
-    private var purgedRow: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "internaldrive").foregroundStyle(ArcaTheme.dim)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("보관 기간이 지나서 오디오를 지웠어요", "Audio was deleted after the retention period"))
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                Text(L("받아쓰기와 회의록은 남아 있어요. 보관 기간은 설정 › 저장 공간에서 바꿀 수 있어요.",
-                       "The transcript and notes are still here. You can change the retention period in Settings › Storage."))
-                    .arcaTypography(size: 13, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
     private var downloadRow: some View {
         HStack(spacing: 10) {
             Image(systemName: "waveform.slash")
                 .foregroundStyle(ArcaTheme.dim)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("녹음이 다른 기기에 있어요", "This recording is on another device"))
+                Text(missingAudioTitle)
                     .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                Text(L("가져오면 여기서 다시 들을 수 있어요.",
-                       "Download it to listen here."))
+                Text(missingAudioHint)
                     .arcaTypography(size: 13, lineHeight: 18)
                     .foregroundStyle(ArcaTheme.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -208,6 +188,7 @@ struct SessionAudioBar: View {
             .buttonStyle(MacActionDialogButtonStyle())
             .fixedSize()
             .disabled(isWorking)
+            .accessibilityIdentifier("session-audio-download")
         }
     }
 
@@ -215,30 +196,14 @@ struct SessionAudioBar: View {
         MacAudioRelayStatus(activity: relay.state(for: session.directoryName))
     }
     #else
-    /// The janitor removed this recording's audio after its retention period.
-    private var purgedRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "internaldrive").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("보관 기간이 지나서 오디오를 지웠어요", "Audio was deleted after the retention period"))
-                    .font(.subheadline.weight(.medium))
-                Text(L("받아쓰기와 회의록은 남아 있어요. 보관 기간은 설정 › 저장 공간에서 바꿀 수 있어요.",
-                       "The transcript and notes are still here. You can change the retention period in Settings › Storage."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-    }
-
     private var downloadRow: some View {
         HStack(spacing: 10) {
             Image(systemName: "waveform.slash")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("녹음이 다른 기기에 있어요", "This recording is on another device"))
+                Text(missingAudioTitle)
                     .font(.subheadline.weight(.medium))
-                Text(L("가져오면 여기서 다시 들을 수 있어요.",
-                       "Download it to listen here."))
+                Text(missingAudioHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -255,6 +220,7 @@ struct SessionAudioBar: View {
             }
             .buttonStyle(.bordered)
             .disabled(isWorking)
+            .accessibilityIdentifier("session-audio-download")
         }
     }
 
@@ -274,6 +240,26 @@ struct SessionAudioBar: View {
         }
     }
     #endif
+
+    private var canRequestDownload: Bool {
+        if !session.audioAssets.isEmpty { return true }
+        // The relay doesn't sync asset rows, and storage cleanup removes them.
+        // Missing rows tell us nothing about where the audio went.
+        guard session.state == .ready, session.duration > 0 else { return false }
+        switch session.source {
+        case .macMeeting, .voiceMemo, .watchMemo, .imported: return true
+        case .screenshot, .shared, .dayLog: return false
+        }
+    }
+
+    private var missingAudioTitle: String {
+        L("이 기기에 오디오가 없어요", "Audio isn’t on this device")
+    }
+
+    private var missingAudioHint: String {
+        L("녹음한 기기에서 오디오를 보냈다면 여기에서 가져올 수 있어요.",
+          "If the device that recorded this sent the audio, you can download it here.")
+    }
 
     private var isWorking: Bool {
         if case .working = relay.state(for: session.directoryName) { return true }

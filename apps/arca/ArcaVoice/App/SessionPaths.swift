@@ -6,7 +6,18 @@ enum SessionPaths {
     /// Application Support 하위 폴더를 통째로 분리한다.
     static var rootFolderName: String { ArcaEdition.dataFolderName }
 
+    #if DEBUG && os(iOS) && targetEnvironment(simulator)
+    private static let fixtureSessionsRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("arca-ui-fixture-audio-\(UUID().uuidString)", isDirectory: true)
+    #endif
+
     static var sessionsRoot: URL {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator)
+        if SidebarFixtureMode.isActive,
+           ProcessInfo.processInfo.arguments.contains("-arcaFixtureZeroByteRecording") {
+            return fixtureSessionsRoot
+        }
+        #endif
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let accountId = AccountStore.currentAccountId()
         if AccountStore.isDefault(accountId) {

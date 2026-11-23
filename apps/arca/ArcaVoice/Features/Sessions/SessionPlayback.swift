@@ -25,9 +25,16 @@ struct SessionAudioFile: Hashable, Sendable {
     init(_ asset: SessionAudioSource.Asset) {
         self.asset = asset
         let attributes = try? FileManager.default.attributesOfItem(atPath: asset.url.path)
-        byteCount = (attributes?[.size] as? NSNumber)?.intValue
+        guard attributes?[.type] as? FileAttributeType == .typeRegular,
+              let size = (attributes?[.size] as? NSNumber)?.intValue, size > 0 else {
+            byteCount = nil
+            modified = nil
+            duration = 0
+            return
+        }
+        byteCount = size
         modified = attributes?[.modificationDate] as? Date
-        if byteCount != nil, let file = try? AVAudioFile(forReading: asset.url), file.processingFormat.sampleRate > 0 {
+        if let file = try? AVAudioFile(forReading: asset.url), file.processingFormat.sampleRate > 0 {
             duration = Double(file.length) / file.processingFormat.sampleRate
         } else {
             duration = 0

@@ -148,6 +148,40 @@ struct ArcaVoiceApp: App {
         ])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         #if os(iOS) && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureSyncedRecording") {
+            try MainActor.assumeIsolated {
+                let source = RecordingSession(title: "Fictional synced audio meeting", source: .macMeeting)
+                source.state = .ready
+                source.duration = 60
+                source.segments = [StoredSegment(text: "A fictional meeting transcript.", start: 0, end: 3,
+                                                 channel: .microphone, isFinal: true)]
+                source.audioAssets = [AudioAsset(channel: .microphone,
+                    relativePath: "\(source.directoryName)/synthetic.caf", duration: source.duration)]
+                let outgoing = SessionWire.forFinishedSession(source)!
+                let incoming = try JSONDecoder().decode(SessionWire.self, from: JSONEncoder().encode(outgoing))
+                let received = RecordingSession(title: "", source: .voiceMemo, directoryName: incoming.uid)
+                container.mainContext.insert(received)
+                incoming.apply(to: received, context: container.mainContext)
+                try container.mainContext.save()
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureZeroByteRecording") {
+            try MainActor.assumeIsolated {
+                let recording = RecordingSession(title: "Fictional incomplete audio meeting", source: .macMeeting)
+                recording.state = .ready
+                recording.duration = 60
+                recording.segments = [StoredSegment(text: "A fictional meeting transcript.", start: 0, end: 3,
+                                                    channel: .microphone, isFinal: true)]
+                let filename = "empty-fixture.caf"
+                let directory = SessionPaths.directory(for: recording.directoryName)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try Data().write(to: directory.appendingPathComponent(filename))
+                recording.audioAssets = [AudioAsset(channel: .microphone,
+                    relativePath: "\(recording.directoryName)/\(filename)", duration: recording.duration)]
+                container.mainContext.insert(recording)
+                try container.mainContext.save()
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-arcaFixtureReplyNotice") {
             try MainActor.assumeIsolated {
                 let reply = ReplyProposal(source: "gmail", channel: "juniper@example.invalid", author: "Juniper",
