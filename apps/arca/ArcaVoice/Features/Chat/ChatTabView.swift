@@ -42,6 +42,7 @@ private struct ChatTabContent: View {
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
     @State private var pendingImage: Data?
+    @State private var voiceReplySession: ChatSession?
     private let headerClearance: CGFloat = 97
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
@@ -118,6 +119,7 @@ private struct ChatTabContent: View {
                 let entries = ChatSidebarFixtures.seedSuggestion(context: context)
                 let next = ChatSession(conversationId: ChatSidebarFixtures.suggestionConversationId)
                 next.restore(from: entries)
+                stopConversationVoice()
                 chat = next
             }
             if let i = args.firstIndex(of: "-arcaOpenConversation"), args.indices.contains(i + 1) {
@@ -188,12 +190,12 @@ private struct ChatTabContent: View {
         }
         .background(ArcaBackground())
         .onDisappear {
-            voice.stopSpeaking()
+            stopConversationVoice()
             chat.endConversation()
         }
         // Speak replies aloud while in a voice back-and-forth.
         .onChange(of: chat.messages.last?.id) {
-            guard voice.voiceRepliesOn, !chat.isThinking,
+            guard voiceReplySession === chat, !chat.isThinking,
                   let last = chat.messages.last, last.role == .assistant else { return }
             voice.speak(last.displayText)
         }
@@ -211,7 +213,7 @@ private struct ChatTabContent: View {
         // (image + analysis already persisted), or start one from the image.
         .onReceive(NotificationCenter.default.publisher(for: .arcaChatWithShare)) { note in
             guard let conversationId = note.userInfo?["conversationId"] as? String else { return }
-            voice.stopSpeaking()
+            stopConversationVoice()
             chat.endConversation()
             pendingImage = nil
             let existing = log.filter { $0.conversationId == conversationId }
@@ -252,19 +254,19 @@ private struct ChatTabContent: View {
             try? await Task.sleep(for: .seconds(4))
             voice.notice = nil
         }
+        #if DEBUG && targetEnvironment(simulator)
         .onAppear {
-            #if DEBUG && targetEnvironment(simulator)
             ChatTaskPreviews.seedSimulator(chat, context: context)
             if ProcessInfo.processInfo.arguments.contains("-arcaChatPendingPhoto") {
                 pendingImage = ChatTaskPreviews.attachmentFixture()
             }
-            #endif
-            voice.onAutoFinish = { text in
-                chat.draftText = text
-                sendDraft()
-            }
         }
-        #if DEBUG && targetEnvironment(simulator)
+        .task(id: voice.isListening) {
+            guard VoiceTalk.scriptedDelay != nil, voice.isListening,
+                  ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixtureShare") else { return }
+            NotificationCenter.default.post(name: .arcaChatWithShare, object: nil,
+                                            userInfo: ["conversationId": "sidebar-fixture-sk"])
+        }
         .task {
             if ProcessInfo.processInfo.arguments.contains("-arcaChatFocus") {
                 await Task.yield()
@@ -285,6 +287,9 @@ private struct ChatTabContent: View {
             ArcaHeaderRoundButton(label: L("대화 목록", "Conversations")) {
                 openDrawer()
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: voice.scriptedSpokenText), isEnabled: VoiceTalk.scriptedDelay != nil)
+            #endif
         } center: {
             ArcaHeaderIdentity(name: companionName) {
                 ChatHeaderPetAvatar(thinking: chat.isThinking, listening: voice.isListening)
@@ -519,7 +524,7 @@ private struct ChatTabContent: View {
                         Task { await beginVoiceTurn() }
                     } else {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        voice.voiceRepliesOn = false
+                        voiceReplySession = nil
                         sendDraft()
                     }
                 },
@@ -550,12 +555,31 @@ private struct ChatTabContent: View {
     // MARK: - Voice turn
 
     private func beginVoiceTurn() async {
+        #if DEBUG && targetEnvironment(simulator)
+        guard !SidebarFixtureMode.isActive || VoiceTalk.scriptedDelay != nil else { return }
+        #else
         guard !SidebarFixtureMode.isActive else { return }
-        voice.voiceRepliesOn = true
+        #endif
+        guard !voice.isListening else { return }
+        voiceReplySession = chat
+        voice.onAutoFinish = { [session = chat] text in
+            voice.onAutoFinish = nil
+            guard session === chat else { return }
+            chat.draftText = text
+            sendDraft()
+        }
         await voice.startListening()
     }
 
+    private func stopConversationVoice() {
+        voiceReplySession = nil
+        voice.onAutoFinish = nil
+        voice.stopListening()
+        voice.stopSpeaking()
+    }
+
     private func endVoiceTurn() {
+        voice.onAutoFinish = nil
         let text = voice.stopListening()
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -593,6 +617,7 @@ private struct ChatTabContent: View {
     }
 
     private func startNewChat() {
+        stopConversationVoice()
         chat.endConversation()
         pendingImage = nil
         chat = ChatSession()
@@ -601,12 +626,12 @@ private struct ChatTabContent: View {
 
     private func openConversation(_ id: String) {
         guard id != chat.conversationId else { return }
+        stopConversationVoice()
         chat.endConversation()
         pendingImage = nil
         let next = ChatSession(conversationId: id)
         next.restore(from: log.filter { $0.conversationId == id })
         chat = next
-        voice.stopSpeaking()
     }
 }
 
