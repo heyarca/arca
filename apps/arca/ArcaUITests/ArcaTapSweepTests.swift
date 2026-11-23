@@ -3,6 +3,7 @@ import XCTest
 
 /// Exercises the real tab, sheet and route controls without account or network access.
 final class ArcaTapSweepTests: XCTestCase {
+    private static let macOnlyRecordingMarkers = ["System Settings", "시스템 설정", "BlackHole"]
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -17,6 +18,12 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 8))
         XCTAssertTrue(element.isHittable)
         element.tap()
+    }
+
+    private func assertBuiltInMicrophoneGuidance(_ message: String, line: UInt = #line) {
+        let text = message.lowercased()
+        XCTAssertTrue(text.contains("disconnect") && text.contains("built-in microphone")
+                      && (text.contains("earphones") || text.contains("bluetooth")), message, line: line)
     }
 
     func testEmptyChatOpensEnglishActionButtonGuide() {
@@ -62,6 +69,87 @@ final class ArcaTapSweepTests: XCTestCase {
         tap(back)
         XCTAssertTrue(mic.waitForExistence(timeout: 5))
         XCTAssertFalse(ready.exists)
+    }
+
+    func testLibraryAndDetailsUseIPhoneSilentRecordingGuidance() {
+        app.terminate()
+        app.launchArguments += ["-arcaLibraryPreview", "warnings"]
+        app.launch()
+        tap(app.buttons["tab-library"])
+
+        let guidance = app.staticTexts["library-silent-recording-guidance"]
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        if !guidance.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        let libraryText = guidance.label
+        let libraryScreenshot = XCTAttachment(screenshot: app.screenshot())
+        libraryScreenshot.name = "Library silence notice"
+        libraryScreenshot.lifetime = .keepAlways
+        add(libraryScreenshot)
+
+        let silentRow = app.buttons.containing(.staticText, identifier: "Fictional silent recording").firstMatch
+        if !silentRow.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        tap(silentRow)
+        let processingError = app.staticTexts["session-processing-error"]
+        XCTAssertTrue(processingError.waitForExistence(timeout: 5))
+        let detailText = processingError.label
+        let detailScreenshot = XCTAttachment(screenshot: app.screenshot())
+        detailScreenshot.name = "Silent recording detail"
+        detailScreenshot.lifetime = .keepAlways
+        add(detailScreenshot)
+
+        tap(app.buttons["Back"])
+        let recoverableRow = app.buttons.containing(.staticText, identifier: "Fictional recoverable recording").firstMatch
+        if !recoverableRow.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        tap(recoverableRow)
+        XCTAssertTrue(processingError.waitForExistence(timeout: 5))
+        XCTAssertEqual(processingError.label, "Fictional unrelated processing error.")
+
+        // Gather both surfaces before asserting so the result records each one even on the old build.
+        let texts = "Library: \(libraryText)\nDetail: \(detailText)"
+        XCTAssertEqual(detailText, libraryText)
+        XCTAssertTrue([libraryText, detailText].allSatisfy { text in
+            !text.isEmpty && !Self.macOnlyRecordingMarkers.contains(where: text.contains)
+        }, texts)
+        assertBuiltInMicrophoneGuidance(libraryText)
+    }
+
+    func testLiveNoInputOffersIPhoneMicrophoneSteps() {
+        app.terminate()
+        app.launchArguments += ["-arcaLibraryPreview", "recording-no-input"]
+        app.launch()
+        tap(app.buttons["tab-library"])
+
+        let banner = app.staticTexts["recording-capture-health-message"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Live recording no-input banner"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let message = banner.label
+        XCTAssertFalse(message.isEmpty)
+        XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
+        assertBuiltInMicrophoneGuidance(message)
+    }
+
+    func testMicrophonePermissionAlertNamesIPhoneSettings() {
+        app.terminate()
+        app.launchArguments += ["-arcaFixtureMicrophoneDenied"]
+        app.launch()
+        tap(app.buttons["tab-library"])
+        tap(app.buttons["New Recording"])
+        tap(app.buttons["Record"])
+
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let body = alert.staticTexts.element(boundBy: 1)
+        XCTAssertTrue(body.exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Microphone permission alert"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let message = body.label
+        XCTAssertTrue(message.contains("Settings"), message)
+        XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
     }
 
     func testProfileAndActionsTabsReturnToChat() {

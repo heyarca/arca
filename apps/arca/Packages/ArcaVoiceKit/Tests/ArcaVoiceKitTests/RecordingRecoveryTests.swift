@@ -5,6 +5,22 @@ import ArcaVoiceKit
 /// The rules that decide whether an interrupted recording ever gets finished.
 /// Each case here is a way a session became permanently invisible in the field.
 @Suite struct SessionRecoveryTests {
+    @Test(arguments: [
+        ("녹음에 소리가 전혀 들어오지 않았어요. 맥의 입력 장치가 가상 장치(BlackHole·Zoom/Teams 오디오 등)로 잡혀 있었을 가능성이 커요 — 시스템 설정 › 사운드 › 입력을 확인해주세요. 이 녹음은 복구할 수 없어요.", true),
+        ("No sound reached this recording. The Mac's input device was most likely a virtual one (BlackHole, a Zoom/Teams audio device) — check System Settings › Sound › Input. This recording can't be recovered.", true),
+        ("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 시스템 설정 › 사운드 › 입력에서 BlackHole이나 Zoom/Teams 같은 가상 장치가 골라져 있는지 확인해주세요.", true),
+        ("No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.", true),
+        ("받아쓰기는 끝났고 요약만 아직이에요 (회의록을 쓰는 중). 곧 다시 시도해요.", false),
+        ("The transcript is done; only the summary is still pending (writing the notes). I'll retry soon.", false),
+        ("High-quality pass failed: the network went away", false),
+        ("고품질 패스 실패", false),
+        ("저장 전에 앱이 꺼져서 이 녹음의 오디오가 남지 않았어요.", false),
+        ("Email send failed", false),
+    ])
+    func recognizesStoredSilentRecordingWording(_ message: String, expected: Bool) {
+        #expect(SessionRecovery.isStoredSilentRecordingError(message) == expected)
+    }
+
     @Test func retriesSessionStrandedInProcessingWithNoErrorText() {
         // The app was killed mid-pass, so it never got to write down why. The
         // old error-string match saw nothing here and the session sat forever.

@@ -297,7 +297,7 @@ enum FinalPassRunner {
         if isDigitallySilent(files: Array(files.values), duration: record.duration) {
             record.state = .ready
             record.qualityPassPending = false
-            record.processingError = Self.silentRecordingMessage
+            record.processingError = Self.storedSilentRecordingMessage
             try? record.modelContext?.save()
             DebugTrace.log("final pass: \(record.directoryName) is digital silence (\(Int(record.duration))s) — not transcribing")
             return
@@ -999,9 +999,20 @@ enum FinalPassRunner {
         return hasBytes && !isDigitallySilent(files: urls, duration: record.duration)
     }
 
-    static let silentRecordingMessage = L(
+    // iPhone recognizes stored copies by their opening words in SessionRecovery.isStoredSilentRecordingError.
+    // Keep those words when rewording, or extend the matcher and its table test.
+    private static let storedSilentRecordingMessage = L(
         "녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 시스템 설정 › 사운드 › 입력에서 BlackHole이나 Zoom/Teams 같은 가상 장치가 골라져 있는지 확인해주세요.",
         "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.")
+
+    static var silentRecordingMessage: String {
+        #if os(iOS)
+        L("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 이어폰이나 블루투스 기기가 연결되어 있으면 연결을 끊고, 내장 마이크로 짧게 시험 녹음을 해 보세요.",
+          "No sound reached this recording, and it can't be recovered. If earphones or a Bluetooth device is connected, disconnect it and make a short test recording with the built-in microphone.")
+        #else
+        storedSilentRecordingMessage
+        #endif
+    }
 
     /// Recordings that are exact digital zeros on every channel.
     ///
@@ -1034,8 +1045,8 @@ enum FinalPassRunner {
     static func markSilentRecordings(context: ModelContext) {
         let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
         var changed = false
-        for record in sessions where isDigitallySilent(record) && record.processingError != silentRecordingMessage {
-            record.processingError = silentRecordingMessage
+        for record in sessions where isDigitallySilent(record) && record.processingError != storedSilentRecordingMessage {
+            record.processingError = storedSilentRecordingMessage
             record.qualityPassPending = false
             changed = true
         }
