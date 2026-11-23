@@ -120,7 +120,15 @@ struct LibraryTabView: View {
                 services.sessionToOpen = nil
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .onChange(of: selectedSession?.persistentModelID) { _, selectedID in
+            if selectedID != nil, warningFixtureMode == "engine" { removeSilentFixtureAudio() }
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
+            #if DEBUG && targetEnvironment(simulator)
+            if phase == .background, warningFixtureMode == "remove-audio" { removeSilentFixtureAudio() }
+            #endif
             if !SidebarFixtureMode.isActive, phase == .active { inbox.refresh() }
         }
         .task { if !SidebarFixtureMode.isActive { inbox.refresh() } }
@@ -186,12 +194,36 @@ struct LibraryTabView: View {
                         .padding(12)
                         .background(ArcaTheme.surface, in: Capsule())
                     }
+                    #if DEBUG && targetEnvironment(simulator)
+                    if warningFixtureMode == "rebuild" {
+                        Button(L("테스트 복구 완료", "Finish test rebuild")) {
+                            if let recovery = try? SessionListView.warningPreviewRecord(silent: false, in: modelContext) {
+                                FinalPassRunner.finishWarningFixtureRebuild(recovery)
+                            }
+                        }
+                        .accessibilityIdentifier("fixture-finish-warning-rebuild")
+                    }
+                    #endif
                 }
                 .padding(.horizontal, 16).padding(.bottom, 4)
                 .background(ArcaTheme.bg)
             }
             .toolbar(.hidden, for: .navigationBar)
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func removeSilentFixtureAudio() {
+        guard let silent = try? SessionListView.warningPreviewRecord(silent: true, in: modelContext),
+              let asset = silent.audioAssets.first else { return }
+        try? FileManager.default.removeItem(at: SessionPaths.resolve(relativePath: asset.relativePath))
+    }
+
+    private var warningFixtureMode: String? {
+        guard SidebarFixtureMode.isActive,
+              UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "warnings-search" else { return nil }
+        return UserDefaults.standard.string(forKey: "arcaLibraryWarningFixture")
+    }
+    #endif
 
     private var recorder: some View {
         RecordView(onClose: horizontalSizeClass == .regular ? { showRecorder = false } : nil) { saved in
