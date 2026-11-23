@@ -3,53 +3,72 @@ import AVFoundation
 import ArcaVoiceKit
 import Accelerate
 
-/// Playback + cross-device transfer for a session's recording. Channel-split
-/// sessions (mic + system audio) play both files in lockstep so the meeting
-/// sounds whole again.
-struct SessionAudioBar: View {
-    let session: RecordingSession
+extension SessionAudioSource {
+    init(session: RecordingSession) {
+        directory = session.directoryName
+        assets = session.audioAssets.map {
+            Asset(channel: $0.channel, url: SessionPaths.resolve(relativePath: $0.relativePath))
+        }.sorted { ($0.url.path, $0.channel.rawValue) < ($1.url.path, $1.channel.rawValue) }
+    }
+}
 
-    @State private var playback = SessionPlayback()
-    @State private var relay = AudioRelay.shared
+/// File discovery and player lifetime belong to the detail, not the scrolling player row.
+struct SessionAudioLoading: ViewModifier {
+    let source: SessionAudioSource
+    let playback: SessionPlayback
 
-    @State private var hasCheckedLocalFiles = false
-    @State private var waveformPeaks: [Float]?
-    @State private var waveformSourceFiles: [SessionWaveformFile] = []
-
-    private struct WaveformRequest: Equatable {
-        let urls: [URL]
+    private struct Request: Equatable {
+        let source: SessionAudioSource
         let activity: AudioRelay.Activity
     }
 
-    private var waveformRequest: WaveformRequest {
-        WaveformRequest(
-            urls: session.audioAssets.map { SessionPaths.resolve(relativePath: $0.relativePath) },
-            activity: relay.state(for: session.directoryName)
-        )
+    func body(content: Content) -> some View {
+        let request = Request(source: source, activity: AudioRelay.shared.state(for: source.directory))
+        content.task(id: request) {
+            guard !Task.isCancelled else { return }
+            playback.updateSource(request.source)
+            let files = await SessionWaveformCache.shared.localFiles(for: request.source.assets)
+            guard !Task.isCancelled else { return }
+            playback.updateLocalFiles(files, for: request.source)
+        }
+        .onDisappear { playback.stop() }
     }
+}
 
-    private var localFiles: [URL] {
-        waveformSourceFiles.map(\.url)
+/// Playback controls and manual cross-device transfer for a session's recording.
+struct SessionAudioBar: View {
+    let session: RecordingSession
+    let source: SessionAudioSource
+    let playback: SessionPlayback
+
+    @State private var relay = AudioRelay.shared
+    @State private var waveformPeaks: [Float]?
+
+    private var files: [SessionAudioFile]? { playback.files(for: source) }
+
+    private var previewWaveform: (peaks: [Float], currentTime: Double)? {
+        #if DEBUG && os(macOS)
+        if let preview = SessionAudioPreview.waveforms[session.directoryName] {
+            return (preview.peaks, preview.currentTime)
+        }
+        #endif
+        return nil
     }
 
     var body: some View {
-        craftedBody
-    }
-
-    private var craftedBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             #if os(macOS)
             playerRow
                 .contextMenu {
-                    if !localFiles.isEmpty { sendRow }
+                    if files?.isEmpty == false { sendRow }
                 }
             #else
             playerRow
             #endif
-            if hasCheckedLocalFiles {
+            if let files, previewWaveform == nil {
                 if session.audioAssets.isEmpty, session.duration > 0 {
                     ArcaInfoCard { purgedRow }
-                } else if localFiles.isEmpty {
+                } else if files.isEmpty {
                     ArcaInfoCard { downloadRow }
                 } else {
                     #if os(iOS)
@@ -59,27 +78,13 @@ struct SessionAudioBar: View {
             }
             statusRow.padding(.horizontal, 8)
         }
-        .task(id: waveformRequest) {
-            #if DEBUG && os(macOS)
-            if let preview = SessionAudioPreview.waveforms[session.directoryName] {
-                waveformSourceFiles = [SessionWaveformFile(URL(fileURLWithPath: "/dev/null"))]
-                hasCheckedLocalFiles = true
-                waveformPeaks = preview.peaks
-                playback.preparePreview(currentTime: preview.currentTime, duration: session.duration)
-                return
-            }
-            #endif
+        .task(id: files) {
             waveformPeaks = nil
-            let files = await SessionWaveformCache.shared.localFiles(at: waveformRequest.urls)
-            guard !Task.isCancelled else { return }
-            if waveformSourceFiles != files { playback.stop() }
-            waveformSourceFiles = files
-            hasCheckedLocalFiles = true
+            guard let files, !files.isEmpty else { return }
             let peaks = await SessionWaveformCache.shared.peaks(for: files)
             guard !Task.isCancelled else { return }
             waveformPeaks = peaks
         }
-        .onDisappear { playback.stop() }
     }
 
     private var playerSpacing: CGFloat {
@@ -91,38 +96,43 @@ struct SessionAudioBar: View {
     }
 
     private var playerRow: some View {
-        HStack(spacing: playerSpacing) {
+        let preview = previewWaveform
+        let duration = playback.duration ?? session.duration
+        let currentTime = preview?.currentTime ?? playback.currentTime
+        let progress = preview != nil && duration > 0 ? currentTime / duration : playback.progress
+        let timeLabel = Duration.seconds(currentTime).formatted(.time(pattern: .minuteSecond))
+            + " / " + Duration.seconds(duration).formatted(.time(pattern: .minuteSecond))
+        return HStack(spacing: playerSpacing) {
             ArcaPrimaryRoundButton(
                 symbol: playback.isPlaying ? "pause.fill" : "play.fill",
                 label: playback.isPlaying ? L("일시 정지", "Pause") : L("재생", "Play")
             ) {
-                playback.toggle(files: localFiles)
+                playback.toggle(source: source)
             }
 
-            if let waveformPeaks, !localFiles.isEmpty {
+            if let peaks = preview?.peaks ?? waveformPeaks {
                 SessionWaveformSeekBar(
-                    peaks: waveformPeaks,
-                    progress: playback.progress,
-                    duration: playback.isLoaded ? playback.duration : session.duration,
-                    seek: { playback.seek(to: $0, files: localFiles) }
+                    peaks: peaks,
+                    progress: progress,
+                    duration: duration,
+                    seek: { playback.seek(toFraction: $0, source: source) }
                 )
             } else {
                 Slider(
                     value: Binding(
                         get: { playback.progress },
-                        set: { playback.seek(to: $0, files: localFiles) }),
+                        set: { playback.seek(toFraction: $0, source: source) }),
                     in: 0...1)
                     .tint(ArcaTheme.ink)
                     .accessibilityLabel(L("재생 위치", "Playback position"))
             }
 
-            Text(Duration.seconds(playback.currentTime).formatted(.time(pattern: .minuteSecond))
-                 + " / " + Duration.seconds(playback.isLoaded ? playback.duration : session.duration)
-                    .formatted(.time(pattern: .minuteSecond)))
+            Text(timeLabel)
                 .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
                 .monospacedDigit()
                 .foregroundStyle(ArcaTheme.mute)
                 .fixedSize()
+                .accessibilityIdentifier("session-playback-time")
         }
         .padding(.leading, 8)
         #if os(macOS)
@@ -136,7 +146,7 @@ struct SessionAudioBar: View {
         #else
         .arcaGlass(radius: 26)
         #endif
-        .disabled(localFiles.isEmpty)
+        .disabled(preview == nil && files?.isEmpty != false)
     }
 
     private var sendRow: some View {
@@ -387,34 +397,21 @@ private struct SessionWaveformSeekBar: View {
     }
 }
 
-private struct SessionWaveformFile: Hashable, Sendable {
-    let url: URL
-    let byteCount: Int?
-    let modified: Date?
-
-    init(_ url: URL) {
-        self.url = url
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        byteCount = (attributes?[.size] as? NSNumber)?.intValue
-        modified = attributes?[.modificationDate] as? Date
-    }
-}
-
 /// Decodes on its own executor, not on the main actor. Cache entries include file
 /// metadata so replacing or downloading an asset invalidates an earlier result.
 private actor SessionWaveformCache {
     static let shared = SessionWaveformCache()
     private struct Entry {
-        let files: [SessionWaveformFile]
+        let files: [SessionAudioFile]
         let peaks: [Float]?
     }
     private var entries: [Entry] = []
 
-    func localFiles(at urls: [URL]) -> [SessionWaveformFile] {
-        urls.map(SessionWaveformFile.init).filter { $0.byteCount != nil }
+    func localFiles(for assets: [SessionAudioSource.Asset]) -> [SessionAudioFile] {
+        assets.map(SessionAudioFile.init).filter { $0.byteCount != nil }
     }
 
-    func peaks(for files: [SessionWaveformFile]) -> [Float]? {
+    func peaks(for files: [SessionAudioFile]) -> [Float]? {
         guard !files.isEmpty else { return nil }
         if let entry = entries.first(where: { $0.files == files }) {
             return entry.peaks
@@ -432,7 +429,7 @@ private actor SessionWaveformCache {
         return peaks
     }
 
-    private func decode(files: [SessionWaveformFile]) throws -> [Float]? {
+    private func decode(files: [SessionAudioFile]) throws -> [Float]? {
         let audioFiles = try files.map {
             try AVAudioFile(forReading: $0.url, commonFormat: .pcmFormatFloat32, interleaved: false)
         }
@@ -500,97 +497,3 @@ enum SessionAudioWaveformFixture {
     }
 }
 #endif
-
-/// Plays 1..n audio files of one session in sync (mic + system channels).
-@MainActor
-@Observable
-final class SessionPlayback: NSObject, AVAudioPlayerDelegate {
-    private(set) var isPlaying = false
-    private(set) var currentTime: Double = 0
-    private(set) var duration: Double = 1
-
-    @ObservationIgnored private var players: [AVAudioPlayer] = []
-    @ObservationIgnored private var ticker: Task<Void, Never>?
-
-    var progress: Double { duration > 0 ? min(1, currentTime / duration) : 0 }
-    var isLoaded: Bool { !players.isEmpty }
-    #if DEBUG && os(macOS)
-
-    func preparePreview(currentTime: Double, duration: Double) {
-        self.currentTime = currentTime
-        self.duration = duration
-    }
-    #endif
-
-    func toggle(files: [URL]) {
-        if players.isEmpty {
-            load(files: files)
-        }
-        guard let lead = players.first else { return }
-        if isPlaying {
-            players.forEach { $0.pause() }
-            isPlaying = false
-            ticker?.cancel()
-        } else {
-            #if os(iOS)
-            // Playing back an old session must not reconfigure the audio session
-            // out from under a recording that is happening right now — that
-            // silently kills the live tap. `.playAndRecord` already routes
-            // playback to the speaker, so playback works either way.
-            if !AudioSessionArbiter.isRecordingClaimed {
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-                try? AVAudioSession.sharedInstance().setActive(true)
-            }
-            #endif
-            // Shared start time keeps split channels phase-locked.
-            let startAt = lead.deviceCurrentTime + 0.05
-            players.forEach { $0.play(atTime: startAt) }
-            isPlaying = true
-            tick()
-        }
-    }
-
-    func seek(to fraction: Double, files: [URL]) {
-        if players.isEmpty { load(files: files) }
-        guard duration > 0 else { return }
-        let target = fraction * duration
-        players.forEach { $0.currentTime = target }
-        currentTime = target
-    }
-
-    func stop() {
-        players.forEach { $0.stop() }
-        players = []
-        isPlaying = false
-        ticker?.cancel()
-    }
-
-    private func load(files: [URL]) {
-        players = files.compactMap { try? AVAudioPlayer(contentsOf: $0) }
-        for player in players {
-            player.delegate = self
-            player.prepareToPlay()
-        }
-        duration = players.map(\.duration).max() ?? 1
-    }
-
-    private func tick() {
-        ticker?.cancel()
-        ticker = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                guard let self, let lead = self.players.first else { return }
-                self.currentTime = lead.currentTime
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-        }
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            guard players.allSatisfy({ !$0.isPlaying }) else { return }
-            isPlaying = false
-            currentTime = 0
-            ticker?.cancel()
-        }
-    }
-}

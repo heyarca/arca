@@ -69,6 +69,11 @@ struct LibraryTabView: View {
                 searchText = UserDefaults.standard.string(forKey: "arcaLibrarySearch") ?? "unmatched fixture query"
                 isSearching = true
             #endif
+            #if targetEnvironment(simulator)
+            case "transcript-seek" where SidebarFixtureMode.isActive:
+                do { selectedSession = try LibraryCraftPreviews.seedTranscriptSeek(in: modelContext) }
+                catch { print("Library transcript seek fixture failed: \(error)") }
+            #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
             case "recording-meeting":
