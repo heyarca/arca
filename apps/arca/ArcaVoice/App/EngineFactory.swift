@@ -54,15 +54,11 @@ enum EngineFactory {
     /// themselves stays picked.
     static var transcriptionEngine: TranscriptionEngine {
         get {
-            resolveTranscriptionEngine(UserDefaults.standard.string(forKey: engineDefaultsKey),
-                                       hasFinalPassKey: hasFinalPassKey)
+            UserDefaults.standard.string(forKey: engineDefaultsKey)
+                .flatMap(TranscriptionEngine.init(rawValue:))
+                ?? (hasFinalPassKey ? .cloudDiarized : .localFree)
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: engineDefaultsKey) }
-    }
-
-    static func resolveTranscriptionEngine(_ configured: String?, hasFinalPassKey: @autoclosure () -> Bool) -> TranscriptionEngine {
-        configured.flatMap(TranscriptionEngine.init(rawValue:))
-            ?? (hasFinalPassKey() ? .cloudDiarized : .localFree)
     }
 
     static var transcriptCorrectionEnabled: Bool {

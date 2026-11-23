@@ -34,7 +34,7 @@ struct RootView: View {
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
                 Tab(value: ArcaPhoneTab.library) {
-                    LibraryTabView(isSelected: selectedTab == .library).analyticsScreen("라이브러리")
+                    LibraryTabView().analyticsScreen("라이브러리")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }

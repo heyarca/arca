@@ -177,6 +177,22 @@ final class ArcaLibrarySearchUITests: XCTestCase {
         XCTAssertTrue(cloudMessage.exists)
         XCTAssertFalse(free.exists)
         XCTAssertFalse(localMessage.exists)
+
+        let silent = app.staticTexts["1 recording has no sound"]
+        XCTAssertTrue(silent.exists)
+        app.buttons["Clear search"].tap()
+        let search = app.textFields["Search recordings"]
+        search.tap()
+        search.typeText("recoverable")
+        let recording = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Fictional recoverable recording")).firstMatch
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        // The fixture removes the other recording's audio without changing its model.
+        recording.tap()
+        let back = app.buttons["Back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(cloudMessage.waitForExistence(timeout: 5))
+        XCTAssertTrue(silent.waitForNonExistence(timeout: 5))
     }
 
     private func warningFixture(_ mode: String) -> XCUIApplication {

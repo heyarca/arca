@@ -11,14 +11,12 @@ struct HomeView: View {
 
     let searchText: String
     let isSearching: Bool
-    let warningInputs: LibraryRecordingWarnings.Inputs?
+    @State private var warningInputs: LibraryRecordingWarnings.Inputs?
 
-    init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool,
-         warningInputs: LibraryRecordingWarnings.Inputs?) {
+    init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool) {
         _selection = selection
         self.searchText = searchText
         self.isSearching = isSearching
-        self.warningInputs = warningInputs
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -220,6 +218,16 @@ struct HomeView: View {
         #endif
     }
 
+    private func refreshWarnings() {
+        // Read the key state once; the default engine uses that same availability.
+        let hasFinalPassKey = EngineFactory.hasFinalPassKey
+        let configured = UserDefaults.standard.string(forKey: EngineFactory.engineDefaultsKey)
+            .flatMap(TranscriptionEngine.init(rawValue:))
+        warningInputs = .init(engine: configured ?? (hasFinalPassKey ? .cloudDiarized : .localFree),
+                              hasFinalPassKey: hasFinalPassKey,
+                              revision: (warningInputs?.revision ?? 0) + 1)
+    }
+
     var body: some View {
         page
         .scrollDismissesKeyboard(.interactively)
@@ -245,11 +253,21 @@ struct HomeView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { greetIfAway() }
-            else if phase == .background { petLastSeen = Date.now.timeIntervalSince1970 }
+            if phase == .active {
+                greetIfAway()
+                if isVisible { refreshWarnings() }
+            } else if phase == .background {
+                petLastSeen = Date.now.timeIntervalSince1970
+            }
         }
-        .onAppear { isVisible = true; greetIfAway() }
-        .onDisappear { isVisible = false }
+        .onAppear {
+            isVisible = true
+            greetIfAway()
+            refreshWarnings()
+        }
+        .onDisappear {
+            isVisible = false
+        }
         .onChange(of: services.pendingRoute) { _, route in
             if route == "talk" || route == "chat" || route == "home" {
                 openSection = nil
