@@ -83,6 +83,16 @@ final class ChatSidebarUITests: XCTestCase {
         settle()
         XCTAssertFalse(project.isHittable, "swipe back closes drawer")
         shot("ios-08-swipe-closed")
+
+        // A short new swipe starts at the closed position, not at the origin
+        // of the previous close gesture.
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.45)),
+                    withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertTrue(dimmed.waitForNonExistence(timeout: 3), "a short swipe should settle closed")
+        app.buttons["대화 목록"].tap()
+        XCTAssertTrue(dimmed.waitForExistence(timeout: 4))
+        dimmed.tap()
+        XCTAssertTrue(dimmed.waitForNonExistence(timeout: 4))
     }
 
     func testFirstExchangeOffersProjectAndAddPlacesIt() {
@@ -131,6 +141,139 @@ final class ChatSidebarUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(leave.frame.height, 44, "× hit area")
         leave.tap(); settle()
         XCTAssertFalse(app.buttons["Add"].exists, "× dismisses the prompt")
+    }
+}
+
+/// Replaces Speech with a delayed final result but uses the real chat controls.
+final class VoiceTurnUITests: XCTestCase {
+    private let scriptDelay = 8
+    private let scriptedWords = "Scripted voice result"
+    private let storedReply = "Refund ticket filed; three business days."
+    private var app: XCUIApplication!
+
+    private func launch(_ extra: [String] = []) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-arcaSidebarFixture", "-appLanguage", "english",
+                               "-arcaVoiceFixture", "\(scriptDelay)"] + extra
+        app.launch()
+    }
+
+    private var mic: XCUIElement { app.buttons["Talk"] }
+    private var menu: XCUIElement { app.buttons["Conversations"] }
+    private var listening: XCUIElement { app.staticTexts["Listening"] }
+    private var composer: XCUIElement { app.textFields.firstMatch }
+    private var resultInComposer: NSPredicate { NSPredicate(format: "value == %@", scriptedWords) }
+    private var resultDeadline: TimeInterval { TimeInterval(scriptDelay) + 2 }
+
+    private func tapMicrophone() -> ContinuousClock.Instant {
+        XCTAssertTrue(mic.waitForExistence(timeout: 15))
+        let start = ContinuousClock.now
+        mic.tap()
+        return start
+    }
+
+    @discardableResult
+    private func beginListening() -> ContinuousClock.Instant {
+        let start = tapMicrophone()
+        XCTAssertTrue(listening.waitForExistence(timeout: 3), "The turn started before navigating")
+        return start
+    }
+
+    private func assertListeningStoppedBeforeFinalResult(since start: ContinuousClock.Instant) {
+        let didStop = listening.waitForNonExistence(timeout: 1)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(scriptDelay),
+                          "Observe listening before the scripted recognizer could finish by itself")
+        XCTAssertTrue(didStop, "Navigation must stop listening before the recognizer finishes")
+    }
+
+    private func openStoredChat() {
+        menu.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "SK Telink 00700 refund")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.staticTexts[storedReply].waitForExistence(timeout: 5))
+    }
+
+    private func assertNoResultInComposer() {
+        XCTAssertTrue(composer.waitForExistence(timeout: 3))
+        let result = XCTNSPredicateExpectation(predicate: resultInComposer, object: composer)
+        result.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: resultDeadline), .completed,
+                       "Voice words from the previous chat reached this composer")
+        XCTAssertFalse(listening.exists)
+    }
+
+    func testOpeningConversationDiscardsOutstandingVoiceResult() {
+        launch()
+        let start = beginListening()
+        openStoredChat()
+        assertListeningStoppedBeforeFinalResult(since: start)
+        assertNoResultInComposer()
+    }
+
+    func testNewChatDiscardsOutstandingVoiceResult() {
+        launch()
+        let start = beginListening()
+        app.buttons["New chat"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "New chat focused its composer")
+        assertListeningStoppedBeforeFinalResult(since: start)
+        assertNoResultInComposer()
+    }
+
+    func testShareOpenDiscardsOutstandingVoiceResult() {
+        launch(["-arcaVoiceFixtureShare"])
+        let start = tapMicrophone()
+        XCTAssertTrue(app.staticTexts[storedReply].waitForExistence(timeout: 5), "Share opened its stored chat")
+        assertListeningStoppedBeforeFinalResult(since: start)
+        assertNoResultInComposer()
+    }
+
+    func testSameChatAcceptsAutomaticVoiceResult() {
+        launch()
+        beginListening()
+        let ownResult = XCTNSPredicateExpectation(predicate: resultInComposer, object: composer)
+        XCTAssertEqual(XCTWaiter.wait(for: [ownResult], timeout: resultDeadline), .completed,
+                       "A final result reaches the composer when the chat does not change")
+        XCTAssertFalse(listening.exists)
+    }
+
+    func testLeavingChatStopsListeningBeforeFinalResult() {
+        launch()
+        let start = beginListening()
+        app.buttons["tab-library"].tap()
+        XCTAssertTrue(app.buttons["New Recording"].waitForExistence(timeout: 5))
+        app.buttons["tab-chat"].tap()
+        XCTAssertTrue(mic.waitForExistence(timeout: 3))
+        assertListeningStoppedBeforeFinalResult(since: start)
+    }
+
+    func testLeavingChatDiscardsOutstandingVoiceResult() {
+        launch()
+        beginListening()
+        app.buttons["tab-library"].tap()
+        XCTAssertTrue(app.buttons["New Recording"].waitForExistence(timeout: 5))
+        let returnedEarly = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: mic)
+        returnedEarly.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [returnedEarly], timeout: resultDeadline), .completed,
+                       "Stay in Library through the scripted final result")
+        app.buttons["tab-chat"].tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(composer.value as? String, scriptedWords, "The hidden chat consumed the final result")
+        XCTAssertFalse(listening.exists)
+    }
+
+    func testOpeningHistoryDoesNotSpeakItsLastReply() {
+        launch()
+        beginListening()
+        let ownResult = XCTNSPredicateExpectation(predicate: resultInComposer, object: composer)
+        XCTAssertEqual(XCTWaiter.wait(for: [ownResult], timeout: resultDeadline), .completed,
+                       "A final result still reaches the composer when the chat does not change")
+        openStoredChat()
+        let spoke = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", storedReply), object: menu)
+        spoke.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [spoke], timeout: 2), .completed,
+                       "Opening history called speak on its stored assistant reply")
     }
 }
 #endif

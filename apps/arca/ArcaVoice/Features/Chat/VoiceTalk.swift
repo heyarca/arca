@@ -19,8 +19,6 @@ final class VoiceTalk: NSObject {
     var permissionProblem: String?
     /// Anything else worth a word: one short line, no Settings button.
     var notice: String?
-    /// While on, assistant replies are spoken aloud.
-    var voiceRepliesOn = false
     /// Recognition ended on its own (pause after speaking, server time limit)
     /// with words in hand — the chat sends them instead of dropping them.
     var onAutoFinish: ((String) -> Void)?
@@ -31,6 +29,15 @@ final class VoiceTalk: NSObject {
     private var task: SFSpeechRecognitionTask?
     private let synthesizer = AVSpeechSynthesizer()
     private var turn = VoiceListeningTurn()
+
+    #if DEBUG && targetEnvironment(simulator)
+    static let scriptedDelay: Duration? = {
+        guard SidebarFixtureMode.isActive else { return nil }
+        let seconds = UserDefaults.standard.integer(forKey: "arcaVoiceFixture")
+        return seconds > 0 ? .seconds(seconds) : nil
+    }()
+    private(set) var scriptedSpokenText = ""
+    #endif
 
     override init() {
         super.init()
@@ -79,6 +86,17 @@ final class VoiceTalk: NSObject {
         permissionProblem = nil
         notice = nil
         liveTranscript = ""
+        #if DEBUG && targetEnvironment(simulator)
+        if let delay = Self.scriptedDelay {
+            Task { [weak self] in
+                try await Task.sleep(for: delay)
+                guard let self, self.turn.activeAttempt == attempt else { return }
+                self.liveTranscript = "Scripted voice result"
+                await self.finish(attempt: attempt, failure: nil)
+            }
+            return
+        }
+        #endif
         await begin(attempt: attempt, forceServer: false)
     }
 
@@ -242,6 +260,12 @@ final class VoiceTalk: NSObject {
 
     /// Reads a reply aloud (markdown chrome stripped for the ear).
     func speak(_ text: String) {
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.scriptedDelay != nil {
+            scriptedSpokenText = text
+            return
+        }
+        #endif
         let clean = text
             .replacingOccurrences(of: #"[*_#`>\[\]()-]"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)

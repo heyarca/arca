@@ -15,6 +15,7 @@ struct SessionListView: View {
     @Environment(RecordingCoordinator.self) private var coordinator
     #endif
     #if os(iOS)
+    @State private var summarySearch = MarkdownSearchIndex<PersistentIdentifier>()
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "needsUser" })
     private var pendingTasks: [TodoTask]
     #endif
@@ -49,9 +50,8 @@ struct SessionListView: View {
     static func seedWarningsPreview(in context: ModelContext) {
         do {
             for silent in [false, true] {
-                let directoryName = silent ? "fixture-silent-warning" : "fixture-recovery-warning"
-                let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
-                if (try context.fetch(query)).isEmpty {
+                let directoryName = warningPreviewDirectory(silent: silent)
+                if try warningPreviewRecord(silent: silent, in: context) == nil {
                     let session = RecordingSession(
                         title: silent ? "Fictional silent recording" : "Fictional recoverable recording",
                         source: .voiceMemo, directoryName: directoryName)
@@ -63,7 +63,13 @@ struct SessionListView: View {
                         // Synthetic file metadata exercises the silence detector without capturing audio.
                         session.duration = max(3, Double(bytes) * 8 / 4_000)
                         asset.duration = session.duration
+                        let note = SessionNote()
+                        note.summaryMarkdown = "A fictional recording for checking sound warnings and deletion in the Library."
+                        session.note = note
                     }
+                    session.processingError = silent
+                        ? "녹음에 소리가 전혀 들어오지 않았어요. 맥의 입력 장치가 가상 장치(BlackHole·Zoom/Teams 오디오 등)로 잡혀 있었을 가능성이 커요 — 시스템 설정 › 사운드 › 입력을 확인해주세요. 이 녹음은 복구할 수 없어요."
+                        : "Fictional unrelated processing error."
                     assert(silent ? FinalPassRunner.isDigitallySilent(session) : FinalPassRunner.hasRecoverableAudio(session))
                     context.insert(session)
                 }
@@ -72,6 +78,17 @@ struct SessionListView: View {
         } catch {
             print("Library warning fixture failed: \(error)")
         }
+    }
+
+    @MainActor
+    static func warningPreviewRecord(silent: Bool, in context: ModelContext) throws -> RecordingSession? {
+        let directoryName = warningPreviewDirectory(silent: silent)
+        let query = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
+        return try context.fetch(query).first
+    }
+
+    private static func warningPreviewDirectory(silent: Bool) -> String {
+        silent ? "fixture-silent-warning" : "fixture-recovery-warning"
     }
     #endif
 
@@ -85,6 +102,7 @@ struct SessionListView: View {
         return text.localizedStandardContains(query)
     }
 
+    #if os(macOS)
     /// Recordings whose transcript is missing while their audio is still here.
     /// Recomputed on each render off the query, so it clears itself as the
     /// rebuilds land instead of needing its own invalidation.
@@ -100,23 +118,54 @@ struct SessionListView: View {
     private var silent: [RecordingSession] {
         sessions.filter(FinalPassRunner.isDigitallySilent)
     }
+    #endif
 
     var body: some View {
         #if os(macOS)
         if embedded {
-            embeddedList
+            embeddedList(filteredSessions)
         } else {
             macList
         }
         #else
-        embeddedList
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = summarySearch.filter(sessions, query: query, id: \.persistentModelID, title: {
+            SessionTitle.display($0.title, createdAt: $0.createdAt)
+        }, markdown: { $0.note?.summaryMarkdown })
+        let work = SearchWork(sessionIDs: query.isEmpty ? [] : sessions.map(\.persistentModelID), pending: results.pending)
+        embeddedList(results.matches, isSearchPending: !work.pending.isEmpty)
+            .task(id: work) { await projectSearchSummaries(work) }
         #endif
     }
 
-    private var embeddedList: some View {
-        let filteredSessions = filteredSessions
-        return LazyVStack(alignment: .leading, spacing: 12) {
-            if !recoverable.isEmpty { recoveryBanner }
+    #if os(iOS)
+    private struct SearchWork: Equatable, Sendable {
+        let sessionIDs: [PersistentIdentifier]
+        let pending: [MarkdownSearchIndex<PersistentIdentifier>.Pending]
+    }
+
+    @MainActor
+    private func projectSearchSummaries(_ work: SearchWork) async {
+        guard !Task.isCancelled else { return }
+        summarySearch.retain(work.sessionIDs)
+        guard !work.pending.isEmpty else { return }
+        let worker = Task.detached(priority: .userInitiated) {
+            try MarkdownSearchIndex<PersistentIdentifier>.project(work.pending)
+        }
+        let projected = await withTaskCancellationHandler {
+            try? await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard let projected, !Task.isCancelled else { return }
+        summarySearch.merge(projected)
+    }
+    #endif
+
+    private func embeddedList(_ filteredSessions: [RecordingSession], isSearchPending: Bool = false) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            #if os(macOS)
+            if !recoverable.isEmpty { embeddedRecoveryBanner }
             if !silent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
@@ -124,8 +173,10 @@ struct SessionListView: View {
                         .arcaText(.headline)
                     Text(FinalPassRunner.silentRecordingMessage)
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                        .accessibilityIdentifier("library-silent-recording-guidance")
                 }
             }
+            #endif
             if sessions.isEmpty {
                 ArcaInfoCard {
                     Text(L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"))
@@ -134,7 +185,11 @@ struct SessionListView: View {
                         .foregroundStyle(ArcaTheme.o1)
                 }
             }
-            if !sessions.isEmpty && filteredSessions.isEmpty {
+            if isSearchPending && filteredSessions.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            } else if !sessions.isEmpty && filteredSessions.isEmpty {
                 ArcaInfoCard {
                     Text(L("검색 결과가 없어요", "No matching recordings"))
                         .arcaText(.headline)
@@ -526,59 +581,15 @@ struct SessionListView: View {
         }
     }
 
-    /// Offers to rebuild transcripts that went missing while their audio stayed.
-    ///
-    /// Deliberately a button rather than something that fires on its own: the
-    /// audio isn't going anywhere, and re-transcribing hours of it costs real
-    /// money, so the minutes are quoted up front and the decision stays with the
-    /// person paying. The banner disappears by itself as the rebuilds land.
-    private var recoveryBanner: some View {
+    #if os(macOS)
+    private var embeddedRecoveryBanner: some View {
         let records = recoverable
         let minutes = max(1, Int((FinalPassRunner.billableAudioSeconds(records) / 60).rounded()))
         let engine = EngineFactory.transcriptionEngine
-        return VStack(alignment: .leading, spacing: 8) {
-            Label(L("받아쓰기가 빠진 녹음 \(records.count)개가 있어요. 오디오는 남아 있어요",
-                    records.count == 1 ? "1 recording has no transcript. The audio is still here" : "\(records.count) recordings have no transcript. The audio is still here"),
-                  systemImage: "arrow.trianglehead.2.clockwise")
-                .font(.headline)
-
-            // The cost sentence changes with the engine, because "about 400
-            // minutes" means something very different when it's free.
-            Text(engine == .localFree
-                 ? L("오디오 약 \(minutes)분을 이 기기에서 다시 받아써요. 무료이고 인터넷이 없어도 돼요. 시간이 조금 걸려요.",
-                     "About \(minutes) min of audio, transcribed again on this device. Free, works offline. It takes a while.")
-                 : L("오디오 약 \(minutes)분을 클라우드로 보내요. 채널을 합친 시간만큼 요금이 나가요.",
-                     "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Button(engine == .localFree
-                       ? L("무료로 모두 복구하기", "Rebuild all for free")
-                       : L("모두 복구하기", "Rebuild all")) {
-                    FinalPassRunner.recoverAll(
-                        context: modelContext,
-                        ownerName: AppServices.shared.ownerName,
-                        languageHints: TranscriptionPrefs.languageHints)
-                }
-                .buttonStyle(.borderedProminent)
-
-                if engine == .localFree, EngineFactory.hasFinalPassKey {
-                    Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)")) {
-                        FinalPassRunner.recoverAll(
-                            context: modelContext,
-                            ownerName: AppServices.shared.ownerName,
-                            languageHints: TranscriptionPrefs.languageHints,
-                            engine: .cloudDiarized)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 6)
-        .selectionDisabled()
+        return recoveryBanner(count: records.count, minutes: minutes, engine: engine,
+                              hasFinalPassKey: engine == .localFree && EngineFactory.hasFinalPassKey,
+                              modelContext: modelContext)
     }
-    #if os(macOS)
 
     private var macRecoveryBanner: some View {
         let records = recoverable
@@ -604,6 +615,99 @@ struct SessionListView: View {
             .selectionDisabled()
     }
     #endif
+}
+
+#if os(iOS)
+struct LibraryRecordingWarnings: View, Equatable {
+    struct Inputs: Equatable {
+        let engine: TranscriptionEngine
+        let hasFinalPassKey: Bool
+        let revision: Int
+    }
+
+    let inputs: Inputs?
+
+    // Without this boundary, a typed character caused 21 file checks in the
+    // 300-recording fixture. Compare the inputs that actually change the notices.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
+
+    @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
+    @Environment(\.modelContext) private var modelContext
+
+    var body: some View {
+        if let inputs {
+            let warnings = FinalPassRunner.libraryWarnings(for: sessions)
+            if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
+                VStack(alignment: .leading, spacing: 12) {
+                    if warnings.recoverableCount > 0 {
+                        let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
+                        recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: inputs.engine,
+                                       hasFinalPassKey: inputs.hasFinalPassKey, modelContext: modelContext)
+                    }
+                    if warnings.silentCount > 0 {
+                        let count = warnings.silentCount
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
+                                  systemImage: "speaker.slash")
+                                .arcaText(.headline)
+                            Text(FinalPassRunner.silentRecordingMessage)
+                                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                                .accessibilityIdentifier("library-silent-recording-guidance")
+                        }
+                    }
+                }
+                .padding(.bottom, 12)
+            }
+        }
+    }
+}
+#endif
+
+/// Quotes the estimated audio minutes, then leaves the rebuild decision to the user.
+@MainActor
+private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngine,
+                            hasFinalPassKey: Bool, modelContext: ModelContext) -> some View {
+    return VStack(alignment: .leading, spacing: 8) {
+        Label(L("받아쓰기가 빠진 녹음 \(count)개가 있어요. 오디오는 남아 있어요",
+                count == 1 ? "1 recording has no transcript. The audio is still here" : "\(count) recordings have no transcript. The audio is still here"),
+              systemImage: "arrow.trianglehead.2.clockwise")
+            .font(.headline)
+
+        // The cost sentence changes with the engine, because "about 400
+        // minutes" means something very different when it's free.
+        Text(engine == .localFree
+             ? L("오디오 약 \(minutes)분을 이 기기에서 다시 받아써요. 무료이고 인터넷이 없어도 돼요. 시간이 조금 걸려요.",
+                 "About \(minutes) min of audio, transcribed again on this device. Free, works offline. It takes a while.")
+             : L("오디오 약 \(minutes)분을 클라우드로 보내요. 채널을 합친 시간만큼 요금이 나가요.",
+                 "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        HStack(spacing: 8) {
+            Button(engine == .localFree
+                   ? L("무료로 모두 복구하기", "Rebuild all for free")
+                   : L("모두 복구하기", "Rebuild all")) {
+                FinalPassRunner.recoverAll(
+                    context: modelContext,
+                    ownerName: AppServices.shared.ownerName,
+                    languageHints: TranscriptionPrefs.languageHints)
+            }
+            .buttonStyle(.borderedProminent)
+
+            if engine == .localFree, hasFinalPassKey {
+                Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)")) {
+                    FinalPassRunner.recoverAll(
+                        context: modelContext,
+                        ownerName: AppServices.shared.ownerName,
+                        languageHints: TranscriptionPrefs.languageHints,
+                        engine: .cloudDiarized)
+                }
+            }
+        }
+    }
+    .padding(.vertical, 6)
+    .selectionDisabled()
 }
 
 #if os(macOS)

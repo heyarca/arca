@@ -63,30 +63,33 @@ final class ChatProjectsStore {
 
     // MARK: - History → index
 
-    /// Refreshes when a row is edited in place as well as when rows are added.
     func refresh(from entries: [ChatLogEntry]) {
-        let snapshot = entries.map(ChatSidebarLogSnapshot.init)
+        refresh(fromSnapshot: entries.map(ChatSidebarLogSnapshot.init))
+    }
+
+    /// Refreshes when a row is edited in place as well as when rows are added.
+    func refresh(fromSnapshot snapshot: [ChatSidebarLogSnapshot]) {
         guard historySnapshot != snapshot else { return }
         historySnapshot = snapshot
-        sources = Self.sources(from: entries)
+        sources = Self.sources(from: snapshot)
         var adopted = state
         for source in sources { adopted.adoptLegacy(conversationId: source.id, projectName: source.legacyProjectName) }
         if adopted != state { state = adopted; save() }
         rebuild()
     }
 
-    static func sources(from entries: [ChatLogEntry]) -> [ChatSidebarIndex.Source] {
-        Dictionary(grouping: entries, by: \.conversationId).compactMap { id, turns in
+    private static func sources(from snapshot: [ChatSidebarLogSnapshot]) -> [ChatSidebarIndex.Source] {
+        Dictionary(grouping: snapshot, by: \.conversationID).compactMap { id, turns in
             let sorted = turns.sorted { $0.createdAt < $1.createdAt }
             guard let last = sorted.last else { return nil }
-            let userTexts = sorted.filter { $0.roleRaw == "user" && !$0.text.isEmpty }.map(\.text)
+            let userTexts = sorted.filter { $0.role == "user" && !$0.text.isEmpty }.map(\.text)
             let lastText = sorted.last { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.text
-                ?? (last.imageData != nil ? L("사진", "Photo") : "")
+                ?? (last.hasImage ? L("사진", "Photo") : "")
             return ChatSidebarIndex.Source(
                 id: id, firstUserText: userTexts.first, userTexts: userTexts,
                 lastText: String(MarkdownInlineParser.compact(lastText, allowsLinks: false).characters),
                 lastAt: last.createdAt, turnCount: sorted.count,
-                legacyProjectName: sorted.first { $0.projectName?.isEmpty == false }?.projectName)
+                legacyProjectName: sorted.first { $0.project?.isEmpty == false }?.project)
         }
     }
 
