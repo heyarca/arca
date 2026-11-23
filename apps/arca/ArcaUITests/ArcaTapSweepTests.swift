@@ -19,6 +19,30 @@ final class ArcaTapSweepTests: XCTestCase {
         element.tap()
     }
 
+    func testSyncedRecordingOffersManualAudioDownload() {
+        app.terminate()
+        app.launchArguments = ["-arcaUITestFixture", "-arcaFixtureSyncedRecording", "-appLanguage", "english"]
+        app.launch()
+
+        tap(app.buttons["tab-library"])
+        tap(app.staticTexts["Fictional synced audio meeting"])
+        let play = app.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        XCTAssertFalse(play.isEnabled)
+
+        let download = app.buttons.matching(identifier: "session-audio-download")
+        let purged = app.staticTexts["Audio was deleted after the retention period"]
+        XCTAssertTrue(download.firstMatch.waitForExistence(timeout: 5),
+                      "Missing manual Download. Retention warning shown: \(purged.exists)")
+        XCTAssertEqual(download.count, 1)
+        XCTAssertTrue(download.firstMatch.isEnabled)
+        XCTAssertTrue(app.staticTexts["Audio isn’t on this device"].exists)
+        XCTAssertTrue(app.staticTexts["If the device that recorded this sent the audio, you can download it here."].exists)
+        XCTAssertFalse(purged.exists)
+        XCTAssertFalse(app.buttons["Pause"].exists)
+        XCTAssertFalse(app.buttons["Send audio to your other devices"].exists)
+    }
+
     func testEmptyChatOpensEnglishActionButtonGuide() {
         tap(app.buttons["action-button-setup"])
         XCTAssertTrue(app.staticTexts["Call Arca with the Action Button"].waitForExistence(timeout: 5))

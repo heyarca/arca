@@ -148,6 +148,23 @@ struct ArcaVoiceApp: App {
         ])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         #if os(iOS) && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureSyncedRecording") {
+            try MainActor.assumeIsolated {
+                let source = RecordingSession(title: "Fictional synced audio meeting", source: .macMeeting)
+                source.state = .ready
+                source.duration = 60
+                source.segments = [StoredSegment(text: "A fictional meeting transcript.", start: 0, end: 3,
+                                                 channel: .microphone, isFinal: true)]
+                source.audioAssets = [AudioAsset(channel: .microphone,
+                    relativePath: "\(source.directoryName)/synthetic.caf", duration: source.duration)]
+                let outgoing = SessionWire.forFinishedSession(source)!
+                let incoming = try JSONDecoder().decode(SessionWire.self, from: JSONEncoder().encode(outgoing))
+                let received = RecordingSession(title: "", source: .voiceMemo, directoryName: incoming.uid)
+                container.mainContext.insert(received)
+                incoming.apply(to: received, context: container.mainContext)
+                try container.mainContext.save()
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-arcaFixtureReplyNotice") {
             try MainActor.assumeIsolated {
                 let reply = ReplyProposal(source: "gmail", channel: "juniper@example.invalid", author: "Juniper",
