@@ -512,11 +512,14 @@ struct SessionDetailView: View {
                             .padding(.vertical, 24)
                     }
                     if let error = session.processingError, phase == nil {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                        let message = SessionRecovery.isStoredSilentRecordingError(error)
+                            ? FinalPassRunner.silentRecordingMessage : error
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
                             .arcaText(.body)
                             .foregroundStyle(ArcaTheme.o1)
                             .padding(18)
                             .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+                            .accessibilityIdentifier("session-processing-error")
                     }
 
                     if isResummarizing {

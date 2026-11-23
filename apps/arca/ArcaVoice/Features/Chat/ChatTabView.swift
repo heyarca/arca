@@ -9,22 +9,40 @@ import ArcaVoiceKit
 /// history restores into the same shapes; the empty state is the pet, one
 /// question, and three starter prompts.
 struct ChatTabView: View {
-    @Environment(\.modelContext) private var context
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
-    @FocusState private var inputFocused: Bool
     @State private var projects = ChatProjectsStore.shared
+
+    var body: some View {
+        let entries = log
+        // The persisted history stays live while the drawer is closed. Keep its
+        // snapshot out of the view that updates as the drawer follows the finger.
+        ChatTabContent(log: entries, chat: $chat, voice: voice, projects: projects)
+            .onChange(of: entries.map(ChatSidebarLogSnapshot.init), initial: true) { _, snapshot in
+                projects.refresh(fromSnapshot: snapshot)
+            }
+    }
+}
+
+private struct ChatTabContent: View {
+    let log: [ChatLogEntry]
+    @Binding var chat: ChatSession
+    let voice: VoiceTalk
+    let projects: ChatProjectsStore
+    @Environment(\.modelContext) private var context
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @FocusState private var inputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 0 = closed, 1 = open; follows the finger while dragging.
     @State private var drawerProgress: CGFloat = 0
-    @State private var drawerDragging = false
-    @State private var drawerDragStart: CGFloat = 0
+    @State private var drawerDragStart: CGFloat?
+    @GestureState private var drawerGestureActive = false
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
     @State private var pendingImage: Data?
+    @State private var voiceReplySession: ChatSession?
     private let headerClearance: CGFloat = 97
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
@@ -37,7 +55,7 @@ struct ChatTabView: View {
             let width = min(proxy.size.width * 0.84, 360)
             ZStack(alignment: .leading) {
                 if drawerProgress > 0 {
-                    ChatSidebarView(ownerName: SidebarFixtureMode.isActive
+                    ChatSidebarView(store: projects, ownerName: SidebarFixtureMode.isActive
                                         ? (UserDefaults.standard.string(forKey: "ownerName") ?? "Arca")
                                         : (AppServices.shared.ownerDisplayName.isEmpty
                                             ? AppServices.shared.ownerName : AppServices.shared.ownerDisplayName),
@@ -56,8 +74,9 @@ struct ChatTabView: View {
                     .clipShape(RoundedRectangle(cornerRadius: drawerProgress > 0 ? 28 : 0, style: .continuous))
                     .shadow(color: .black.opacity(0.10 * drawerProgress), radius: 18, x: -4)
                     .overlay {
-                        // The chat stays in view, dimmed; a tap or a swipe back closes.
-                        if drawerProgress > 0 {
+                        // Keep the closing gesture attached even if the finger has
+                        // already moved the drawer fully closed before lifting.
+                        if drawerProgress > 0 || (drawerDragStart ?? 0) > 0 {
                             ArcaTheme.bg.opacity(0.55 * drawerProgress)
                                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                                 .contentShape(Rectangle())
@@ -67,11 +86,12 @@ struct ChatTabView: View {
                                 .accessibilityLabel(L("대화로 돌아가기", "Back to chat"))
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAction { closeDrawer() }
+                                .accessibilityHidden(drawerProgress == 0)
                         }
                     }
                     .offset(x: drawerProgress * width)
                 // Left-edge swipe opens, like going back a page.
-                if drawerProgress == 0 || drawerDragging && drawerDragStart == 0 {
+                if (drawerDragStart ?? drawerProgress) == 0 {
                     Color.clear
                         .frame(width: 20)
                         .frame(maxHeight: .infinity)
@@ -81,8 +101,11 @@ struct ChatTabView: View {
                 }
             }
         }
-        .onChange(of: log.map(ChatSidebarLogSnapshot.init), initial: true) {
-            projects.refresh(from: log)
+        .onChange(of: drawerGestureActive) { _, active in
+            // Unlike onEnded, gesture state also resets when the system cancels.
+            guard !active, let start = drawerDragStart else { return }
+            drawerDragStart = nil
+            withAnimation(drawerAnimation) { drawerProgress = start }
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
@@ -96,6 +119,7 @@ struct ChatTabView: View {
                 let entries = ChatSidebarFixtures.seedSuggestion(context: context)
                 let next = ChatSession(conversationId: ChatSidebarFixtures.suggestionConversationId)
                 next.restore(from: entries)
+                stopConversationVoice()
                 chat = next
             }
             if let i = args.firstIndex(of: "-arcaOpenConversation"), args.indices.contains(i + 1) {
@@ -115,7 +139,6 @@ struct ChatTabView: View {
     private func openDrawer() {
         inputFocused = false
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        projects.refresh(from: log)
         withAnimation(drawerAnimation) { drawerProgress = 1 }
     }
 
@@ -125,18 +148,19 @@ struct ChatTabView: View {
 
     private func drawerDrag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($drawerGestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                if !drawerDragging {
-                    drawerDragging = true
-                    drawerDragStart = drawerProgress
+                let start = drawerDragStart ?? drawerProgress
+                if drawerDragStart == nil {
+                    drawerDragStart = start
                     inputFocused = false
                 }
-                drawerProgress = min(1, max(0, drawerDragStart + value.translation.width / width))
+                drawerProgress = min(1, max(0, start + value.translation.width / width))
             }
             .onEnded { value in
-                guard drawerDragging else { return }
-                drawerDragging = false
+                guard drawerDragStart != nil else { return }
+                drawerDragStart = nil
                 let projected = drawerProgress + (value.predictedEndTranslation.width - value.translation.width) / width
                 if projected > 0.5 {
                     if drawerProgress < 1 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -166,12 +190,12 @@ struct ChatTabView: View {
         }
         .background(ArcaBackground())
         .onDisappear {
-            voice.stopSpeaking()
+            stopConversationVoice()
             chat.endConversation()
         }
         // Speak replies aloud while in a voice back-and-forth.
         .onChange(of: chat.messages.last?.id) {
-            guard voice.voiceRepliesOn, !chat.isThinking,
+            guard voiceReplySession === chat, !chat.isThinking,
                   let last = chat.messages.last, last.role == .assistant else { return }
             voice.speak(last.displayText)
         }
@@ -189,7 +213,7 @@ struct ChatTabView: View {
         // (image + analysis already persisted), or start one from the image.
         .onReceive(NotificationCenter.default.publisher(for: .arcaChatWithShare)) { note in
             guard let conversationId = note.userInfo?["conversationId"] as? String else { return }
-            voice.stopSpeaking()
+            stopConversationVoice()
             chat.endConversation()
             pendingImage = nil
             let existing = log.filter { $0.conversationId == conversationId }
@@ -230,19 +254,19 @@ struct ChatTabView: View {
             try? await Task.sleep(for: .seconds(4))
             voice.notice = nil
         }
+        #if DEBUG && targetEnvironment(simulator)
         .onAppear {
-            #if DEBUG && targetEnvironment(simulator)
             ChatTaskPreviews.seedSimulator(chat, context: context)
             if ProcessInfo.processInfo.arguments.contains("-arcaChatPendingPhoto") {
                 pendingImage = ChatTaskPreviews.attachmentFixture()
             }
-            #endif
-            voice.onAutoFinish = { text in
-                chat.draftText = text
-                sendDraft()
-            }
         }
-        #if DEBUG && targetEnvironment(simulator)
+        .task(id: voice.isListening) {
+            guard VoiceTalk.scriptedDelay != nil, voice.isListening,
+                  ProcessInfo.processInfo.arguments.contains("-arcaVoiceFixtureShare") else { return }
+            NotificationCenter.default.post(name: .arcaChatWithShare, object: nil,
+                                            userInfo: ["conversationId": "sidebar-fixture-sk"])
+        }
         .task {
             if ProcessInfo.processInfo.arguments.contains("-arcaChatFocus") {
                 await Task.yield()
@@ -263,6 +287,9 @@ struct ChatTabView: View {
             ArcaHeaderRoundButton(label: L("대화 목록", "Conversations")) {
                 openDrawer()
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: voice.scriptedSpokenText), isEnabled: VoiceTalk.scriptedDelay != nil)
+            #endif
         } center: {
             ArcaHeaderIdentity(name: companionName) {
                 ChatHeaderPetAvatar(thinking: chat.isThinking, listening: voice.isListening)
@@ -497,7 +524,7 @@ struct ChatTabView: View {
                         Task { await beginVoiceTurn() }
                     } else {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        voice.voiceRepliesOn = false
+                        voiceReplySession = nil
                         sendDraft()
                     }
                 },
@@ -528,12 +555,31 @@ struct ChatTabView: View {
     // MARK: - Voice turn
 
     private func beginVoiceTurn() async {
+        #if DEBUG && targetEnvironment(simulator)
+        guard !SidebarFixtureMode.isActive || VoiceTalk.scriptedDelay != nil else { return }
+        #else
         guard !SidebarFixtureMode.isActive else { return }
-        voice.voiceRepliesOn = true
+        #endif
+        guard !voice.isListening else { return }
+        voiceReplySession = chat
+        voice.onAutoFinish = { [session = chat] text in
+            voice.onAutoFinish = nil
+            guard session === chat else { return }
+            chat.draftText = text
+            sendDraft()
+        }
         await voice.startListening()
     }
 
+    private func stopConversationVoice() {
+        voiceReplySession = nil
+        voice.onAutoFinish = nil
+        voice.stopListening()
+        voice.stopSpeaking()
+    }
+
     private func endVoiceTurn() {
+        voice.onAutoFinish = nil
         let text = voice.stopListening()
         guard !text.isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -571,6 +617,7 @@ struct ChatTabView: View {
     }
 
     private func startNewChat() {
+        stopConversationVoice()
         chat.endConversation()
         pendingImage = nil
         chat = ChatSession()
@@ -579,12 +626,12 @@ struct ChatTabView: View {
 
     private func openConversation(_ id: String) {
         guard id != chat.conversationId else { return }
+        stopConversationVoice()
         chat.endConversation()
         pendingImage = nil
         let next = ChatSession(conversationId: id)
         next.restore(from: log.filter { $0.conversationId == id })
         chat = next
-        voice.stopSpeaking()
     }
 }
 

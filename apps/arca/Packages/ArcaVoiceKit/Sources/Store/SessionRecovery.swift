@@ -6,6 +6,12 @@ import Foundation
 /// stranded are testable without SwiftData, a Keychain, or a running app — every
 /// one of them exists because a session went permanently invisible in the field.
 public enum SessionRecovery {
+    /// Matches the stable leads of the stored silent-recording messages in both languages.
+    /// The rest of the guidance has changed before, and old rows keep their original text.
+    public static func isStoredSilentRecordingError(_ message: String) -> Bool {
+        message.hasPrefix("녹음에 소리가 ") || message.hasPrefix("No sound reached this recording")
+    }
+
     /// Whether the high-quality pass should be run (or re-run) for a session.
     ///
     /// The old rule matched only on the `processingError` text, which meant a

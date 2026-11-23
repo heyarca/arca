@@ -98,6 +98,9 @@ struct ArcaHeaderRoundButton: View {
                 }
             }
             .frame(width: 43, height: 43).arcaGlass(radius: 21.5, desktop: desktop)
+            #if os(iOS)
+            .contentShape(.interaction, Rectangle())
+            #endif
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
         #if os(macOS)

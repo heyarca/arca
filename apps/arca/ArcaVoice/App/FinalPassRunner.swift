@@ -297,7 +297,7 @@ enum FinalPassRunner {
         if isDigitallySilent(files: Array(files.values), duration: record.duration) {
             record.state = .ready
             record.qualityPassPending = false
-            record.processingError = Self.silentRecordingMessage
+            record.processingError = Self.storedSilentRecordingMessage
             try? record.modelContext?.save()
             DebugTrace.log("final pass: \(record.directoryName) is digital silence (\(Int(record.duration))s) — not transcribing")
             return
@@ -568,6 +568,13 @@ enum FinalPassRunner {
         FinalPassStatus.shared.set(record.directoryName, .summarizing)
         DebugTrace.log("final pass: \(record.directoryName) transcript saved (\(transcript.turns.count) turns), notes next")
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    static func finishWarningFixtureRebuild(_ record: RecordingSession) {
+        let turn = SpeakerTurn(speakerKey: "fixture", text: "Synthetic rebuilt transcript", start: 0, end: 1, channel: .microphone)
+        saveEarlyTranscript(AttributedTranscript(turns: [turn]), to: record)
+    }
+    #endif
 
     /// What the detail screen says when the pass failed: what went wrong in
     /// plain words, then the actual error, so a screenshot is enough to debug.
@@ -988,6 +995,8 @@ enum FinalPassRunner {
 
     // MARK: - Recovery
 
+    private static let minimumAudioBytes = 4_096
+
     /// Whether this recording still has real audio on this device.
     ///
     /// The size floor matches the pipeline's: a header-only file is a capture
@@ -995,13 +1004,24 @@ enum FinalPassRunner {
     /// promise.
     static func hasRecoverableAudio(_ record: RecordingSession) -> Bool {
         let urls = record.audioAssets.map { SessionPaths.resolve(relativePath: $0.relativePath) }
-        let hasBytes = urls.contains { fileSize($0) > 4096 }
+        let hasBytes = urls.contains { fileSize($0) > minimumAudioBytes }
         return hasBytes && !isDigitallySilent(files: urls, duration: record.duration)
     }
 
-    static let silentRecordingMessage = L(
+    // iPhone recognizes stored copies by their opening words in SessionRecovery.isStoredSilentRecordingError.
+    // Keep those words when rewording, or extend the matcher and its table test.
+    private static let storedSilentRecordingMessage = L(
         "녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 시스템 설정 › 사운드 › 입력에서 BlackHole이나 Zoom/Teams 같은 가상 장치가 골라져 있는지 확인해주세요.",
         "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.")
+
+    static var silentRecordingMessage: String {
+        #if os(iOS)
+        L("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 이어폰이나 블루투스 기기가 연결되어 있으면 연결을 끊고, 내장 마이크로 짧게 시험 녹음을 해 보세요.",
+          "No sound reached this recording, and it can't be recovered. If earphones or a Bluetooth device is connected, disconnect it and make a short test recording with the built-in microphone.")
+        #else
+        storedSilentRecordingMessage
+        #endif
+    }
 
     /// Recordings that are exact digital zeros on every channel.
     ///
@@ -1011,11 +1031,43 @@ enum FinalPassRunner {
     /// magnitude. (Three silent meetings this week measured 2.2–3.1 kbps;
     /// the quietest real one, 105 kbps.)
     static func isDigitallySilent(files: [URL], duration: TimeInterval) -> Bool {
-        guard duration > 2 else { return false }
-        let sizes = files.map(fileSize).filter { $0 > 0 }
-        guard !sizes.isEmpty else { return false }
-        return sizes.allSatisfy { Double($0) * 8 / duration < 8_000 }
+        isDigitallySilent(duration: duration) { files.map(fileSize) }
     }
+
+    private static func isDigitallySilent(duration: TimeInterval, sizes: () -> [Int]) -> Bool {
+        guard duration > 2 else { return false }
+        let nonempty = sizes().filter { $0 > 0 }
+        return !nonempty.isEmpty && nonempty.allSatisfy { Double($0) * 8 / duration < 8_000 }
+    }
+
+    #if os(iOS)
+    struct LibraryWarnings {
+        var recoverableCount = 0
+        var silentCount = 0
+        var billableSeconds: Double = 0
+    }
+
+    static func libraryWarnings(for records: [RecordingSession]) -> LibraryWarnings {
+        var warnings = LibraryWarnings()
+        for record in records where record.state != .recording && record.state != .processing {
+            let segmentCount = record.segments.count
+            guard segmentCount <= 4 else { continue }
+            let assets = record.audioAssets
+            let sizes = assets.map { fileSize(SessionPaths.resolve(relativePath: $0.relativePath)) }
+            guard sizes.contains(where: { $0 > minimumAudioBytes }) else { continue }
+            if isDigitallySilent(duration: record.duration, sizes: { sizes }) {
+                warnings.silentCount += 1
+            } else if segmentCount == 0 {
+                warnings.recoverableCount += 1
+                warnings.billableSeconds += zip(assets, sizes).reduce(0) { total, assetAndSize in
+                    let (asset, size) = assetAndSize
+                    return size > minimumAudioBytes ? total + max(asset.duration, 0) : total
+                }
+            }
+        }
+        return warnings
+    }
+    #endif
 
     /// A finished session whose audio is digital silence (and whose live pass,
     /// at most, hallucinated a few captions over it).
@@ -1023,7 +1075,7 @@ enum FinalPassRunner {
         guard record.state != .recording, record.state != .processing,
               record.segments.count <= 4 else { return false }
         let urls = record.audioAssets.map { SessionPaths.resolve(relativePath: $0.relativePath) }
-        return urls.contains { fileSize($0) > 4096 }
+        return urls.contains { fileSize($0) > minimumAudioBytes }
             && isDigitallySilent(files: urls, duration: record.duration)
     }
 
@@ -1034,8 +1086,8 @@ enum FinalPassRunner {
     static func markSilentRecordings(context: ModelContext) {
         let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
         var changed = false
-        for record in sessions where isDigitallySilent(record) && record.processingError != silentRecordingMessage {
-            record.processingError = silentRecordingMessage
+        for record in sessions where isDigitallySilent(record) && record.processingError != storedSilentRecordingMessage {
+            record.processingError = storedSilentRecordingMessage
             record.qualityPassPending = false
             changed = true
         }
@@ -1076,7 +1128,7 @@ enum FinalPassRunner {
                 let url = SessionPaths.resolve(relativePath: asset.relativePath)
                 let size = (try? FileManager.default
                     .attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                guard size > 4096 else { return channelTotal }
+                guard size > minimumAudioBytes else { return channelTotal }
                 return channelTotal + max(asset.duration, 0)
             }
         }
