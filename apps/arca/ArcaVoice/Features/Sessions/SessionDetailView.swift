@@ -1850,7 +1850,14 @@ enum LibraryCraftPreviews {
     #if os(iOS)
     #if targetEnvironment(simulator)
     static func seedTranscriptSeek(in context: ModelContext) throws -> RecordingSession {
-        let session = RecordingSession(title: "Fictional recorded meeting", source: .voiceMemo)
+        let directoryName = "fixture-recorded-meeting"
+        let existing = FetchDescriptor<RecordingSession>(
+            predicate: #Predicate { $0.directoryName == directoryName })
+        if let session = try context.fetch(existing).first { return session }
+
+        try SessionPaths.resetTranscriptSeekFixture()
+        let session = RecordingSession(title: "Fictional recorded meeting", source: .voiceMemo,
+                                       directoryName: directoryName)
         session.state = .ready
         session.duration = 65
         let directory = SessionPaths.directory(for: session.directoryName)
@@ -1872,7 +1879,8 @@ enum LibraryCraftPreviews {
         }
         context.insert(session)
 
-        let missing = RecordingSession(title: "Fictional remote meeting", source: .voiceMemo)
+        let missing = RecordingSession(title: "Fictional remote meeting", source: .voiceMemo,
+                                       directoryName: "fixture-remote-meeting")
         missing.state = .ready
         missing.duration = 65
         missing.audioAssets = [AudioAsset(channel: .microphone,
