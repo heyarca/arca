@@ -19,7 +19,6 @@ struct RecordView: View {
     @AppStorage("detectedSpeechLocale") private var detectedSpeechLocale = ""
     @State private var recentLevels = Array(repeating: Double.zero, count: 40)
     @FocusState private var notesFocused: Bool
-    @Environment(\.dismiss) private var dismiss
     #endif
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
@@ -32,42 +31,31 @@ struct RecordView: View {
     var body: some View {
         @Bindable var coordinator = coordinator
 
-        VStack(spacing: 0) {
-            switch coordinator.phase {
-            case .idle:
-                idleView
-            case .recording, .stopping:
-                recordingView
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(ArcaTheme.ink)
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {
-                    if let onClose { onClose() } else { dismiss() }
-                }
-            } center: {
-                HStack(spacing: 8) {
-                    if coordinator.phase != .idle {
-                        Circle().fill(isAudioFlowing ? ArcaTheme.ember : Color.orange)
-                            .frame(width: 8, height: 8)
-                            .accessibilityLabel(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
+        Group {
+            #if os(iOS)
+            if let onClose {
+                recorderContent
+                    .toolbar(.hidden, for: .navigationBar)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        ArcaFloatingHeader {
+                            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), action: onClose)
+                        } center: {
+                            recorderTitle
+                        } trailing: { EmptyView() }
+                        .padding(.horizontal, 16).padding(.bottom, 4)
+                        .background(ArcaTheme.bg)
                     }
-                    Text(coordinator.phase == .idle ? L("새 녹음", "New Recording") : L("녹음 중", "Recording"))
-                        .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                }
-                .padding(.horizontal, 16).frame(height: 42)
-                .arcaGlass(radius: 21)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            } trailing: { EmptyView() }
-            .padding(.horizontal, 16).padding(.bottom, 4)
-            .background(ArcaTheme.bg)
+            } else {
+                // A pushed recorder uses the navigation stack's Back control and edge swipe.
+                recorderContent
+                    .toolbar(.visible, for: .navigationBar)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .principal) { recorderTitle } }
+            }
+            #else
+            recorderContent
+            #endif
         }
-        #endif
         // Keep the same quiet backdrop across recording states.
         .background {
             ArcaBackground()
@@ -81,6 +69,37 @@ struct RecordView: View {
             Text(coordinator.errorMessage ?? "")
         }
     }
+
+    private var recorderContent: some View {
+        VStack(spacing: 0) {
+            switch coordinator.phase {
+            case .idle:
+                idleView
+            case .recording, .stopping:
+                recordingView
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(ArcaTheme.ink)
+    }
+
+    #if os(iOS)
+    private var recorderTitle: some View {
+        HStack(spacing: 8) {
+            if coordinator.phase != .idle {
+                Circle().fill(isAudioFlowing ? ArcaTheme.ember : Color.orange)
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
+            }
+            Text(coordinator.phase == .idle ? L("새 녹음", "New Recording") : L("녹음 중", "Recording"))
+                .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 16).frame(height: 42)
+        .arcaGlass(radius: 21)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+    #endif
 
     private var idleView: some View {
         VStack(spacing: 22) {

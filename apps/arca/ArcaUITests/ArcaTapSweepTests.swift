@@ -48,11 +48,20 @@ final class ArcaTapSweepTests: XCTestCase {
     func testLibraryRecorderAndBack() {
         tap(app.buttons["tab-library"])
         let mic = app.buttons["New Recording"]
+        let ready = app.staticTexts["Ready to record"]
+        let back = app.buttons["Back"]
+
         tap(mic)
-        XCTAssertTrue(app.staticTexts["Ready to record"].waitForExistence(timeout: 5))
-        tap(app.buttons["Back"])
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        tap(back)
         XCTAssertTrue(mic.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Ready to record"].exists)
+        XCTAssertFalse(ready.exists)
+
+        tap(mic)
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        tap(back)
+        XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        XCTAssertFalse(ready.exists)
     }
 
     func testProfileAndActionsTabsReturnToChat() {
@@ -64,6 +73,29 @@ final class ArcaTapSweepTests: XCTestCase {
         tap(app.buttons["Close"])
         tap(app.buttons["tab-chat"])
         XCTAssertTrue(app.buttons["Conversations"].waitForExistence(timeout: 5))
+    }
+}
+
+final class ArcaLibrarySearchUITests: XCTestCase {
+    func testSummaryMatchAndClearingSearch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english", "-arcaLibraryPreview", "list"]
+        app.launch()
+        app.buttons["tab-library"].tap()
+        let recording = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Investor call")).firstMatch
+        XCTAssertTrue(recording.waitForExistence(timeout: 8))
+        app.buttons["Search recordings"].tap()
+        let field = app.textFields["Search recordings"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Friday") // Found in the summary, not the title.
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        field.typeText("xyz")
+        XCTAssertTrue(app.staticTexts["No matching recordings"].waitForExistence(timeout: 5))
+        XCTAssertFalse(recording.exists)
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
+        field.typeText("Friday")
+        XCTAssertTrue(recording.waitForExistence(timeout: 5))
     }
 }
 #endif

@@ -83,6 +83,16 @@ final class ChatSidebarUITests: XCTestCase {
         settle()
         XCTAssertFalse(project.isHittable, "swipe back closes drawer")
         shot("ios-08-swipe-closed")
+
+        // A short new swipe starts at the closed position, not at the origin
+        // of the previous close gesture.
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.45)),
+                    withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertTrue(dimmed.waitForNonExistence(timeout: 3), "a short swipe should settle closed")
+        app.buttons["대화 목록"].tap()
+        XCTAssertTrue(dimmed.waitForExistence(timeout: 4))
+        dimmed.tap()
+        XCTAssertTrue(dimmed.waitForNonExistence(timeout: 4))
     }
 
     func testFirstExchangeOffersProjectAndAddPlacesIt() {
