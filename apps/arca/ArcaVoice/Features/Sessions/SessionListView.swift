@@ -648,6 +648,7 @@ struct LibraryRecordingWarnings: View, Equatable {
                                 .arcaText(.headline)
                             Text(FinalPassRunner.silentRecordingMessage)
                                 .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                                .accessibilityIdentifier("library-silent-recording-guidance")
                         }
                     }
                 }

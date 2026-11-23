@@ -114,6 +114,7 @@ final class ArcaLibrarySearchUITests: XCTestCase {
         search.typeText("x")
         XCTAssertTrue(unmatched.exists)
         XCTAssertTrue(recoverable.exists)
+        XCTAssertTrue(app.staticTexts["library-silent-recording-guidance"].exists)
         XCTAssertTrue(silent.exists)
 
         app.buttons["fixture-finish-warning-rebuild"].tap()
