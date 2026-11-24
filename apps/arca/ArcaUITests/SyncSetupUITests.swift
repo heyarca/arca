@@ -171,24 +171,40 @@ final class SyncSetupUITests: XCTestCase {
         XCTAssertTrue(text("Your notes, on every device"))
     }
 
-    func testRemoteAudioRequiresExplicitDownload() {
+    @MainActor func testRemoteAudioRequiresExplicitDownload() {
         launch("connected", tab: "library")
-        let rowan = row("Rowan design review")
-        XCTAssertTrue(text("42 min"), "duration reads as minutes")
-        XCTAssertFalse(text("No sound", timeout: 1), "no silent chip or banner in the list")
+        let title = "Rowan design review"
+        let rowan = row(title)
+        let remote = app.buttons.containing(.staticText, identifier: title).firstMatch
+        let globalGuidance = app.staticTexts["library-silent-recording-guidance"]
+        XCTAssertTrue(globalGuidance.exists, "the unrelated silent recording still shows Library guidance")
+        XCTAssertTrue(remote.exists)
+        XCTAssertTrue(remote.staticTexts["42 min"].exists, "duration reads as minutes")
+        XCTAssertTrue(remote.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Two layouts left")).firstMatch.exists,
+                      "the remote row shows its synced summary despite the missing audio")
+        let silentCopy = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "no sound", "nothing was captured")
+        XCTAssertFalse(remote.staticTexts.containing(silentCopy).firstMatch.exists,
+                       "audio on another device is not a silent recording")
         shot("ios-14-library")
+
         rowan.tap()
         XCTAssertTrue(text("Ready to download", timeout: 15))
         let download = element("session-audio-download")
-        XCTAssertFalse(app.buttons["Play"].exists && app.buttons["Play"].isEnabled,
-                       "opening the recording doesn't download audio")
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertFalse(play.exists && play.isEnabled, "opening the recording doesn't download audio")
         XCTAssertTrue(download.isEnabled)
         shot("ios-15-recording-ready-to-download")
+
         download.tap()
-        let play = app.buttons["Play"].firstMatch
         let playable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: play)
         XCTAssertEqual(XCTWaiter.wait(for: [playable], timeout: 20), .completed)
+        XCTAssertFalse(download.exists, "the transfer control clears on the same detail")
+        XCTAssertFalse(text("Ready to download", timeout: 1))
         shot("ios-15-recording-downloaded")
+        play.tap()
+        let pause = app.buttons["Pause"].firstMatch
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), "the restored fixture audio plays")
+        pause.tap()
     }
 
     func testLocalAudioRequiresExplicitSendConfirmation() {
