@@ -61,14 +61,6 @@ enum MacLibraryRestPreviews {
                                  .modifier(SessionAudioLoading(source: source, playback: playback))
                          })
                 }
-                shot("audio-relay-status", NSSize(width: 440, height: 160), page {
-                    VStack(alignment: .leading, spacing: 10) {
-                        MacAudioRelayStatus(activity: .working(L("오디오를 가져오는 중이에요", "Downloading audio")))
-                        MacAudioRelayStatus(activity: .done(L("오디오를 가져왔어요", "Audio downloaded")))
-                        MacAudioRelayStatus(activity: .failed(L("가상의 오류: 오디오를 가져오지 못했어요. 다시 시도해 주세요.",
-                                                                "Fictional error: the audio could not be downloaded. Try again.")))
-                    }
-                })
                 for (state, width) in [("free-paid", 276.0), ("cloud", 276.0), ("free-wide", 520.0)] {
                     shot("recovery-\(state)", NSSize(width: width + 32, height: 300), page {
                         MacRecoveryBanner(count: state == "cloud" ? 1 : 12, minutes: state == "cloud" ? 3 : 412,

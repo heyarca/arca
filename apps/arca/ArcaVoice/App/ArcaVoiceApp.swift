@@ -27,6 +27,11 @@ struct ArcaVoiceApp: App {
             MainActor.assumeIsolated { ChatTaskPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
             exit(0)
         }
+        // `-arcaRenderSyncSetup <dir>`: the GitHub sync setup against the mock, then quit.
+        if let flag = args.firstIndex(of: "-arcaRenderSyncSetup"), args.indices.contains(flag + 1) {
+            MainActor.assumeIsolated { MacSyncPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
+            exit(0)
+        }
         // `-arcaRenderChatSidebar <dir>`: the Mac chat column with projects, then quit.
         if let flag = args.firstIndex(of: "-arcaRenderChatSidebar"), args.indices.contains(flag + 1) {
             URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
@@ -150,6 +155,9 @@ struct ArcaVoiceApp: App {
             TodoTask.self, TaskStep.self, ChatLogEntry.self, MemoryFact.self, ReplyProposal.self, ActionProposal.self,
         ])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        if SyncFixture.scenario != nil {
+            MainActor.assumeIsolated { SyncFixture.seedLibrary(in: container.mainContext) }
+        }
         #if os(iOS) && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-arcaFixtureSyncedRecording") {
             try MainActor.assumeIsolated {
@@ -286,9 +294,9 @@ struct ArcaVoiceApp: App {
 enum SidebarFixtureMode {
     static let isActive: Bool = {
         #if DEBUG && os(macOS)
-        let flags = ["-arcaRenderChatSidebar", "-arcaSidebarFixture", "-arcaSidebarSuggest"]
+        let flags = ["-arcaRenderChatSidebar", "-arcaSidebarFixture", "-arcaSidebarSuggest", "-arcaSyncFixture", "-arcaRenderSyncSetup"]
         #elseif DEBUG && targetEnvironment(simulator)
-        let flags = ["-arcaUITestFixture", "-arcaSidebarFixture", "-arcaSidebarSuggest"]
+        let flags = ["-arcaUITestFixture", "-arcaSidebarFixture", "-arcaSidebarSuggest", "-arcaSyncFixture"]
         #else
         let flags: [String] = []
         #endif

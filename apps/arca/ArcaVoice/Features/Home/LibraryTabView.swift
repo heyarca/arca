@@ -211,7 +211,14 @@ struct LibraryTabView: View {
                     #endif
                 }
                 .padding(.horizontal, 16).padding(.bottom, 4)
-                .background(ArcaTheme.bg)
+                .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
+                .overlay(alignment: .bottom) {
+                    // Rows slide under a soft edge instead of a hard cut.
+                    LinearGradient(colors: [ArcaTheme.bg, ArcaTheme.bg.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 40).offset(y: 40)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
     }

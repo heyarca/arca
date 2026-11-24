@@ -550,7 +550,7 @@ struct SettingsView: View {
                 Text(L("프로젝트 이름과 이미 동기화한 채팅의 제목 및 배치를 \(repo) 저장소에 저장해요. 끄면 이전에 올린 데이터는 남아요.",
                        "Stores project names and titles and placements for already-synced chats in \(repo). Turning this off stops future sync; it does not remove data already uploaded."))
             } else {
-                Text(L("이 계정에 동기화 저장소가 설정되어 있지 않아요.", "No sync repository is configured for this account."))
+                Text(L("이 계정에 동기화 저장소가 설정되어 있지 않아요. 위의 동기화에서 연결하세요.", "No sync repository is configured for this account. Connect one under Sync above."))
             }
         }
     }
@@ -558,6 +558,19 @@ struct SettingsView: View {
     /// Everything, as it always was — the Mac, and 고급 설정 on the phone.
     @ViewBuilder private var fullSections: some View {
             accountSection
+            Section {
+                NavigationLink {
+                    SyncSettingsView()
+                        #if os(macOS)
+                        .macProfileDestination()
+                        #endif
+                } label: {
+                    SyncSettingsRowLabel()
+                }
+                .accessibilityIdentifier("settings.sync")
+            } header: {
+                Text(L("동기화", "Sync"))
+            }
             chatProjectSyncSection
             #if os(macOS)
             Section {
@@ -967,6 +980,12 @@ struct SettingsView: View {
             } label: {
                 Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
             }
+            NavigationLink {
+                SyncSettingsView()
+            } label: {
+                SyncSettingsRowLabel()
+            }
+            .accessibilityIdentifier("settings.sync")
         }
         Section {
             NavigationLink(L("고급 설정", "Advanced")) {

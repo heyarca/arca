@@ -120,6 +120,14 @@ struct SessionListView: View {
     }
     #endif
 
+    private static func hasSilentError(_ session: RecordingSession) -> Bool {
+        session.processingError.map(SessionRecovery.isStoredSilentRecordingError) == true && session.segments.isEmpty
+    }
+
+    static func shortDuration(_ seconds: TimeInterval) -> String {
+        LibraryDuration.short(seconds, korean: ArcaLanguageResolver.isKorean)
+    }
+
     var body: some View {
         #if os(macOS)
         if embedded {
@@ -208,14 +216,16 @@ struct SessionListView: View {
                     Text(L("\(group.items.count)개", "\(group.items.count)"))
                 }
                 .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                .foregroundStyle(Calendar.current.isDateInToday(group.day) ? ArcaTheme.o1 : ArcaTheme.mute)
+                .monospacedDigit()
+                .foregroundStyle(ArcaTheme.dim)
                 .padding(.horizontal, 8)
+                .padding(.bottom, 2)
                 .accessibilityAddTraits(.isHeader)
                 ArcaListCard {
                     ForEach(group.items) { session in
                         Button { selection = session } label: {
                             ArcaListRow(height: 58, showsSeparator: session.id != group.items.last?.id) {
-                                row(session).frame(maxWidth: .infinity, alignment: .leading)
+                                row(session, silent: Self.hasSilentError(session)).frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                         .buttonStyle(.plain)
@@ -244,21 +254,7 @@ struct SessionListView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    if !recoverable.isEmpty {
-                        macRecoveryBanner.padding(12)
-                            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24))
-                    }
-                    if !silent.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(L("소리가 녹음되지 않은 녹음 \(silent.count)개", silent.count == 1 ? "1 recording has no sound" : "\(silent.count) recordings have no sound"),
-                                  systemImage: "speaker.slash")
-                                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-                            Text(FinalPassRunner.silentRecordingMessage)
-                                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
-                        }
-                        .padding(12)
-                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24))
-                    }
+                    if !recoverable.isEmpty { embeddedRecoveryBanner }
                     if sessions.isEmpty && !hasLiveRecording {
                         ArcaInfoCard {
                             Text(L("녹음하면 여기에 회의록이 생겨요", "Record something and your notes show up here"))
@@ -289,7 +285,8 @@ struct SessionListView: View {
                             VStack(spacing: 2) {
                                 if hasLiveRecording && Calendar.current.isDateInToday(group.day) { macLiveRow }
                                 ForEach(group.items) { session in
-                                    macRow(session).id(session.persistentModelID)
+                                    macRow(session, silent: Self.hasSilentError(session))
+                                        .id(session.persistentModelID)
                                 }
                             }
                             .padding(.horizontal, 6).padding(.vertical, 7)
@@ -377,7 +374,7 @@ struct SessionListView: View {
         .arcaInteractiveCursor()
     }
 
-    private func macRow(_ session: RecordingSession) -> some View {
+    private func macRow(_ session: RecordingSession, silent: Bool = false) -> some View {
         Button {
             selection = session
             showRecorder = false
@@ -393,7 +390,7 @@ struct SessionListView: View {
                     Text(card.title)
                         .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                         .foregroundStyle(ArcaTheme.ink).lineLimit(1).frame(height: 20, alignment: .top)
-                    if lead != nil || card.summary?.isEmpty == false {
+                    if !silent, lead != nil || card.summary?.isEmpty == false {
                         Group {
                             if let lead { Text(verbatim: lead) }
                             else if let summary = card.summary { MarkdownInlineText(summary, allowsLinks: false) }
@@ -405,14 +402,16 @@ struct SessionListView: View {
                         Image(systemName: macSourceSymbol(session)).font(.system(size: 13)).frame(height: 14)
                         // Faces take the row's right edge; the source app goes before the time does.
                         ViewThatFits(in: .horizontal) {
-                            Text(macMetadata(session)).lineLimit(1).fixedSize()
-                            Text(macMetadata(session, includesSource: false)).lineLimit(1).fixedSize()
-                            Text(session.createdAt, format: .dateTime.hour().minute()).lineLimit(1)
+                            Text(macMetadata(session, silent: silent)).lineLimit(1).fixedSize()
+                            Text(macMetadata(session, includesSource: false, silent: silent)).lineLimit(1).fixedSize()
+                            Text(session.createdAt, format: .dateTime.hour().minute()).lineLimit(1).fixedSize()
                         }
+                        if !silent { LibraryAudioChip(session: session) }
                         Spacer(minLength: 8)
                         if !people.isEmpty { LibraryParticipantStack(people: people) }
                     }
                     .arcaTypography(size: 12, lineHeight: 16, weight: .medium)
+                    .monospacedDigit()
                     .frame(minHeight: 16, alignment: .bottom)
                     .foregroundStyle(ArcaTheme.mute).padding(.top, 4)
                     if session.state == .processing {
@@ -449,6 +448,7 @@ struct SessionListView: View {
 
     private func macSourceSymbol(_ session: RecordingSession) -> String {
         if let capture = macCapture(session) { return capture.symbol }
+        if session.duration <= 0 { return "doc.text" }
         switch session.source {
         case .macMeeting: return "video"
         case .watchMemo: return "applewatch"
@@ -457,11 +457,11 @@ struct SessionListView: View {
         }
     }
 
-    private func macMetadata(_ session: RecordingSession, includesSource: Bool = true) -> String {
+    private func macMetadata(_ session: RecordingSession, includesSource: Bool = true, silent: Bool = false) -> String {
         let time = session.createdAt.formatted(.dateTime.hour().minute())
         if let capture = macCapture(session) { return "\(time) · \(capture.label)" }
-        let duration = Duration.seconds(session.duration).formatted(.units(allowed: [.minutes], width: .abbreviated))
-        guard includesSource else { return "\(time) · \(duration)" }
+        let duration = session.duration > 0 && !silent ? " · " + Self.shortDuration(session.duration) : ""
+        guard includesSource else { return time + duration }
         let source: String
         if let app = session.meetingApp, !app.isEmpty { source = app }
         else {
@@ -472,7 +472,7 @@ struct SessionListView: View {
             default: source = L("음성 메모", "Voice memo")
             }
         }
-        return "\(time) · \(duration) · \(source)"
+        return time + duration + " · " + source
     }
     #endif
 
@@ -505,7 +505,7 @@ struct SessionListView: View {
         return summary
     }
 
-    private func row(_ session: RecordingSession) -> some View {
+    private func row(_ session: RecordingSession, silent: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(SessionTitle.display(session.title, createdAt: session.createdAt))
@@ -524,11 +524,11 @@ struct SessionListView: View {
                 }
                 #endif
             }
-            if let excerpt = Self.excerpt(session) {
+            if !silent, let excerpt = Self.excerpt(session) {
                 MarkdownInlineText(excerpt, allowsLinks: false)
                     .font(ArcaFont.font(13))
                     .lineSpacing(2)
-                    .foregroundStyle(ArcaTheme.dim)
+                    .foregroundStyle(ArcaTheme.mute)
                     .lineLimit(1)
             }
             HStack(spacing: 6) {
@@ -538,17 +538,22 @@ struct SessionListView: View {
                     Image(systemName: "applewatch")
                 } else if session.source == .dayLog {
                     Image(systemName: "sun.horizon")
+                } else if session.duration <= 0 {
+                    Image(systemName: "doc.text")
                 } else {
                     Image(systemName: "mic")
                 }
                 Text(session.createdAt, format: .dateTime.hour().minute())
-                Text("·")
-                Text(Duration.seconds(session.duration).formatted(.time(pattern: .minuteSecond)))
+                if session.duration > 0, !silent {
+                    Text("·")
+                    Text(Self.shortDuration(session.duration))
+                }
                 if let app = session.meetingApp {
                     Text("·")
                     BrandMark.meetingApp(app, size: 14)
                     Text(app)
                 }
+                if !silent { LibraryAudioChip(session: session).padding(.leading, 2) }
                 if session.state == .processing {
                     Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
                     ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: ArcaFont.font(12, weight: .medium),
@@ -591,29 +596,6 @@ struct SessionListView: View {
                               modelContext: modelContext)
     }
 
-    private var macRecoveryBanner: some View {
-        let records = recoverable
-        let engine = EngineFactory.transcriptionEngine
-        return MacRecoveryBanner(
-            count: records.count,
-            minutes: max(1, Int((FinalPassRunner.billableAudioSeconds(records) / 60).rounded())),
-            isLocalFree: engine == .localFree,
-            offersPaidRebuild: engine == .localFree && EngineFactory.hasFinalPassKey,
-            rebuildAll: {
-                FinalPassRunner.recoverAll(
-                    context: modelContext,
-                    ownerName: AppServices.shared.ownerName,
-                    languageHints: TranscriptionPrefs.languageHints)
-            },
-            rebuildWithSpeakers: {
-                FinalPassRunner.recoverAll(
-                    context: modelContext,
-                    ownerName: AppServices.shared.ownerName,
-                    languageHints: TranscriptionPrefs.languageHints,
-                    engine: .cloudDiarized)
-            })
-            .selectionDisabled()
-    }
     #endif
 }
 
@@ -691,12 +673,13 @@ private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngin
                 FinalPassRunner.recoverAll(
                     context: modelContext,
                     ownerName: AppServices.shared.ownerName,
-                    languageHints: TranscriptionPrefs.languageHints)
+                    languageHints: TranscriptionPrefs.languageHints,
+                    engine: engine)
             }
             .buttonStyle(.borderedProminent)
 
             if engine == .localFree, hasFinalPassKey {
-                Button(L("화자 구분해서 복구하기 (유료)", "Rebuild with speakers (paid)")) {
+                Button(L("클라우드에서 화자 구분해서 복구하기 (유료)", "Rebuild with speakers in the cloud (paid)")) {
                     FinalPassRunner.recoverAll(
                         context: modelContext,
                         ownerName: AppServices.shared.ownerName,
@@ -779,3 +762,9 @@ enum LibraryPendingDrafts {
     }
 }
 #endif
+
+/// What the recording's own page says when nothing was captured. Nothing
+/// in the Library: the row simply has no duration.
+enum SilentRecordingCopy {
+    static var line: String { L("소리가 녹음되지 않았어요", "No sound was recorded") }
+}

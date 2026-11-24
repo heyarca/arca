@@ -7,15 +7,33 @@ import ArcaVoiceCore
 public struct GitHubRelay: Sendable {
     let token: String
     let repo: String
+    let apiBase: URL
+    let session: URLSession
+
+    /// Where relays built from stored settings send requests. Only the DEBUG
+    /// sync fixture points this at the in-memory mock server.
+    nonisolated(unsafe) public static var transport: (api: URL, session: URLSession)?
 
     /// nil when the device has no relay token/repo configured.
     public init?(accountId: String = AccountStore.currentAccountId()) {
-        guard let token = KeychainStore.get(.github, accountId: accountId), !token.isEmpty,
-              let repo = UserDefaults.standard.string(forKey: AccountDefaults.key("relayRepo", accountId: accountId)),
-              !repo.isEmpty
+        // Old call sites use this as the capability for full task/chat/vitals
+        // relay. GitHub setup grants recordings sync only.
+        let store = SyncConnectionStore()
+        guard let connection = store.connection(accountId: accountId), connection.permitsLegacyRelay,
+              SyncPairing.isRepositoryName(connection.repo),
+              let token = store.token(accountId: accountId), connection.status(hasToken: true).canTransfer
         else { return nil }
+        self.init(token: token, repo: connection.repo,
+                  apiBase: Self.transport?.api ?? URL(string: "https://api.github.com")!,
+                  session: Self.transport?.session ?? .shared)
+    }
+
+    public init(token: String, repo: String, apiBase: URL = URL(string: "https://api.github.com")!,
+                session: URLSession = .shared) {
         self.token = token
         self.repo = repo
+        self.apiBase = apiBase
+        self.session = session
     }
 
     /// GitHub owner/repository names are case-insensitive.
@@ -40,7 +58,7 @@ public struct GitHubRelay: Sendable {
     }
 
     private func request(_ path: String, method: String = "GET") -> URLRequest {
-        var r = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/contents/\(path)")!)
+        var r = URLRequest(url: URL(string: "\(apiBase.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/repos/\(repo)/contents/\(path)")!)
         r.httpMethod = method
         // GitHub answers with `Cache-Control: max-age=60`; a cached GET hands
         // back the sha from before our own last push, and the next push then
@@ -67,7 +85,7 @@ public struct GitHubRelay: Sendable {
 
     /// Lists a directory: (filename, blob sha) pairs; empty when absent.
     public func listDirectory(path: String) async throws -> [(name: String, sha: String)] {
-        let (data, response) = try await URLSession.shared.data(for: request(path))
+        let (data, response) = try await session.data(for: request(path))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 404 { return [] }
         guard (200..<300).contains(status),
@@ -93,7 +111,7 @@ public struct GitHubRelay: Sendable {
     /// A file's bytes and blob sha, undecoded (both nil on 404) — for files
     /// with their own encoding rules, like `chat-projects.json`.
     public func pullRawWithSha(path: String) async throws -> (data: Data?, sha: String?) {
-        let (data, response) = try await URLSession.shared.data(for: request(path))
+        let (data, response) = try await session.data(for: request(path))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 404 { return (nil, nil) }
         guard (200..<300).contains(status) else {
@@ -122,7 +140,7 @@ public struct GitHubRelay: Sendable {
     public func pullRaw(path: String) async throws -> Data? {
         var r = request(path)
         r.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: r)
+        let (data, response) = try await session.data(for: r)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 404 { return nil }
         guard (200..<300).contains(status) else {
@@ -144,7 +162,7 @@ public struct GitHubRelay: Sendable {
         var r = request(path, method: "PUT")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: r, body: payload)
+        let (data, response) = try await send(r, body: payload)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 409 || status == 422 { throw RelayError.conflict }
         guard (200..<300).contains(status) else {
@@ -172,7 +190,7 @@ public struct GitHubRelay: Sendable {
         var r = request(path, method: "PUT")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await uploadBody(URLSession.shared, for: r, body: payload)
+        let (data, response) = try await send(r, body: payload)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 409 || status == 422 { throw RelayError.conflict }
         guard (200..<300).contains(status) else {
@@ -183,5 +201,14 @@ public struct GitHubRelay: Sendable {
               let newSha = content["sha"] as? String
         else { throw RelayError.api(status, "no sha in response") }
         return newSha
+    }
+
+    /// Large bodies go through uploadBody (curl on macOS); an injected
+    /// session gets the body inline so a URLProtocol can read it.
+    private func send(_ request: URLRequest, body: Data) async throws -> (Data, URLResponse) {
+        guard session !== URLSession.shared else { return try await uploadBody(session, for: request, body: body) }
+        var request = request
+        request.httpBody = body
+        return try await session.data(for: request)
     }
 }

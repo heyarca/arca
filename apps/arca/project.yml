@@ -73,9 +73,7 @@ targets:
     platform: macOS
     sources:
       - path: AudioRelayTests
-      - path: ArcaVoice/Features/Sessions/AudioRelay.swift
-      - path: ArcaVoice/App/SessionPaths.swift
-      - path: ArcaVoice/App/ArcaEdition.swift
+      - path: ArcaVoice/Features/Sessions/SessionAudioDownloadCommit.swift
     dependencies:
       - package: ArcaVoiceKit
         product: ArcaVoiceKit
@@ -177,6 +175,9 @@ targets:
         # rewrites the plist from these properties and drops anything missing.
         NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync."
         NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
+        # Public client ID of the Arca GitHub App (device flow). Empty = this
+        # build cannot authorize sync and says so. Never a secret.
+        ArcaGitHubAppClientID: $(ARCA_GITHUB_APP_CLIENT_ID)
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.voice
             CFBundleURLSchemes: [arca]
@@ -233,6 +234,9 @@ targets:
         NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
         NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
         NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
+        # Public client ID of the Arca GitHub App (device flow). Empty = this
+        # build cannot authorize sync and says so. Never a secret.
+        ArcaGitHubAppClientID: $(ARCA_GITHUB_APP_CLIENT_ID)
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.beta
             CFBundleURLSchemes: [arca-beta]
@@ -280,6 +284,9 @@ targets:
         NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
         NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync."
         NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
+        # Public client ID of the Arca GitHub App (device flow). Empty = this
+        # build cannot authorize sync and says so. Never a secret.
+        ArcaGitHubAppClientID: $(ARCA_GITHUB_APP_CLIENT_ID)
         CFBundleURLTypes:
           - CFBundleURLName: com.thezone.arca.voice.test
             CFBundleURLSchemes: [arca-test]

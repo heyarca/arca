@@ -95,8 +95,10 @@ final class MicCapture: @unchecked Sendable {
         // by macOS's BT preference), then reset so the node's format reflects
         // the real device.
         let transport = Self.defaultInputTransport()
-        CaptureTrace.log("mic: default input '\(Self.currentDefaultInput().map(Self.deviceName) ?? "?")' transport \(Self.transportLabel(transport))")
-        if Self.transportNeedsBuiltInPin(transport) {
+        let inputName = Self.currentDefaultInput().map(Self.deviceName) ?? "?"
+        CaptureTrace.log("mic: default input '\(inputName)' transport \(Self.transportLabel(transport))")
+        if MicInputPolicy.useBuiltInAtStart(transport: Self.policyTransport(transport), name: inputName,
+                                            builtInAvailable: Self.builtInInputDevice() != nil) {
             pinToBuiltIn()
         }
         #endif
@@ -225,7 +227,9 @@ final class MicCapture: @unchecked Sendable {
     private func handleDeadInput() {
         guard isRunning else { return }
         #if os(macOS)
-        if !pinnedToBuiltIn, Self.builtInInputDevice() != nil {
+        if MicInputPolicy.onSilence(silentSeconds: Self.silenceGrace, grace: Self.silenceGrace,
+                                    alreadyBuiltIn: pinnedToBuiltIn,
+                                    builtInAvailable: Self.builtInInputDevice() != nil) == .switchToBuiltIn {
             let previousName = Self.currentDefaultInput().map(Self.deviceName) ?? "?"
             CaptureTrace.log("mic: \(Int(Self.silenceGrace))s of digital silence from '\(previousName)' — switching to built-in")
             report(.interrupted(
@@ -279,11 +283,15 @@ final class MicCapture: @unchecked Sendable {
         pinnedToBuiltIn = true
     }
 
-    private static func transportNeedsBuiltInPin(_ transport: UInt32) -> Bool {
-        transport == kAudioDeviceTransportTypeBluetooth
-            || transport == kAudioDeviceTransportTypeBluetoothLE
-            || transport == kAudioDeviceTransportTypeVirtual
-            || transport == kAudioDeviceTransportTypeAggregate
+    private static func policyTransport(_ transport: UInt32) -> MicInputPolicy.Transport {
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: return .builtIn
+        case kAudioDeviceTransportTypeUSB: return .usb
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
+        case kAudioDeviceTransportTypeVirtual: return .virtual
+        case kAudioDeviceTransportTypeAggregate: return .aggregate
+        default: return .other
+        }
     }
 
     private static func transportLabel(_ transport: UInt32) -> String {

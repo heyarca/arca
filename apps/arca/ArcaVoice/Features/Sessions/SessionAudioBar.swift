@@ -19,11 +19,11 @@ struct SessionAudioLoading: ViewModifier {
 
     private struct Request: Equatable {
         let source: SessionAudioSource
-        let activity: AudioRelay.Activity
+        let revision: UUID?
     }
 
     func body(content: Content) -> some View {
-        let request = Request(source: source, activity: AudioRelay.shared.state(for: source.directory))
+        let request = Request(source: source, revision: SyncCenter.shared.localAudioRevision(for: source.directory))
         content.task(id: request) {
             guard !Task.isCancelled else { return }
             playback.updateSource(request.source)
@@ -41,7 +41,6 @@ struct SessionAudioBar: View {
     let source: SessionAudioSource
     let playback: SessionPlayback
 
-    @State private var relay = AudioRelay.shared
     @State private var waveformPeaks: [Float]?
 
     private var files: [SessionAudioFile]? { playback.files(for: source) }
@@ -57,24 +56,15 @@ struct SessionAudioBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            #if os(macOS)
             playerRow
-                .contextMenu {
-                    if files?.isEmpty == false { sendRow }
-                }
-            #else
-            playerRow
-            #endif
             if let files, previewWaveform == nil {
                 if files.isEmpty {
-                    if canRequestDownload { ArcaInfoCard { downloadRow } }
+                    RecordingAudioTransferCard(session: session, hasLocalAudio: false)
                 } else {
-                    #if os(iOS)
-                    sendRow.padding(.horizontal, 8)
-                    #endif
+                    RecordingSendButton(session: session)
+                    RecordingAudioTransferCard(session: session, hasLocalAudio: true)
                 }
             }
-            statusRow.padding(.horizontal, 8)
         }
         .task(id: files) {
             waveformPeaks = nil
@@ -147,124 +137,6 @@ struct SessionAudioBar: View {
         .disabled(preview == nil && files?.isEmpty != false)
     }
 
-    private var sendRow: some View {
-        Button {
-            Task { await relay.upload(session: session) }
-        } label: {
-            Label(L("다른 기기로 오디오 보내기", "Send audio to your other devices"),
-                  systemImage: "arrow.up.to.line.compact")
-                .font(.caption)
-        }
-        .buttonStyle(.borderless)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
-        .disabled(isWorking)
-    }
-
-    #if os(macOS)
-    private var downloadRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "waveform.slash")
-                .foregroundStyle(ArcaTheme.dim)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(missingAudioTitle)
-                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
-                Text(missingAudioHint)
-                    .arcaTypography(size: 13, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button {
-                Task { await relay.download(session: session) }
-            } label: {
-                if isWorking {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Text(L("가져오기", "Download"))
-                }
-            }
-            .buttonStyle(MacActionDialogButtonStyle())
-            .fixedSize()
-            .disabled(isWorking)
-            .accessibilityIdentifier("session-audio-download")
-        }
-    }
-
-    private var statusRow: some View {
-        MacAudioRelayStatus(activity: relay.state(for: session.directoryName))
-    }
-    #else
-    private var downloadRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "waveform.slash")
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(missingAudioTitle)
-                    .font(.subheadline.weight(.medium))
-                Text(missingAudioHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button {
-                Task { await relay.download(session: session) }
-            } label: {
-                if isWorking {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Text(L("가져오기", "Download"))
-                        .font(.caption.weight(.semibold))
-                }
-            }
-            .buttonStyle(.bordered)
-            .disabled(isWorking)
-            .accessibilityIdentifier("session-audio-download")
-        }
-    }
-
-    @ViewBuilder private var statusRow: some View {
-        switch relay.state(for: session.directoryName) {
-        case .idle:
-            EmptyView()
-        case .working(let message):
-            Label(message, systemImage: "arrow.triangle.2.circlepath")
-                .font(.caption).foregroundStyle(.secondary)
-        case .done(let message):
-            Label(message, systemImage: "checkmark.circle.fill")
-                .font(.caption).foregroundStyle(.green)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.orange)
-        }
-    }
-    #endif
-
-    private var canRequestDownload: Bool {
-        if !session.audioAssets.isEmpty { return true }
-        // The relay doesn't sync asset rows, and storage cleanup removes them.
-        // Missing rows tell us nothing about where the audio went.
-        guard session.state == .ready, session.duration > 0 else { return false }
-        switch session.source {
-        case .macMeeting, .voiceMemo, .watchMemo, .imported: return true
-        case .screenshot, .shared, .dayLog: return false
-        }
-    }
-
-    private var missingAudioTitle: String {
-        L("이 기기에 오디오가 없어요", "Audio isn’t on this device")
-    }
-
-    private var missingAudioHint: String {
-        L("녹음한 기기에서 오디오를 보냈다면 여기에서 가져올 수 있어요.",
-          "If the device that recorded this sent the audio, you can download it here.")
-    }
-
-    private var isWorking: Bool {
-        if case .working = relay.state(for: session.directoryName) { return true }
-        return false
-    }
 }
 
 #if DEBUG && os(macOS)
@@ -277,28 +149,6 @@ enum SessionAudioPreview {
     }
 
     static var waveforms: [String: Waveform] = [:]
-}
-
-#endif
-#if os(macOS)
-struct MacAudioRelayStatus: View {
-    let activity: AudioRelay.Activity
-
-    var body: some View {
-        switch activity {
-        case .idle:
-            EmptyView()
-        case .working(let message):
-            Label(message, systemImage: "arrow.triangle.2.circlepath")
-                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-        case .done(let message):
-            Label(message, systemImage: "checkmark.circle.fill")
-                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(SettingsStatusColor.success)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.o1)
-        }
-    }
 }
 
 #endif

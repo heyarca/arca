@@ -4,9 +4,9 @@ import Testing
 import ArcaVoiceKit
 
 @Suite @MainActor struct AudioRelayTests {
-    private static let mic = "mic.m4a"
-    private static let system = "system.m4a"
-    private static let bytes = Data("synthetic file bytes".utf8)
+    private nonisolated static let mic = "mic.m4a"
+    private nonisolated static let system = "system.m4a"
+    private nonisolated static let bytes = Data("synthetic file bytes".utf8)
 
     @Test(arguments: [nil, Data()] as [Data?])
     func listedFilesWithNoBytesDoNotComplete(data: Data?) async throws {
@@ -45,9 +45,7 @@ import ArcaVoiceKit
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
 
-        await fixture.relay.download(
-            session: fixture.record, directory: fixture.directory,
-            list: { [Self.mic, Self.system] },
+        await fixture.download([Self.mic, Self.system],
             pull: { name in
                 if name == Self.system { throw URLError(.timedOut) }
                 return Self.bytes
@@ -64,14 +62,13 @@ import ArcaVoiceKit
         defer { fixture.cleanUp() }
         let existing = "existing.m4a"
         try fixture.addExistingAudio(existing)
-        // A directory at the second output path prevents writing that file.
+        let staged = try await AudioDownloadTransaction.stage(names: [existing, Self.mic, Self.system],
+                                                              into: fixture.directory) { _ in Self.bytes }
+        // The destination changed between staging and committing.
         try FileManager.default.createDirectory(at: fixture.file(Self.system), withIntermediateDirectories: false)
-
-        await fixture.download([existing, Self.mic, Self.system], responses: [
-            existing: Data("replacement".utf8), Self.mic: Self.bytes, Self.system: Self.bytes,
-        ])
-
-        #expect(fixture.failed)
+        #expect(throws: AudioDownloadTransaction.Failure.self) {
+            try SessionAudioDownloadCommit.install(staged, for: fixture.record, save: { try fixture.container.mainContext.save() })
+        }
         #expect(try fixture.localNames() == [existing, Self.system])
         #expect(try Data(contentsOf: fixture.file(existing)) == Self.bytes)
         #expect(fixture.record.audioAssets.map(\.relativePath) == ["fixture/\(existing)"])
@@ -125,8 +122,8 @@ import ArcaVoiceKit
         #expect(try fixture.container.mainContext.fetchCount(FetchDescriptor<AudioAsset>()) == 1)
     }
 
-    @MainActor private struct Fixture {
-        let relay = AudioRelay()
+    @MainActor private final class Fixture {
+        private(set) var done = false
         let container: ModelContainer
         let record = RecordingSession(title: "Audio relay fixture", source: .voiceMemo, directoryName: "fixture")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -138,19 +135,21 @@ import ArcaVoiceKit
         }
 
         func download(_ names: [String], responses: [String: Data?], save: (() throws -> Void)? = nil) async {
-            await relay.download(session: record, directory: directory, list: { names },
-                                 pull: { responses[$0] ?? nil }, save: save ?? { try container.mainContext.save() })
+            await download(names, pull: { responses[$0] ?? nil }, save: save)
         }
 
-        var done: Bool {
-            if case .done = relay.state(for: record.directoryName) { return true }
-            return false
+        func download(_ names: [String], pull: @Sendable (String) async throws -> Data?,
+                               save: (() throws -> Void)? = nil) async {
+            do {
+                let staged = try await AudioDownloadTransaction.stage(names: names, into: directory, pull: pull)
+                try SessionAudioDownloadCommit.install(staged, for: record, save: save ?? { try container.mainContext.save() })
+                done = true
+            } catch {
+                done = false
+            }
         }
 
-        var failed: Bool {
-            if case .failed = relay.state(for: record.directoryName) { return true }
-            return false
-        }
+        var failed: Bool { !done }
 
         func addExistingAudio(_ name: String) throws {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

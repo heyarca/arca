@@ -123,6 +123,11 @@ struct ProfileTabView: View {
                     } label: {
                         ProfileSettingsRow(title: L("메모리", "Memory"), value: "")
                     }
+                    NavigationLink { SyncSettingsView() } label: {
+                        ProfileSettingsRow(title: L("기기 간 동기화", "Sync across devices"),
+                                           value: SyncStatusText.chip(SyncCenter.shared.status).0)
+                    }
+                    .accessibilityIdentifier("profile.sync")
                     NavigationLink { SettingsView() } label: {
                         ProfileSettingsRow(title: L("모든 설정", "All settings"), value: "", separator: false)
                     }

@@ -21,12 +21,6 @@ final class RelaySync {
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var syncRequestedWhileBusy = false
 
-    private var activeRelay: GitHubRelay? {
-        let accountId = ArcaVoiceApp.activeAccountId
-        guard AccountStore.currentAccountId() == accountId else { return nil }
-        return GitHubRelay(accountId: accountId)
-    }
-
     private func finishSync() {
         syncing = false
         guard syncRequestedWhileBusy else { return }
@@ -81,10 +75,27 @@ final class RelaySync {
 
     /// One full pull → merge → push cycle (with one conflict retry).
     func syncNow() async {
+        let center = SyncCenter.shared
         guard !syncing, let context = container?.mainContext,
-              let relay = activeRelay else { return }
+              let access = center.relayAccess(allowOffline: true) else { return }
+        let relay = access.relay
         syncing = true
         defer { finishSync() }
+        do { try await center.checkRepository(access) }
+        catch {
+            center.recordRelayFailure(error, access: access)
+            if !(error is CancellationError) { lastError = UserFacingError.message(for: error) }
+            return
+        }
+        // Setup authorizes only meeting metadata. Keep the broader relay for
+        // installations already provisioned outside this flow.
+        guard access.permitsLegacyRelay else {
+            let error = await syncSessions(access: access, context: context)
+            guard center.isCurrent(access) else { return }
+            if error == nil { lastSyncAt = .now }
+            lastError = error.map { UserFacingError.message(for: $0) }
+            return
+        }
         // Tasks are one file every device rewrites; sessions, chats and
         // presence are separate files. A tasks.json failure (too big, a bad
         // row, a conflict streak) used to abort the whole cycle, so recordings
@@ -93,6 +104,7 @@ final class RelaySync {
         do {
             for attempt in 0..<2 {
                 let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
+                guard center.isCurrent(access) else { return }
                 let merged = merge(remote.value ?? [], into: context)
                 do {
                     try await relay.push(merged, path: "tasks.json", sha: remote.sha,
@@ -104,16 +116,22 @@ final class RelaySync {
             }
         } catch {
             taskError = error
-            DebugTrace.log("relay: tasks.json sync failed, syncing sessions anyway — \(error)")
+            center.recordRelayFailure(error, access: access)
+            DebugTrace.log("relay: tasks.json sync failed")
         }
-        await syncSessions(relay: relay, context: context)
-        if let conversationIDs = await syncChats(relay: relay, context: context) {
-            await syncChatProjects(relay: relay, conversationIDs: conversationIDs)
+        guard center.isCurrent(access) else { return }
+        let meetingError = await syncSessions(access: access, context: context)
+        guard center.isCurrent(access) else { return }
+        if let conversationIDs = await syncChats(access: access, context: context), center.isCurrent(access) {
+            await syncChatProjects(access: access, conversationIDs: conversationIDs)
         }
-        await syncVitals(relay: relay)
+        guard center.isCurrent(access) else { return }
+        await syncVitals(access: access)
+        guard center.isCurrent(access) else { return }
         await DevicePresenceRelay.sync(relay: relay)
+        guard center.isCurrent(access) else { return }
         lastSyncAt = .now
-        lastError = taskError.map { UserFacingError.message(for: $0) }
+        lastError = (taskError ?? meetingError).map { UserFacingError.message(for: $0) }
         guard taskError == nil else { return }
         #if os(macOS)
         runRelayedTasks(context: context)
@@ -126,21 +144,28 @@ final class RelaySync {
     /// poll every few seconds while a Mac mini hand-off is out, so its card
     /// moves (보냄 → 하는 중 → 완료) without waiting for the next full sync.
     func refreshTasks() async {
+        let center = SyncCenter.shared
         guard !syncing, let context = container?.mainContext,
-              let relay = activeRelay else { return }
+              let access = center.relayAccess(allowOffline: true), access.permitsLegacyRelay else { return }
+        let relay = access.relay
         syncing = true
         defer { finishSync() }
         do {
+            try await center.checkRepository(access)
             let remote = try await relay.pull([TaskWire].self, path: "tasks.json")
+            guard center.isCurrent(access) else { return }
             let remoteWires = remote.value ?? []
             let merged = merge(remoteWires, into: context)
             if Self.fingerprint(merged) != Self.fingerprint(remoteWires) {
                 try await relay.push(merged, path: "tasks.json", sha: remote.sha,
                                      message: "sync from \(Self.deviceName)")
             }
+            guard center.isCurrent(access) else { return }
             lastSyncAt = .now
             lastError = nil
         } catch {
+            guard center.isCurrent(access) else { return }
+            center.recordRelayFailure(error, access: access)
             lastError = UserFacingError.message(for: error)
         }
     }
@@ -156,67 +181,98 @@ final class RelaySync {
     /// other side hasn't seen, pull remote ones we don't have (or that got
     /// newer notes). Change detection is content-hash for pushes and blob-sha
     /// for pulls, so steady state costs one directory listing.
-    private func syncSessions(relay: GitHubRelay, context: ModelContext) async {
+    private func syncSessions(access: SyncCenter.RelayAccess, context: ModelContext) async -> Error? {
+        let center = SyncCenter.shared
+        let relay = access.relay
         let defaults = UserDefaults.standard
-        var pulledShas = (defaults.dictionary(forKey: "relaySessionShas") as? [String: String]) ?? [:]
-        var pushedHashes = (defaults.dictionary(forKey: "relaySessionPushedHashes") as? [String: String]) ?? [:]
+        let scope = relay.repositoryScope
+        let pulledKey = AccountDefaults.key("relaySessionShas.v2.\(scope)", accountId: access.account)
+        let pushedKey = AccountDefaults.key("relaySessionPushedHashes.v2.\(scope)", accountId: access.account)
+        var pulledShas = defaults.dictionary(forKey: pulledKey) as? [String: String] ?? [:]
+        var pushedHashes = defaults.dictionary(forKey: pushedKey) as? [String: String] ?? [:]
 
-        guard let listing = try? await relay.listDirectory(path: "sessions") else { return }
-        var remoteShaByName = [String: String]()
-        for entry in listing { remoteShaByName[entry.name] = entry.sha }
-
-        let locals = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
-        // Two rows can share a directory (a Watch file delivered twice, a
-        // start-time save that failed); `uniqueKeysWithValues` trapped on that
-        // and crashed every launch. Keep the row with more in it.
+        let listing: [(name: String, sha: String)]
+        let locals: [RecordingSession]
+        do {
+            listing = try await relay.listDirectory(path: "sessions")
+            guard center.isCurrent(access) else { return CancellationError() }
+            locals = try context.fetch(FetchDescriptor<RecordingSession>())
+        } catch {
+            center.recordRelayFailure(error, access: access)
+            return error
+        }
+        let shaByName = Dictionary(listing.map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
+        var firstError: Error?
+        // Keep the more complete row when two local rows reference one recording.
         var localByUID = Dictionary(locals.map { ($0.directoryName, $0) }) { a, b in
             (a.segments.count, a.updatedAt) >= (b.segments.count, b.updatedAt) ? a : b
         }
-
-        // Pull: new/changed remote sessions.
-        for entry in listing where pulledShas[entry.name] != entry.sha {
-            guard let remote = try? await relay.pull(SessionWire.self, path: "sessions/\(entry.name)"),
-                  let wire = remote.value else { continue }
-            if let local = localByUID[wire.uid] {
-                if wire.updatedAt > local.updatedAt {
-                    wire.apply(to: local, context: context)
-                }
-            } else {
-                let session = RecordingSession(
-                    title: wire.title,
-                    source: SessionSource(rawValue: wire.sourceRaw) ?? .voiceMemo,
-                    directoryName: wire.uid)
-                wire.apply(to: session, context: context)
-                context.insert(session)
-                localByUID[wire.uid] = session
-            }
-            pulledShas[entry.name] = entry.sha
-        }
-        try? context.save()
-
-        // Push: finished sessions whose content changed since the last push.
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        for session in localByUID.values {
-            guard let wire = SessionWire.forFinishedSession(session),
-                  let blob = try? encoder.encode(wire) else { continue }
-            let digest = SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined()
-            let filename = "\(session.directoryName).json"
-            guard pushedHashes[filename] != digest else { continue }
+        func digest(_ wire: SessionWire) throws -> String {
+            SHA256.hash(data: try encoder.encode(wire)).map { String(format: "%02x", $0) }.joined()
+        }
+
+        // Each payload must belong to its safe path. If it can't be read or
+        // its revision changed after listing, never replace it with local data.
+        for entry in listing where pulledShas[entry.name] != entry.sha {
+            guard let uid = SyncRecordingID.fromMetadataFilename(entry.name) else { continue }
             do {
-                let newSha = try await relay.push(wire, path: "sessions/\(filename)",
-                                                  sha: remoteShaByName[filename],
+                let remote = try await relay.pull(SessionWire.self, path: "sessions/\(entry.name)")
+                guard center.isCurrent(access) else { return CancellationError() }
+                guard remote.sha == entry.sha, let wire = remote.value, wire.uid == uid else {
+                    throw GitHubSyncError.markerMismatch
+                }
+                let remoteDigest = try digest(wire)
+                if let local = localByUID[uid] {
+                    if wire.updatedAt > local.updatedAt { wire.apply(to: local, context: context) }
+                } else {
+                    let session = RecordingSession(
+                        title: wire.title, source: SessionSource(rawValue: wire.sourceRaw) ?? .voiceMemo,
+                        directoryName: uid)
+                    wire.apply(to: session, context: context)
+                    context.insert(session)
+                    localByUID[uid] = session
+                }
+                pulledShas[entry.name] = entry.sha
+                pushedHashes[entry.name] = remoteDigest
+            } catch {
+                center.recordRelayFailure(error, access: access)
+                guard center.isCurrent(access) else { return error }
+                if firstError == nil { firstError = error }
+            }
+        }
+        do { try context.save() }
+        catch { return error }
+
+        for session in localByUID.values {
+            guard center.isCurrent(access) else { return CancellationError() }
+            guard SyncRecordingID.isValid(session.directoryName),
+                  let wire = SessionWire.forFinishedSession(session),
+                  let fingerprint = try? digest(wire) else { continue }
+            let filename = "\(session.directoryName).json"
+            let remoteSha = shaByName[filename]
+            if let remoteSha {
+                guard pulledShas[filename] == remoteSha, pushedHashes[filename] != fingerprint else { continue }
+            }
+            do {
+                let newSha = try await relay.push(wire, path: "sessions/\(filename)", sha: remoteSha,
                                                   message: "session sync from \(Self.deviceName)")
-                pushedHashes[filename] = digest
+                guard center.isCurrent(access) else { return CancellationError() }
+                pushedHashes[filename] = fingerprint
                 pulledShas[filename] = newSha
             } catch {
-                continue
+                center.recordRelayFailure(error, access: access)
+                guard center.isCurrent(access) else { return error }
+                if firstError == nil { firstError = error }
             }
         }
 
-        defaults.set(pulledShas, forKey: "relaySessionShas")
-        defaults.set(pushedHashes, forKey: "relaySessionPushedHashes")
+        defaults.set(pulledShas, forKey: pulledKey)
+        defaults.set(pushedHashes, forKey: pushedKey)
+        if firstError == nil { center.recordMeetingSync(access) }
+        return firstError
     }
 
     // MARK: - Capture traces (why a recording paused)
@@ -226,15 +282,19 @@ final class RelaySync {
     /// the server. Lines are pre-filtered by `DebugTrace.captureLines`.
     func uploadCaptureTrace(directoryName: String, since start: Date) {
         Task { @MainActor in
-            guard let relay = GitHubRelay() else { return }
+            let center = SyncCenter.shared
+            guard SyncRecordingID.isValid(directoryName), let access = center.relayAccess(),
+                  access.permitsLegacyRelay else { return }
             let lines = DebugTrace.captureLines(since: start)
             guard !lines.isEmpty else { return }
             let path = "traces/\(Self.deviceName)/\(directoryName).log"
             do {
-                try await relay.pushRaw(Data(lines.joined(separator: "\n").utf8), path: path, sha: nil,
-                                        message: "capture trace from \(Self.deviceName)")
+                try await center.checkRepository(access)
+                try await access.relay.pushRaw(Data(lines.joined(separator: "\n").utf8), path: path, sha: nil,
+                                               message: "capture trace from \(Self.deviceName)")
             } catch {
-                DebugTrace.log("relay: capture trace upload failed — \(error)")
+                center.recordRelayFailure(error, access: access)
+                DebugTrace.log("relay: capture trace upload failed")
             }
         }
     }
@@ -243,16 +303,18 @@ final class RelaySync {
 
     /// Syncs the existing recent working set. Older chats stay on their
     /// original device unless they'd already been shared to this repository.
-    private func syncChats(relay: GitHubRelay, context: ModelContext) async -> Set<String>? {
+    private func syncChats(access: SyncCenter.RelayAccess, context: ModelContext) async -> Set<String>? {
+        let center = SyncCenter.shared
+        let relay = access.relay
         let defaults = UserDefaults.standard
-        let accountId = ArcaVoiceApp.activeAccountId
+        let accountId = access.account
         let scope = relay.repositoryScope
         let pulledKey = AccountDefaults.key("relayChatShas.v2.\(scope)", accountId: accountId)
         let pushedKey = AccountDefaults.key("relayChatPrints.v3.\(scope)", accountId: accountId)
         var pulledShas = defaults.dictionary(forKey: pulledKey) as? [String: String] ?? [:]
         var pushedPrints = defaults.dictionary(forKey: pushedKey) as? [String: String] ?? [:]
 
-        guard let listing = try? await relay.listDirectory(path: "chats"),
+        guard let listing = try? await relay.listDirectory(path: "chats"), center.isCurrent(access),
               let all = try? context.fetch(FetchDescriptor<ChatLogEntry>()) else { return nil }
         var remoteShaByName = Dictionary(listing.map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
         var byConversation = Dictionary(grouping: all, by: \.conversationId)
@@ -261,10 +323,12 @@ final class RelaySync {
 
         // Never replace a remote file we couldn't successfully read and merge.
         for (name, sha) in listing where name.hasSuffix(".json") {
+            guard center.isCurrent(access) else { return nil }
             let id = String(name.dropLast(".json".count))
             if pulledShas[name] != sha {
                 guard let remote = try? await relay.pull(ChatWire.self, path: "chats/\(name)"),
                       remote.sha == sha, let wire = remote.value, wire.conversationId == id else { continue }
+                guard center.isCurrent(access) else { return nil }
                 wire.merge(into: byConversation[id] ?? [], context: context)
                 do { try context.save() }
                 catch { return nil }
@@ -286,7 +350,7 @@ final class RelaySync {
             .prefix(Self.chatConversationLimit)
 
         for (id, entries, _) in recent {
-            guard AccountStore.currentAccountId() == accountId, !Task.isCancelled else { break }
+            guard center.isCurrent(access) else { return nil }
             let filename = "\(id).json"
             let remoteSha = remoteShaByName[filename]
             guard remoteSha == nil || sharedIDs.contains(id) else { continue }
@@ -312,18 +376,21 @@ final class RelaySync {
             } else {
                 wire = local
             }
-            guard AccountStore.currentAccountId() == accountId, !Task.isCancelled else { break }
+            guard center.isCurrent(access) else { return nil }
             do {
                 let sha = try await relay.push(wire, path: "chats/\(filename)", sha: remoteSha,
                                                message: "chat sync from \(Self.deviceName)")
+                guard center.isCurrent(access) else { return nil }
                 pulledShas[filename] = sha
                 pushedPrints[filename] = "\(sha)|\(fingerprint)"
                 remoteShaByName[filename] = sha
                 sharedIDs.insert(id)
             } catch {
+                center.recordRelayFailure(error, access: access)
                 continue
             }
         }
+        guard center.isCurrent(access) else { return nil }
         defaults.set(pulledShas, forKey: pulledKey)
         defaults.set(pushedPrints, forKey: pushedKey)
         return sharedIDs
@@ -337,7 +404,9 @@ final class RelaySync {
     /// Projects, placements and titles: one small document every device
     /// merges into (`ChatProjectsState.merged`), so a rename or a manual move
     /// on one device lands on the other without either losing its own edits.
-    private func syncChatProjects(relay: GitHubRelay, conversationIDs: Set<String>) async {
+    private func syncChatProjects(access: SyncCenter.RelayAccess, conversationIDs: Set<String>) async {
+        let center = SyncCenter.shared
+        let relay = access.relay
         let store = ChatProjectsStore.shared
         guard store.allowsRelay(to: relay.repositoryScope) else { return }
         let path = "chat-projects.json"
@@ -345,7 +414,7 @@ final class RelaySync {
             do {
                 let remote = try await relay.pullRawWithSha(path: path)
                 let remoteState = try remote.data.map(ChatProjectsState.decoded(from:)) ?? ChatProjectsState()
-                guard store.allowsRelay(to: relay.repositoryScope) else { return }
+                guard center.isCurrent(access), store.allowsRelay(to: relay.repositoryScope) else { return }
                 if remote.data != nil { store.absorb(remoteState) }
                 let outgoing = store.state.relayProjection(conversationIDs: conversationIDs, preserving: remoteState)
                 guard outgoing != remoteState else { return }
@@ -355,7 +424,8 @@ final class RelaySync {
             } catch GitHubRelay.RelayError.conflict where attempt == 0 {
                 continue
             } catch {
-                DebugTrace.log("relay: chat projects sync failed — \(error)")
+                center.recordRelayFailure(error, access: access)
+                DebugTrace.log("relay: chat projects sync failed")
                 return
             }
         }
@@ -366,14 +436,16 @@ final class RelaySync {
     /// The Mac has no HealthKit, so the only way it can show the user's body is
     /// through this relay — and the only way a meal spoken to the Mac reaches
     /// Apple Health is for the phone to pick it up here.
-    private func syncVitals(relay: GitHubRelay) async {
+    private func syncVitals(access: SyncCenter.RelayAccess) async {
+        let center = SyncCenter.shared
+        let relay = access.relay
         let engine = VitalsEngine.shared
         guard !ArcaEdition.isBeta else { return }
         let changed = await VitalsRelay.sync(relay: relay, scope: VitalsEngine.relayScope(for: relay),
                                              deviceName: Self.deviceName) {
-            engine.canShare(to: relay)
+            center.isCurrent(access) && engine.canShare(to: relay)
         }
-        if changed, engine.canShare(to: relay) { engine.reloadAfterRelay() }
+        if changed, center.isCurrent(access), engine.canShare(to: relay) { engine.reloadAfterRelay() }
     }
 
     /// Applies remote wires onto local records (per-uid: keep whichever side

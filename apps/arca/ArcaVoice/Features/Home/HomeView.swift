@@ -172,6 +172,7 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         LibraryRecordingWarnings(inputs: warningInputs).equatable()
                         SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                            .padding(.top, isSearching ? 0 : -8)
                     }
                 } else {
                     WikiIndexView()
@@ -185,7 +186,8 @@ struct HomeView: View {
             .frame(maxWidth: 408)
             .padding(.horizontal, 16)
             .padding(.top, 6)
-            .padding(.bottom, 24)
+            // Room to scroll the last row clear of the floating tab bar.
+            .padding(.bottom, 72)
             .frame(maxWidth: .infinity)
         }
     }

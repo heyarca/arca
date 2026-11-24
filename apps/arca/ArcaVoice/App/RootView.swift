@@ -156,8 +156,10 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if SyncCenter.shared.handlePairing(url) { return }
             services.pendingRoute = url.host ?? url.lastPathComponent
         }
+        .syncSetupPresenter()
         .onChange(of: services.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             services.pendingRoute = nil
@@ -204,7 +206,9 @@ struct RootView: View {
             // arca://record|stop (arca-test:// on the test app) — lets
             // Shortcuts/Raycast and the ARCA Test verification harness drive
             // the core loop without touching the UI.
+            .syncSetupPresenter()
             .onOpenURL { url in
+                if SyncCenter.shared.handlePairing(url) { return }
                 switch url.host ?? url.lastPathComponent {
                 case "record":
                     if coordinator.phase == .idle { services.startRecording() }

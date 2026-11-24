@@ -177,6 +177,10 @@ struct SessionDetailView: View {
         SessionTitle.display(session.title, createdAt: session.createdAt)
     }
 
+    private var isSilent: Bool {
+        session.processingError.map(SessionRecovery.isStoredSilentRecordingError) == true && session.segments.isEmpty
+    }
+
     private var audioSource: SessionAudioSource { SessionAudioSource(session: session) }
 
     var body: some View {
@@ -207,7 +211,7 @@ struct SessionDetailView: View {
                                     .arcaTypography(size: 13, lineHeight: 16)
                                     .foregroundStyle(ArcaTheme.mute)
                             }
-                            if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
+                            if !isSilent, SyncCenter.expectsAudio(session) {
                                 SessionAudioBar(session: session, source: audioSource, playback: playback)
                             }
                             if let phase = FinalPassStatus.shared.phase(session.directoryName), !session.segments.isEmpty, !FinalPassRunner.isStalled(session.directoryName) {
@@ -219,9 +223,14 @@ struct SessionDetailView: View {
                                     .padding(.vertical, 24)
                             }
                             if let error = session.processingError, FinalPassStatus.shared.phase(session.directoryName) == nil || FinalPassRunner.isStalled(session.directoryName) {
-                                ArcaInfoCard {
-                                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                                        .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
+                                if SessionRecovery.isStoredSilentRecordingError(error) {
+                                    Text(SilentRecordingCopy.line).arcaText(.sub).foregroundStyle(ArcaTheme.mute)
+                                        .padding(.vertical, 8)
+                                } else {
+                                    ArcaInfoCard {
+                                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                                            .arcaText(.sub).foregroundStyle(ArcaTheme.o1)
+                                    }
                                 }
                             }
                             if isResummarizing {
@@ -489,6 +498,62 @@ struct SessionDetailView: View {
     #endif
 
     #if os(iOS)
+    private struct SilentDeletion {
+        let accountID: String
+        let context: ModelContext
+        let recordingID: PersistentIdentifier
+        let uid: String
+        let root: URL
+    }
+
+    @State private var confirmingSilentDelete = false
+    @State private var pendingSilentDelete: SilentDeletion?
+
+    private var silentDeletionAccount: String? {
+        #if DEBUG && targetEnvironment(simulator)
+        // This explicit scenario uses the in-memory store and isolated audio root.
+        if SyncFixture.scenario != nil { return SyncFixture.accountID }
+        if SidebarFixtureMode.isActive { return nil }
+        #endif
+        let accountID = ArcaVoiceApp.activeAccountId
+        return AccountStore.currentAccountId() == accountID ? accountID : nil
+    }
+
+    private func confirmSilentDeletion() {
+        let uid = session.directoryName
+        guard let accountID = silentDeletionAccount, SyncRecordingID.isValid(uid),
+              session.modelContext === modelContext else { return }
+        pendingSilentDelete = SilentDeletion(accountID: accountID, context: modelContext,
+                                             recordingID: session.persistentModelID, uid: uid,
+                                             root: SessionPaths.sessionsRoot.resolvingSymlinksInPath())
+        confirmingSilentDelete = true
+    }
+
+    private func deleteSilent(_ deletion: SilentDeletion) {
+        guard silentDeletionAccount == deletion.accountID, isSilent, !session.isDeleted,
+              modelContext === deletion.context, session.modelContext === deletion.context,
+              session.persistentModelID == deletion.recordingID, session.directoryName == deletion.uid,
+              SyncRecordingID.isValid(deletion.uid) else { return }
+        let root = SessionPaths.sessionsRoot.resolvingSymlinksInPath()
+        guard root == deletion.root else { return }
+        let directory = root.appendingPathComponent(deletion.uid, isDirectory: true)
+        guard directory.deletingLastPathComponent().path == root.path,
+              directory.resolvingSymlinksInPath().path == directory.path else { return }
+        let files = FileManager.default
+        do {
+            let attributes = try files.attributesOfItem(atPath: directory.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { return }
+            try files.removeItem(at: directory)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            // A silent recording can already have no local audio directory.
+        } catch {
+            return
+        }
+        deletion.context.delete(session)
+        try? deletion.context.save()
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     @ViewBuilder private var iosBody: some View {
         let model = makeTranscriptModel()
         ScrollViewReader { proxy in
@@ -496,7 +561,7 @@ struct SessionDetailView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     header
 
-                    if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
+                    if !isSilent, SyncCenter.expectsAudio(session) {
                         SessionAudioBar(session: session, source: audioSource, playback: playback)
                     }
 
@@ -512,14 +577,48 @@ struct SessionDetailView: View {
                             .padding(.vertical, 24)
                     }
                     if let error = session.processingError, phase == nil {
-                        let message = SessionRecovery.isStoredSilentRecordingError(error)
-                            ? FinalPassRunner.silentRecordingMessage : error
-                        Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .arcaText(.body)
-                            .foregroundStyle(ArcaTheme.o1)
-                            .padding(18)
-                            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
-                            .accessibilityIdentifier("session-processing-error")
+                        if SessionRecovery.isStoredSilentRecordingError(error) {
+                            VStack(spacing: 6) {
+                                if isSilent {
+                                    // Same calm pet as the rest of the app: nothing broke, it just didn't hear.
+                                    ArcaPet(size: 120, mood: .sleeping)
+                                        .frame(width: 120, height: 120)
+                                        .padding(.top, 56).padding(.bottom, 12)
+                                        .accessibilityHidden(true)
+                                }
+                                Text(FinalPassRunner.silentRecordingMessage).arcaText(.body)
+                                    .foregroundStyle(isSilent ? ArcaTheme.ink : ArcaTheme.mute)
+                                    .accessibilityIdentifier("session-processing-error")
+                                if isSilent, SyncRecordingID.isValid(session.directoryName), silentDeletionAccount != nil {
+                                    Button(role: .destructive, action: confirmSilentDeletion) {
+                                        Text(L("삭제", "Delete"))
+                                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
+                                            .foregroundStyle(ArcaTheme.o1)
+                                            .padding(.horizontal, 22).frame(minHeight: 44)
+                                            .background(ArcaTheme.ember.opacity(0.14), in: Capsule())
+                                            .contentShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 10)
+                                    .accessibilityIdentifier("recording.deleteSilent")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: isSilent ? .center : .leading)
+                            .padding(.vertical, 8)
+                            .confirmationDialog(L("이 녹음을 지울까요?", "Delete this recording?"),
+                                                isPresented: $confirmingSilentDelete, titleVisibility: .visible,
+                                                presenting: pendingSilentDelete) { deletion in
+                                Button(L("삭제", "Delete"), role: .destructive) { deleteSilent(deletion) }
+                                Button(L("취소", "Cancel"), role: .cancel) {}
+                            }
+                        } else {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .arcaText(.body)
+                                .foregroundStyle(ArcaTheme.o1)
+                                .padding(18)
+                                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+                                .accessibilityIdentifier("session-processing-error")
+                        }
                     }
 
                     if isResummarizing {
@@ -532,12 +631,12 @@ struct SessionDetailView: View {
                         .accessibilityElement(children: .combine)
                     }
 
+                    // Nothing was captured: one line above says so, nothing else to read.
+                    if !isSilent {
                     notesSection {
                         withAnimation { proxy.scrollTo("transcript", anchor: .top) }
                     }
                     .analyticsPrivate()
-
-
 
                     ArcaActionCard(caption: L("회의록", "Meeting notes"), symbol: "bubble.left.and.text.bubble.right") {
                         Button { showingMeetingChat = true } label: {
@@ -563,6 +662,7 @@ struct SessionDetailView: View {
 
                     Color.clear.frame(height: 1).id("transcript")
                     transcriptSection(model: model).analyticsPrivate()
+                    }
                 }
                 .frame(maxWidth: 408, alignment: .leading)
                 .padding(.horizontal, 16)

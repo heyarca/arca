@@ -26,7 +26,7 @@ final class ArcaTapSweepTests: XCTestCase {
                       && (text.contains("earphones") || text.contains("bluetooth")), message, line: line)
     }
 
-    func testSyncedRecordingOffersManualAudioDownload() {
+    func testSyncedRecordingWithoutSyncOffersSetup() {
         app.terminate()
         app.launchArguments = ["-arcaUITestFixture", "-arcaFixtureSyncedRecording", "-appLanguage", "english"]
         app.launch()
@@ -37,21 +37,20 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertTrue(play.waitForExistence(timeout: 8))
         XCTAssertFalse(play.isEnabled)
 
-        let download = app.buttons.matching(identifier: "session-audio-download")
+        let setup = app.buttons["recording.setupSync"]
         let purged = app.staticTexts["Audio was deleted after the retention period"]
-        XCTAssertTrue(download.firstMatch.waitForExistence(timeout: 5),
-                      "Missing manual Download. Retention warning shown: \(purged.exists)")
-        XCTAssertEqual(download.count, 1)
-        XCTAssertTrue(download.firstMatch.isEnabled)
+        XCTAssertTrue(setup.waitForExistence(timeout: 5),
+                      "Missing Sync setup. Retention warning shown: \(purged.exists)")
+        XCTAssertTrue(setup.isEnabled)
         XCTAssertTrue(app.staticTexts["Audio isn’t on this device"].exists)
-        XCTAssertTrue(app.staticTexts["If the device that recorded this sent the audio, you can download it here."].exists)
+        XCTAssertFalse(app.buttons["session-audio-download"].exists)
         XCTAssertFalse(purged.exists)
         XCTAssertFalse(app.buttons["Pause"].exists)
         XCTAssertFalse(app.buttons["Send audio to your other devices"].exists)
     }
 
     @MainActor
-    func testZeroByteRecordingOffersDownload() {
+    func testZeroByteRecordingWithoutSyncOffersSetup() {
         app.terminate()
         app.launchArguments = ["-arcaUITestFixture", "-arcaFixtureZeroByteRecording", "-appLanguage", "english"]
         app.launch()
@@ -61,10 +60,11 @@ final class ArcaTapSweepTests: XCTestCase {
         let play = app.buttons["Play"]
         XCTAssertTrue(play.waitForExistence(timeout: 8))
 
-        let download = app.buttons["session-audio-download"]
-        XCTAssertTrue(download.waitForExistence(timeout: 5),
-                      "Missing manual Download for a zero-byte file. Play enabled: \(play.isEnabled)")
-        XCTAssertTrue(download.isEnabled)
+        let setup = app.buttons["recording.setupSync"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5),
+                      "Missing Sync setup for a zero-byte file. Play enabled: \(play.isEnabled)")
+        XCTAssertTrue(setup.isEnabled)
+        XCTAssertFalse(app.buttons["session-audio-download"].exists)
         XCTAssertFalse(play.isEnabled)
         XCTAssertFalse(app.buttons["Send audio to your other devices"].exists)
     }

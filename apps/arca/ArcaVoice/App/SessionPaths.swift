@@ -22,6 +22,9 @@ enum SessionPaths {
     #endif
 
     static var sessionsRoot: URL {
+        #if DEBUG && (os(macOS) || targetEnvironment(simulator))
+        if SyncFixture.scenario != nil { return SyncFixtureAudioRoot.url }
+        #endif
         #if DEBUG && os(iOS) && targetEnvironment(simulator)
         if SidebarFixtureMode.isActive {
             if UserDefaults.standard.string(forKey: "arcaLibraryPreview") == "transcript-seek" {
