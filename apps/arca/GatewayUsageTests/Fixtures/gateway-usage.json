@@ -1,0 +1,141 @@
+{
+  "generated_at": 2000000000,
+  "ttl": 300,
+  "openai": [
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "fresh",
+      "seven_day": {
+        "util": 0.44,
+        "reset": 1999999940
+      },
+      "label": "Maple GPT",
+      "checked_at": 1999999980,
+      "refresh_error": null
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "fresh",
+      "seven_day": {
+        "util": 0.02,
+        "reset": 2000174600
+      },
+      "label": "Cedar Codex · Sample note",
+      "checked_at": 1999999980,
+      "refresh_error": "Temporary fixture failure"
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "unknown",
+      "seven_day": {
+        "util": 0.41,
+        "reset": 2000007200
+      },
+      "label": "Birch Codex",
+      "checked_at": 1999999980,
+      "refresh_error": null
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "fresh",
+      "seven_day": {
+        "util": 0.12,
+        "reset": 2000590400
+      },
+      "label": "Fir Reserve GPT · Sample cap",
+      "five_hour": {
+        "util": 0.16,
+        "reset": 2000014400
+      },
+      "checked_at": 1999999980,
+      "refresh_error": null
+    }
+  ],
+  "anthropic": [
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "stale",
+      "seven_day": {
+        "util": 0.27,
+        "reset": 2000046860
+      },
+      "label": "Pine Claude",
+      "five_hour": {
+        "util": 0.21,
+        "reset": 1999999970
+      }
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "unknown",
+      "seven_day": {
+        "util": 0.91,
+        "reset": 2000259200
+      },
+      "label": "Harbor Claude",
+      "five_hour": {
+        "util": null,
+        "reset": null
+      }
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "stale",
+      "seven_day": {
+        "util": 0.93,
+        "reset": 2000518400
+      },
+      "label": "Ash Claude",
+      "five_hour": {
+        "util": null,
+        "reset": null
+      }
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "stale",
+      "seven_day": {
+        "util": 0.05,
+        "reset": 2000432000
+      },
+      "label": "Oak Claude · Sample note",
+      "five_hour": {
+        "util": 0.02,
+        "reset": 2000001200
+      }
+    },
+    {
+      "observed_at": 1999999940,
+      "age": 60,
+      "source": "fixture",
+      "status": "stale",
+      "seven_day": {
+        "util": 0.76,
+        "reset": 1999999970
+      },
+      "label": "Elm Claude",
+      "five_hour": {
+        "util": null,
+        "reset": null
+      }
+    }
+  ],
+  "kimi": [],
+  "grok": []
+}

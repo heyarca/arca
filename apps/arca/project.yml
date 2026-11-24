@@ -88,6 +88,27 @@ targets:
       testTargets:
         - AudioRelayTests
 
+  # Gateway usage chips in the Mac dashboard, against a captured response.
+  GatewayUsageTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: GatewayUsageTests
+        excludes:
+          - Fixtures
+      - path: ArcaVoice/Features/Notch/GatewayUsage.swift
+    dependencies:
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - GatewayUsageTests
+
   # Drives the iPhone chat drawer on a simulator; fixtures are local-only.
   ArcaSidebarUITests:
     type: bundle.ui-testing

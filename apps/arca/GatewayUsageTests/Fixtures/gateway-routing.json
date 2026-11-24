@@ -1,0 +1,129 @@
+{
+  "settings": {
+    "version": 1,
+    "openai": [
+      "maple-gpt",
+      "cedar-gpt",
+      "birch-gpt",
+      "fir-gpt"
+    ],
+    "anthropic": [
+      "alder-claude",
+      "pine-claude",
+      "ash-claude",
+      "elm-claude"
+    ]
+  },
+  "accounts": [
+    {
+      "id": "cedar-gpt",
+      "provider": "openai",
+      "label": "Cedar GPT",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "ready",
+        "refreshable": true,
+        "expires_at": 2000003600
+      }
+    },
+    {
+      "id": "birch-gpt",
+      "provider": "openai",
+      "label": "Birch GPT",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "reauth_required",
+        "refreshable": true,
+        "expires_at": 2000003600
+      }
+    },
+    {
+      "id": "maple-gpt",
+      "provider": "openai",
+      "label": "Maple GPT",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "ready",
+        "refreshable": true,
+        "expires_at": 2000003600
+      }
+    },
+    {
+      "id": "fir-gpt",
+      "provider": "openai",
+      "label": "Fir Reserve GPT",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "ready",
+        "refreshable": true,
+        "expires_at": 2000003600
+      }
+    },
+    {
+      "id": "alder-claude",
+      "provider": "anthropic",
+      "label": "Alder Claude",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "long_lived",
+        "refreshable": false,
+        "expires_at": null
+      }
+    },
+    {
+      "id": "ash-claude",
+      "provider": "anthropic",
+      "label": "Ash Claude",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "long_lived",
+        "refreshable": false,
+        "expires_at": null
+      }
+    },
+    {
+      "id": "elm-claude",
+      "provider": "anthropic",
+      "label": "Elm Claude",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "long_lived",
+        "refreshable": false,
+        "expires_at": null
+      }
+    },
+    {
+      "id": "pine-claude",
+      "provider": "anthropic",
+      "label": "Pine Claude",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "long_lived",
+        "refreshable": false,
+        "expires_at": null
+      }
+    },
+    {
+      "id": "oak-claude",
+      "provider": "anthropic",
+      "label": "Oak Claude",
+      "configured": true,
+      "auth": {
+        "checked_at": 1999999880,
+        "status": "long_lived",
+        "refreshable": false,
+        "expires_at": null
+      }
+    }
+  ],
+  "refresh_interval_seconds": 60,
+  "refresh_failure_retry_seconds": 300
+}

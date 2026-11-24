@@ -6,11 +6,10 @@ import ArcaVoiceKit
 struct DashboardView: View {
     let agent: NotchAgent
     @Environment(\.modelContext) private var context
-    @State private var zone = AppServices.shared.zone
     @State private var relay = RelaySync.shared
     @State private var vitals = VitalsEngine.shared
     @State private var ops = AmbientOps.shared
-    @State private var usageSnapshot = AIUsageSnapshot.loading
+    @State private var usageSnapshot = GatewayUsage.Snapshot.loading
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "korean"
 
     var body: some View {
@@ -28,18 +27,23 @@ struct DashboardView: View {
             TodoColumn()
         } footer: {
             HStack(spacing: 8) {
-                AIUsageMeter(snapshot: usageSnapshot)
+                GatewayUsageMeter(snapshot: usageSnapshot)
                 Spacer(minLength: 8)
-                syncHealth
+                if usageSnapshot != .offline { syncHealth }
             }
         }
-        .task { usageSnapshot = await AIUsageSnapshot.load() }
+        .task {
+            while !Task.isCancelled {
+                usageSnapshot = await GatewayUsage.load()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .onDisappear { agent.dashboardSourceDisappeared() }
     }
 
     private var topBar: some View {
         NotchDashboardHeader(score: vitals.ringScore, isLive: vitals.ringIsLive,
-                             vitalsTooltip: vitalsTooltip, zone: zone,
+                             vitalsTooltip: vitalsTooltip,
                              onRecord: { AppServices.shared.startRecording() },
                              onOpen: { agent.openApp() })
     }
@@ -80,7 +84,6 @@ struct NotchDashboardHeader: View {
     let score: Int?
     let isLive: Bool
     let vitalsTooltip: String
-    let zone: ZoneEngine
     var onRecord: () -> Void
     var onOpen: () -> Void
 
@@ -102,7 +105,6 @@ struct NotchDashboardHeader: View {
             }
             .buttonStyle(.arcaPress)
             .help(L("녹음하기. 말하는 사람별로 바로 받아써요", "Record. Transcribes live, by speaker"))
-            ZoneToggle(zone: zone)
             Button(action: onOpen) {
                 Image(systemName: "macwindow")
                     .font(.system(size: 13, weight: .semibold))
@@ -348,53 +350,66 @@ struct NotchBriefingSection: View {
     }
 }
 
-// MARK: - AI usage meter
+// MARK: - Gateway usage meter
 
-struct AIUsageMeter: View {
-    let snapshot: AIUsageSnapshot
-    @State private var showDetails = false
+/// What the local gateway is pooling, one chip per provider. The full list —
+/// every pooled account, its windows and whether it needs a fresh login —
+/// is in the hover tooltip and the click-through popover.
+struct GatewayUsageMeter: View {
+    let snapshot: GatewayUsage.Snapshot
+    var now: Date = .now
+    @State private var detail: GatewayUsage.Provider?
 
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(snapshot.items.prefix(2)) { item in
-                Button { showDetails = true } label: {
-                    UsagePill(item: item)
-                }
-                .buttonStyle(.plain)
-                .arcaInteractiveCursor()
-                .help("\(item.connectionLabel) · \(item.remainingLabel) · \(snapshot.updatedLabel)")
-            }
-        }
-        .notchDashboardPresentation(isPresented: showDetails)
-        .popover(isPresented: $showDetails) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(snapshot.updatedLabel).foregroundStyle(ArcaTheme.mute)
-                    ForEach(snapshot.items) { detail in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(detail.name).fontWeight(.semibold)
-                            Text(detail.connectionLabel)
-                            Text(detail.weeklyLabel)
-                            Text(detail.remainingLabel).foregroundStyle(ArcaTheme.mute)
+            switch snapshot {
+            case .loading:
+                GatewayUsageStatusPill(text: L("게이트웨이 확인 중", "Checking gateway"), tint: ArcaTheme.mute)
+            case .offline:
+                GatewayUsageStatusPill(text: L("게이트웨이 꺼짐", "Gateway offline"), tint: ArcaTheme.mute)
+                    .help(L("127.0.0.1:8787 게이트웨이가 응답하지 않아요. 60초마다 다시 확인해요.",
+                            "The gateway at 127.0.0.1:8787 isn't answering. Checking again every 60 s."))
+            case .accounts(let accounts, let updatedAt):
+                ForEach(GatewayUsage.Provider.allCases, id: \.self) { provider in
+                    let pooled = accounts.filter { $0.provider == provider }
+                    if !pooled.isEmpty {
+                        Button { detail = provider } label: {
+                            GatewayUsagePill(provider: provider, accounts: pooled, now: now)
+                        }
+                        .buttonStyle(.plain)
+                        .arcaInteractiveCursor()
+                        .help(tooltip(pooled))
+                        .onDisappear { if detail == provider { detail = nil } }
+                        .notchDashboardPresentation(isPresented: detail == provider)
+                        .popover(isPresented: Binding(get: { detail == provider },
+                                                      set: { if !$0, detail == provider { detail = nil } })) {
+                            GatewayUsageDetails(provider: provider, accounts: pooled,
+                                                updatedAt: updatedAt, now: now)
                         }
                     }
                 }
-                .arcaTypography(size: 13, lineHeight: 18).padding(16)
             }
-            .frame(width: 320, height: 360)
-            .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
         }
+    }
+
+    private func tooltip(_ accounts: [GatewayUsage.Account]) -> String {
+        accounts.map { account in
+            var line = "\(account.label) · \(GatewayUsage.usageLine(account))"
+            if account.needsReauth { line += L(" · 재로그인 필요", " · Sign in again") }
+            if account.refreshFailed { line += L(" · 사용량 업데이트 실패", " · Usage refresh failed") }
+            return line
+        }.joined(separator: "\n")
     }
 }
 
-private struct UsagePill: View {
-    let item: AIUsageItem
+private struct GatewayUsageStatusPill: View {
+    let text: String
+    let tint: Color
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(item.tint).frame(width: 6, height: 6)
-            Text(item.name).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-            Text(item.weeklyLabel).arcaTypography(size: 12, lineHeight: 16)
+            Circle().fill(tint).frame(width: 6, height: 6)
+            Text(text).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                 .foregroundStyle(ArcaTheme.mute)
         }
         .lineLimit(1).padding(.horizontal, 10).frame(height: 26)
@@ -402,195 +417,112 @@ private struct UsagePill: View {
     }
 }
 
-struct AIUsageItem: Identifiable {
-    let id: String
-    let name: String
-    let connectionLabel: String
-    let weeklyLabel: String
-    let remainingLabel: String
-    let tint: Color
-}
+/// The account with the most headroom stands in for its provider. A red dot
+/// means at least one pooled account needs to sign in again.
+private struct GatewayUsagePill: View {
+    let provider: GatewayUsage.Provider
+    let accounts: [GatewayUsage.Account]
+    let now: Date
 
-struct AIUsageSnapshot {
-    var items: [AIUsageItem]
-    var updatedAt: Date?
+    private var best: GatewayUsage.Account? { GatewayUsage.roomiest(accounts) }
 
-    static let loading = AIUsageSnapshot(
-        items: [
-            AIUsageItem(id: "loading-codex", name: "Codex", connectionLabel: L("확인 중", "Checking"), weeklyLabel: L("7일 사용량", "7d usage"), remainingLabel: L("한도 확인 중", "Checking quota"), tint: .white.opacity(0.45)),
-            AIUsageItem(id: "loading-claude", name: "Claude", connectionLabel: L("확인 중", "Checking"), weeklyLabel: L("7일 사용량", "7d usage"), remainingLabel: L("잔액 확인 중", "Checking balance"), tint: .white.opacity(0.45)),
-        ],
-        updatedAt: nil
-    )
-
-    var updatedLabel: String {
-        guard let updatedAt else { return L("불러오는 중", "Loading") }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return L("\(formatter.string(from: updatedAt)) 업데이트",
-                 "Updated \(formatter.string(from: updatedAt))")
-    }
-
-    static func load() async -> AIUsageSnapshot {
-        let codex = LocalAIUsageReader.codexUsage()
-        let apiUsage = LocalAIUsageReader.apiUsage()
-        return AIUsageSnapshot(
-            items: [
-                AIUsageItem(
-                    id: "codex",
-                    name: "Codex",
-                    connectionLabel: codex.isAuthenticated ? L("로그인됨", "Signed in") : L("로그인 안 됨", "Signed out"),
-                    weeklyLabel: codex.weeklyTokens > 0
-                        ? L("\(Self.compact(codex.weeklyTokens)) 토큰 / 7일", "\(Self.compact(codex.weeklyTokens)) tok / 7d")
-                        : L("7일 기록 없음", "No use in 7d"),
-                    remainingLabel: L("남은 한도는 볼 수 없어요", "Quota not shown"),
-                    tint: codex.isAuthenticated ? ArcaTheme.idle : .white.opacity(0.35)
-                ),
-                AIUsageItem(
-                    id: "claude",
-                    name: "Claude",
-                    connectionLabel: apiUsage.hasAnthropicKey ? L("API 키", "API key") : L("키 없음", "No key"),
-                    weeklyLabel: apiUsage.anthropicTokens > 0
-                        ? L("\(Self.compact(apiUsage.anthropicTokens)) 토큰 / 7일", "\(Self.compact(apiUsage.anthropicTokens)) tok / 7d")
-                        : L("7일 기록 없음", "No use in 7d"),
-                    remainingLabel: L("잔액은 볼 수 없어요", "Balance not shown"),
-                    tint: apiUsage.hasAnthropicKey ? .orange : .white.opacity(0.35)
-                ),
-                AIUsageItem(
-                    id: "openai",
-                    name: "OpenAI",
-                    connectionLabel: apiUsage.hasOpenAIKey ? L("API 키", "API key") : L("키 없음", "No key"),
-                    weeklyLabel: apiUsage.openAITokens > 0
-                        ? L("\(Self.compact(apiUsage.openAITokens)) 토큰 / 7일", "\(Self.compact(apiUsage.openAITokens)) tok / 7d")
-                        : L("7일 기록 없음", "No use in 7d"),
-                    remainingLabel: L("잔액은 볼 수 없어요", "Balance not shown"),
-                    tint: apiUsage.hasOpenAIKey ? .green : .white.opacity(0.35)
-                ),
-            ],
-            updatedAt: Date()
-        )
-    }
-
-    private static func compact(_ value: Int) -> String {
-        if value >= 1_000_000 {
-            return String(format: "%.1fM", Double(value) / 1_000_000)
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(provider == .openai ? ArcaTheme.live : ArcaTheme.ember).frame(width: 6, height: 6)
+            Text(provider.name).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+            if let best {
+                Group {
+                    Text(GatewayUsage.shortLabel(best.label))
+                    Text(GatewayUsage.usageLine(best))
+                    if let left = GatewayUsage.remaining(until: best.sevenDay?.reset ?? best.fiveHour?.reset, now: now) {
+                        Text(left)
+                    }
+                }
+                .arcaTypography(size: 12, lineHeight: 16)
+                .foregroundStyle(ArcaTheme.mute)
+                .opacity(best.isDimmed ? 0.55 : 1)
+            }
+            if accounts.count > 1 {
+                Text(L("\(accounts.count)개", "\(accounts.count)"))
+                    .arcaTypography(size: 11, lineHeight: 14, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .padding(.horizontal, 6).frame(height: 18)
+                    .background(ArcaTheme.surface3, in: Capsule())
+            }
+            if accounts.contains(where: \.needsReauth) {
+                Circle().fill(Color.red).frame(width: 6, height: 6)
+                    .accessibilityLabel(L("재로그인 필요", "Sign in again"))
+            }
         }
-        if value >= 1_000 {
-            return String(format: "%.1fk", Double(value) / 1_000)
-        }
-        return "\(value)"
+        .lineLimit(1).padding(.leading, 10).padding(.trailing, 8).frame(height: 26)
+        .background(ArcaTheme.surface, in: Capsule())
     }
 }
 
-private enum LocalAIUsageReader {
-    struct CodexUsage {
-        var isAuthenticated: Bool
-        var weeklyTokens: Int
-    }
+struct GatewayUsageDetails: View {
+    let provider: GatewayUsage.Provider
+    let accounts: [GatewayUsage.Account]
+    let updatedAt: Date
+    let now: Date
 
-    struct APIUsage {
-        var hasAnthropicKey: Bool
-        var hasOpenAIKey: Bool
-        var anthropicTokens: Int
-        var openAITokens: Int
-    }
-
-    static func codexUsage(now: Date = Date()) -> CodexUsage {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let authURL = home.appendingPathComponent(".codex/auth.json")
-        let sessionsURL = home.appendingPathComponent(".codex/sessions")
-        let cutoff = now.addingTimeInterval(-7 * 24 * 60 * 60)
-        return CodexUsage(
-            isAuthenticated: FileManager.default.fileExists(atPath: authURL.path),
-            weeklyTokens: sumCodexTokens(in: sessionsURL, since: cutoff)
-        )
-    }
-
-    static func apiUsage(now: Date = Date()) -> APIUsage {
-        let cutoff = now.addingTimeInterval(-7 * 24 * 60 * 60)
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let logURL = home
-            .appendingPathComponent("Library/Application Support/ARCA", isDirectory: true)
-            .appendingPathComponent("ai-usage.jsonl")
-        let totals = sumAPITokens(in: logURL, since: cutoff)
-        return APIUsage(
-            hasAnthropicKey: hasKey(.anthropic, environmentName: "ANTHROPIC_API_KEY"),
-            hasOpenAIKey: hasKey(.openAI, environmentName: "OPENAI_API_KEY"),
-            anthropicTokens: totals["anthropic"] ?? 0,
-            openAITokens: totals["openai"] ?? 0
-        )
-    }
-
-    private static func hasKey(_ kind: ApiKeyKind, environmentName: String) -> Bool {
-        if KeychainStore.get(kind)?.isEmpty == false { return true }
-        return ProcessInfo.processInfo.environment[environmentName]?.isEmpty == false
-    }
-
-    private static func sumCodexTokens(in directory: URL, since cutoff: Date) -> Int {
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return 0 }
-
-        var total = 0
-        for case let url as URL in enumerator where url.pathExtension == "jsonl" {
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            guard modified >= cutoff else { continue }
-            total += sumTokens(inJSONLLinesAt: url)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L("\(provider.name) 풀", "\(provider.name) pool"))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                Spacer()
+                Text(L("\(time) 업데이트", "Updated \(time)"))
+                    .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
+            }
+            ForEach(Array(accounts.enumerated()), id: \.element.id) { index, account in
+                row(account, order: index + 1)
+            }
         }
-        return total
+        .padding(16)
+        .frame(width: 340, alignment: .leading)
+        .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
     }
 
-    private static func sumAPITokens(in file: URL, since cutoff: Date) -> [String: Int] {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [:] }
-        var totals: [String: Int] = [:]
-        for line in text.split(separator: "\n") {
-            guard let data = String(line).data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let provider = json["provider"] as? String,
-                  let timestamp = json["timestamp"] as? String,
-                  let date = ISO8601DateFormatter().date(from: timestamp),
-                  date >= cutoff
-            else { continue }
-            let tokens = (json["inputTokens"] as? Int ?? 0) + (json["outputTokens"] as? Int ?? 0)
-            totals[provider, default: 0] += tokens
-        }
-        return totals
+    private var time: String {
+        updatedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened)
+            .locale(ArcaLanguageResolver.formatterLocale))
     }
 
-    private static func sumTokens(inJSONLLinesAt file: URL) -> Int {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return 0 }
-        var total = 0
-        for line in text.split(separator: "\n") {
-            guard let data = String(line).data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data)
-            else { continue }
-            total += sumUsageTokens(in: json)
-        }
-        return total
-    }
-
-    private static func sumUsageTokens(in value: Any) -> Int {
-        if let dict = value as? [String: Any] {
-            var total = 0
-            if let usage = dict["usage"] as? [String: Any] {
-                if let explicit = usage["total_tokens"] as? Int { total += explicit }
-                else {
-                    total += usage["input_tokens"] as? Int ?? 0
-                    total += usage["output_tokens"] as? Int ?? 0
-                    total += usage["cached_input_tokens"] as? Int ?? 0
+    private func row(_ account: GatewayUsage.Account, order: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text("\(order)").arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
+                    .foregroundStyle(ArcaTheme.mute).frame(width: 14, alignment: .leading)
+                Text(account.label).arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                if account.needsReauth {
+                    Circle().fill(Color.red).frame(width: 6, height: 6)
+                    Text(L("재로그인 필요", "Sign in again"))
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(Color.red)
+                }
+                Spacer(minLength: 0)
+                Text(freshness(account.freshness))
+                    .arcaTypography(size: 11, lineHeight: 14).foregroundStyle(ArcaTheme.mute)
+            }
+            Group {
+                Text([GatewayUsage.usageLine(account), GatewayUsage.resetLine(account, now: now)]
+                    .compactMap { $0 }.joined(separator: " · "))
+                if account.refreshFailed {
+                    Text(L("사용량 업데이트 실패", "Usage refresh failed")).foregroundStyle(ArcaTheme.o1)
                 }
             }
-            for child in dict.values {
-                total += sumUsageTokens(in: child)
-            }
-            return total
+            .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+            .padding(.leading, 20)
         }
-        if let array = value as? [Any] {
-            return array.reduce(0) { $0 + sumUsageTokens(in: $1) }
+        .opacity(account.isDimmed && !account.needsReauth ? 0.55 : 1)
+    }
+
+    private func freshness(_ value: GatewayUsage.Freshness) -> String {
+        switch value {
+        case .fresh: L("최신", "Fresh")
+        case .stale: L("오래됨", "Stale")
+        case .unknown: L("모름", "Unknown")
+        case .missing: L("기록 없음", "No data")
         }
-        return 0
     }
 }
 
@@ -703,27 +635,4 @@ struct NotchChatComposer: View {
     }
 }
 
-// MARK: - Zone toggle
-
-private struct ZoneToggle: View {
-    @Bindable var zone: ZoneEngine
-
-    var body: some View {
-        Button {
-            if zone.isActive { zone.stop() } else { zone.start() }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: zone.isActive ? "moon.stars.fill" : "moon.stars")
-                Text(zone.isActive ? L("ZONE 종료", "End ZONE") : "ZONE")
-            }
-            .arcaTypography(size: 13, lineHeight: 16, weight: .semibold)
-            .padding(.leading, 11).padding(.trailing, 13).frame(height: 30)
-            .background(zone.isActive ? ArcaTheme.idle : ArcaTheme.surface, in: Capsule())
-        }
-        .buttonStyle(.arcaPress)
-        .help(zone.isActive
-              ? L("ZONE을 끝내고 리포트 받기", "End ZONE and get the report")
-              : L("ZONE 시작하기. 방해 알림은 Arca가 막아요", "Start ZONE. Arca holds back interruptions"))
-    }
-}
 #endif

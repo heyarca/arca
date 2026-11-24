@@ -65,18 +65,15 @@ enum NotchCraftPreviews {
         let briefing = AmbientOps.Briefing(today: ["Review the email to Rowan", "Friday follow-up, 10:00"],
             asks: ["Rowan: contract feedback"], done: ["Project call recorded", "Recap saved"],
             generatedAt: Date(timeIntervalSince1970: 1_794_571_200))
-        let usage = AIUsageSnapshot(items: [
-            AIUsageItem(id: "codex", name: "Codex", connectionLabel: "Fictional fixture",
-                weeklyLabel: "1.1M tok / 7d", remainingLabel: "Quota not shown", tint: ArcaTheme.ember),
-            AIUsageItem(id: "claude", name: "Claude", connectionLabel: "Fictional fixture",
-                weeklyLabel: "720K tok / 7d", remainingLabel: "Balance not shown", tint: ArcaTheme.ember)
-        ], updatedAt: briefing.generatedAt)
+        // The gateway response captured 2026-11-24, checked in for the unit test.
+        let gatewayNow = Date(timeIntervalSince1970: 2_000_000_000)
+        let usage = gatewayFixture(now: gatewayNow)
         for scheme in [ColorScheme.light, .dark] {
             capture(ZStack(alignment: .top) {
                 desktop(scheme)
                 NotchDashboardLayout {
                     NotchDashboardHeader(score: 82, isLive: false, vitalsTooltip: "Fictional fixture",
-                        zone: AppServices.shared.zone, onRecord: {}, onOpen: {})
+                        onRecord: {}, onOpen: {})
                 } chat: {
                     VStack(spacing: 10) {
                         NotchBriefingCard(briefing: briefing, isBriefing: false, error: nil, generate: {})
@@ -91,7 +88,7 @@ enum NotchCraftPreviews {
                     TodoColumn()
                 } footer: {
                     HStack(spacing: 8) {
-                        AIUsageMeter(snapshot: usage)
+                        GatewayUsageMeter(snapshot: usage, now: gatewayNow)
                         Spacer()
                         Label("Synced 2 min ago", systemImage: "arrow.triangle.2.circlepath")
                             .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
@@ -103,6 +100,17 @@ enum NotchCraftPreviews {
                 .modelContainer(container)
             }, size: NSSize(width: 1512, height: 560),
                 to: directory.appendingPathComponent("mac-notch-dashboard-fixture-\(scheme == .light ? "light" : "dark").png"))
+        }
+        if case .accounts(let accounts, _) = usage {
+            capture(HStack(alignment: .top, spacing: 16) {
+                ForEach(GatewayUsage.Provider.allCases, id: \.self) { provider in
+                    GatewayUsageDetails(provider: provider, accounts: accounts.filter { $0.provider == provider },
+                                        updatedAt: gatewayNow, now: gatewayNow)
+                        .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 16))
+                }
+                GatewayUsageMeter(snapshot: .offline)
+            }.padding(24).background(.black), size: NSSize(width: 1100, height: 330),
+                to: directory.appendingPathComponent("mac-notch-gateway-usage-details.png"))
         }
         let detailTask = TodoTask(title: "Review Juniper’s fictional contract", source: "preview")
         detailTask.autonomyRationale = "This fictional contract needs your review."
@@ -490,6 +498,21 @@ enum NotchCraftPreviews {
 
     private static func assertionLog(_ message: String) {
         FileHandle.standardOutput.write(Data("notch-assert \(message)\n".utf8))
+    }
+
+    static func gatewayFixture(now: Date) -> GatewayUsage.Snapshot {
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../GatewayUsageTests/Fixtures").standardized
+        func decode<T: Decodable>(_ name: String) -> T {
+            do {
+                return try JSONDecoder().decode(T.self, from: Data(contentsOf: fixtures.appendingPathComponent(name)))
+            } catch {
+                preconditionFailure("Unreadable or invalid gateway preview fixture: \(name)")
+            }
+        }
+        let usage: GatewayUsage.UsageResponse = decode("gateway-usage.json")
+        let routing: GatewayUsage.RoutingResponse = decode("gateway-routing.json")
+        return .accounts(GatewayUsage.accounts(usage: usage, routing: routing, now: now), updatedAt: now)
     }
 
     static func desktop(_ scheme: ColorScheme) -> some View {
