@@ -434,48 +434,91 @@ struct SyncPairSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer(minLength: 0)
-            Text(L("다른 기기로 찍어요", "Scan on another device"))
-                .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.4)
-                .multilineTextAlignment(.center)
-            if let url = center.pairingURL {
-                SyncQRCode(text: url.absoluteString)
-                    .frame(width: 180, height: 180)
-                    .padding(14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .accessibilityLabel(L("다른 기기 연결 QR 코드", "QR code for your other device"))
-                    .accessibilityIdentifier("sync.pair.qr")
-            }
-            if let repo = center.status.repository {
-                Text(repo).arcaTypography(size: 14, lineHeight: 19).foregroundStyle(ArcaTheme.dim)
-            }
-            Text(L("다른 기기에서 같은 Arca 계정으로 로그인하고 GitHub에서 같은 저장소를 허용하세요.",
-                   "Sign in to the same Arca account on the other device and approve the same repository on GitHub."))
-                .arcaTypography(size: 14, lineHeight: 19)
-                .foregroundStyle(ArcaTheme.dim)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            SyncPrimaryButton(title: L("완료", "Done")) { dismiss() }
-                .accessibilityIdentifier("sync.pair.done")
-            if let url = center.pairingURL {
-                ShareLink(item: url) {
-                    Text(L("링크 보내기", "Send link"))
-                        .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
-                        .foregroundStyle(ArcaTheme.dim)
-                        .frame(minWidth: 88, minHeight: 44)
+        content
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .background(ArcaTheme.bg.ignoresSafeArea())
+            .foregroundStyle(ArcaTheme.ink)
+            #if os(macOS)
+            .frame(width: 420, height: 520)
+            #endif
+    }
+
+    private var content: some View {
+        #if os(macOS)
+        VStack(spacing: 16) {
+            title
+            ScrollView {
+                VStack(spacing: 16) {
+                    code
+                    instructions
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+            }
+            VStack(spacing: 4) {
+                done
+                share
             }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .background(ArcaTheme.bg.ignoresSafeArea())
-        .foregroundStyle(ArcaTheme.ink)
-        #if os(macOS)
-        .frame(width: 420, height: 520)
+        #else
+        VStack(spacing: 24) {
+            Spacer(minLength: 0)
+            title
+            code
+            instructions
+            Spacer(minLength: 0)
+            done
+            share
+        }
         #endif
+    }
+
+    private var title: some View {
+        Text(L("다른 기기로 찍어요", "Scan on another device"))
+            .arcaTypography(size: 22, lineHeight: 28, weight: .bold, tracking: -0.4)
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var code: some View {
+        if let url = center.pairingURL {
+            SyncQRCode(text: url.absoluteString)
+                .frame(width: 180, height: 180)
+                .padding(14)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .accessibilityLabel(L("다른 기기 연결 QR 코드", "QR code for your other device"))
+                .accessibilityIdentifier("sync.pair.qr")
+        }
+        if let repo = center.status.repository {
+            Text(repo).arcaTypography(size: 14, lineHeight: 19).foregroundStyle(ArcaTheme.dim)
+        }
+    }
+
+    private var instructions: some View {
+        Text(L("다른 기기에서 같은 Arca 계정으로 로그인하고 GitHub에서 같은 저장소를 허용하세요.",
+               "Sign in to the same Arca account on the other device and approve the same repository on GitHub."))
+            .arcaTypography(size: 14, lineHeight: 19)
+            .foregroundStyle(ArcaTheme.dim)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var done: some View {
+        SyncPrimaryButton(title: L("완료", "Done")) { dismiss() }
+            .accessibilityIdentifier("sync.pair.done")
+    }
+
+    @ViewBuilder private var share: some View {
+        if let url = center.pairingURL {
+            ShareLink(item: url) {
+                Text(L("링크 보내기", "Send link"))
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .medium)
+                    .foregroundStyle(ArcaTheme.dim)
+                    .frame(minWidth: 88, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("sync.pair.share")
+        }
     }
 }
 
