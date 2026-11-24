@@ -740,6 +740,73 @@ enum FinalPassRunner {
 
     // MARK: - Speakers
 
+    struct ResplitOutcome: Equatable {
+        var droppedCopies: Int
+        var speakers: Int
+        var ownerMatched: Bool
+    }
+
+    enum ResplitError: LocalizedError {
+        case noAudio, busy, failed(String)
+        var errorDescription: String? {
+            switch self {
+            case .noAudio: return L("이 기기에 녹음 오디오가 없어서 다시 나눌 수 없어요.",
+                                    "The recording's audio isn't on this device, so speakers can't be redone.")
+            case .busy: return L("이 녹음은 지금 처리 중이에요. 끝나면 다시 눌러주세요.",
+                                 "This recording is still processing. Try again when it's done.")
+            case .failed(let detail): return L("목소리로 화자를 나누지 못했어요: \(detail)",
+                                               "Couldn't tell the voices apart: \(detail)")
+            }
+        }
+    }
+
+    /// "화자 다시 나누기": reruns channel dedup and voice separation over the
+    /// stored transcript and the audio on disk. Nothing is transcribed or
+    /// uploaded again — the words stay; only who said them, and copies the
+    /// other channel already had, change.
+    static func resplitSpeakers(_ record: RecordingSession, ownerName: String) async throws -> ResplitOutcome {
+        guard inFlight[record.directoryName] == nil else { throw ResplitError.busy }
+        let mic = record.audioAssets.first { $0.channel == .microphone }
+            .map { SessionPaths.resolve(relativePath: $0.relativePath) }
+        guard let mic, FileManager.default.fileExists(atPath: mic.path) else { throw ResplitError.noAudio }
+
+        let stored = SessionResummarizer.orderedSegments(record)
+        let turns = ProcessingPipeline.sentenceTurns(stored.map { segment in
+            SpeakerTurn(speakerKey: segment.speakerKey ?? "", text: segment.text,
+                        start: segment.start, end: segment.end,
+                        channel: CaptureChannel(rawValue: segment.channelRaw) ?? .microphone)
+        })
+        let result = await EngineFactory.speakerPass().run(turns, micFile: mic, ownerName: ownerName)
+        if let error = result.diarizationError { throw ResplitError.failed(error) }
+
+        // With one voice (or none found) on the mic, it is the owner alone.
+        let relabeled = result.kept.map { turn -> SpeakerTurn in
+            var turn = turn
+            if turn.channel == .microphone, result.micVoices < 2 { turn.speakerKey = ownerName }
+            return turn
+        }
+        let isFinal = stored.contains(where: \.isFinal)
+        record.segments.removeAll()
+        for turn in ProcessingPipeline.grouped(relabeled) {
+            record.segments.append(StoredSegment(
+                text: turn.text, start: turn.start, end: turn.end, channel: turn.channel,
+                speakerKey: turn.speakerKey.isEmpty ? nil : turn.speakerKey, isFinal: isFinal))
+        }
+        record.touch()
+        try? record.modelContext?.save()
+        let speakers = Set(record.segments.compactMap(\.speakerKey)).count
+        DebugTrace.log("speakers: resplit \(record.directoryName) — dropped \(result.droppedCopies) copies, mic voices \(result.micVoices), owner matched \(result.ownerMatched)")
+
+        // Who said what decides whose to-dos are whose: rewrite the notes.
+        if let summarizer = EngineFactory.summarizer(), SessionResummarizer.canResummarize(record),
+           let notes = try? await SessionResummarizer.resummarize(record, using: summarizer) {
+            applyTitle(notes.title, to: record)
+            try? record.modelContext?.save()
+        }
+        return ResplitOutcome(droppedCopies: result.droppedCopies, speakers: speakers,
+                              ownerMatched: result.ownerMatched)
+    }
+
     /// Writes one speaker name per stored segment, in transcript order.
     private static func applySpeakerNames(_ names: [String], to record: RecordingSession) {
         let segments = SessionResummarizer.orderedSegments(record)

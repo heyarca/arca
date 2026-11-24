@@ -33,6 +33,8 @@ struct SessionDetailView: View {
     @State private var playback = SessionPlayback()
     @State private var isResummarizing = false
     @State private var resummarizeError: String?
+    @State private var isResplitting = false
+    @AppStorage("ownerName") private var ownerName = "Me"
     #if os(macOS)
     @State private var isSyncingNotion = false
     @State private var showingParticipants = false
@@ -351,6 +353,9 @@ struct SessionDetailView: View {
                 .disabled(isResummarizing || session.segments.isEmpty)
                 .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
                         "Rebuild the summary, decisions, and to-dos from the saved transcript"))
+                resplitButton
+                    .help(L("목소리로 누가 말했는지 다시 나눠요. 다시 받아쓰지 않아요",
+                            "Work out who spoke from their voices again, without transcribing again"))
                 Menu {
                     Button {
                         copyTranscript()
@@ -701,6 +706,7 @@ struct SessionDetailView: View {
                         Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
                     }
                     .disabled(isResummarizing || session.segments.isEmpty)
+                    resplitButton
                     Button { copyTranscript() } label: {
                         Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
                     }
@@ -1165,6 +1171,38 @@ struct SessionDetailView: View {
 
     private func displayName(for segment: StoredSegment) -> String {
         segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
+    }
+
+    private var resplitButton: some View {
+        Button { resplitSpeakers() } label: {
+            Label(isResplitting ? L("화자를 나누는 중이에요", "Splitting speakers")
+                                : L("화자 다시 나누기", "Redo speakers"),
+                  systemImage: "person.2.wave.2")
+        }
+        .disabled(isResplitting || isResummarizing || session.segments.isEmpty)
+    }
+
+    /// Reruns voice separation over the saved audio. The words stay; who
+    /// said them, and lines both channels heard, are redone.
+    private func resplitSpeakers() {
+        guard !isResplitting else { return }
+        isResplitting = true
+        Task { @MainActor in
+            defer { isResplitting = false }
+            do {
+                let outcome = try await FinalPassRunner.resplitSpeakers(
+                    session, ownerName: ownerName.isEmpty ? "Me" : ownerName)
+                #if os(macOS)
+                let owner = outcome.ownerMatched ? "" : L(" 설정에서 내 목소리를 등록하면 내 말만 '나'로 붙어요.",
+                                                          " Enroll your voice in Settings so only your lines are yours.")
+                AppServices.shared.notch.showNotice(
+                    L("화자 \(outcome.speakers)명으로 나눴어요.", "Split into \(outcome.speakers) speakers.") + owner,
+                    seconds: 6)
+                #endif
+            } catch {
+                resummarizeError = error.localizedDescription
+            }
+        }
     }
 
     private func resummarize() {

@@ -41,6 +41,10 @@ public struct ProcessingPipeline: Sendable {
         public let summaryError: String?
         /// Why speakers stayed unnamed, for the trace log.
         public let attributionError: String?
+        /// Lines dropped because the other channel already had them.
+        public let droppedChannelCopies: Int
+        /// Voices the microphone was split into; 0 when it was not split.
+        public let micVoices: Int
 
         public init(transcript: AttributedTranscript,
                     notes: MeetingNotes?,
@@ -49,7 +53,9 @@ public struct ProcessingPipeline: Sendable {
                     transcriptSource: TranscriptSource = .finalPass,
                     speakersAttributed: Bool = false,
                     summaryError: String? = nil,
-                    attributionError: String? = nil) {
+                    attributionError: String? = nil,
+                    droppedChannelCopies: Int = 0,
+                    micVoices: Int = 0) {
             self.transcript = transcript
             self.notes = notes
             self.emptyReason = emptyReason
@@ -58,6 +64,8 @@ public struct ProcessingPipeline: Sendable {
             self.speakersAttributed = speakersAttributed
             self.summaryError = summaryError
             self.attributionError = attributionError
+            self.droppedChannelCopies = droppedChannelCopies
+            self.micVoices = micVoices
         }
     }
 
@@ -80,12 +88,18 @@ public struct ProcessingPipeline: Sendable {
     private let finalTranscriber: any FinalTranscriber
     private let summarizer: (any Summarizer)?
     private let speakerAttributor: (any SpeakerAttributor)?
+    private let speakerPass: MeetingSpeakerPass?
 
+    /// - Parameter speakerPass: drops lines both channels heard and splits
+    ///   the microphone by voice. Where it finds several voices, the
+    ///   conversation-based `speakerAttributor` is not needed and is skipped.
     public init(finalTranscriber: any FinalTranscriber, summarizer: (any Summarizer)?,
-                speakerAttributor: (any SpeakerAttributor)? = nil) {
+                speakerAttributor: (any SpeakerAttributor)? = nil,
+                speakerPass: MeetingSpeakerPass? = nil) {
         self.finalTranscriber = finalTranscriber
         self.summarizer = summarizer
         self.speakerAttributor = speakerAttributor
+        self.speakerPass = speakerPass
     }
 
     /// - Parameter speakerParticipants: Explicit attribution candidates when
@@ -106,9 +120,10 @@ public struct ProcessingPipeline: Sendable {
         // One dead channel (empty mic file, corrupt tap) must not sink the
         // whole pass — transcribe per channel, keep what succeeds, and only
         // fail if EVERY channel failed.
-        // Attribution works line by line, so segments stay separate until it
-        // has run — grouping first would glue two people's lines together.
-        let groupSegments = speakerAttributor == nil
+        // Attribution and voice labeling work line by line, so segments stay
+        // separate until they have run — grouping first would glue two
+        // people's lines together.
+        let groupSegments = speakerAttributor == nil && speakerPass == nil
         let outcomes = await withTaskGroup(of: ChannelOutcome.self) { group in
             for (channel, url) in files {
                 let transcriber = finalTranscriber
@@ -163,7 +178,19 @@ public struct ProcessingPipeline: Sendable {
         // continues and summarizes it.
         var source = TranscriptSource.finalPass
         var merged: AttributedTranscript
-        if producedTurns {
+        var droppedCopies = 0
+        var micVoices = 0
+        if producedTurns, let speakerPass {
+            let all = channelTurns.values.flatMap { $0 }.sorted { $0.start < $1.start }
+            let result = await speakerPass.run(all, micFile: files[.microphone], ownerName: ownerName)
+            droppedCopies = result.droppedCopies
+            micVoices = result.micVoices
+            var kept: [CaptureChannel: [SpeakerTurn]] = [:]
+            for turn in result.kept { kept[turn.channel, default: []].append(turn) }
+            merged = micVoices >= 2
+                ? Self.mergeVoiced(kept, voiced: result.voicedChannels, ownerName: ownerName)
+                : TranscriptMerger.merge(ownerName: ownerName, channelTurns: kept)
+        } else if producedTurns {
             merged = TranscriptMerger.merge(ownerName: ownerName, channelTurns: channelTurns)
         } else if let liveFallback, !liveFallback.turns.isEmpty {
             merged = liveFallback
@@ -192,7 +219,7 @@ public struct ProcessingPipeline: Sendable {
 
         var attributed = false
         var attributionError: String?
-        if let speakerAttributor, Self.needsAttribution(merged) {
+        if let speakerAttributor, micVoices < 2, Self.needsAttribution(merged) {
             do {
                 let names = try await speakerAttributor.speakers(
                     for: merged, context: SpeakerContext(ownerName: ownerName,
@@ -236,7 +263,22 @@ public struct ProcessingPipeline: Sendable {
         return Output(transcript: merged, notes: notes,
                       channelErrors: channelErrors, transcriptSource: source,
                       speakersAttributed: attributed, summaryError: summaryError,
-                      attributionError: attributionError)
+                      attributionError: attributionError,
+                      droppedChannelCopies: droppedCopies, micVoices: micVoices)
+    }
+
+    /// Like `TranscriptMerger.merge`, for channels already split by voice:
+    /// their turns keep the names `SpeakerLabeler` gave them instead of the
+    /// mic being filed under the owner and the system channel under "Other".
+    static func mergeVoiced(_ channelTurns: [CaptureChannel: [SpeakerTurn]],
+                            voiced: Set<CaptureChannel>,
+                            ownerName: String) -> AttributedTranscript {
+        var remote = channelTurns
+        let named = voiced.flatMap { remote.removeValue(forKey: $0) ?? [] }
+        var merged = TranscriptMerger.merge(ownerName: ownerName, channelTurns: remote)
+        merged.turns = (merged.turns + named).sorted { $0.start < $1.start }
+        for turn in named { merged.speakerNames[turn.speakerKey] = turn.speakerKey }
+        return merged
     }
 
     /// Only transcripts still filed under channel labels: a live transcript
@@ -299,10 +341,24 @@ public struct ProcessingPipeline: Sendable {
         }
     }
 
+    /// A stored transcript cut back into sentence-sized turns, so a block the
+    /// old pass grouped under one name can be split between voices again.
+    public static func sentenceTurns(_ turns: [SpeakerTurn]) -> [SpeakerTurn] {
+        turns.flatMap { turn in
+            sentences(turn.text, start: turn.start, end: turn.end).map {
+                var piece = turn
+                piece.text = $0.0
+                piece.start = $0.1
+                piece.end = $0.2
+                return piece
+            }
+        }
+    }
+
     /// Joins consecutive turns by the same speaker on the same channel that are
     /// less than two seconds apart. Different voices stay apart even under one
     /// key — the merge files every mic line under the owner.
-    static func grouped(_ turns: [SpeakerTurn]) -> [SpeakerTurn] {
+    public static func grouped(_ turns: [SpeakerTurn]) -> [SpeakerTurn] {
         var result: [SpeakerTurn] = []
         for turn in turns {
             if var last = result.last, last.speakerKey == turn.speakerKey,

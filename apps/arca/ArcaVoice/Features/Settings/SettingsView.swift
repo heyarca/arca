@@ -742,6 +742,8 @@ struct SettingsView: View {
 
             transcriptionEngineSection
 
+            VoiceEnrollmentSection()
+
             #if os(macOS)
             permissionsSection
             #endif

@@ -473,6 +473,13 @@ final class RecordingCoordinator {
             volatileSegments[segment.channel] = segment
         } else {
             volatileSegments[segment.channel] = nil
+            // Both channels heard the same voice (a room on speakerphone, the
+            // speakers playing back into the mic): show the line once.
+            let recent = finalizedSegments.suffix(40)
+                .filter { $0.end > segment.start - 60 }
+                .map { (text: $0.text, channel: $0.channel, start: $0.start, end: $0.end) }
+            guard !ChannelDedup.isLiveCopy(text: segment.text, channel: segment.channel,
+                                           start: segment.start, end: segment.end, recent: recent) else { return }
             finalizedSegments.append(segment)
             scheduleSegmentFlush()
             #if os(iOS)

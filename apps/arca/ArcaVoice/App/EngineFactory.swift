@@ -176,6 +176,20 @@ enum EngineFactory {
                 : cloud
         }
         return ProcessingPipeline(finalTranscriber: finalTranscriber, summarizer: summarizer(),
-                                  speakerAttributor: speakerAttributor())
+                                  speakerAttributor: speakerAttributor(),
+                                  speakerPass: speakerPass())
     }
+
+    /// Cross-channel dedup plus on-device voice separation of the microphone,
+    /// on by default for every engine — a room of five people all arrives on
+    /// the mic, and only voices can tell them apart. Free: diarization runs on
+    /// this device, so it adds nothing to the transcription bill.
+    static func speakerPass() -> MeetingSpeakerPass {
+        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print)
+    }
+
+    static let voiceDiarizer: (any VoiceDiarizer)? = {
+        if #available(macOS 14.0, iOS 17.0, *) { return LocalVoiceDiarizer() }
+        return nil
+    }()
 }

@@ -32,6 +32,14 @@ struct ArcaVoiceApp: App {
             MainActor.assumeIsolated { MacSyncPreviews.render(to: URL(fileURLWithPath: args[flag + 1])) }
             exit(0)
         }
+        // `-arcaRenderSpeakers <fixture.json> <dir>`: meeting speaker before/after, then quit.
+        if let flag = args.firstIndex(of: "-arcaRenderSpeakers"), args.indices.contains(flag + 2) {
+            MainActor.assumeIsolated {
+                MacSpeakerPreviews.render(fixture: URL(fileURLWithPath: args[flag + 1]),
+                                          to: URL(fileURLWithPath: args[flag + 2]))
+            }
+            exit(0)
+        }
         // `-arcaRenderChatSidebar <dir>`: the Mac chat column with projects, then quit.
         if let flag = args.firstIndex(of: "-arcaRenderChatSidebar"), args.indices.contains(flag + 1) {
             URLProtocol.registerClass(SidebarFixtureURLProtocol.self)
