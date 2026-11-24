@@ -53,7 +53,7 @@ import Testing
                                       remoteHasAudio: remote, transfer: transfer)
         }
         #expect(resolve(ready: false) == .notConfigured)
-        #expect(resolve(remote: false) == .notUploaded)
+        #expect(resolve(remote: false) == .remoteAudioNotReady)
         #expect(resolve(transfer: .downloadFailed("x")) == .downloadFailed("x"))
         #expect(resolve(local: true) == .availableLocally)
         // A transcript-only row is not "audio deleted" and offers no transfer.
@@ -300,7 +300,7 @@ import Testing
         let transferB = AudioTransfer(relay: relayB)
         let remoteBefore = try await transferB.remoteHasAudio(uid: pulled.uid)
         #expect(AudioAvailability.resolve(hasLocalAudio: false, expectsAudio: true, syncReady: true,
-                                          remoteHasAudio: remoteBefore, transfer: nil) == .notUploaded)
+                                          remoteHasAudio: remoteBefore, transfer: nil) == .remoteAudioNotReady)
         let dirB = try scratch("device-b")
         await #expect(throws: GitHubSyncError.notFound) {
             try await transferB.download(uid: pulled.uid, into: dirB)
@@ -350,15 +350,23 @@ import Testing
         #expect(server.paths("min/arca-sync").isEmpty)
     }
 
-    @Test func downloadWithAnEmptyRemoteFileInstallsNothing() async throws {
+    @Test func emptyRemoteFileIsNotReadyAndDownloadInstallsNothing() async throws {
         let server = fixtureServer()
         server.setFile("min/arca-sync", "audio/u/microphone.m4a", Data([9, 9]))
         server.setFile("min/arca-sync", "audio/u/system.m4a", Data())
         let relay = GitHubRelay(token: "tok-a", repo: "min/arca-sync", apiBase: GitHubMockServer.api,
                                 session: server.session())
         let dir = try scratch("partial")
+        let transfer = AudioTransfer(relay: relay)
+        let beforeCheck = server.tokensSeen.count
+        let ready = try await transfer.remoteHasAudio(uid: "u")
+        #expect(server.tokensSeen.count == beforeCheck + 1, "readiness checks the listing, not the audio blobs")
+        let availability = AudioAvailability.resolve(hasLocalAudio: false, expectsAudio: true, syncReady: true,
+                                                     remoteHasAudio: ready, transfer: nil)
+        #expect(availability == .remoteAudioNotReady)
+        #expect(availability.nextAction == .askSender)
         await #expect(throws: GitHubSyncError.missingFile) {
-            try await AudioTransfer(relay: relay).download(uid: "u", into: dir)
+            try await transfer.download(uid: "u", into: dir)
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }

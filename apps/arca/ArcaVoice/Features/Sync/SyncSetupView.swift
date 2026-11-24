@@ -920,8 +920,10 @@ struct RecordingAudioTransferCard: View {
                            title: L("이 기기에 녹음이 없어요", "Audio isn’t on this device"), tone: .neutral)
         case .notOnThisDevice:
             return Content(symbol: "arrow.down.circle", title: L("이 기기에 녹음이 없어요", "Audio isn’t on this device"), tone: .neutral)
-        case .notUploaded:
-            return Content(symbol: "clock", title: L("녹음한 기기에서 아직 안 보냈어요", "Not sent from the recording device"), tone: .neutral)
+        case .remoteAudioNotReady:
+            return Content(symbol: "clock",
+                           title: L("받을 수 있는 오디오가 없어요. 녹음한 기기에서 보내 주세요.",
+                                    "Audio isn’t ready to download. Send it from the recording device."), tone: .neutral)
         case .readyToDownload:
             return Content(symbol: "arrow.down.circle", title: L("받을 수 있어요", "Ready to download"), tone: .info)
         case .transferring(let message):

@@ -85,6 +85,16 @@ public struct GitHubRelay: Sendable {
 
     /// Lists a directory: (filename, blob sha) pairs; empty when absent.
     public func listDirectory(path: String) async throws -> [(name: String, sha: String)] {
+        try await listDirectoryEntries(path: path).map { ($0.name, $0.sha) }
+    }
+
+    struct DirectoryEntry: Sendable {
+        let name: String
+        let sha: String
+        let size: Int?
+    }
+
+    func listDirectoryEntries(path: String) async throws -> [DirectoryEntry] {
         let (data, response) = try await session.data(for: request(path))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 404 { return [] }
@@ -96,7 +106,7 @@ public struct GitHubRelay: Sendable {
         return items.compactMap { item in
             guard let name = item["name"] as? String,
                   let sha = item["sha"] as? String else { return nil }
-            return (name, sha)
+            return DirectoryEntry(name: name, sha: sha, size: item["size"] as? Int)
         }
     }
 

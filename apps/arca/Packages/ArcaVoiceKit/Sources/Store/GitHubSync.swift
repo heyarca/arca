@@ -306,8 +306,8 @@ public enum AudioAvailability: Equatable, Sendable {
     case transcriptOnly
     /// No audio here and sync is not set up on this device.
     case notConfigured
-    /// The recording device has not sent it (checked remotely).
-    case notUploaded
+    /// The remote listing has no downloadable audio or includes an empty file.
+    case remoteAudioNotReady
     /// Sent, waiting to be brought here.
     case readyToDownload
     /// Not on this device; whether it was sent hasn't been checked yet.
@@ -326,7 +326,7 @@ public enum AudioAvailability: Equatable, Sendable {
         case .availableLocally: return .play
         case .transcriptOnly, .transferring, .tooLarge: return .none
         case .notConfigured: return .connect
-        case .notUploaded: return .askSender
+        case .remoteAudioNotReady: return .askSender
         case .readyToDownload, .notOnThisDevice: return .download
         case .downloadFailed: return .retryDownload
         case .uploadFailed: return .retrySend
@@ -356,7 +356,7 @@ public enum AudioAvailability: Equatable, Sendable {
         guard syncReady else { return .notConfigured }
         switch remoteHasAudio {
         case true?: return .readyToDownload
-        case false?: return .notUploaded
+        case false?: return .remoteAudioNotReady
         case nil: return .notOnThisDevice
         }
     }

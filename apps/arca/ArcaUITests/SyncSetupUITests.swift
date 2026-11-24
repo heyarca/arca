@@ -212,7 +212,7 @@ final class SyncSetupUITests: XCTestCase {
         element("sync.authorize").tap()
         element("sync.repo.min/arca-sync", timeout: 30)
         element("sync.repo.confirm").tap()
-        XCTAssertTrue(text("Not sent from the recording device", timeout: 20))
+        XCTAssertTrue(text("Audio isn’t ready to download. Send it from the recording device.", timeout: 20))
         XCTAssertFalse(app.descendants(matching: .any)["session-audio-download"].exists)
     }
 

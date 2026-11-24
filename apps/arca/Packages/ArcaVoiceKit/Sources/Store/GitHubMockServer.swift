@@ -187,7 +187,10 @@ public final class GitHubMockServer: @unchecked Sendable {
             let children = repo.files.keys.filter { $0.hasPrefix(prefix) }
                 .map { String($0.dropFirst(prefix.count)) }.filter { !$0.contains("/") }.sorted()
             guard !children.isEmpty else { return (404, json(["message": "Not Found"])) }
-            return (200, json(children.map { ["name": $0, "sha": sha(repo.files[prefix + $0]!)] }))
+            return (200, json(children.map { name in
+                let bytes = repo.files[prefix + name]!
+                return ["name": name, "sha": sha(bytes), "size": bytes.count]
+            }))
         case "PUT":
             guard repo.writers.contains(token) else { return (403, json(["message": "Resource not accessible"])) }
             let fields = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]

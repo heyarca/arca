@@ -350,9 +350,12 @@ public struct AudioTransfer: Sendable {
 
     static func directory(_ uid: String) -> String { "audio/\(uid)" }
 
-    /// Whether the recording device has sent this recording. One listing.
+    /// Whether the recording is ready to download. One listing, no file reads.
     public func remoteHasAudio(uid: String) async throws -> Bool {
-        try await !listedNames(uid: uid).isEmpty
+        let entries = try await listedEntries(uid: uid)
+        // A listed empty blob would make the whole download fail. Only treat
+        // a size as evidence when GitHub reports it.
+        return !entries.isEmpty && !entries.contains { $0.size == 0 }
     }
 
     /// Uploads every file. Checks presence and size of all files before sending.
@@ -392,7 +395,7 @@ public struct AudioTransfer: Sendable {
     public func stageDownload(uid: String, into directory: URL,
                               isCurrent: @Sendable () async -> Bool = { true }) async throws -> AudioDownloadTransaction {
         guard !Task.isCancelled, await isCurrent() else { throw CancellationError() }
-        let names = try await listedNames(uid: uid)
+        let names = try await listedEntries(uid: uid).map(\.name)
         guard !Task.isCancelled, await isCurrent() else { throw CancellationError() }
         return try await AudioDownloadTransaction.stage(names: names, into: directory) { name in
             guard !Task.isCancelled, await isCurrent() else { throw CancellationError() }
@@ -412,13 +415,13 @@ public struct AudioTransfer: Sendable {
         return names
     }
 
-    private func listedNames(uid: String) async throws -> [String] {
+    private func listedEntries(uid: String) async throws -> [GitHubRelay.DirectoryEntry] {
         guard SyncRecordingID.isValid(uid) else { throw GitHubSyncError.missingFile }
-        let names: [String]
-        do { names = try await relay.listDirectory(path: Self.directory(uid)).map(\.name) }
+        let entries: [GitHubRelay.DirectoryEntry]
+        do { entries = try await relay.listDirectoryEntries(path: Self.directory(uid)) }
         catch { throw Self.mapped(error) }
-        try AudioDownloadTransaction.validate(names: names)
-        return names
+        try AudioDownloadTransaction.validate(names: entries.map(\.name))
+        return entries
     }
 
     static func mapped(_ error: Error) -> GitHubSyncError {
