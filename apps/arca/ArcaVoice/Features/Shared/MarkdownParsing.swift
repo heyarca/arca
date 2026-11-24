@@ -383,6 +383,7 @@ enum MarkdownBlockParser {
             let start = index
             let raw = lines[index]
             let line = raw.trimmingCharacters(in: .whitespaces)
+            let setext = setextLevel(raw)
             let block: Block
             if let fence = fence(raw) {
                 var code: [String] = []
@@ -416,7 +417,13 @@ enum MarkdownBlockParser {
                 flushParagraph(endingAt: start)
                 index += 1
                 continue
-            } else if ["---", "***", "___"].contains(line) {
+            } else if let level = setext, !paragraph.isEmpty {
+                let title = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespaces)
+                blocks.append((.heading(level, title), paragraphStart..<(index + 1)))
+                paragraph.removeAll(keepingCapacity: true)
+                index += 1
+                continue
+            } else if ["---", "***", "___"].contains(line) || (setext == 2 && line.count >= 3) {
                 block = .divider
             } else if let heading = heading(line) {
                 block = .heading(heading.level, heading.text)
@@ -451,7 +458,7 @@ enum MarkdownBlockParser {
                     rows.append(row.count > header.count ? Array(row.prefix(header.count)) : row)
                 }
                 block = .table(Table(header: header, alignments: alignments, rows: rows))
-            } else if isBoldHeading(line) {
+            } else if isBoldHeading(line), index + 1 == lines.count || setextLevel(lines[index + 1]) == nil {
                 block = .heading(3, String(line.dropFirst(2).dropLast(2)))
             } else {
                 if paragraph.isEmpty {
@@ -601,6 +608,15 @@ enum MarkdownBlockParser {
         let rest = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
         guard marker != "`" || !rest.contains("`") else { return nil }
         return (marker, count, rest)
+    }
+
+    private static func setextLevel(_ raw: String) -> Int? {
+        let indentation = raw.prefix(while: { $0 == " " }).count
+        guard indentation <= 3 else { return nil }
+        let underline = raw.dropFirst(indentation)
+        guard let marker = underline.first, marker == "=" || marker == "-",
+              underline.drop(while: { $0 == marker }).allSatisfy({ $0 == " " || $0 == "\t" }) else { return nil }
+        return marker == "=" ? 1 : 2
     }
 
     private static func heading(_ line: String) -> (level: Int, text: String)? {

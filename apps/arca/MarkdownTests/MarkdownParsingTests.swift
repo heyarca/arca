@@ -83,6 +83,50 @@ final class MarkdownParsingTests: XCTestCase {
                        [.paragraph("one\ntwo"), .paragraph("three"), .heading(3, "Label")])
     }
 
+    func testSetextHeadingsKeepInlineAndMultilineText() {
+        XCTAssertEqual(MarkdownBlockParser.parse("  **Outline**  \n   ===\t\n\nSecond line\nwrapped text\n-\nNext"), [
+            .heading(1, "**Outline**"), .heading(2, "Second line\nwrapped text"), .paragraph("Next")
+        ])
+        let compact = MarkdownInlineParser.compact("**Outline**\n=\n\nDetails\n----")
+        XCTAssertEqual(text(compact), "Outline Details")
+        XCTAssertTrue(compact.runs.first?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
+    }
+
+    func testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks() {
+        XCTAssertEqual(MarkdownBlockParser.parse("Intro\n\n---\n-----\n***\n___"),
+                       [.paragraph("Intro"), .divider, .divider, .divider, .divider])
+        XCTAssertEqual(MarkdownBlockParser.parse("===\n\n# ATX\n---\n> Quote\n---\n- Item\n---"),
+                       [.paragraph("==="), .heading(1, "ATX"), .divider, .quote("Quote"), .divider, .bullets(["Item"]), .divider])
+        XCTAssertEqual(MarkdownBlockParser.parse("Intro\n    ---\n\t==="),
+                       [.paragraph("Intro"), .code(language: nil, code: "    ---\n\t===")])
+        XCTAssertEqual(MarkdownBlockParser.parse("Intro\n\\---\n- -\n= ="),
+                       [.paragraph("Intro\n\\---"), .bullets(["-"]), .paragraph("= =")])
+        XCTAssertEqual(MarkdownBlockParser.parse("```\nTitle\n===\n```\n$$\nFormula\n---\n$$"),
+                       [.code(language: nil, code: "Title\n==="), .literal("$$\nFormula\n---\n$$")])
+        XCTAssertEqual(MarkdownBlockParser.parse("| --- | :---: |"), [.paragraph("| --- | :---: |")])
+    }
+
+    func testSetextAndOneColumnTableCanShareDashSeparatorSyntax() {
+        let source = "Outline\n===\n| Option |\n---\n| Draft |\n\nNext\n---"
+        XCTAssertEqual(MarkdownBlockParser.parse(source), [
+            .heading(1, "Outline"),
+            .table(.init(header: ["Option"], alignments: [.leading], rows: [["Draft"]])),
+            .heading(2, "Next")
+        ])
+    }
+
+    func testSetextHeadingDoesNotBreakLeadingParagraphSplit() throws {
+        let source = "Intro\nwrapped\n\nOutline\n---\n\nAfter"
+        let lead = try XCTUnwrap(MarkdownBlockParser.leadingParagraph(source))
+        XCTAssertEqual(lead.paragraph, "Intro\nwrapped")
+        XCTAssertEqual(lead.remainder, "\nOutline\n---\n\nAfter")
+        XCTAssertEqual([.paragraph(lead.paragraph)] + MarkdownBlockParser.parse(lead.remainder),
+                       [.paragraph("Intro\nwrapped"), .heading(2, "Outline"), .paragraph("After")])
+        XCTAssertEqual(MarkdownBlockParser.parse(source),
+                       [.paragraph("Intro\nwrapped"), .heading(2, "Outline"), .paragraph("After")])
+        XCTAssertNil(MarkdownBlockParser.leadingParagraph("Outline\n---\n\nAfter"))
+    }
+
     func testFenceLengthAndCodePayload() {
         let payload = "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n"
         XCTAssertEqual(MarkdownBlockParser.parse("````swift\n" + payload + "\n````\nAfter"), [
