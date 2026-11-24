@@ -385,6 +385,15 @@ final class MarkdownParsingTests: XCTestCase {
         ])
     }
 
+    func testListTasksStartAfterFullMarkerPadding() {
+        let flat = "1.  [x] 완료\n2.    [ ] Pending"
+        XCTAssertEqual(MarkdownBlockParser.parse(flat), [.numbered(start: 1, items: ["[x] 완료", "[ ] Pending"])])
+        XCTAssertEqual(text(MarkdownInlineParser.compact(flat)), "1. ☑ 완료 2. ☐ Pending")
+
+        let nested = "1.  [x] Parent\n    -   [ ] Child\n2.   [x] Next"
+        XCTAssertEqual(text(MarkdownInlineParser.compact(nested)), "1. ☑ Parent ☐ Child 2. ☑ Next")
+    }
+
     func testMathPreservesSurroundingEmphasisAndLinkContext() {
         for formula in ["$x$", #"\(a_b\)"#] {
             let parsed = MarkdownInlineParser.parse("**before " + formula + " after**")

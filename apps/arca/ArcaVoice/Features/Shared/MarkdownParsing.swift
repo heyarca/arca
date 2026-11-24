@@ -701,8 +701,11 @@ enum MarkdownBlockParser {
 
             if item.count == 1, fence(marker.content, column: marker.contentIndent) == nil,
                !hasCodeIndent(marker.content, column: marker.contentIndent) {
-                flatItems.append(marker.flatText)
-                items.append([.paragraph(marker.flatText)])
+                // Task state starts at the content column, even in the legacy flat cases.
+                let content = marker.content.trimmingCharacters(in: .whitespaces)
+                let text = MarkdownInlineParser.taskListItem(content) == nil ? marker.flatText : content
+                flatItems.append(text)
+                items.append([.paragraph(text)])
             } else {
                 items.append(located(item, listDepth: depth + 1, column: marker.contentIndent).map(\.block))
             }
