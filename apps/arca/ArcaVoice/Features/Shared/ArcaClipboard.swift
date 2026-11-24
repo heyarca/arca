@@ -125,13 +125,16 @@ enum SessionClipboardText {
             // thing the user has and might want to paste.
             return transcript(for: session)
         }
-        return MeetingNoteMarkdown.clipboardNote(MeetingNoteMarkdown.Content(
+        var content = MeetingNoteMarkdown.Content(
             title: session.title,
             date: session.createdAt,
             summary: summary,
             decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
             actionItems: MeetingNoteMarkdown.decodeActionItems(from: note.actionItemsJSON),
-            durationSeconds: session.duration))
+            durationSeconds: session.duration)
+        // Shared notes are read by the people the to-dos went to: group them by person.
+        content.actionItemDetails = MeetingNoteMarkdown.decodeActionItemDetails(from: note.actionItemsJSON)
+        return MeetingNoteMarkdown.clipboardNote(content)
     }
 
     static func transcript(for session: RecordingSession) -> String {

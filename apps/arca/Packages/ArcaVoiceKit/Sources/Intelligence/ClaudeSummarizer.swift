@@ -184,7 +184,8 @@ public struct ClaudeSummarizer: Summarizer {
             "",
             "Rules:",
             "- Write every output field in the output language the prompt names — that is the language the meeting was held in.",
-            "- Use speaker names exactly as they appear in the transcript. An action item's assigneeName is the label of the speaker who took it on or was asked to do it; leave it empty when that isn't clear.",
+            "- Use speaker names exactly as they appear in the transcript. An action item's assigneeName is the person who took the task on — they said they would do it, or were asked and accepted. Whoever merely mentioned it is not the owner. Leave it empty when that isn't clear; never guess.",
+            "- Every action item cites `evidence`: the [hh:mm:ss] times of the transcript lines showing the request and the acceptance.",
             "- Never invent content, decisions, owners, or deadlines that are not in the transcript.",
             "- Call the \(toolName) tool exactly once with your result.",
         ]
@@ -278,6 +279,15 @@ public struct ClaudeSummarizer: Summarizer {
             .joined(separator: "\n")
     }
 
+    /// "00:03:41" or "[03:41]" → seconds. Nil for anything else.
+    static func seconds(fromTimecode raw: String) -> TimeInterval? {
+        let parts = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[] ")).split(separator: ":")
+        guard (2...3).contains(parts.count) else { return nil }
+        let numbers = parts.compactMap { Double($0) }
+        guard numbers.count == parts.count else { return nil }
+        return numbers.reduce(0) { $0 * 60 + $1 }
+    }
+
     public static func timecode(_ seconds: TimeInterval) -> String {
         let total = Int(max(0, seconds).rounded())
         return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
@@ -345,8 +355,10 @@ public struct ClaudeSummarizer: Summarizer {
                         "text": ["type": "string", "description": "Verb-first, concrete deliverable, with enough context to act without re-reading the meeting. Never a bare \"알아보기\"/\"look into\"."],
                         "assigneeName": ["type": "string", "description": "The person responsible, if stated. Use the speaker's name from the transcript."],
                         "due": ["type": "string", "description": "Due date as an ISO 8601 date (YYYY-MM-DD). Resolve relative mentions using today's date from the prompt; omit if no deadline was stated."],
+                        "evidence": ["type": "array", "items": ["type": "string"],
+                                     "description": "The [hh:mm:ss] times of the lines where the task was asked for and accepted."],
                     ],
-                    "required": ["text", "assigneeName", "due"],
+                    "required": ["text", "assigneeName", "due", "evidence"],
                     "additionalProperties": false,
                 ],
             ],
@@ -394,6 +406,7 @@ public struct ClaudeSummarizer: Summarizer {
             var text: String
             var assigneeName: String?
             var due: String?
+            var evidence: [String]?
         }
         struct Section: Decodable {
             var heading: String
@@ -499,11 +512,13 @@ public struct ClaudeSummarizer: Summarizer {
             // A deadline that isn't a calendar date used to be thrown away by
             // `parseDate`; keep the stated text alongside it.
             let parsed = parseDate(item.due)
+            let cited = (item.evidence ?? []).compactMap(seconds(fromTimecode:))
             return MeetingNotes.ActionItem(
                 text: item.text,
                 assigneeName: blankToNil(item.assigneeName),
                 due: parsed,
-                dueText: parsed == nil ? blankToNil(item.due) : nil
+                dueText: parsed == nil ? blankToNil(item.due) : nil,
+                evidence: cited.isEmpty ? nil : cited
             )
         }
 

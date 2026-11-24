@@ -256,6 +256,11 @@ public struct ProcessingPipeline: Sendable {
             let style: NoteStyle = (userNotes?.isEmpty == false) ? .enhancedNotes : .meetingSummary
             do {
                 notes = try await summarizer.summarize(merged, userNotes: userNotes, style: style)
+                if var checked = notes {
+                    checked.actionItems = ActionEvidence.check(checked.actionItems, transcript: merged,
+                                                               ownerName: ownerName)
+                    notes = checked
+                }
             } catch {
                 summaryError = error.localizedDescription
             }

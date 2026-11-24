@@ -14,6 +14,9 @@ public enum MeetingNoteMarkdown {
         public var summary: String
         public var decisions: [String]
         public var actionItems: [String]
+        /// Structured items, when the caller has them: rendered grouped by person
+        /// with deadline and the transcript time they rest on. Wins over `actionItems`.
+        public var actionItemDetails: [MeetingNotes.ActionItem]? = nil
         /// Where it was captured — "회의", "watchMemo" etc., already display-ready.
         public var sourceLabel: String?
         public var durationSeconds: TimeInterval?
@@ -106,7 +109,10 @@ public enum MeetingNoteMarkdown {
             lines.append("")
         }
 
-        if !content.actionItems.isEmpty {
+        if let details = content.actionItemDetails, !details.isEmpty {
+            lines.append("## \(L("액션 아이템", "Action items"))")
+            lines.append(contentsOf: actionLines(details))
+        } else if !content.actionItems.isEmpty {
             lines.append("## \(L("액션 아이템", "Action items"))")
             lines.append(contentsOf: content.actionItems.map { "- [ ] \($0)" })
             lines.append("")
@@ -121,6 +127,45 @@ public enum MeetingNoteMarkdown {
         guard let data,
               let decisions = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return decisions
+    }
+
+    /// Per person, in order of first appearance, "담당 확인 필요" last; each
+    /// item with its deadline and the time it was agreed, so a reader can check
+    /// it against the recording.
+    public static func actionLines(_ items: [MeetingNotes.ActionItem]) -> [String] {
+        let unowned = L("담당 확인 필요", "Owner to confirm")
+        var order: [String] = []
+        var byName: [String: [MeetingNotes.ActionItem]] = [:]
+        for item in items {
+            let name = item.assigneeName.flatMap { $0.isEmpty ? nil : $0 } ?? unowned
+            if byName[name] == nil { order.append(name) }
+            byName[name, default: []].append(item)
+        }
+        order.sort { ($0 == unowned ? 1 : 0) < ($1 == unowned ? 1 : 0) }
+        var lines: [String] = []
+        for name in order {
+            lines.append("### \(name)")
+            for item in byName[name] ?? [] {
+                var tail: [String] = []
+                if item.due != nil || item.dueText != nil { tail.append(L("마감 ", "due ") + item.dueDisplay) }
+                if let first = item.evidence?.min() { tail.append(clock(first)) }
+                lines.append("- [ ] \(item.text)" + (tail.isEmpty ? "" : " (\(tail.joined(separator: " · ")))"))
+            }
+            lines.append("")
+        }
+        return lines
+    }
+
+    public static func clock(_ seconds: TimeInterval) -> String {
+        let t = Int(max(0, seconds))
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
+                         : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    /// Structured action items from the store's JSON blob.
+    public static func decodeActionItemDetails(from data: Data?) -> [MeetingNotes.ActionItem] {
+        guard let data, let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data) else { return [] }
+        return items
     }
 
     /// Action items rendered with their assignee, matching what the app shows.

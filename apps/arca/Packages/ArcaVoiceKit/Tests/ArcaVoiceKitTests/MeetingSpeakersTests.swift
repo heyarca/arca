@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import Diarize
 @testable import ArcaVoiceKit
+@testable import Intelligence
 
 private func turn(_ text: String, _ start: TimeInterval, _ end: TimeInterval,
                   _ channel: CaptureChannel) -> SpeakerTurn {
@@ -205,5 +206,56 @@ private struct FakeDiarizer: VoiceDiarizer {
         let result = await pass.run(turns, micFile: URL(fileURLWithPath: "/dev/null"), ownerName: "Min")
         #expect(result.voicedChannels == [.microphone, .systemAudio])
         #expect(result.kept.map(\.speakerKey) == ["Speaker 2", "Min", "Min"])
+    }
+}
+
+@Suite struct ActionEvidenceTests {
+    private let transcript = AttributedTranscript(turns: [
+        SpeakerTurn(speakerKey: "Speaker 2", text: "견적서는 하늘님이 맡아 주세요", start: 60, end: 62, channel: .microphone),
+        SpeakerTurn(speakerKey: "김하늘", text: "네, 제가 금요일까지 보낼게요", start: 63, end: 65, channel: .microphone),
+        SpeakerTurn(speakerKey: "이도윤", text: "디자인 시안은 누가 하죠", start: 120, end: 122, channel: .microphone),
+    ])
+
+    @Test func ownerBackedByTheCitedLinesIsKept() {
+        let items = [MeetingNotes.ActionItem(text: "견적서 보내기", assigneeName: "김하늘",
+                                             due: Date(timeIntervalSince1970: 1_795_000_000), evidence: [60, 63])]
+        let checked = ActionEvidence.check(items, transcript: transcript, ownerName: "Min")
+        #expect(checked[0].assigneeName == "김하늘")
+        #expect(checked[0].needsOwner == false)
+        #expect(checked[0].due != nil)
+    }
+
+    @Test func ownerNobodyNamedBecomesNeedsOwnerAndLosesAnUncitedDeadline() {
+        let items = [MeetingNotes.ActionItem(text: "디자인 시안", assigneeName: "박서준",
+                                             due: Date(timeIntervalSince1970: 1_795_000_000), evidence: [120])]
+        let checked = ActionEvidence.check(items, transcript: transcript, ownerName: "Min")
+        #expect(checked[0].assigneeName == nil)
+        #expect(checked[0].needsOwner == true)
+        #expect(checked[0].due == nil)
+    }
+
+    @Test func uncitedItemsAreLeftAlone() {
+        let items = [MeetingNotes.ActionItem(text: "예전 노트", assigneeName: "박서준")]
+        #expect(ActionEvidence.check(items, transcript: transcript, ownerName: "Min")[0].assigneeName == "박서준")
+    }
+
+    @Test func timecodesParse() {
+        #expect(ClaudeSummarizer.seconds(fromTimecode: "[00:01:03]") == 63)
+        #expect(ClaudeSummarizer.seconds(fromTimecode: "01:03") == 63)
+        #expect(ClaudeSummarizer.seconds(fromTimecode: "soon") == nil)
+    }
+}
+
+@Suite struct SharedActionLinesTests {
+    @Test func groupedByPersonWithUnownedLastAndEvidenceTime() {
+        let lines = MeetingNoteMarkdown.actionLines([
+            MeetingNotes.ActionItem(text: "디자인 시안", needsOwner: true),
+            MeetingNotes.ActionItem(text: "견적서 보내기", assigneeName: "김하늘", dueText: "금요일", evidence: [63, 60]),
+            MeetingNotes.ActionItem(text: "회의록 공유", assigneeName: "Min"),
+        ])
+        #expect(lines.first == "### 김하늘")
+        #expect(lines.contains("- [ ] 견적서 보내기 (마감 금요일 · 1:00)"))
+        let unowned = lines.firstIndex(of: "### 담당 확인 필요")!
+        #expect(unowned > lines.firstIndex(of: "### Min")!)
     }
 }

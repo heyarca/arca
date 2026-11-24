@@ -7,7 +7,7 @@ public enum NoteStyle: String, Codable, Sendable, CaseIterable {
 }
 
 public struct MeetingNotes: Sendable, Codable {
-    public struct ActionItem: Sendable, Codable {
+    public struct ActionItem: Sendable, Codable, Equatable {
         public var id: UUID?
         public var text: String
         public var assigneeName: String?
@@ -18,6 +18,12 @@ public struct MeetingNotes: Sendable, Codable {
         public var dueText: String?
         public var todoTaskUID: String?
         public var calendarEventID: String?
+        /// Transcript times (seconds) of the lines the item rests on — the request
+        /// and the acceptance. Empty on notes written before evidence was asked for.
+        public var evidence: [TimeInterval]?
+        /// True when the owner could not be confirmed from the transcript: the
+        /// item is shown as "담당 확인 필요" rather than under a guessed name.
+        public var needsOwner: Bool?
 
         public var isLinked: Bool {
             todoTaskUID != nil || calendarEventID != nil
@@ -34,7 +40,8 @@ public struct MeetingNotes: Sendable, Codable {
         }
 
         public init(id: UUID? = nil, text: String, assigneeName: String? = nil, due: Date? = nil,
-                    dueText: String? = nil, todoTaskUID: String? = nil, calendarEventID: String? = nil) {
+                    dueText: String? = nil, todoTaskUID: String? = nil, calendarEventID: String? = nil,
+                    evidence: [TimeInterval]? = nil, needsOwner: Bool? = nil) {
             self.id = id
             self.text = text
             self.assigneeName = assigneeName
@@ -42,6 +49,8 @@ public struct MeetingNotes: Sendable, Codable {
             self.dueText = dueText
             self.todoTaskUID = todoTaskUID
             self.calendarEventID = calendarEventID
+            self.evidence = evidence
+            self.needsOwner = needsOwner
         }
     }
 
