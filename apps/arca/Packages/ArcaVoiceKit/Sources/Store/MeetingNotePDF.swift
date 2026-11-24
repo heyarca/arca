@@ -49,17 +49,19 @@ public enum MeetingNotePDF {
         return out as Data
     }
 
-    /// Lines of the plain text that are section titles (decisions, action
-    /// items, one per person) — drawn bold.
+    /// Lines of the plain text that are section titles — drawn bold. Read off
+    /// the markdown itself: a `#` heading, or a line that is wholly `**bold**`
+    /// (how the summarizer writes topic headings), as plain text renders them.
     static func sectionTitles(_ content: MeetingNoteMarkdown.Content) -> Set<String> {
-        var titles: Set<String> = [L("결정사항", "Decisions"), L("액션 아이템", "Action items"),
-                                   L("담당 확인 필요", "Owner to confirm")]
-        for item in content.actionItemDetails ?? [] {
-            if let name = item.assigneeName, !name.isEmpty { titles.insert(name) }
-        }
-        for line in content.summary.components(separatedBy: "\n") where line.hasPrefix("#") {
-            titles.insert(line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: "**", with: ""))
+        var titles: Set<String> = []
+        for raw in MeetingNoteMarkdown.clipboardNote(content).components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#") {
+                titles.insert(MeetingNoteMarkdown.convert(line, slack: false))
+            } else if line.count > 4, line.hasPrefix("**"), line.hasSuffix("**"),
+                      !line.dropFirst(2).dropLast(2).contains("**") {
+                titles.insert(String(line.dropFirst(2).dropLast(2)))
+            }
         }
         return titles
     }
