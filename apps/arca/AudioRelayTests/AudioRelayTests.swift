@@ -142,7 +142,7 @@ import ArcaVoiceKit
                                save: (() throws -> Void)? = nil) async {
             do {
                 let staged = try await AudioDownloadTransaction.stage(names: names, into: directory, pull: pull)
-                try SessionAudioDownloadCommit.install(staged, for: record, save: save ?? { try container.mainContext.save() })
+                try SessionAudioDownloadCommit.install(staged, for: record, save: save ?? { try self.container.mainContext.save() })
                 done = true
             } catch {
                 done = false
