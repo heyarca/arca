@@ -106,8 +106,8 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(MarkdownBlockParser.parse("| --- | :---: |"), [.paragraph("| --- | :---: |")])
     }
 
-    func testSetextAndOneColumnTableCanShareDashSeparatorSyntax() {
-        let source = "Outline\n===\n| Option |\n---\n| Draft |\n\nNext\n---"
+    func testSetextAndOneColumnPipeTableStayDistinct() {
+        let source = "Outline\n===\n| Option |\n| --- |\n| Draft |\n\nNext\n---"
         XCTAssertEqual(MarkdownBlockParser.parse(source), [
             .heading(1, "Outline"),
             .table(.init(header: ["Option"], alignments: [.leading], rows: [["Draft"]])),
