@@ -329,8 +329,21 @@ struct SessionDetailView: View {
 
     private var macNoteMenu: some View {
         ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions")) {
-            Button(L("회의록 복사", "Copy notes")) {
-                ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
+            Menu(L("회의록 복사", "Copy notes")) {
+                Button(L("슬랙용", "For Slack")) {
+                    ArcaClipboard.copy(SessionClipboardText.text(for: session, as: .slack))
+                }
+                Button(L("일반 텍스트 (기호 없이)", "Plain text (no symbols)")) {
+                    ArcaClipboard.copy(SessionClipboardText.text(for: session, as: .plain))
+                }
+                Button(L("마크다운", "Markdown")) {
+                    ArcaClipboard.copy(SessionClipboardText.text(for: session, as: .markdown))
+                }
+            }
+            if let pdf = exportCache.pdf(for: session) {
+                ShareLink(item: pdf) {
+                    Label(L("PDF로 보내기", "Share as PDF"), systemImage: "doc.richtext")
+                }
             }
             Button(action: sendNow) {
                 Label(quickSendLabel, systemImage: "paperplane")
@@ -408,7 +421,7 @@ struct SessionDetailView: View {
                 ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask Arca about this"), desktop: true) {
                     showingMeetingChat = true
                 }
-                ShareLink(item: SessionClipboardText.markdown(for: session)) {
+                ShareLink(item: SessionClipboardText.text(for: session, as: .plain)) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 16.5, weight: .medium))
                         .offset(y: -0.5)
@@ -836,7 +849,8 @@ struct SessionDetailView: View {
 
     #if os(iOS)
     @ViewBuilder private var actionChips: some View {
-            CopyButton(text: { SessionClipboardText.markdown(for: session) },
+            // Phones paste into messengers and mail, which show markdown symbols literally.
+            CopyButton(text: { SessionClipboardText.text(for: session, as: .plain) },
                        title: L("회의록 복사", "Copy notes"))
                 .actionChip()
             CopyButton(text: { SessionClipboardText.transcript(for: session) },
@@ -844,11 +858,17 @@ struct SessionDetailView: View {
                 .actionChip()
                 .disabled(session.segments.isEmpty)
 
-            ShareLink(item: SessionClipboardText.markdown(for: session)) {
+            ShareLink(item: SessionClipboardText.text(for: session, as: .plain)) {
                 Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
             }
             .actionChip()
             .disabled(meetingNotes == nil)
+            if let pdf = exportCache.pdf(for: session) {
+                ShareLink(item: pdf) {
+                    Label("PDF", systemImage: "doc.richtext")
+                }
+                .actionChip()
+            }
 
     }
 
@@ -1338,6 +1358,18 @@ private final class TranscriptExportCache {
         key = currentKey
         cached = (markdown, plainText)
         return cached
+    }
+
+    private var pdfKey = ""
+    private var cachedPDF: URL?
+
+    /// The notes PDF, rebuilt only when the session changes — not on every render.
+    func pdf(for session: RecordingSession) -> URL? {
+        let currentKey = "\(session.title)|\(session.updatedAt.timeIntervalSince1970)|\(session.note?.summaryMarkdown?.count ?? 0)"
+        if currentKey == pdfKey { return cachedPDF }
+        pdfKey = currentKey
+        cachedPDF = SessionClipboardText.pdf(for: session)
+        return cachedPDF
     }
 }
 

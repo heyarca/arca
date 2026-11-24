@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import CoreGraphics
 @testable import Diarize
 @testable import ArcaVoiceKit
 @testable import Intelligence
@@ -257,5 +258,53 @@ private struct FakeDiarizer: VoiceDiarizer {
         #expect(lines.contains("- [ ] 견적서 보내기 (마감 금요일 · 1:00)"))
         let unowned = lines.firstIndex(of: "### 담당 확인 필요")!
         #expect(unowned > lines.firstIndex(of: "### Min")!)
+    }
+}
+
+@Suite struct NoteFormatTests {
+    private var content: MeetingNoteMarkdown.Content {
+        var c = MeetingNoteMarkdown.Content(
+            title: "주간 제품 회의",
+            date: Date(timeIntervalSince1970: 1_795_000_000),
+            summary: "## 요약\n**출시일**을 정했어요. 자세한 건 [문서](https://example.com/doc) 참고.\n- `베타` 일정 _확정_",
+            decisions: ["다음 주 금요일 출시"],
+            durationSeconds: 1800)
+        c.actionItemDetails = [MeetingNotes.ActionItem(text: "릴리스 노트 쓰기", assigneeName: "김하늘", dueText: "금요일")]
+        return c
+    }
+
+    @Test func plainHasNoMarkupSymbols() {
+        let plain = MeetingNoteMarkdown.render(content, as: .plain)
+        for symbol in ["#", "**", "- [ ]", "`", "](", "_확정_"] { #expect(!plain.contains(symbol), "\(symbol)") }
+        #expect(plain.contains("출시일을 정했어요"))
+        #expect(plain.contains("문서 (https://example.com/doc)"))
+        #expect(plain.contains("• 릴리스 노트 쓰기 (마감 금요일)"))
+        #expect(plain.hasPrefix("주간 제품 회의"))
+    }
+
+    @Test func slackUsesMrkdwn() {
+        let slack = MeetingNoteMarkdown.render(content, as: .slack)
+        #expect(!slack.contains("#"))
+        #expect(!slack.contains("**"))
+        #expect(slack.hasPrefix("*주간 제품 회의*"))
+        #expect(slack.contains("*출시일*을"))
+        #expect(slack.contains("<https://example.com/doc|문서>"))
+        #expect(slack.contains("☐ 릴리스 노트 쓰기"))
+    }
+
+    @Test func markdownIsTheBuilderOutput() {
+        #expect(MeetingNoteMarkdown.render(content, as: .markdown) == MeetingNoteMarkdown.clipboardNote(content))
+    }
+}
+
+@Suite struct NotePDFTests {
+    @Test func rendersAMultiPagePDF() throws {
+        var c = MeetingNoteMarkdown.Content(title: "긴 회의", date: Date(timeIntervalSince1970: 1_795_000_000),
+                                            summary: String(repeating: "## 주제\n가상의 회의 내용 한 줄입니다.\n", count: 120))
+        c.actionItemDetails = [MeetingNotes.ActionItem(text: "가상 할 일", assigneeName: "김하늘")]
+        let data = MeetingNotePDF.data(c)
+        #expect(data.starts(with: Data("%PDF".utf8)))
+        let doc = try #require(CGPDFDocument(CGDataProvider(data: data as CFData)!))
+        #expect(doc.numberOfPages >= 2)
     }
 }

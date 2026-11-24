@@ -118,6 +118,12 @@ struct MacMarkdownCopyButton: View {
 /// the clipboard, the vault and the daily digest can't drift apart.
 enum SessionClipboardText {
     static func markdown(for session: RecordingSession) -> String {
+        text(for: session, as: .markdown)
+    }
+
+    /// The note in the shape of where it's going: markdown (Notion, Obsidian),
+    /// Slack mrkdwn, or plain text with no symbols (mail, messengers, PDF).
+    static func text(for session: RecordingSession, as format: MeetingNoteFormat) -> String {
         guard let note = session.note,
               let summary = note.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
               !summary.isEmpty else {
@@ -134,7 +140,29 @@ enum SessionClipboardText {
             durationSeconds: session.duration)
         // Shared notes are read by the people the to-dos went to: group them by person.
         content.actionItemDetails = MeetingNoteMarkdown.decodeActionItemDetails(from: note.actionItemsJSON)
-        return MeetingNoteMarkdown.clipboardNote(content)
+        return MeetingNoteMarkdown.render(content, as: format)
+    }
+
+    /// The notes as an A4 PDF in a temporary file, for the share sheet. Nil
+    /// until the session has a summary.
+    static func pdf(for session: RecordingSession) -> URL? {
+        guard let note = session.note,
+              let summary = note.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !summary.isEmpty else { return nil }
+        var content = MeetingNoteMarkdown.Content(
+            title: session.title, date: session.createdAt, summary: summary,
+            decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
+            actionItems: MeetingNoteMarkdown.decodeActionItems(from: note.actionItemsJSON),
+            durationSeconds: session.duration)
+        content.actionItemDetails = MeetingNoteMarkdown.decodeActionItemDetails(from: note.actionItemsJSON)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(session.transcriptFileStem) 회의록.pdf")
+        do {
+            try MeetingNotePDF.data(content).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     static func transcript(for session: RecordingSession) -> String {

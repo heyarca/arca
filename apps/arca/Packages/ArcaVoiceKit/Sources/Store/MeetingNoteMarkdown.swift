@@ -227,3 +227,94 @@ public enum MeetingNoteMarkdown {
         return formatter.string(from: date)
     }
 }
+
+/// The same meeting note for the three places people paste it.
+///
+/// - `.markdown`: Obsidian, Notion, GitHub — `#` headings, `- [ ]` tasks.
+/// - `.slack`: Slack's mrkdwn — `*bold*` (one star), `•` bullets, no `#`, no
+///   checkboxes, links as `<url|text>`. Slack shows `##` and `**` literally.
+/// - `.plain`: email bodies, messengers, PDFs — no markup symbols at all.
+///   Headings become their own line, bold disappears, links become "text (url)".
+public enum MeetingNoteFormat: String, Sendable, CaseIterable {
+    case markdown, slack, plain
+}
+
+extension MeetingNoteMarkdown {
+    public static func render(_ content: Content, as format: MeetingNoteFormat,
+                              calendar: Calendar = .current) -> String {
+        let markdown = clipboardNote(content, calendar: calendar)
+        switch format {
+        case .markdown: return markdown
+        case .slack: return convert(markdown, slack: true)
+        case .plain: return convert(markdown, slack: false)
+        }
+    }
+
+    /// Line-by-line conversion of the builder's own markdown (and the model's
+    /// summary markdown inside it). Not a general markdown parser: it handles
+    /// the constructs ARCA writes — headings, bullets, task boxes, bold,
+    /// italics, inline code, links.
+    static func convert(_ markdown: String, slack: Bool) -> String {
+        var out: [String] = []
+        for raw in markdown.components(separatedBy: "\n") {
+            var line = raw
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let indent = String(line.prefix { $0 == " " })
+            if let heading = headingText(trimmed) {
+                let text = inline(heading, slack: slack)
+                // A blank line before a section keeps plain text readable.
+                if !(out.last ?? "").isEmpty, !out.isEmpty { out.append("") }
+                out.append(slack ? "*\(stripStars(text))*" : text)
+                continue
+            }
+            if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
+                let done = !trimmed.hasPrefix("- [ ] ")
+                let body = inline(String(trimmed.dropFirst(6)), slack: slack)
+                line = indent + (slack ? (done ? "☑ " : "☐ ") : (done ? "✓ " : "• ")) + body
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
+                line = indent + "• " + inline(String(trimmed.dropFirst(2)), slack: slack)
+            } else if trimmed == "---" || trimmed == "***" {
+                line = ""
+            } else {
+                line = inline(line, slack: slack)
+            }
+            out.append(line)
+        }
+        // Collapse runs of blank lines.
+        var collapsed: [String] = []
+        for line in out where !(line.isEmpty && (collapsed.last ?? "").isEmpty) { collapsed.append(line) }
+        return collapsed.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func headingText(_ line: String) -> String? {
+        guard line.hasPrefix("#") else { return nil }
+        let hashes = line.prefix { $0 == "#" }
+        guard hashes.count <= 6, line.dropFirst(hashes.count).first == " " else { return nil }
+        return String(line.dropFirst(hashes.count + 1)).trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func stripStars(_ s: String) -> String {
+        s.replacingOccurrences(of: "*", with: "")
+    }
+
+    private static func inline(_ text: String, slack: Bool) -> String {
+        var s = text
+        // Links first, so their brackets aren't touched by the other rules.
+        s = replace(#"\[([^\]]+)\]\((https?://[^)\s]+)\)"#, in: s, with: slack ? "<$2|$1>" : "$1 ($2)")
+        // Bold: **x** / __x__ → *x* (Slack) or x.
+        s = replace(#"\*\*(.+?)\*\*"#, in: s, with: slack ? "*$1*" : "$1")
+        s = replace(#"__(.+?)__"#, in: s, with: slack ? "*$1*" : "$1")
+        // Italics: _x_ stays in Slack; a single *x* would read as bold there.
+        if !slack {
+            s = replace(#"(?<![\w*])\*(?!\s)([^*]+?)(?<!\s)\*(?![\w*])"#, in: s, with: "$1")
+            s = replace(#"(?<!\w)_(?!\s)([^_]+?)(?<!\s)_(?!\w)"#, in: s, with: "$1")
+            s = replace(#"`([^`]+)`"#, in: s, with: "$1")
+        }
+        return s
+    }
+
+    private static func replace(_ pattern: String, in s: String, with template: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return s }
+        return re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
+    }
+}
