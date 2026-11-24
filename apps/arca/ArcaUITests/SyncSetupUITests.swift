@@ -77,6 +77,21 @@ final class SyncSetupUITests: XCTestCase {
         shot("ios-00-all-settings-sync-row")
     }
 
+    func testBuildWithoutClientIDDoesNotOfferAuthorization() {
+        launch("unconfigured-build")
+        openSyncSettings()
+        XCTAssertTrue(text("GitHub setup unavailable"))
+        XCTAssertFalse(app.buttons["sync.connect"].exists)
+
+        app.terminate()
+        launch("unconfigured-build", step: "authorize")
+        XCTAssertTrue(text("GitHub setup unavailable"))
+        XCTAssertFalse(app.buttons["sync.authorize"].exists)
+        let close = element("sync.unavailable.close")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    }
+
     func testFreshSetupExplainsDataAndConfirmsRepository() {
         launch("fresh")
         openSyncSettings()

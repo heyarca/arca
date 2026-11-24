@@ -42,7 +42,7 @@ final class SyncCenter {
     private(set) var transfers: [String: AudioAvailability.TransferOutcome] = [:]
 
     private(set) var connectionRevision = 0
-    @ObservationIgnored private var storageIdentity: StorageIdentity?
+    private var storageIdentity: StorageIdentity?
     @ObservationIgnored private var flowRevision = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
 
@@ -68,7 +68,9 @@ final class SyncCenter {
         }
     }
     @ObservationIgnored private(set) var store = SyncConnectionStore()
-    @ObservationIgnored private(set) var client: GitHubSyncClient
+    private var client: GitHubSyncClient
+
+    var canAuthorize: Bool { client.clientID != nil }
 
     @ObservationIgnored private var fixtureAccountID: String?
 
@@ -94,7 +96,10 @@ final class SyncCenter {
     /// and the Authorize step says so instead of pretending.
     static var bundledClientID: String? {
         (Bundle.main.object(forInfoDictionaryKey: "ArcaGitHubAppClientID") as? String)
-            .flatMap { $0.isEmpty || $0.hasPrefix("$(") ? nil : $0 }
+            .flatMap { id in
+                guard !id.isEmpty, id == id.trimmingCharacters(in: .whitespacesAndNewlines), !id.hasPrefix("$(") else { return nil }
+                return id
+            }
     }
 
     static var deviceName: String {
@@ -203,18 +208,19 @@ final class SyncCenter {
 
     // MARK: Flow
 
+    var setupEntry: Step {
+        switch status {
+        case .notConfigured: return storageIdentity?.token != nil ? .repository : .authorize
+        case .needsAuthorization: return .authorize
+        case .wrongRepo, .readOnly, .publicRepoRefused: return .repository
+        case .offline, .connected: return .done
+        }
+    }
+
     func beginSetup(from entry: Step? = nil) {
         refresh()
         problem = nil
-        if let entry { step = entry }
-        else {
-            switch status {
-            case .notConfigured: step = store.hasToken(accountId: accountId) ? .repository : .authorize
-            case .needsAuthorization: step = .authorize
-            case .wrongRepo, .readOnly, .publicRepoRefused: step = .repository
-            case .offline, .connected: step = .done
-            }
-        }
+        step = entry ?? setupEntry
         if step == .repository { Task { await chooseRepository() } }
         showingSetup = true
     }

@@ -84,7 +84,7 @@ struct SyncFixture {
 
         let session = server.session()
         GitHubRelay.transport = (GitHubMockServer.api, session)
-        let client = GitHubSyncClient(clientID: "Iv1.fixture",
+        let client = GitHubSyncClient(clientID: scenario == "unconfigured-build" ? nil : "Iv1.fixture",
                                       endpoints: .init(api: GitHubMockServer.api, web: GitHubMockServer.web),
                                       session: session)
         return SyncFixture(store: store, client: client, server: server, scenario: scenario)

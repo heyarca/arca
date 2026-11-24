@@ -27,6 +27,14 @@ enum SyncCopy {
         }
     }
 
+    static var authorizationUnavailable: String {
+        L("GitHub 연결을 지원하지 않아요", "GitHub setup unavailable")
+    }
+
+    static var authorizationUnavailableDetail: String {
+        L("GitHub 동기화를 지원하는 버전을 사용해 주세요.", "Use a build that supports GitHub sync.")
+    }
+
     /// User-facing setup problem; the error never echoes a server response.
     static func short(_ problem: GitHubSyncError) -> String {
         switch problem {
@@ -175,12 +183,12 @@ extension EnvironmentValues {
     @Entry var syncHero: SyncHeroPet?
 }
 
-/// One headline, an optional note, optional content, then one button
+/// One headline, an optional note, optional content, then an optional button
 /// pinned to the bottom with at most one text link under it.
 struct SyncPage<Accessory: View, Link: View>: View {
     let title: String
     var subtitle: String?
-    let button: String
+    let button: String?
     var buttonMark: SyncButtonMark? = nil
     let buttonID: String
     var busy = false
@@ -216,8 +224,10 @@ struct SyncPage<Accessory: View, Link: View>: View {
             .padding(.top, 68)
             Spacer(minLength: 12)
             // Equal air above and below the group; the CTA sits on the bottom edge.
-            SyncPrimaryButton(title: button, mark: buttonMark, busy: busy, enabled: enabled, action: action)
-                .accessibilityIdentifier(buttonID)
+            if let button {
+                SyncPrimaryButton(title: button, mark: buttonMark, busy: busy, enabled: enabled, action: action)
+                    .accessibilityIdentifier(buttonID)
+            }
             link().frame(minHeight: 44).padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
@@ -225,7 +235,7 @@ struct SyncPage<Accessory: View, Link: View>: View {
 }
 
 extension SyncPage where Link == EmptyView {
-    init(title: String, subtitle: String? = nil, button: String, buttonMark: SyncButtonMark? = nil, buttonID: String,
+    init(title: String, subtitle: String? = nil, button: String?, buttonMark: SyncButtonMark? = nil, buttonID: String,
          busy: Bool = false, enabled: Bool = true, action: @escaping () -> Void,
          @ViewBuilder accessory: @escaping () -> Accessory) {
         self.init(title: title, subtitle: subtitle, button: button, buttonMark: buttonMark, buttonID: buttonID,
@@ -297,9 +307,11 @@ struct SyncSettingsView: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
-                SyncPage(title: SyncCopy.headline(center.status),
-                         button: primary.title, buttonID: primary.id, busy: center.busy == .verifying,
-                         action: primary.action) {
+                let primary = self.primary
+                SyncPage(title: primary == nil ? SyncCopy.authorizationUnavailable : SyncCopy.headline(center.status),
+                         subtitle: primary == nil ? SyncCopy.authorizationUnavailableDetail : nil,
+                         button: primary?.title, buttonID: primary?.id ?? "", busy: center.busy == .verifying,
+                         action: primary?.action ?? {}) {
                     if let repo = center.status.repository {
                         Text(repo).arcaTypography(size: 14, lineHeight: 18)
                             .foregroundStyle(ArcaTheme.dim)
@@ -336,7 +348,8 @@ struct SyncSettingsView: View {
 
     @State private var showingPair = false
 
-    private var primary: (title: String, id: String, action: () -> Void) {
+    private var primary: (title: String, id: String, action: () -> Void)? {
+        if !center.canAuthorize && center.setupEntry == .authorize { return nil }
         switch center.status.nextAction {
         case .connect: return (L("GitHub로 계속", "Continue with GitHub"), "sync.connect", { center.beginSetup() })
         case .reconnect: return (L("다시 연결", "Reconnect"), "sync.reconnect", { center.beginSetup(from: .authorize) })
@@ -617,7 +630,12 @@ struct SyncSetupFlow: View {
 
     // Connect
     @ViewBuilder private var authorize: some View {
-        if let code = center.deviceCode {
+        if !center.canAuthorize {
+            SyncPage(title: SyncCopy.authorizationUnavailable, subtitle: SyncCopy.authorizationUnavailableDetail,
+                     button: L("닫기", "Close"), buttonID: "sync.unavailable.close") {
+                dismiss()
+            } accessory: { EmptyView() }
+        } else if let code = center.deviceCode {
             // The one thing only the person can do: approve on GitHub.
             SyncPage(title: L("GitHub에서 승인해 주세요", "Approve on GitHub"),
                      button: L("GitHub 열기", "Open GitHub"), buttonID: "sync.openGitHub") {
