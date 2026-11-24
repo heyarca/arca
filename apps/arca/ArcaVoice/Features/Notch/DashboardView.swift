@@ -441,8 +441,7 @@ private struct GatewayUsagePill: View {
                     }
                 }
                 .arcaTypography(size: 12, lineHeight: 16)
-                .foregroundStyle(ArcaTheme.mute)
-                .opacity(best.isDimmed ? 0.55 : 1)
+                .foregroundStyle(best.isDimmed ? ArcaTheme.mute : ArcaTheme.dim)
             }
             if accounts.count > 1 {
                 Text(L("\(accounts.count)개", "\(accounts.count)"))
@@ -482,7 +481,8 @@ struct GatewayUsageDetails: View {
         }
         .padding(16)
         .frame(width: 340, alignment: .leading)
-        .foregroundStyle(ArcaTheme.ink).environment(\.colorScheme, .dark)
+        .foregroundStyle(ArcaTheme.ink)
+        .background(ArcaTheme.surface2, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var time: String {
@@ -491,19 +491,22 @@ struct GatewayUsageDetails: View {
     }
 
     private func row(_ account: GatewayUsage.Account, order: Int) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let isSecondary = account.isDimmed && !account.needsReauth
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text("\(order)").arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
                     .foregroundStyle(ArcaTheme.mute).frame(width: 14, alignment: .leading)
                 Text(account.label).arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                    .foregroundStyle(isSecondary ? ArcaTheme.dim : ArcaTheme.ink)
                 if account.needsReauth {
                     Circle().fill(Color.red).frame(width: 6, height: 6)
                     Text(L("재로그인 필요", "Sign in again"))
-                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(Color.red)
+                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold).foregroundStyle(ArcaTheme.o1)
                 }
                 Spacer(minLength: 0)
                 Text(freshness(account.freshness))
-                    .arcaTypography(size: 11, lineHeight: 14).foregroundStyle(ArcaTheme.mute)
+                    .arcaTypography(size: 11, lineHeight: 14)
+                    .foregroundStyle(account.freshness == .stale ? ArcaTheme.o1 : ArcaTheme.mute)
             }
             Group {
                 Text([GatewayUsage.usageLine(account), GatewayUsage.resetLine(account, now: now)]
@@ -512,10 +515,10 @@ struct GatewayUsageDetails: View {
                     Text(L("사용량 업데이트 실패", "Usage refresh failed")).foregroundStyle(ArcaTheme.o1)
                 }
             }
-            .arcaTypography(size: 12, lineHeight: 16).foregroundStyle(ArcaTheme.dim)
+            .arcaTypography(size: 12, lineHeight: 16)
+            .foregroundStyle(isSecondary ? ArcaTheme.mute : ArcaTheme.dim)
             .padding(.leading, 20)
         }
-        .opacity(account.isDimmed && !account.needsReauth ? 0.55 : 1)
     }
 
     private func freshness(_ value: GatewayUsage.Freshness) -> String {
