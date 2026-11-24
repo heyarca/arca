@@ -58,7 +58,8 @@ enum ChatTaskPreviews {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "-arcaChatPreview"), args.indices.contains(index + 1) else { return }
         let mode = args[index + 1]
-        guard ["empty", "short", "long", "markdown", "dated", "recording", "recording-missing"].contains(mode), chat.messages.isEmpty else { return }
+        guard ["empty", "short", "long", "markdown", "markdown-tables", "dated", "recording", "recording-missing"].contains(mode),
+              chat.messages.isEmpty else { return }
         var entries: [ChatLogEntry] = []
         func entry(_ role: String, _ text: String, tasks: [UUID] = []) -> ChatLogEntry {
             ChatLogEntry(role: role, text: text, conversationId: chat.conversationId, taskUIDs: tasks)
@@ -83,7 +84,10 @@ enum ChatTaskPreviews {
             entries.append(entry("user", "Show the summary and next steps"))
             entries.append(entry("assistant", "Here is [the source](https://example.com)."))
             entries.append(entry("assistant", markdownFixture))
-        } else if mode != "empty" {
+        } else if mode == "markdown-tables", SidebarFixtureMode.isActive {
+            entries.append(entry("user", "가상 캠핑 코스를 비교해 줘."))
+            entries.append(entry("assistant", markdownTablesFixture))
+        } else if mode != "empty", mode != "markdown-tables" {
             let task = TodoTask(title: "Follow-up email", actionKind: .send, source: "chat:preview")
             task.state = ProcessInfo.processInfo.arguments.contains("-arcaChatCompletedTask") ? .done : .needsUser
             task.resultMarkdown = "Please review the contract draft by Friday and send the recap."
@@ -150,6 +154,21 @@ enum ChatTaskPreviews {
     let ready = true
     ```
     """
+
+    private static let markdownTablesFixture = #"""
+    가상의 두 캠핑 코스를 **이동과 준비물**로 비교했어요.
+
+    | 코스 | 특징 |
+    | :--- | :--- |
+    | **솔숲 길** | 완만한 오솔길이라 처음 걷는 사람도 천천히 둘러보기 좋아요. |
+    | 바람 언덕 | [코스 안내](https://camp.example.invalid) · 입구 `북쪽\|남쪽` |
+    | 출발지 | 코스 | 시간 | 준비물 | 도착지 |
+    | :--- | :--- | ---: | :---: | :--- |
+    | 안내소 | 솔숲 길 | 35분 | 물 | 솔숲 쉼터 |
+    | 주차장 | 바람 언덕 | 50분 | 모자 | 바람 전망대 |
+
+    길이 젖었다면 **솔숲 길**을 추천해요.
+    """#
 
     private static func user(_ text: String) -> ChatMessage {
         ChatMessage(role: .user, parts: [.text(text)])

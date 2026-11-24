@@ -296,6 +296,113 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(MarkdownInlineParser.parse("`code\nmore`")), "code more")
     }
 
+    func testTablesKeepAdjacentHeadersAndProseInOrder() {
+        let source = """
+        가상 산책 계획을 비교해요.
+        | 코스 | 위치 | 시간 |
+        | :--- | :---: | ---: |
+        | 솔숲 | 북쪽 | 20분 |
+        | 강변 | 남쪽 | 35분 |
+        준비 | 추천
+        ----- | -----
+        모자 | 챙기기
+        다음에는 공원을 살펴봐요.
+        """
+        let first = MarkdownBlockParser.Table(header: ["코스", "위치", "시간"], alignments: [.leading, .center, .trailing],
+                                             rows: [["솔숲", "북쪽", "20분"], ["강변", "남쪽", "35분"]])
+        let second = MarkdownBlockParser.Table(header: ["준비", "추천"], alignments: [.leading, .leading],
+                                              rows: [["모자", "챙기기"]])
+        XCTAssertEqual(MarkdownBlockParser.parse(source), [
+            .paragraph("가상 산책 계획을 비교해요."), .table(first), .table(second), .paragraph("다음에는 공원을 살펴봐요.")
+        ])
+        let lead = try! XCTUnwrap(MarkdownBlockParser.leadingParagraph(source))
+        XCTAssertEqual(lead.paragraph, "가상 산책 계획을 비교해요.")
+        XCTAssertEqual(MarkdownBlockParser.parse(lead.remainder), [.table(first), .table(second), .paragraph("다음에는 공원을 살펴봐요.")])
+        XCTAssertNil(MarkdownBlockParser.leadingParagraph(lead.remainder))
+    }
+
+    func testTableCellsUseInlineFormattingAndOnlySafeLinks() throws {
+        let source = #"""
+        | 내용 | 예시 |
+        | --- | --- |
+        | **솔숲.**은 | ``a`b|c``과 `오전\|오후` |
+        | 연필\|펜 | [지도](https://example.test/map) [가짜](javascript:alert) ![장식](https://example.test/a.png) |
+        """#
+        guard case .table(let table) = try XCTUnwrap(MarkdownBlockParser.parse(source).first) else { return XCTFail() }
+        XCTAssertEqual(table.rows[0], ["**솔숲.**은", "``a`b|c``과 `오전|오후`"])
+        XCTAssertEqual(table.rows[1][0], #"연필\|펜"#)
+        let compact = MarkdownInlineParser.compact(source)
+        XCTAssertEqual(text(compact), "내용 예시 솔숲.은 a`b|c과 오전|오후 연필|펜 지도 가짜 장식")
+        XCTAssertTrue(compact.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        XCTAssertTrue(compact.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertEqual(compact.runs.compactMap { $0.link?.absoluteString }, ["https://example.test/map"])
+        XCTAssertTrue(compact.runs.allSatisfy { $0.imageURL == nil })
+    }
+
+    func testRaggedAndStreamingRowsPreserveStableTableShape() {
+        let prefix = " | 항목 | 안내 |\r\n | --- | --- |"
+        let header = ["항목", "안내"]
+        let alignments: [MarkdownBlockParser.Table.Alignment] = [.leading, .leading]
+        XCTAssertEqual(MarkdownBlockParser.parse(String(prefix.dropLast(6))).count, 1)
+        guard case .paragraph = MarkdownBlockParser.parse(String(prefix.dropLast(6))).first else { return XCTFail() }
+        XCTAssertEqual(MarkdownBlockParser.parse(prefix), [.table(.init(header: header, alignments: alignments, rows: []))])
+        for (line, expected) in [
+            ("|", [""]),
+            ("| 산책", ["산책"]),
+            ("| 산책 | `준", ["산책", "`준"]),
+            ("| 산책 | `준|비`", ["산책", "`준|비`"]),
+            ("| 산책 | | 초과 |", ["산책", ""]),
+        ] {
+            XCTAssertEqual(MarkdownBlockParser.parse(prefix + "\r\n" + line), [
+                .table(.init(header: header, alignments: alignments, rows: [expected]))
+            ])
+        }
+        XCTAssertEqual(MarkdownBlockParser.parse("| 메모 |\n| --- |\n| 확인 |"), [
+            .table(.init(header: ["메모"], alignments: [.leading], rows: [["확인"]]))
+        ])
+    }
+
+    func testAValidSeparatorAndStructuralPipesAreRequired() {
+        for value in [
+            "Use A | B in prose.",
+            "| A | B |\n| : | --- |",
+            "| A | B |\n| --- |",
+            "| A | B |\n| --- | = |",
+            #"A \| B"# + "\n--- | ---",
+            "`a|b`\n| --- |",
+        ] {
+            XCTAssertEqual(MarkdownBlockParser.parse(value), [.paragraph(value)])
+        }
+        let source = "| A | B |\n| --- | --- |\n| x | y |"
+        XCTAssertEqual(MarkdownBlockParser.parse("```\n\(source)\n```"), [.code(language: nil, code: source)])
+        XCTAssertEqual(MarkdownBlockParser.parse("    \(source.replacingOccurrences(of: "\n", with: "\n    "))").count, 1)
+        let blocks = MarkdownBlockParser.parse(source + "\n# Keep | heading\n- keep | list\n> keep | quote")
+        XCTAssertEqual(Array(blocks.dropFirst()), [.heading(1, "Keep | heading"), .bullets(["keep | list"]), .quote("keep | quote")])
+    }
+
+    func testTableSearchMatchesCellLabelsButNotMarkupOrDestinations() throws {
+        var index = SearchIndex()
+        let rows = [SearchRow(id: 1, title: "Route", summary: "| 지역 | 추천 |\n| --- | --- |\n| 풀밭 | [산책길](https://example.test/internal-target) |")]
+        index.retain([1])
+        index.merge(try SearchIndex.project(search(index, rows, "산책길").pending))
+        XCTAssertEqual(search(index, rows, "풀밭 산책길").matches.map(\.id), [1])
+        XCTAssertTrue(search(index, rows, "---").matches.isEmpty)
+        XCTAssertTrue(search(index, rows, "internal-target").matches.isEmpty)
+    }
+
+    func testCompactTablesProjectVisibleCellsInReadingOrder() {
+        let source = #"""
+        **가상 캠프**
+        | 지역 | 운영 |
+        | :--- | ---: |
+        | 산길 | [일정](https://example.test/hidden-target) |
+        | 숲길 | `오전\|오후` |
+        """#
+        let parsed = MarkdownInlineParser.compact(source, allowsLinks: false)
+        XCTAssertEqual(text(parsed), "가상 캠프 지역 운영 산길 일정 숲길 오전|오후")
+        XCTAssertTrue(parsed.runs.allSatisfy { $0.link == nil })
+    }
+
     func testHardBreakMarkersRenderOneBreak() {
         XCTAssertEqual(MarkdownBlockParser.parse("a  \nb"), [.paragraph("a\nb")])
         XCTAssertEqual(MarkdownBlockParser.parse("a\\\nb"), [.paragraph("a\nb")])

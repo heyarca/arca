@@ -417,6 +417,11 @@ struct WikiDocument: View {
                         .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: ArcaRadius.sm))
                 case .divider:
                     Rectangle().fill(ArcaTheme.pLine).frame(height: 1).padding(.vertical, 8)
+                case .table(let table):
+                    MarkdownTable(table: table, tint: ArcaTheme.pAccent,
+                                  headerSurface: ArcaTheme.pTint, rule: ArcaTheme.pLine)
+                        .arcaText(.document)
+                        .foregroundStyle(ArcaTheme.pInk)
                 }
             }
         }

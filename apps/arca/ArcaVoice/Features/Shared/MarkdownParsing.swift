@@ -86,6 +86,17 @@ enum MarkdownInlineParser {
                 result += value
             case .literal(let text): result += AttributedString(text)
             case .divider: result += AttributedString("—")
+            case .table(let table):
+                var hasCell = false
+                for row in [table.header] + table.rows {
+                    for cell in row {
+                        let value = parse(cell)
+                        guard !value.characters.isEmpty else { continue }
+                        if hasCell { result += AttributedString(" ") }
+                        result += value
+                        hasCell = true
+                    }
+                }
             }
         }
         if !allowsLinks {
@@ -322,6 +333,15 @@ struct MarkdownSearchIndex<Key: Hashable & Sendable> {
 
 /// A small block grammar for generated prose, not a full GFM document parser.
 enum MarkdownBlockParser {
+    struct Table: Equatable {
+        enum Alignment: Equatable { case leading, center, trailing }
+
+        let header: [String]
+        let alignments: [Alignment]
+        /// Rows can omit trailing empty cells; excess cells are ignored.
+        let rows: [[String]]
+    }
+
     enum Block: Equatable {
         case heading(Int, String)
         case paragraph(String)
@@ -331,6 +351,7 @@ enum MarkdownBlockParser {
         case code(language: String?, code: String)
         case literal(String)
         case divider
+        case table(Table)
     }
 
     static func parse(_ markdown: String) -> [Block] {
@@ -347,14 +368,22 @@ enum MarkdownBlockParser {
 
     private static func located(_ markdown: String) -> [(block: Block, lines: Range<Int>)] {
         let lines = markdown.components(separatedBy: "\n")
-        var blocks: [Block] = []
-        var ranges: [Range<Int>] = []
+        var blocks: [(block: Block, lines: Range<Int>)] = []
+        var paragraph: [String] = []
+        var paragraphStart = 0
         var index = 0
+
+        func flushParagraph(endingAt end: Int) {
+            guard !paragraph.isEmpty else { return }
+            blocks.append((.paragraph(paragraph.joined(separator: "\n")), paragraphStart..<end))
+            paragraph.removeAll(keepingCapacity: true)
+        }
+
         while index < lines.count {
             let start = index
-            let count = blocks.count
             let raw = lines[index]
             let line = raw.trimmingCharacters(in: .whitespaces)
+            let block: Block
             if let fence = fence(raw) {
                 var code: [String] = []
                 index += 1
@@ -363,14 +392,14 @@ enum MarkdownBlockParser {
                        end.count >= fence.count, end.rest.isEmpty { break }
                     code.append(lines[index]); index += 1
                 }
-                blocks.append(.code(language: fence.rest.isEmpty ? nil : fence.rest, code: code.joined(separator: "\n")))
+                block = .code(language: fence.rest.isEmpty ? nil : fence.rest, code: code.joined(separator: "\n"))
             } else if raw.hasPrefix("    ") || raw.hasPrefix("\t") {
                 var code = [raw]
                 while index + 1 < lines.count,
                       lines[index + 1].hasPrefix("    ") || lines[index + 1].hasPrefix("\t") {
                     index += 1; code.append(lines[index])
                 }
-                blocks.append(.code(language: nil, code: code.joined(separator: "\n")))
+                block = .code(language: nil, code: code.joined(separator: "\n"))
             } else if line.hasPrefix("\\[") || line.hasPrefix("$$") {
                 let closing = line.hasPrefix("\\[") ? "\\]" : "$$"
                 var source = [raw]
@@ -382,32 +411,29 @@ enum MarkdownBlockParser {
                         index += 1
                     }
                 }
-                blocks.append(.literal(source.joined(separator: "\n")))
+                block = .literal(source.joined(separator: "\n"))
             } else if line.isEmpty {
-                // Blank lines separate paragraphs even when both are plain text.
+                flushParagraph(endingAt: start)
                 index += 1
                 continue
             } else if ["---", "***", "___"].contains(line) {
-                blocks.append(.divider)
+                block = .divider
             } else if let heading = heading(line) {
-                blocks.append(.heading(heading.level, heading.text))
-            } else if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4,
-                      !line.dropFirst(2).dropLast(2).contains("**") {
-                blocks.append(.heading(3, String(line.dropFirst(2).dropLast(2))))
+                block = .heading(heading.level, heading.text)
             } else if isBullet(line) {
                 var items = [String(line.dropFirst(2))]
                 while index + 1 < lines.count, isBullet(lines[index + 1].trimmingCharacters(in: .whitespaces)),
                       !lines[index + 1].hasPrefix("    "), !lines[index + 1].hasPrefix("\t") {
                     index += 1; items.append(String(lines[index].trimmingCharacters(in: .whitespaces).dropFirst(2)))
                 }
-                blocks.append(.bullets(items))
+                block = .bullets(items)
             } else if let item = numbered(line) {
                 var items = [item.text]
                 while index + 1 < lines.count, let next = numbered(lines[index + 1].trimmingCharacters(in: .whitespaces)),
                       !lines[index + 1].hasPrefix("    "), !lines[index + 1].hasPrefix("\t") {
                     index += 1; items.append(next.text)
                 }
-                blocks.append(.numbered(start: item.start, items: items))
+                block = .numbered(start: item.start, items: items)
             } else if line.hasPrefix("> ") || line == ">" {
                 var quote = [String(line.dropFirst(min(2, line.count)))]
                 while index + 1 < lines.count, lines[index + 1].hasPrefix(">") {
@@ -415,23 +441,144 @@ enum MarkdownBlockParser {
                     guard next == ">" || next.hasPrefix("> ") else { break }
                     index += 1; quote.append(String(next.dropFirst(min(2, next.count))))
                 }
-                blocks.append(.quote(quote.joined(separator: "\n")))
+                block = .quote(quote.joined(separator: "\n"))
+            } else if let (header, alignments) = tableHeader(in: lines, at: index) {
+                var rows: [[String]] = []
+                index += 1 // Skip the alignment row.
+                while index + 1 < lines.count, let row = tableRow(lines[index + 1]),
+                      tableHeader(in: lines, at: index + 1, row: row) == nil {
+                    index += 1
+                    rows.append(row.count > header.count ? Array(row.prefix(header.count)) : row)
+                }
+                block = .table(Table(header: header, alignments: alignments, rows: rows))
+            } else if isBoldHeading(line) {
+                block = .heading(3, String(line.dropFirst(2).dropLast(2)))
             } else {
-                if index > 0, !lines[index - 1].trimmingCharacters(in: .whitespaces).isEmpty,
-                   case .paragraph(let previous) = blocks.last {
-                    // Authored line breaks inside a paragraph are kept as line breaks.
-                    blocks[blocks.count - 1] = .paragraph(withoutHardBreakMarker(previous) + "\n" + line)
-                } else { blocks.append(.paragraph(raw)) }
+                if paragraph.isEmpty {
+                    paragraphStart = start
+                    paragraph.append(raw)
+                } else {
+                    let last = paragraph.count - 1
+                    paragraph[last] = withoutHardBreakMarker(paragraph[last])
+                    paragraph.append(line)
+                }
+                index += 1
+                continue
             }
-            let consumed = min(index + 1, lines.count)
-            if blocks.count > count {
-                ranges.append(start..<consumed)
-            } else if let last = ranges.last {
-                ranges[ranges.count - 1] = last.lowerBound..<consumed
-            }
+            flushParagraph(endingAt: start)
+            blocks.append((block, start..<min(index + 1, lines.count)))
             index += 1
         }
-        return Array(zip(blocks, ranges)).map { (block: $0.0, lines: $0.1) }
+        flushParagraph(endingAt: lines.count)
+        return blocks
+    }
+
+    private static func tableHeader(in lines: [String], at index: Int, row: [String]? = nil)
+        -> (header: [String], alignments: [Table.Alignment])? {
+        guard index + 1 < lines.count, let separator = tableLine(lines[index + 1]),
+              separator.allSatisfy({ "|:- \t".contains($0) }),
+              let cells = pipeCells(separator),
+              let header = row ?? tableRow(lines[index]), cells.count == header.count else { return nil }
+        var alignments: [Table.Alignment] = []
+        for cell in cells {
+            let left = cell.first == ":"
+            let right = cell.last == ":"
+            let dashes = cell.dropFirst(left ? 1 : 0).dropLast(right ? 1 : 0)
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            alignments.append(right ? (left ? .center : .trailing) : .leading)
+        }
+        return (header, alignments)
+    }
+
+    private static func tableRow(_ raw: String) -> [String]? {
+        guard let line = tableLine(raw), line.contains("|"),
+              !line.hasPrefix("> "), !line.hasPrefix("$$"), !line.hasPrefix("\\["),
+              heading(line) == nil, !isBullet(line), numbered(line) == nil, fence(raw) == nil else { return nil }
+        return pipeCells(line)
+    }
+
+    private static func tableLine(_ raw: String) -> String? {
+        let indent = raw.prefix { $0 == " " || $0 == "\t" }
+        guard indent.count <= 3, !indent.contains("\t") else { return nil }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func pipeCells(_ line: String) -> [String]? {
+        guard line.contains("|") else { return nil }
+        let chars = Array(line)
+        let codeEnds = codeSpanEnds(chars)
+        var cells: [String] = []
+        var cell = ""
+        var lastPipe: Int?
+        var cursor = 0
+        while cursor < chars.count {
+            let char = chars[cursor]
+            if char == "\\", cursor + 1 < chars.count,
+               ["\\", "|", "`"].contains(chars[cursor + 1]) {
+                cell.append(contentsOf: chars[cursor...cursor + 1])
+                cursor += 2
+                continue
+            }
+            if char == "`" {
+                if let end = codeEnds[cursor] {
+                    appendTableCode(chars[cursor..<end], to: &cell)
+                    cursor = end
+                } else {
+                    // An unmatched run is literal; it must not swallow column boundaries.
+                    repeat { cell.append(chars[cursor]); cursor += 1 }
+                    while cursor < chars.count && chars[cursor] == "`"
+                }
+                continue
+            }
+            if char == "|" {
+                lastPipe = cursor
+                if cursor > 0 { cells.append(cell.trimmingCharacters(in: .whitespaces)); cell = "" }
+            } else { cell.append(char) }
+            cursor += 1
+        }
+        guard let lastPipe else { return nil }
+        if lastPipe < chars.count - 1 || cells.isEmpty { cells.append(cell.trimmingCharacters(in: .whitespaces)) }
+        return cells
+    }
+
+    /// Index matching backtick runs right-to-left so an input with unmatched
+    /// runs never makes the row scanner search the same suffix repeatedly.
+    private static func codeSpanEnds(_ chars: [Character]) -> [Int: Int] {
+        var ends: [Int: Int] = [:]
+        var nextRunEnd: [Int: Int] = [:]
+        var end = chars.count
+        while end > 0 {
+            guard chars[end - 1] == "`" else { end -= 1; continue }
+            var start = end - 1
+            while start > 0, chars[start - 1] == "`" { start -= 1 }
+            let length = end - start
+            ends[start] = nextRunEnd[length]
+            // An escaped first backtick can leave a shorter opening run.
+            if length > 1 { ends[start + 1] = nextRunEnd[length - 1] }
+            nextRunEnd[length] = end
+            end = start
+        }
+        return ends
+    }
+
+    /// CommonMark does not unescape within code. GFM does remove the table
+    /// escape for a pipe there, while literal backslashes are preserved.
+    private static func appendTableCode(_ code: ArraySlice<Character>, to cell: inout String) {
+        var backslashes = 0
+        for char in code {
+            if char == "\\" {
+                backslashes += 1
+                cell.append(char)
+                continue
+            }
+            if char == "|", backslashes % 2 == 1 { cell.removeLast() }
+            backslashes = 0
+            cell.append(char)
+        }
+    }
+
+    private static func isBoldHeading(_ line: String) -> Bool {
+        line.hasPrefix("**") && line.hasSuffix("**") && line.count > 4 && !line.dropFirst(2).dropLast(2).contains("**")
     }
 
     /// Two trailing spaces or a trailing backslash mark a hard break. The joined

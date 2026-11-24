@@ -149,6 +149,45 @@ final class ChatSidebarUITests: XCTestCase {
     }
 }
 
+/// Uses the real iPhone chat with an in-memory reply. No provider is called.
+final class MarkdownTableUITests: XCTestCase {
+    func testAdjacentTablesWrapAndScrollInsideChat() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-arcaUITestFixture", "-arcaChatPreview", "markdown-tables", "-appLanguage", "korean"]
+        app.launch()
+
+        let tables = app.descendants(matching: .any).matching(identifier: "markdown-table")
+        let feature = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "완만한 오솔길이라")).firstMatch
+        XCTAssertTrue(feature.waitForExistence(timeout: 15))
+        XCTAssertEqual(tables.count, 2)
+        let narrow = tables.element(boundBy: 0)
+        XCTAssertTrue(feature.isHittable)
+        XCTAssertGreaterThan(feature.frame.height, 25, "Long Korean text must wrap")
+        XCTAssertLessThanOrEqual(feature.frame.maxX, narrow.frame.maxX)
+        let code = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "북쪽|남쪽")).firstMatch
+        XCTAssertTrue(code.exists)
+        shot("tables-iphone-default")
+
+        let wide = tables.element(boundBy: 1)
+        let destination = app.staticTexts["바람 전망대"]
+        XCTAssertFalse(destination.isHittable)
+        let end = wide.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        let start = wide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        end.press(forDuration: 0.05, thenDragTo: start)
+        XCTAssertTrue(destination.isHittable, "The final column must be reachable by a horizontal swipe")
+        XCTAssertTrue(feature.isHittable, "Scrolling the wide table must not move the narrow one")
+        shot("tables-iphone-scrolled")
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
 /// Replaces Speech with a delayed final result but uses the real chat controls.
 final class VoiceTurnUITests: XCTestCase {
     private let scriptDelay = 8

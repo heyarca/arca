@@ -121,6 +121,8 @@ struct MarkdownText: View {
             CodeBlock(language: language, code: code)
         case .divider:
             Rectangle().fill(ArcaTheme.line2).frame(height: 1).padding(.vertical, 4)
+        case .table(let table):
+            MarkdownTable(table: table, tint: tint)
         }
     }
 
@@ -154,6 +156,109 @@ struct MarkdownInlineText: View {
             attributed[run.range].underlineStyle = .single
         }
         return attributed
+    }
+}
+
+/// Keeps a readable column width as the chat narrows or Dynamic Type grows.
+/// The viewport stays inside the text bubble even when the grid is wider.
+struct MarkdownTable: View {
+    let table: MarkdownBlockParser.Table
+    var tint: Color
+    var headerSurface: Color = ArcaTheme.ink.opacity(0.055)
+    var rule: Color = ArcaTheme.line
+    @ScaledMetric(relativeTo: .body) private var minimumColumnWidth = 100.0
+    private let ruleWidth = 1.0
+
+    private var minimumWidth: CGFloat { minimumColumnWidth * CGFloat(table.header.count) }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            VStack(spacing: 0) {
+                row(table.header, isHeader: true).background { headerSurface }
+                ForEach(table.rows.indices, id: \.self) { index in
+                    Rectangle().fill(rule).frame(height: ruleWidth).accessibilityHidden(true)
+                    row(table.rows[index], isHeader: false)
+                }
+            }
+            .containerRelativeFrame(.horizontal, alignment: .leading) { viewport, _ in
+                max(viewport, minimumWidth)
+            }
+            .overlay {
+                ColumnRules(count: table.header.count).stroke(rule, lineWidth: ruleWidth)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(rule, lineWidth: ruleWidth)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("표", "Table"))
+        .accessibilityIdentifier("markdown-table")
+    }
+
+    private func row(_ cells: [String], isHeader: Bool) -> some View {
+        TableRowLayout(columns: table.header.count, minimumWidth: minimumWidth) {
+            ForEach(cells.indices, id: \.self) { index in
+                let source = cells[index]
+                let alignment = table.alignments[index]
+                let horizontal: HorizontalAlignment = alignment == .center ? .center : alignment == .trailing ? .trailing : .leading
+                let text: TextAlignment = alignment == .center ? .center : alignment == .trailing ? .trailing : .leading
+                let content = source.isEmpty ? AttributedString() : MarkdownInlineParser.parse(source)
+                Text(MarkdownInlineText.styled(content, tint: tint))
+                    .fontWeight(isHeader ? .semibold : nil)
+                    .multilineTextAlignment(text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: Alignment(horizontal: horizontal, vertical: .top))
+                    .accessibilityAddTraits(isHeader ? .isHeader : [])
+                    .accessibilityHidden(source.isEmpty)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Equal-width columns stay aligned without creating views for omitted cells.
+    private struct TableRowLayout: Layout {
+        let columns: Int
+        let minimumWidth: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let offeredWidth = proposal.width ?? minimumWidth
+            let width = offeredWidth.isFinite ? max(offeredWidth, minimumWidth) : minimumWidth
+            let cell = ProposedViewSize(width: width / CGFloat(columns), height: nil)
+            let height = subviews.map { $0.sizeThatFits(cell).height }.max() ?? 0
+            return CGSize(width: width, height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let columnWidth = bounds.width / CGFloat(columns)
+            let cell = ProposedViewSize(width: columnWidth, height: nil)
+            for (index, view) in subviews.enumerated() {
+                view.place(at: CGPoint(x: bounds.minX + CGFloat(index) * columnWidth, y: bounds.minY),
+                           anchor: .topLeading, proposal: cell)
+            }
+        }
+    }
+
+    private struct ColumnRules: Shape {
+        let count: Int
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            let width = rect.width / CGFloat(count)
+            for index in 1..<count {
+                let x = rect.minX + CGFloat(index) * width
+                path.move(to: CGPoint(x: x, y: rect.minY))
+                path.addLine(to: CGPoint(x: x, y: rect.maxY))
+            }
+            return path
+        }
     }
 }
 
