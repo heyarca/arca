@@ -1,0 +1,1 @@
+test = "cd apps/arca/Packages/ArcaVoiceKit && swift test && cd ../ArcaMaxKit && swift test"
