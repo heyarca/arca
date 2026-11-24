@@ -116,6 +116,7 @@ struct MacMarkdownCopyButton: View {
 
 /// Builds the copyable markdown for a session. Shared by every copy affordance so
 /// the clipboard, the vault and the daily digest can't drift apart.
+@MainActor
 enum SessionClipboardText {
     static func markdown(for session: RecordingSession) -> String {
         text(for: session, as: .markdown)
@@ -123,46 +124,14 @@ enum SessionClipboardText {
 
     /// The note in the shape of where it's going: markdown (Notion, Obsidian),
     /// Slack mrkdwn, or plain text with no symbols (mail, messengers, PDF).
+    /// Before a summary exists, the transcript — still what the user has.
     static func text(for session: RecordingSession, as format: MeetingNoteFormat) -> String {
-        guard let note = session.note,
-              let summary = note.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !summary.isEmpty else {
-            // No summary yet — fall back to the transcript, which is still the
-            // thing the user has and might want to paste.
-            return transcript(for: session)
-        }
-        var content = MeetingNoteMarkdown.Content(
-            title: session.title,
-            date: session.createdAt,
-            summary: summary,
-            decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
-            actionItems: MeetingNoteMarkdown.decodeActionItems(from: note.actionItemsJSON),
-            durationSeconds: session.duration)
-        // Shared notes are read by the people the to-dos went to: group them by person.
-        content.actionItemDetails = MeetingNoteMarkdown.decodeActionItemDetails(from: note.actionItemsJSON)
-        return MeetingNoteMarkdown.render(content, as: format)
+        MeetingNoteExport.text(for: session, as: format) ?? transcript(for: session)
     }
 
-    /// The notes as an A4 PDF in a temporary file, for the share sheet. Nil
-    /// until the session has a summary.
+    /// The notes as an A4 PDF in a temporary file, for the share sheet.
     static func pdf(for session: RecordingSession) -> URL? {
-        guard let note = session.note,
-              let summary = note.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !summary.isEmpty else { return nil }
-        var content = MeetingNoteMarkdown.Content(
-            title: session.title, date: session.createdAt, summary: summary,
-            decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
-            actionItems: MeetingNoteMarkdown.decodeActionItems(from: note.actionItemsJSON),
-            durationSeconds: session.duration)
-        content.actionItemDetails = MeetingNoteMarkdown.decodeActionItemDetails(from: note.actionItemsJSON)
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(session.transcriptFileStem) 회의록.pdf")
-        do {
-            try MeetingNotePDF.data(content).write(to: url, options: .atomic)
-            return url
-        } catch {
-            return nil
-        }
+        MeetingNoteExport.pdfFile(for: session)
     }
 
     static func transcript(for session: RecordingSession) -> String {

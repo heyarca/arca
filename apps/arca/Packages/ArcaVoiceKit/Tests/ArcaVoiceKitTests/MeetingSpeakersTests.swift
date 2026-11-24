@@ -308,3 +308,23 @@ private struct FakeDiarizer: VoiceDiarizer {
         #expect(doc.numberOfPages >= 2)
     }
 }
+
+@MainActor @Suite struct MeetingNoteExportTests {
+    @Test func exportsEveryFormatFromASessionAndNothingBeforeASummary() throws {
+        let session = RecordingSession(title: "가상 회의", source: .macMeeting, directoryName: "export-fixture",
+                                       createdAt: Date(timeIntervalSince1970: 1_795_000_000))
+        #expect(MeetingNoteExport.text(for: session, as: .plain) == nil)
+        let note = SessionNote()
+        note.summaryMarkdown = "**요약** 가상의 내용"
+        note.actionItemsJSON = try JSONEncoder().encode([
+            MeetingNotes.ActionItem(text: "가상 할 일", assigneeName: "김하늘", evidence: [63])])
+        session.note = note
+        let plain = try #require(MeetingNoteExport.text(for: session, as: .plain))
+        #expect(!plain.contains("**") && plain.contains("가상 할 일 (1:03)"))
+        #expect(try #require(MeetingNoteExport.text(for: session, as: .slack)).contains("*김하늘*"))
+        #expect(try #require(MeetingNoteExport.pdf(for: session)).starts(with: Data("%PDF".utf8)))
+        let file = try #require(MeetingNoteExport.pdfFile(for: session))
+        #expect(file.pathExtension == "pdf")
+        try? FileManager.default.removeItem(at: file)
+    }
+}
