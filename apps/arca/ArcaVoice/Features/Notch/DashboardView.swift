@@ -362,14 +362,16 @@ struct GatewayUsageMeter: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            switch snapshot {
-            case .loading:
-                GatewayUsageStatusPill(text: L("게이트웨이 확인 중", "Checking gateway"), tint: ArcaTheme.mute)
-            case .offline:
-                GatewayUsageStatusPill(text: L("게이트웨이 꺼짐", "Gateway offline"), tint: ArcaTheme.mute)
-                    .help(L("127.0.0.1:8787 게이트웨이가 응답하지 않아요. 60초마다 다시 확인해요.",
-                            "The gateway at 127.0.0.1:8787 isn't answering. Checking again every 60 s."))
-            case .accounts(let accounts, let updatedAt):
+            if let statusText = snapshot.statusText {
+                let isOnline = if case .accounts = snapshot { true } else { false }
+                let pill = GatewayUsageStatusPill(text: statusText, tint: isOnline ? ArcaTheme.live : ArcaTheme.mute)
+                if snapshot == .offline {
+                    pill.help(L("127.0.0.1:8787 게이트웨이가 응답하지 않아요. 60초마다 다시 확인해요.",
+                                "The gateway at 127.0.0.1:8787 isn't answering. Checking again every 60 s."))
+                } else {
+                    pill
+                }
+            } else if case .accounts(let accounts, let updatedAt) = snapshot {
                 ForEach(GatewayUsage.Provider.allCases, id: \.self) { provider in
                     let pooled = accounts.filter { $0.provider == provider }
                     if !pooled.isEmpty {

@@ -106,6 +106,31 @@ final class GatewayUsageTests: XCTestCase {
         XCTAssertEqual(accounts.map { $0.sevenDay?.util }, [0.11, nil, nil, nil])
     }
 
+    func testHealthyEmptyPoolIsDistinctFromLoadingAndOffline() throws {
+        ArcaLanguageResolver.apply(.english)
+        let route = #"[{"id":"sample","label":"Sample GPT","provider":"openai","configured":true}]"#
+        let unpooled = try accounts(routes: route, pool: "[]", usage: "[]")
+        let pooled = try accounts(routes: route, pool: #"["sample"]"#, usage: "[]")
+        XCTAssertTrue(unpooled.isEmpty)
+        XCTAssertEqual(GatewayUsage.Snapshot.accounts(unpooled, updatedAt: now).statusText, "No pooled accounts")
+        XCTAssertEqual(GatewayUsage.Snapshot.loading.statusText, "Checking gateway")
+        XCTAssertEqual(GatewayUsage.Snapshot.offline.statusText, "Gateway offline")
+        XCTAssertNil(GatewayUsage.Snapshot.accounts(pooled, updatedAt: now).statusText)
+        XCTAssertEqual(pooled.first?.freshness, .missing)
+    }
+
+    func testSubminuteResetIsUpcomingUntilItActuallyRollsOver() throws {
+        ArcaLanguageResolver.apply(.english)
+        let route = #"[{"id":"sample","label":"Sample GPT","provider":"openai"}]"#
+        let rows = #"[{"label":"Sample GPT","status":"fresh","seven_day":{"util":0.37,"reset":2000000030}}]"#
+        let account = try XCTUnwrap(accounts(routes: route, pool: #"["sample"]"#, usage: rows).first)
+        XCTAssertEqual(account.freshness, .fresh)
+        XCTAssertEqual(GatewayUsage.usageLine(account), "7d 37%")
+        XCTAssertEqual(GatewayUsage.resetLine(account, now: now), "resets in <1m")
+        XCTAssertEqual(GatewayUsage.resetLine(account, now: now.addingTimeInterval(-30)), "resets in 1m")
+        XCTAssertNil(GatewayUsage.resetLine(account, now: now.addingTimeInterval(30)))
+    }
+
     func testUnrecognizableUsagePayloadFailsDecoding() {
         XCTAssertThrowsError(try JSONDecoder().decode(GatewayUsage.UsageResponse.self, from: Data("{}".utf8)))
     }

@@ -40,6 +40,16 @@ enum GatewayUsage {
         case loading
         case offline
         case accounts([Account], updatedAt: Date)
+
+        var statusText: String? {
+            switch self {
+            case .loading: L("게이트웨이 확인 중", "Checking gateway")
+            case .offline: L("게이트웨이 꺼짐", "Gateway offline")
+            case .accounts(let accounts, _) where accounts.isEmpty:
+                L("풀에 등록된 계정 없음", "No pooled accounts")
+            case .accounts: nil
+            }
+        }
     }
 
     // MARK: Wire format
@@ -207,8 +217,10 @@ enum GatewayUsage {
     /// "2일 7시간" / "2d 7h"; nil once the reset has passed.
     static func remaining(until reset: Date?, now: Date) -> String? {
         guard let reset else { return nil }
-        guard let minutes = Int(exactly: (reset.timeIntervalSince(now) / 60).rounded(.towardZero)),
-              minutes > 0 else { return nil }
+        let seconds = reset.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        if seconds < 60 { return L("1분 미만", "<1m") }
+        guard let minutes = Int(exactly: (seconds / 60).rounded(.towardZero)) else { return nil }
         let days = minutes / 1440, hours = minutes % 1440 / 60
         if days > 0 { return hours > 0 ? L("\(days)일 \(hours)시간", "\(days)d \(hours)h") : L("\(days)일", "\(days)d") }
         if hours > 0 { return L("\(hours)시간", "\(hours)h") }
@@ -231,7 +243,7 @@ enum GatewayUsage {
     /// When the 7-day window (or failing that the 5-hour one) next resets.
     static func resetLine(_ account: Account, now: Date) -> String? {
         let reset = account.sevenDay?.reset ?? account.fiveHour?.reset
-        return remaining(until: reset, now: now).map { L("\($0) 후 리셋", "resets in \($0)") }
+        return remaining(until: reset, now: now).map { L("리셋까지 \($0)", "resets in \($0)") }
     }
 
     // MARK: Fetch
