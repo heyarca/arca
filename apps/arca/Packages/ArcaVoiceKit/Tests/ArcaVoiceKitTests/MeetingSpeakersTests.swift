@@ -320,8 +320,8 @@ private struct FakeDiarizer: VoiceDiarizer {
             MeetingNotes.ActionItem(text: "가상 할 일", assigneeName: "김하늘", evidence: [63])])
         session.note = note
         let plain = try #require(MeetingNoteExport.text(for: session, as: .plain))
-        #expect(!plain.contains("**") && plain.contains("가상 할 일 (1:03)"))
-        #expect(try #require(MeetingNoteExport.text(for: session, as: .slack)).contains("*김하늘*"))
+        #expect(!plain.contains("**") && plain.contains("김하늘님: 가상 할 일"))
+        #expect(try #require(MeetingNoteExport.text(for: session, as: .slack)) == plain)
         #expect(try #require(MeetingNoteExport.pdf(for: session)).starts(with: Data("%PDF".utf8)))
         let file = try #require(MeetingNoteExport.pdfFile(for: session))
         #expect(file.pathExtension == "pdf")

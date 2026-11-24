@@ -16,7 +16,38 @@ public enum MeetingNotePDF {
     public static func data(_ content: MeetingNoteMarkdown.Content, calendar: Calendar = .current) -> Data {
         let plain = MeetingNoteMarkdown.render(content, as: .plain, calendar: calendar)
         let sections = sectionTitles(content)
+        return document([(plain, sections)])
+    }
+
+    /// Shared JSON → summary followed by a new-page transcript appendix. No model
+    /// calls. Dense summaries flow rather than silently truncate the note.
+    public static func data(_ note: SharedMeetingNote) -> Data {
+        let brand = ["체리엑스엑스", "cheriexx", "chériexx"].contains((note.workspaceName ?? "").lowercased())
+            ? "chériexx" : (note.workspaceName ?? "")
+        var summary = [brand, SharedMeetingNote.clean(note.title), "\(note.date) \(note.time)",
+                       "참석자: " + note.participants.joined(separator: ", "), "", "요약"]
+        summary += note.summary.map(SharedMeetingNote.clean)
+        summary += ["", "결정사항"] + note.decisions.map(SharedMeetingNote.clean)
+        summary += ["", "사람별 할 일"]
+        let actions = note.render(as: .plain).components(separatedBy: "\n")
+        if let index = actions.firstIndex(of: "할 일") { summary += actions.dropFirst(index + 1) }
+        let appendix = ["전사 부록", ""] + note.transcript.flatMap {
+            ["\(MeetingNoteMarkdown.clock($0.start)) \($0.speaker)", $0.text, ""]
+        }
+        return document([(summary.filter { !$0.isEmpty || summary.count > 1 }.joined(separator: "\n"),
+                          Set(["요약", "결정사항", "사람별 할 일", SharedMeetingNote.clean(note.title), brand])),
+                         (appendix.joined(separator: "\n"), Set(["전사 부록"]))])
+    }
+
+    private static func document(_ parts: [(String, Set<String>)]) -> Data {
         let text = NSMutableAttributedString()
+        // Each part starts on a fresh page; content within a part flows freely.
+        let out = NSMutableData()
+        var box = page
+        guard let consumer = CGDataConsumer(data: out as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
+        for (plain, sections) in parts {
+        text.setAttributedString(NSAttributedString(string: ""))
         for (index, line) in plain.components(separatedBy: "\n").enumerated() {
             let style: (CGFloat, Bool) = index == 0 ? (20, true) : (sections.contains(line) ? (13.5, true) : (11, false))
             let font = CTFontCreateUIFontForLanguage(style.1 ? .emphasizedSystem : .system, style.0, "ko" as CFString)
@@ -28,10 +59,6 @@ public enum MeetingNotePDF {
             ]))
         }
 
-        let out = NSMutableData()
-        var box = page
-        guard let consumer = CGDataConsumer(data: out as CFMutableData),
-              let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
         let framesetter = CTFramesetterCreateWithAttributedString(text)
         let frameRect = page.insetBy(dx: margin, dy: margin)
         var start = 0
@@ -44,6 +71,7 @@ public enum MeetingNotePDF {
             context.endPDFPage()
             guard visible.length > 0 else { break }
             start += visible.length
+        }
         }
         context.closePDF()
         return out as Data
