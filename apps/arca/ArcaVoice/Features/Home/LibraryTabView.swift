@@ -74,6 +74,11 @@ struct LibraryTabView: View {
             case "recording-no-input" where SidebarFixtureMode.isActive:
                 coordinator.prepareInertRecordingPreview(health: MicOnlyCaptureEngine.silentInputPreviewHealth)
             #endif
+            #if targetEnvironment(simulator)
+            case "transcript-seek" where SidebarFixtureMode.isActive:
+                do { selectedSession = try LibraryCraftPreviews.seedTranscriptSeek(in: modelContext) }
+                catch { print("Library transcript seek fixture failed: \(error)") }
+            #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
             case "recording-meeting":

@@ -53,7 +53,13 @@ enum MacLibraryRestPreviews {
                 }
                 for (state, width) in [("purged", 440.0), ("remote", 440.0), ("remote-wide", 800.0)] {
                     shot("audio-\(state)", NSSize(width: width, height: 200), settle: true,
-                         page { SessionAudioBar(session: state == "purged" ? fixtures.audioPurged : fixtures.audioRemote) })
+                         page {
+                             let session = state == "purged" ? fixtures.audioPurged : fixtures.audioRemote
+                             let source = SessionAudioSource(session: session)
+                             let playback = SessionPlayback()
+                             SessionAudioBar(session: session, source: source, playback: playback)
+                                 .modifier(SessionAudioLoading(source: source, playback: playback))
+                         })
                 }
                 shot("audio-relay-status", NSSize(width: 440, height: 160), page {
                     VStack(alignment: .leading, spacing: 10) {

@@ -30,6 +30,7 @@ struct SessionDetailView: View {
     @State private var showingMeetingChat = false
     @State private var quickSend: QuickSendState = .idle
     @State private var exportCache = TranscriptExportCache()
+    @State private var playback = SessionPlayback()
     @State private var isResummarizing = false
     @State private var resummarizeError: String?
     #if os(macOS)
@@ -176,12 +177,17 @@ struct SessionDetailView: View {
         SessionTitle.display(session.title, createdAt: session.createdAt)
     }
 
+    private var audioSource: SessionAudioSource { SessionAudioSource(session: session) }
+
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            iosBody
+            #endif
+        }
+        .modifier(SessionAudioLoading(source: audioSource, playback: playback))
     }
 
     #if os(macOS)
@@ -202,7 +208,7 @@ struct SessionDetailView: View {
                                     .foregroundStyle(ArcaTheme.mute)
                             }
                             if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
-                                SessionAudioBar(session: session)
+                                SessionAudioBar(session: session, source: audioSource, playback: playback)
                             }
                             if let phase = FinalPassStatus.shared.phase(session.directoryName), !session.segments.isEmpty, !FinalPassRunner.isStalled(session.directoryName) {
                                 ShimmerText(text: FinalPassStatus.line(for: phase), font: ArcaFont.font(15, weight: .medium), base: ArcaTheme.mute, highlight: ArcaTheme.ink)
@@ -491,7 +497,7 @@ struct SessionDetailView: View {
                     header
 
                     if !session.audioAssets.isEmpty || (session.source != .screenshot && session.source != .dayLog) {
-                        SessionAudioBar(session: session)
+                        SessionAudioBar(session: session, source: audioSource, playback: playback)
                     }
 
                     let stalled = FinalPassRunner.isStalled(session.directoryName)
@@ -1026,13 +1032,19 @@ struct SessionDetailView: View {
             .arcaText(.headline)
         #endif
 
+        let source = audioSource
         ForEach(model.segments, id: \.persistentModelID) { segment in
+            let start = segment.start
+            let channel = CaptureChannel(rawValue: segment.channelRaw) ?? .mixed
+            let seek: (() -> Void)? = playback.canSeek(to: start, channel: channel, source: source)
+                ? { playback.seek(to: start, channel: channel, source: source) } : nil
             TranscriptRow(
                 segment: segment,
                 color: model.colorsByKey[segment.speakerKey ?? segment.channelRaw] ?? .secondary,
                 email: model.emailsByName[displayName(for: segment).lowercased()],
                 speakerNames: model.speakerNames,
-                onSaveSpeaker: saveSpeaker(oldName:newName:email:)
+                onSaveSpeaker: saveSpeaker(oldName:newName:email:),
+                onSeek: seek
             )
         }
     }
@@ -1278,6 +1290,7 @@ private struct TranscriptRow: View {
     let email: String?
     let speakerNames: [String]
     let onSaveSpeaker: (String, String, String?) -> Void
+    var onSeek: (() -> Void)? = nil
 
     @State private var editRequest: SpeakerEditRequest?
     @State private var hoveringSpeaker = false
@@ -1330,6 +1343,7 @@ private struct TranscriptRow: View {
                             .underline(hoveringSpeaker, color: color)
                     }
                     .buttonStyle(.arcaPress)
+                    .accessibilityIdentifier("transcript-speaker")
                     #if os(macOS)
                     .onHover { hoveringSpeaker = $0 }
                     #endif
@@ -1348,14 +1362,7 @@ private struct TranscriptRow: View {
                         .padding()
                         .presentationCompactAdaptation(.sheet)
                     }
-                    Text(Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)))
-                        #if os(macOS)
-                        .arcaTypography(size: 12, lineHeight: 16)
-                        .foregroundStyle(ArcaTheme.mute)
-                        #else
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                        #endif
+                    timestamp
                     if !segment.isFinal {
                         #if os(macOS)
                         Text(L("실시간", "Live"))
@@ -1373,16 +1380,57 @@ private struct TranscriptRow: View {
                         #endif
                     }
                 }
-                Text(segment.text)
-                    #if os(macOS)
-                    .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                    #else
-                    .arcaText(.document)
-                    #endif
-                    .textSelection(.enabled)
+                transcriptText
             }
             Spacer(minLength: 0)
         }
+    }
+
+    @ViewBuilder private var transcriptText: some View {
+        let text = Text(segment.text)
+            #if os(macOS)
+            .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
+            #else
+            .arcaText(.document)
+            #endif
+            .textSelection(.enabled)
+        if let onSeek {
+            // A simple tap seeks; long presses and selection drags still belong to the text.
+            text.simultaneousGesture(TapGesture().onEnded { onSeek() })
+        } else {
+            text
+        }
+    }
+
+    @ViewBuilder private var timestamp: some View {
+        let time = segment.start.isFinite && segment.start >= 0
+            ? Duration.seconds(segment.start).formatted(.time(pattern: .minuteSecond)) : "–"
+        if let onSeek {
+            Button(action: onSeek) {
+                HStack(spacing: 3) {
+                    Image(systemName: "waveform").font(.caption)
+                    timestampText(time)
+                }
+                .foregroundStyle(ArcaTheme.link)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("\(time) 위치로 이동", "Seek to \(time)"))
+            #if os(macOS)
+            .arcaInteractiveCursor()
+            #endif
+        } else {
+            timestampText(time).foregroundStyle(ArcaTheme.mute)
+        }
+    }
+
+    private func timestampText(_ time: String) -> some View {
+        Text(time)
+        #if os(macOS)
+        .arcaTypography(size: 12, lineHeight: 16)
+        #else
+        .font(.caption.monospacedDigit())
+        #endif
     }
 }
 
@@ -1803,6 +1851,51 @@ enum LibraryCraftPreviews {
     }
 
     #if os(iOS)
+    #if targetEnvironment(simulator)
+    static func seedTranscriptSeek(in context: ModelContext) throws -> RecordingSession {
+        let directoryName = "fixture-recorded-meeting"
+        let existing = FetchDescriptor<RecordingSession>(
+            predicate: #Predicate { $0.directoryName == directoryName })
+        if let session = try context.fetch(existing).first { return session }
+
+        try SessionPaths.resetTranscriptSeekFixture()
+        let session = RecordingSession(title: "Fictional recorded meeting", source: .voiceMemo,
+                                       directoryName: directoryName)
+        session.state = .ready
+        session.duration = 65
+        let directory = SessionPaths.directory(for: session.directoryName)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (channel, seconds) in [(CaptureChannel.systemAudio, 8), (.microphone, 65)] {
+            let filename = "\(channel.rawValue).caf"
+            try SessionAudioWaveformFixture.writeFixture(to: directory.appendingPathComponent(filename),
+                                                        duration: seconds, level: 0)
+            session.audioAssets.append(AudioAsset(channel: channel,
+                relativePath: "\(session.directoryName)/\(filename)", duration: Double(seconds)))
+        }
+        // Long enough that seeking a late turn requires scrolling the player offscreen.
+        session.segments = (0..<18).map { index in
+            let start = Double(index * 3)
+            return StoredSegment(text: "Fictional transcript segment \(index).", start: start,
+                                 end: start + 1, channel: index == 13 ? .systemAudio : .microphone,
+                                 speakerKey: index == 2 ? "Fictional speaker for segment two" : "Fixture speaker",
+                                 isFinal: true)
+        }
+        context.insert(session)
+
+        let missing = RecordingSession(title: "Fictional remote meeting", source: .voiceMemo,
+                                       directoryName: "fixture-remote-meeting")
+        missing.state = .ready
+        missing.duration = 65
+        missing.audioAssets = [AudioAsset(channel: .microphone,
+            relativePath: "\(missing.directoryName)/microphone.caf", duration: 65)]
+        missing.segments = [StoredSegment(text: "Fictional remote transcript.", start: 24, end: 25,
+                                          channel: .microphone, isFinal: true)]
+        context.insert(missing)
+        try context.save()
+        return session
+    }
+    #endif
+
     static func seedDraft(in context: ModelContext, assignee: String = "Juniper") -> RecordingSession {
         let directoryName = "phase-d-fictional-juniper"
         let descriptor = FetchDescriptor<RecordingSession>(predicate: #Predicate { $0.directoryName == directoryName })
