@@ -218,6 +218,19 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(MarkdownBlockParser.parse("- [x] done\n- [ ] pending"), [.bullets(["[x] done", "[ ] pending"])])
     }
 
+    func testOrderedTaskListKeepsNumbersStateAndFormatting() {
+        let source = "4. [x] **Reviewed**\n5. [ ] [Draft](https://example.test/draft)\n6. Ordinary\n7. ` [x] code `"
+        let parsed = MarkdownInlineParser.compact(source, allowsLinks: false)
+        XCTAssertEqual(text(parsed), "4. ☑ Reviewed 5. ☐ Draft 6. Ordinary 7. [x] code")
+        XCTAssertTrue(parsed.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(parsed.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        XCTAssertTrue(parsed.runs.allSatisfy { $0.link == nil })
+        let escaped = #"\[x] literal"#
+        XCTAssertEqual(text(MarkdownInlineParser.compact("1) " + escaped)),
+                       "1. " + text(MarkdownInlineParser.parse(escaped)))
+        XCTAssertEqual(text(MarkdownInlineParser.compact("2) [X] Done")), "2. ☑ Done")
+    }
+
     func testMathPreservesSurroundingEmphasisAndLinkContext() {
         for formula in ["$x$", #"\(a_b\)"#] {
             let parsed = MarkdownInlineParser.parse("**before " + formula + " after**")

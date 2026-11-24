@@ -86,8 +86,7 @@ struct MarkdownText: View {
                     let task = MarkdownInlineParser.taskListItem(item)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let task {
-                            Image(systemName: task.checked ? "checkmark.square" : "square")
-                                .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+                            taskCheckbox(checked: task.checked)
                         } else {
                             Circle().fill(secondaryColor).frame(width: 5, height: 5).offset(y: -2)
                         }
@@ -99,12 +98,16 @@ struct MarkdownText: View {
         case .numbered(let start, let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    let task = MarkdownInlineParser.taskListItem(item)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(start + index).")
                             .font(font.weight(.semibold))
                             .foregroundStyle(secondaryColor)
-                        .frame(minWidth: 18, alignment: .trailing)
-                        inline(item)
+                            .frame(minWidth: 18, alignment: .trailing)
+                        if let task {
+                            taskCheckbox(checked: task.checked)
+                        }
+                        inline(task?.text ?? item)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -124,6 +127,11 @@ struct MarkdownText: View {
         case .table(let table):
             MarkdownTable(table: table, tint: tint)
         }
+    }
+
+    private func taskCheckbox(checked: Bool) -> some View {
+        Image(systemName: checked ? "checkmark.square" : "square")
+            .accessibilityLabel(checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
     }
 
     private func inline(_ text: String) -> Text {

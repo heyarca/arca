@@ -67,18 +67,13 @@ enum MarkdownInlineParser {
                 result += parse(text.replacingOccurrences(of: "\n", with: " "))
             case .bullets(let items):
                 for (index, item) in items.enumerated() {
-                    if let task = taskListItem(item) {
-                        result += AttributedString((index == 0 ? "" : " ") + (task.checked ? "☑ " : "☐ "))
-                        result += parse(task.text)
-                    } else {
-                        result += AttributedString(index == 0 ? "• " : " • ")
-                        result += parse(item)
-                    }
+                    if index > 0 { result += AttributedString(" ") }
+                    result += compactTaskListItem(item) ?? (AttributedString("• ") + parse(item))
                 }
             case .numbered(let start, let items):
                 for (index, item) in items.enumerated() {
                     result += AttributedString("\(index == 0 ? "" : " ")\(start + index). ")
-                    result += parse(item)
+                    result += compactTaskListItem(item) ?? parse(item)
                 }
             case .code(_, let code):
                 var value = AttributedString(code)
@@ -103,6 +98,11 @@ enum MarkdownInlineParser {
             for run in Array(result.runs) where run.link != nil { result[run.range].link = nil }
         }
         return result
+    }
+
+    private static func compactTaskListItem(_ source: String) -> AttributedString? {
+        guard let task = taskListItem(source) else { return nil }
+        return AttributedString(task.checked ? "☑ " : "☐ ") + parse(task.text)
     }
 
     static func taskListItem(_ source: String) -> (checked: Bool, text: String)? {
