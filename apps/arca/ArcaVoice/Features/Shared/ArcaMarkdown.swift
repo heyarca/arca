@@ -86,7 +86,7 @@ struct MarkdownText: View {
                     let task = MarkdownInlineParser.taskListItem(item)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let task {
-                            taskCheckbox(checked: task.checked)
+                            MarkdownTaskCheckbox(checked: task.checked)
                         } else {
                             Circle().fill(secondaryColor).frame(width: 5, height: 5).offset(y: -2)
                         }
@@ -105,7 +105,7 @@ struct MarkdownText: View {
                             .foregroundStyle(secondaryColor)
                             .frame(minWidth: 18, alignment: .trailing)
                         if let task {
-                            taskCheckbox(checked: task.checked)
+                            MarkdownTaskCheckbox(checked: task.checked)
                         }
                         inline(task?.text ?? item)
                             .fixedSize(horizontal: false, vertical: true)
@@ -129,13 +129,17 @@ struct MarkdownText: View {
         }
     }
 
-    private func taskCheckbox(checked: Bool) -> some View {
-        Image(systemName: checked ? "checkmark.square" : "square")
-            .accessibilityLabel(checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
-    }
-
     private func inline(_ text: String) -> Text {
         Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: tint))
+    }
+}
+
+struct MarkdownTaskCheckbox: View {
+    let checked: Bool
+
+    var body: some View {
+        Image(systemName: checked ? "checkmark.square" : "square")
+            .accessibilityLabel(checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
     }
 }
 
