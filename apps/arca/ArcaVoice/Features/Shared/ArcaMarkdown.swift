@@ -80,35 +80,14 @@ struct MarkdownText: View {
             inline(text)
         case .literal(let text):
             Text(text)
-        case .bullets(let items):
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    let task = MarkdownInlineParser.taskListItem(item)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let task {
-                            MarkdownTaskCheckbox(checked: task.checked)
-                        } else {
-                            Circle().fill(secondaryColor).frame(width: 5, height: 5).offset(y: -2)
-                        }
-                        inline(task?.text ?? item)
-                            .fixedSize(horizontal: false, vertical: true)
+        case .bullets, .numbered, .structuredList:
+            MarkdownListRows(rows: block.listRows, font: font, markerColor: secondaryColor) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    if let text = row.text {
+                        inline(text).fixedSize(horizontal: false, vertical: true)
                     }
-                }
-            }
-        case .numbered(let start, let items):
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    let task = MarkdownInlineParser.taskListItem(item)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(start + index).")
-                            .font(font.weight(.semibold))
-                            .foregroundStyle(secondaryColor)
-                            .frame(minWidth: 18, alignment: .trailing)
-                        if let task {
-                            MarkdownTaskCheckbox(checked: task.checked)
-                        }
-                        inline(task?.text ?? item)
-                            .fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(row.body.enumerated()), id: \.offset) { _, child in
+                        AnyView(render(child, isFirst: true))
                     }
                 }
             }
@@ -140,6 +119,35 @@ struct MarkdownTaskCheckbox: View {
     var body: some View {
         Image(systemName: checked ? "checkmark.square" : "square")
             .accessibilityLabel(checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+    }
+}
+
+/// Shared labels and hanging indentation for lists in the document renderers.
+struct MarkdownListRows<Content: View>: View {
+    let rows: [MarkdownBlockParser.ListRow]
+    let font: Font
+    let markerColor: Color
+    @ViewBuilder var content: (MarkdownBlockParser.ListRow) -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let number = row.number {
+                        Text("\(number).")
+                            .font(font.weight(.semibold))
+                            .foregroundStyle(markerColor)
+                            .frame(minWidth: 18, alignment: .trailing)
+                    }
+                    if let checked = row.checked {
+                        MarkdownTaskCheckbox(checked: checked)
+                    } else if row.number == nil {
+                        Circle().fill(markerColor).frame(width: 5, height: 5).offset(y: -2)
+                    }
+                    content(row)
+                }
+            }
+        }
     }
 }
 
