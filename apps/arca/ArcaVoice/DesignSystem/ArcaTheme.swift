@@ -393,8 +393,7 @@ struct WikiDocument: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 if let task = MarkdownInlineParser.taskListItem(item) {
-                                    Image(systemName: task.checked ? "checkmark.square" : "square")
-                                        .accessibilityLabel(task.checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+                                    MarkdownTaskCheckbox(checked: task.checked)
                                     Text(inline(task.text)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                                 } else {
                                     Circle().fill(Color(hex: 0xCBBFB5)).frame(width: 5, height: 5).offset(y: -3)
@@ -417,6 +416,11 @@ struct WikiDocument: View {
                         .background(ArcaTheme.pTint, in: RoundedRectangle(cornerRadius: ArcaRadius.sm))
                 case .divider:
                     Rectangle().fill(ArcaTheme.pLine).frame(height: 1).padding(.vertical, 8)
+                case .table(let table):
+                    MarkdownTable(table: table, tint: ArcaTheme.pAccent,
+                                  headerSurface: ArcaTheme.pTint, rule: ArcaTheme.pLine)
+                        .arcaText(.document)
+                        .foregroundStyle(ArcaTheme.pInk)
                 }
             }
         }
@@ -440,11 +444,15 @@ struct NumberedList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                let task = MarkdownInlineParser.taskListItem(item)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("\(start + i)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 18, height: 18)
                         .background(ArcaTheme.pInk, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    MarkdownInlineText(item, tint: ArcaTheme.pAccent).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                    if let task {
+                        MarkdownTaskCheckbox(checked: task.checked)
+                    }
+                    MarkdownInlineText(task?.text ?? item, tint: ArcaTheme.pAccent).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                 }
             }
         }
