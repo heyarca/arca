@@ -275,6 +275,125 @@ final class MarkdownParsingTests: XCTestCase {
         XCTAssertEqual(text(MarkdownInlineParser.compact("2) [X] Done")), "2. ☑ Done")
     }
 
+    func testNestedListsAndIndentedContinuationKeepReadingOrder() {
+        let source = """
+        10. [x] **Plan**
+            First continuation
+            - [ ] [Review](https://example.test/hidden-target)
+              Child detail
+              4) [x] Confirm
+            Parent tail
+        11. Finish
+
+        Separate paragraph
+        """
+        let blocks = MarkdownBlockParser.parse(source)
+        XCTAssertEqual(blocks.count, 2)
+        XCTAssertEqual(blocks.last, .paragraph("Separate paragraph"))
+        let compact = MarkdownInlineParser.compact(source, allowsLinks: false)
+        XCTAssertEqual(text(compact), "10. ☑ Plan First continuation ☐ Review Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph")
+        XCTAssertTrue(compact.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(compact.runs.allSatisfy { $0.link == nil })
+    }
+
+    func testListRelativeIndentProtectsCodeAndLiteralBoundaries() {
+        let source = """
+        - Parent
+          - Child
+
+          ```swift
+          - [x] fenced
+          ```
+
+              - [x] indented
+
+          $$
+          - [x] math
+          $$
+        - Next
+        Unindented paragraph
+        ```txt
+         [ ] outside
+        ```
+        """
+        let blocks = MarkdownBlockParser.parse(source)
+        XCTAssertEqual(blocks.count, 3)
+        XCTAssertEqual(blocks.dropFirst().first, .paragraph("Unindented paragraph"))
+        XCTAssertEqual(blocks.last, .code(language: "txt", code: " [ ] outside"))
+        let compact = MarkdownInlineParser.compact(source)
+        let code = compact.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
+            .map { String(compact.characters[$0.range]) }
+        XCTAssertEqual(code, ["- [x] fenced", "    - [x] indented", " [ ] outside"])
+        XCTAssertTrue(text(compact).contains("$$\n- [x] math\n$$ • Next"))
+    }
+
+    func testNestedRowsUseTheRelativeContentColumn() {
+        let source = "- Parent\n  \t- Child\n        4. Grandchild\n  Last line\n- Sibling"
+        XCTAssertEqual(MarkdownBlockParser.parse(source), [
+            .structuredList(start: nil, items: [
+                [.paragraph("Parent"), .structuredList(start: nil, items: [
+                    [.paragraph("Child"), .numbered(start: 4, items: ["Grandchild"])]
+                ]), .paragraph("Last line")],
+                [.paragraph("Sibling")]
+            ])
+        ])
+        // Two spaces are enough after a bullet, not after a two-digit marker.
+        XCTAssertEqual(MarkdownBlockParser.parse("10. Parent\n  - Separate"), [
+            .numbered(start: 10, items: ["Parent"]), .bullets(["Separate"])
+        ])
+        XCTAssertEqual(MarkdownBlockParser.parse("-    padded item\n- ordinary"), [.bullets(["   padded item", "ordinary"])])
+    }
+
+    func testStreamedListFenceDoesNotCaptureAnOutsideBlock() {
+        let source = "- [ ]\n  Check this\n  ~~~text\n  - [x] code\n\n# Outside"
+        let blocks = MarkdownBlockParser.parse(source)
+        XCTAssertEqual(blocks, [
+            .structuredList(start: nil, items: [[.paragraph("[ ]\nCheck this"), .code(language: "text", code: "- [x] code")]]),
+            .heading(1, "Outside")
+        ])
+        XCTAssertEqual(text(MarkdownInlineParser.compact(source)), "☐ Check this - [x] code Outside")
+    }
+
+    func testDeepListsKeepOverflowSourceLiteral() {
+        let source = (0..<10).map { String(repeating: "  ", count: $0) + "- Level \($0)" }.joined(separator: "\n")
+        var block = MarkdownBlockParser.parse(source).first
+        var renderedDepth = 0
+        while case .structuredList(_, let items) = block {
+            renderedDepth += 1
+            block = items.first?.dropFirst().first
+        }
+        XCTAssertEqual(renderedDepth, 6)
+        XCTAssertEqual(block, .literal("- Level 6"))
+        XCTAssertTrue(text(MarkdownInlineParser.compact(source)).contains("Level 9"))
+    }
+
+    func testNestedBlocksKeepTableAndOuterSetextBoundaries() {
+        let source = """
+        - Materials
+
+          | Item | Count |
+          | --- | ---: |
+          | Tape | 2 |
+        - Next
+        Outside
+        =======
+        """
+        let table = MarkdownBlockParser.Table(header: ["Item", "Count"], alignments: [.leading, .trailing], rows: [["Tape", "2"]])
+        XCTAssertEqual(MarkdownBlockParser.parse(source), [
+            .structuredList(start: nil, items: [[.paragraph("Materials"), .table(table)], [.paragraph("Next")]]),
+            .heading(1, "Outside")
+        ])
+    }
+
+    func testListTasksStartAfterFullMarkerPadding() {
+        let flat = "1.  [x] 완료\n2.    [ ] Pending"
+        XCTAssertEqual(MarkdownBlockParser.parse(flat), [.numbered(start: 1, items: ["[x] 완료", "[ ] Pending"])])
+        XCTAssertEqual(text(MarkdownInlineParser.compact(flat)), "1. ☑ 완료 2. ☐ Pending")
+
+        let nested = "1.  [x] Parent\n    -   [ ] Child\n2.   [x] Next"
+        XCTAssertEqual(text(MarkdownInlineParser.compact(nested)), "1. ☑ Parent ☐ Child 2. ☑ Next")
+    }
+
     func testMathPreservesSurroundingEmphasisAndLinkContext() {
         for formula in ["$x$", #"\(a_b\)"#] {
             let parsed = MarkdownInlineParser.parse("**before " + formula + " after**")

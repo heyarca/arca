@@ -376,10 +376,15 @@ struct PersonChip: View {
 /// Reuses `MarkdownBlockParser`; only the styling is new.
 /// `##` → WikiRule, `###` / bold-only line → section title, bullets → soft dots.
 struct WikiDocument: View {
-    let markdown: String
+    private let blocks: [MarkdownBlockParser.Block]
+
+    init(markdown: String) { blocks = MarkdownBlockParser.parse(markdown) }
+
+    private init(blocks: [MarkdownBlockParser.Block]) { self.blocks = blocks }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(MarkdownBlockParser.parse(markdown).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .heading(let level, let text) where level <= 2:
                     WikiRule(markdown: text)
@@ -404,6 +409,15 @@ struct WikiDocument: View {
                     }
                 case .numbered(let start, let items):
                     NumberedList(items: items, start: start)
+                case .structuredList:
+                    MarkdownListRows(rows: block.listRows, font: .system(size: 12), markerColor: ArcaTheme.pDim) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let text = row.text {
+                                Text(inline(text)).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+                            }
+                            if !row.body.isEmpty { AnyView(WikiDocument(blocks: row.body)) }
+                        }
+                    }
                 case .literal(let text):
                     Text(text).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
                 case .quote(let text):

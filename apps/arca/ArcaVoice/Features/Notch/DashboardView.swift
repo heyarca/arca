@@ -344,7 +344,7 @@ struct NotchBriefingSection: View {
 
     private func needsBullet(_ item: String) -> Bool {
         switch MarkdownBlockParser.parse(item).first {
-        case .bullets, .numbered: false
+        case .bullets, .numbered, .structuredList: false
         default: true
         }
     }
