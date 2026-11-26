@@ -41,6 +41,7 @@
 .diff-files { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-md); }
 .diff-file { display: grid; gap: var(--space-xs); min-width: 0; }
 .diff-file-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-sm); font: var(--type-caption); }
+.diff-note { font: var(--type-caption); }
 .diff-count[data-direction="added"] { color: var(--live); font-variant-numeric: tabular-nums; }
 .diff-count[data-direction="removed"] { color: var(--rec); font-variant-numeric: tabular-nums; }
 .diff-patch {

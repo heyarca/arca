@@ -1,5 +1,6 @@
 import type { DiffFile } from "../../data/harness";
 import { useLanguage } from "../../strings/language";
+import { interpolate } from "./labels";
 
 const addedLine = (count: number) => `+${count}`;
 const removedLine = (count: number) => `-${count}`;
@@ -21,11 +22,15 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
         {files.map((file) => (
           <li key={file.path} className="diff-file">
             <div className="diff-file-row">
-              <code>{file.path}</code>
-              <span className="diff-count" data-direction="added">{addedLine(file.additions)}</span>
-              <span className="diff-count" data-direction="removed">{removedLine(file.deletions)}</span>
+              <code>{file.oldPath ? interpolate(t("renamePath"), { old: file.oldPath, new: file.path }) : file.path}</code>
+              <span className="diff-count" data-direction="added">
+                {file.additions === null ? t("countUnknown") : addedLine(file.additions)}
+              </span>
+              <span className="diff-count" data-direction="removed">
+                {file.deletions === null ? t("countUnknown") : removedLine(file.deletions)}
+              </span>
             </div>
-            {file.patch !== null && <DiffPatch patch={file.patch} />}
+            {file.patch !== null ? <DiffPatch patch={file.patch} /> : <p className="muted diff-note">{t("patchUnavailable")}</p>}
           </li>
         ))}
       </ul>

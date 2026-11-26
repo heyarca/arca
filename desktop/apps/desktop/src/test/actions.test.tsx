@@ -6,6 +6,7 @@ import type {
   RunEvent, RunListItem, RunState, RunSummary,
 } from "../data/harness";
 import { Actions } from "../screens/actions/ActionsScreen";
+import { interpolate } from "../components/runs/labels";
 import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
 
@@ -222,6 +223,25 @@ describe("Diff viewer", () => {
     expect(container.querySelectorAll('.diff-line[data-line="removed"]')).toHaveLength(1);
     expect(container.querySelectorAll('.diff-line[data-line="context"]')).toHaveLength(1);
     expect(container.querySelectorAll(".diff-patch")).toHaveLength(1);
+    expect(within(diff).getAllByText(labels.patchUnavailable)).toHaveLength(1);
+  });
+
+  it("shows unknown for unreported counts and old to new for renames", async () => {
+    const files: DiffFile[] = [
+      { path: "src/renamed.ts", oldPath: "src/original.ts", additions: null, deletions: null, patch: null },
+      { path: "src/touched.ts", additions: null, deletions: null, patch: null },
+    ];
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: [...baseEvents(), event(4, { type: "diffAvailable", files })] });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const diff = await screen.findByRole("region", { name: labels.changes });
+    const rename = interpolate(labels.renamePath, { old: "src/original.ts", new: "src/renamed.ts" });
+    expect(within(diff).getByText(rename)).toBeTruthy();
+    expect(within(diff).getAllByText(labels.countUnknown)).toHaveLength(4);
+    expect(within(diff).queryByText("+0")).toBeNull();
+    expect(within(diff).queryByText("-0")).toBeNull();
+    expect(within(diff).getAllByText(labels.patchUnavailable)).toHaveLength(2);
+    expect(document.querySelectorAll(".diff-patch")).toHaveLength(0);
   });
 });
 
