@@ -13,7 +13,7 @@ const releaseId = "com.thezone.arca.desktop";
 const plugin = /^tauri-plugin-wdio(?:-webdriver)? v\S+/m;
 const binaryMarkers = [
   "tauri-plugin-wdio", "tauri_plugin_wdio", "wdio-webdriver", "plugin:wdio|",
-  "wdio:default", "TAURI_WEBDRIVER_PORT", "security_evidence",
+  "wdio:default", "TAURI_WEBDRIVER_PORT", "security_evidence", "allow-security-evidence",
 ];
 
 class Finding extends Error {}
