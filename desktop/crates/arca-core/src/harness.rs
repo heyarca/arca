@@ -312,8 +312,7 @@ fn validate_socket_path(path: &Path) -> Result<(), HarnessClientError> {
         }
     }
     let meta = std::fs::metadata(parent).map_err(|_| HarnessClientError::UnsafeSocket)?;
-    if !meta.is_dir() || meta.uid() != current_uid() || meta.permissions().mode() & 0o777 != 0o700
-    {
+    if !meta.is_dir() || meta.uid() != current_uid() || meta.permissions().mode() & 0o777 != 0o700 {
         return Err(HarnessClientError::UnsafeSocket);
     }
     Ok(())
