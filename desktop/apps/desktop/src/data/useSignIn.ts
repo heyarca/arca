@@ -1,50 +1,99 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopData, SignInState } from "./contract";
 
-export type SignInViewState = SignInState | { status: "loading" | "error" | "accountChanged" };
+type SignInIssue = "error" | "accountChanged" | "openBrowser" | "retrySignOut" | "signOutWhileSaving";
+export type SignInViewState = SignInState | { status: "loading" | SignInIssue };
+
+function signInIssue(error: unknown): SignInIssue {
+  if (typeof error !== "object" || !error || !("kind" in error)) return "error";
+  if (error.kind === "signOut") return "retrySignOut";
+  if (error.kind === "openBrowser") return "openBrowser";
+  if (error.kind === "arca" && "error" in error) {
+    const cause = error.error;
+    if (typeof cause === "object" && cause && "kind" in cause) {
+      if (cause.kind === "accountChanged") return "accountChanged";
+      if (cause.kind === "signOutWhileSaving") return "signOutWhileSaving";
+    }
+  }
+  return "error";
+}
 
 export function useSignIn(data: DesktopData) {
   const [state, setState] = useState<SignInViewState>({ status: "loading" });
-  const request = useRef(0);
-  const restoring = useRef<{ data: DesktopData; response: Promise<SignInState> } | null>(null);
-  const run = useCallback(async (action: () => Promise<SignInState>) => {
-    const id = ++request.current;
-    try {
-      const next = await action();
-      if (id === request.current) setState(next);
-    } catch (error) {
-      const changed = typeof error === "object" && error !== null && "kind" in error && error.kind === "accountChanged";
-      if (id === request.current) setState({ status: changed ? "accountChanged" : "error" });
+  const [checkFailed, setCheckFailed] = useState(false);
+  const commands = useRef(0);
+  const reads = useRef(0);
+  const signingOut = useRef(false);
+
+  const present = useCallback((state: SignInState | undefined, error: unknown) => {
+    if (signingOut.current && state?.status === "linked") return;
+    if (error == null && state) {
+      setState(state);
+      setCheckFailed(false);
+      return;
     }
+    const issue = signInIssue(error);
+    const waiting = issue === "error" && state?.status === "waiting";
+    setState(waiting ? state : { status: issue });
+    setCheckFailed(waiting);
   }, []);
 
   useEffect(() => {
-    if (restoring.current?.data !== data) restoring.current = { data, response: data.restoreSignIn() };
-    const { response } = restoring.current;
-    void run(() => response);
-    return () => { request.current++; };
-  }, [data, run]);
+    let current = true;
+    let unsubscribe: (() => void) | undefined;
 
-  useEffect(() => {
-    if (state.status !== "waiting" && state.status !== "saving") return;
-    const timer = window.setTimeout(() => { void run(() => data.pollSignIn()); }, 2_000);
-    return () => window.clearTimeout(timer);
-  }, [state, data, run]);
+    async function refresh() {
+      if (!current) return;
+      const read = ++reads.current;
+      const command = commands.current;
+      const isCurrent = () => current && read === reads.current && command === commands.current;
+      try {
+        const snapshot = await data.signInState();
+        if (isCurrent()) present(snapshot.state, snapshot.error);
+      } catch (error) {
+        if (isCurrent()) present(undefined, error);
+      }
+    }
+
+    // Read after subscribing. An event may be queued before the command replies,
+    // so re-read the current snapshot instead of applying that event's payload.
+    void data.subscribeSignIn(() => { void refresh(); }).then((unlisten) => {
+      if (!current) { unlisten(); return; }
+      unsubscribe = unlisten;
+      void refresh();
+    }, (error: unknown) => { if (current) present(undefined, error); });
+
+    return () => {
+      current = false;
+      commands.current++;
+      signingOut.current = false;
+      unsubscribe?.();
+    };
+  }, [data, present]);
+
+  async function run(action: () => Promise<SignInState>, interim?: SignInViewState, signOut = false) {
+    const command = ++commands.current;
+    const observed = reads.current;
+    signingOut.current = signOut;
+    if (interim) setState(interim);
+    setCheckFailed(false);
+    try {
+      const next = await action();
+      if (command !== commands.current) return;
+      signingOut.current = false;
+      if (observed === reads.current) present(next, null);
+    } catch (error) {
+      if (command !== commands.current) return;
+      signingOut.current = false;
+      if (observed === reads.current) present(undefined, error);
+    }
+  }
 
   return {
-    state,
-    start: () => {
-      setState({ status: "starting" });
-      return run(() => data.startSignIn());
-    },
-    check: () => run(() => data.checkSignIn()),
-    signOut: () => {
-      setState({ status: "loading" });
-      return run(() => data.signOut());
-    },
-    cancel: () => {
-      setState({ status: "cancelled" });
-      return run(() => data.cancelSignIn());
-    },
+    state, checkFailed,
+    start: () => run(data.startSignIn, { status: "starting" }),
+    check: () => run(data.checkSignIn),
+    signOut: () => run(data.signOut, { status: "loading" }, true),
+    cancel: () => run(data.cancelSignIn, { status: "cancelled" }),
   };
 }

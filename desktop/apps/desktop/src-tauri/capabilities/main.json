@@ -2,5 +2,16 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "windows": ["main"],
-  "permissions": ["allow-app-info"]
+  "permissions": [
+    "allow-app-info",
+    "allow-sign-in-state",
+    "allow-start-sign-in",
+    "allow-check-again",
+    "allow-cancel-sign-in",
+    "allow-sign-out",
+    "allow-open-external-link",
+    "allow-copy-text",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

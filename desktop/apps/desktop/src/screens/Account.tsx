@@ -8,8 +8,11 @@ import type { StringKey } from "../strings/catalog";
 const statusLabels = {
   loading: "loading", starting: "opening", waiting: "signInWaiting", saving: "connecting",
   cancelled: "signInCancelled", expired: "signInExpired", error: "signInError", linked: "linked",
-  accountChanged: "accountChanged",
+  accountChanged: "accountChanged", openBrowser: "openBrowserError",
+  retrySignOut: "signOutError", signOutWhileSaving: "signOutWhileSaving",
 } satisfies Record<string, StringKey>;
+
+const alertStates = new Set(["error", "accountChanged", "openBrowser", "retrySignOut", "signOutWhileSaving"]);
 
 export function Account({ signIn, data }: { signIn: ReturnType<typeof useSignIn>; data: DesktopData }) {
   const { t } = useLanguage();
@@ -29,18 +32,21 @@ export function Account({ signIn, data }: { signIn: ReturnType<typeof useSignIn>
         </div>
       ) : (
         <>
-          {status && <p role={state.status === "error" || state.status === "accountChanged" ? "alert" : "status"}>{status}</p>}
+          {status && <p role={alertStates.has(state.status) ? "alert" : "status"}>{status}</p>}
+          {signIn.checkFailed && <p role="alert">{t("checkSignInError")}</p>}
           <div className="actions">
             {state.status === "waiting" ? (
               <>
                 <button type="button" className="button primary" onClick={signIn.check}>{t("checkAgain")}</button>
                 <button type="button" className="button" onClick={signIn.cancel}>{t("cancel")}</button>
               </>
-            ) : state.status === "accountChanged" ? (
-              <button type="button" className="button" onClick={signIn.signOut}>{t("signOut")}</button>
+            ) : state.status === "accountChanged" || state.status === "retrySignOut" ? (
+              <button type="button" className="button" onClick={signIn.signOut}>
+                {t(state.status === "retrySignOut" ? "retrySignOut" : "signOut")}
+              </button>
             ) : (
               <button type="button" className="button primary" onClick={signIn.start}
-                disabled={state.status === "loading" || state.status === "starting" || state.status === "saving"}>{t("signIn")}</button>
+                disabled={state.status === "loading" || state.status === "starting" || state.status === "saving" || state.status === "signOutWhileSaving"}>{t("signIn")}</button>
             )}
           </div>
         </>

@@ -1,16 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { commands, events } from "../bindings";
+import type { DesktopError, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
-export type AccountIdentity = {
-  userId: string;
-  organizationId: string;
-  email: string;
-  plan: string | null;
-  stats: { sessionCount: number; audioHours: number } | null;
-};
-
-export type SignInState =
-  | { status: "idle" | "starting" | "waiting" | "saving" | "cancelled" | "expired" }
-  | { status: "linked"; identity: AccountIdentity };
+export type { AccountIdentity_Serialize as AccountIdentity } from "../bindings";
+export type SignInState = SignInState_Serialize;
+export type SignInSnapshot = SignInStateChanged_Serialize;
 
 export type NowCard = { title: string; subtitle: string; dueAt: string | null };
 export type Person = { id: string; name: string; company: string | null; role: string | null };
@@ -93,9 +88,9 @@ export type ChatMessage = { id: string; role: "user" | "assistant"; markdown: st
 export type ChatThread = { id: string; title: string; messages: ChatMessage[] };
 
 export interface DesktopData {
-  restoreSignIn(): Promise<SignInState>;
+  signInState(): Promise<SignInSnapshot>;
+  subscribeSignIn(invalidate: () => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;
-  pollSignIn(): Promise<SignInState>;
   checkSignIn(): Promise<SignInState>;
   cancelSignIn(): Promise<SignInState>;
   signOut(): Promise<SignInState>;
@@ -117,14 +112,19 @@ export interface DesktopData {
   openMarkdownLink(url: string): Promise<void>;
 }
 
-// Replace the invoke mapping with generated Specta commands when native wiring lands.
+async function unwrap<T>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: DesktopError }>): Promise<T> {
+  const result = await promise;
+  if (result.status === "error") throw result.error;
+  return result.data;
+}
+
 export const desktopData: DesktopData = {
-  restoreSignIn: () => invoke("restore_sign_in"),
-  startSignIn: () => invoke("start_sign_in"),
-  pollSignIn: () => invoke("poll_sign_in"),
-  checkSignIn: () => invoke("check_sign_in"),
-  cancelSignIn: () => invoke("cancel_sign_in"),
-  signOut: () => invoke("sign_out"),
+  signInState: () => commands.signInState(),
+  subscribeSignIn: async (invalidate) => events.signInStateChanged(getCurrentWebviewWindow()).listen(invalidate),
+  startSignIn: () => unwrap(commands.startSignIn()),
+  checkSignIn: () => unwrap(commands.checkAgain()),
+  cancelSignIn: () => commands.cancelSignIn(),
+  signOut: () => unwrap(commands.signOut()),
   getCloudState: () => invoke("get_cloud_state"),
   enrollCloud: () => invoke("enroll_cloud"),
   getNow: () => invoke("get_now_card"),
@@ -139,9 +139,8 @@ export const desktopData: DesktopData = {
   listMeetings: () => invoke("list_meetings"),
   readMeeting: (uid) => invoke("read_meeting", { uid }),
   listChatThreads: () => Promise.resolve([]),
-  copyMarkdownCode: (code) => invoke("copy_markdown_code", { code }),
-  // The native wiring adds the validated opener. Never navigate from the WebView.
-  openMarkdownLink: () => Promise.resolve(),
+  copyMarkdownCode: async (code) => { await unwrap(commands.copyText(code)); },
+  openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
 };
 
 export function attachRefusal(error: unknown): AttachRefusal | null {
