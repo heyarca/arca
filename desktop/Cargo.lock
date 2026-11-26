@@ -146,7 +146,9 @@ dependencies = [
 name = "arca-core"
 version = "0.1.0"
 dependencies = [
+ "arca-harness-api",
  "async-trait",
+ "futures-util",
  "http",
  "keyring",
  "reqwest",
