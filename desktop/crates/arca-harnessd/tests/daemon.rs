@@ -1568,14 +1568,51 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         std::future::pending::<()>().await;
     });
 
+    // The child reads the T3 secret from the real Keychain (same item as production).
+    // This read is normally a silent same-binary access; the wait loop below kills the
+    // child if a security agent ever blocks it in a spawned process.
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
         .arg("--config")
         .arg(&config_path)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    wait_for_socket(&socket_path).await;
+
+    // Wait for either the socket (serving) or an early exit; report stderr either way.
+    let mut serving = false;
+    let mut early_status = None;
+    for _ in 0..200 {
+        if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+            serving = true;
+            break;
+        }
+        if let Some(observed) = child.try_wait().unwrap() {
+            early_status = Some(observed);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    if early_status.is_none() && !serving {
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        panic!("the daemon neither served nor exited: {stderr}");
+    }
+    if let Some(status) = early_status {
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        assert!(status.success(), "daemon failed to start: {stderr}");
+    }
+    assert!(serving, "the daemon exited successfully without serving");
+
     let client = local_client(&socket_path);
     let created = client
         .create_run(CreateRunRequest {
