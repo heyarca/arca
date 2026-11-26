@@ -25,6 +25,7 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState<ErrorBody | null>(null);
+  const [streamError, setStreamError] = useState<ErrorBody | null>(null);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [approvalNotice, setApprovalNotice] = useState<StringKey | null>(null);
   const [approvalOverride, setApprovalOverride] = useState<ApprovalSummary | null>(null);
@@ -47,6 +48,8 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       if (page.type === "snapshot") {
         setSummary(page.run);
         setEvents(page.events);
+      } else if (page.type === "error") {
+        setStreamError({ code: page.code, message: "" });
       } else {
         setEvents((existing) => mergeEvents(existing, page.events));
       }
@@ -125,6 +128,20 @@ export function RunDetail({ data, desktop, runId, onBack }: {
     }
   }
 
+  if (streamError) {
+    // A fatal stream failure retires the stale live view; retry rebuilds it from scratch.
+    return (
+      <article className="run-detail">
+        <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
+        <StatusPanel title={t(errorKey(streamError.code))} icon="check">
+          <button type="button" className="button" onClick={() => {
+            setStreamError(null);
+            setAttempt((value) => value + 1);
+          }}>{t("tryAgain")}</button>
+        </StatusPanel>
+      </article>
+    );
+  }
   if (error && summary === null && events.length === 0) {
     return (
       <article className="run-detail">

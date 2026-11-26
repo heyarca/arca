@@ -84,6 +84,19 @@ describe("nativeHarnessData", () => {
     expect(respond).toHaveBeenCalledExactlyOnceWith("approval-fixture", "approve", "key-4");
   });
 
+  it("maps a stream error item to a final error page", async () => {
+    const subscribe = vi.spyOn(commands, "harnessSubscribe").mockResolvedValue(ok(11));
+    const unsubscribe = vi.spyOn(commands, "harnessUnsubscribe").mockResolvedValue(ok(null));
+    const pages: EventsPage[] = [];
+    const stop = await nativeHarnessData.subscribe("run-fixture", null, (page) => pages.push(page));
+    const channel = sentChannel(subscribe);
+    channel.onmessage?.({ type: "error", error: { kind: "transport" } });
+    channel.onmessage?.(eventItem(2));
+    expect(pages).toEqual([{ type: "error", code: "transport" }]);
+    stop();
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
   it("forwards channel items as pages and stops after the end item", async () => {
     const subscribe = vi.spyOn(commands, "harnessSubscribe").mockResolvedValue(ok(7));
     const unsubscribe = vi.spyOn(commands, "harnessUnsubscribe").mockResolvedValue(ok(null));
@@ -124,6 +137,8 @@ describe("nativeHarnessData", () => {
     [fail({ kind: "harnessUnavailable" }), { code: "unavailable", message: "" }],
     [fail({ kind: "harnessNotLinked" }), { code: "unauthorized", message: "" }],
     [fail({ kind: "harnessNotSetUp" }), { code: "notAvailable", message: "" }],
+    [fail({ kind: "harnessUnsafeSocket" }), { code: "unsafeSocket", message: "" }],
+    [fail({ kind: "harnessIdentityMismatch" }), { code: "identityMismatch", message: "" }],
     [fail({ kind: "somethingElse" }), { code: "internal", message: "" }],
   ])("maps command errors to error bodies %#", async (rejection, expected) => {
     const list = vi.spyOn(commands, "harnessListRuns").mockResolvedValue(rejection);

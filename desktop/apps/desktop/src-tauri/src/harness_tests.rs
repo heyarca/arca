@@ -2,6 +2,7 @@
 //! orchestrator on a loopback port, driven through the bridge functions without the Tauri
 //! runtime. All credentials are synthetic bearer values against the in-process server.
 
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,22 +13,33 @@ use arca_harness::executor::FakeExecutor;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
 use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
-    Authenticator, CreateRunRequest, HarnessError, IdempotencyKey, ProjectId, RunEvent,
-    RunEventKind, RunState, UserId,
+    CreateRunRequest, HarnessError, IdempotencyKey, ProjectId, RunEvent, RunEventKind, RunState,
+    ServiceIdentity, UserId,
 };
-use arca_harness_http::{router, serve};
-use async_trait::async_trait;
+use arca_harness_http::{local_router, serve_unix};
 use serde_json::Value;
-use tokio::net::TcpListener;
+use tokio::net::UnixListener;
 use tokio::sync::Notify;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
-use url::Url;
 
 use super::*;
 
-const BEARER: &str = "good";
 const BACKEND_INSTANCE: &str = "test-backend";
+const ISSUER: &str = "https://synthetic-arca.test";
+const LOCAL_USER: &str = "user-a";
+
+fn server_identity() -> ServiceIdentity {
+    ServiceIdentity {
+        issuer: ISSUER.into(),
+        user_id: UserId(LOCAL_USER.into()),
+    }
+}
+
+/// A fresh owner fence for one subscription under test.
+fn fence(generation: u64) -> watch::Receiver<u64> {
+    watch::channel(generation).1
+}
 
 /// Authorizes every project into one synthetic repository path.
 struct FixturePolicy;
@@ -46,27 +58,29 @@ impl ProjectPolicy for FixturePolicy {
     }
 }
 
-struct TestAuth;
-
-#[async_trait]
-impl Authenticator for TestAuth {
-    async fn authenticate(&self, bearer_token: &str) -> Result<UserId, HarnessError> {
-        if bearer_token == BEARER {
-            Ok(UserId("user-a".into()))
-        } else {
-            Err(HarnessError::Unauthorized)
-        }
-    }
+/// A private per-test directory for the socket: created at the canonical temp path because
+/// the default temporary directory sits behind a symlink on macOS, and mode 0700 because the
+/// client refuses anything else.
+fn harness_dir(tag: &str) -> (tempfile::TempDir, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let directory = tempfile::Builder::new()
+        .prefix(&format!("arca-harness-bridge-{tag}-"))
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(base)
+        .unwrap();
+    let socket = directory.path().join("harness.sock");
+    (directory, socket)
 }
 
 struct Server {
-    base: Url,
+    socket: PathBuf,
     core: Arc<HarnessCore>,
     _directory: tempfile::TempDir,
 }
 
 async fn spawn_server() -> Server {
-    let directory = tempfile::tempdir().unwrap();
+    let (directory, socket) = harness_dir("server");
     let core = HarnessCore::open(
         &directory.path().join("harness.db"),
         Arc::new(FakeOrchestrator::new()),
@@ -76,18 +90,22 @@ async fn spawn_server() -> Server {
     )
     .await
     .unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(serve(listener, router(core.clone(), Arc::new(TestAuth))));
+    let listener = UnixListener::bind(&socket).unwrap();
+    tokio::spawn(serve_unix(
+        listener,
+        local_router(core.clone(), server_identity()),
+    ));
     Server {
-        base: Url::parse(&format!("http://{address}")).unwrap(),
+        socket,
         core,
         _directory: directory,
     }
 }
 
-fn connection(server: &Server) -> HarnessConnection {
-    connect(&server.base, Some("user-a"), Some(BEARER.to_owned())).unwrap()
+fn connection(socket: &Path) -> HarnessConnection {
+    HarnessConnection {
+        client: HarnessClient::local(socket.to_path_buf(), server_identity()).unwrap(),
+    }
 }
 
 fn run_request(text: &str, key: &str) -> CreateRunRequest {
@@ -137,7 +155,7 @@ async fn next_event(receiver: &mut mpsc::UnboundedReceiver<HarnessStreamItem>) -
 #[tokio::test]
 async fn create_list_get_round_trip() {
     let server = spawn_server().await;
-    let connection = connection(&server);
+    let connection = connection(&server.socket);
     let run = create_run(&connection, run_request("ship the fix", "key-1"))
         .await
         .unwrap();
@@ -155,7 +173,7 @@ async fn create_list_get_round_trip() {
 #[tokio::test(flavor = "multi_thread")]
 async fn subscribe_forwards_events_then_end() {
     let server = spawn_server().await;
-    let connection = connection(&server);
+    let connection = connection(&server.socket);
     let run = create_run(&connection, run_request("watch this run", "key-2"))
         .await
         .unwrap();
@@ -166,19 +184,21 @@ async fn subscribe_forwards_events_then_end() {
         run.run_id.clone(),
         None,
         Arc::new(Notify::new()),
+        1,
+        fence(1),
         move |item| sender.send(item).is_ok(),
     ));
-    let first = next_event(&mut receiver).await;
-    assert!(matches!(
-        first.kind,
-        RunEventKind::UserMessage { .. } if first.sequence == 1
-    ));
-    let second = next_event(&mut receiver).await;
-    assert!(matches!(
-        second.kind,
-        RunEventKind::StateChanged { from: RunState::Accepted, to: RunState::Queued }
-            if second.sequence == 2
-    ));
+    // The missing cursor resolves to one snapshot of the retained history.
+    match next_item(&mut receiver).await {
+        HarnessStreamItem::Snapshot { run, events } => {
+            assert_eq!(run.run_id, run.run_id);
+            assert_eq!(run.state, RunState::Queued);
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0].sequence, 1);
+            assert_eq!(events[1].sequence, 2);
+        }
+        other => panic!("expected the initial snapshot, got {other:?}"),
+    }
     apply(
         &server,
         &connection,
@@ -219,7 +239,7 @@ async fn subscribe_forwards_events_then_end() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unsubscribe_stops_forwarding() {
     let server = spawn_server().await;
-    let connection = connection(&server);
+    let connection = connection(&server.socket);
     let run = create_run(&connection, run_request("cancel me", "key-3"))
         .await
         .unwrap();
@@ -231,10 +251,11 @@ async fn unsubscribe_stops_forwarding() {
         run.run_id.clone(),
         None,
         cancel.clone(),
+        1,
+        fence(1),
         move |item| sender.send(item).is_ok(),
     ));
-    let _ = next_event(&mut receiver).await;
-    let _ = next_event(&mut receiver).await;
+    let _ = next_item(&mut receiver).await;
     cancel.notify_one();
     timeout(Duration::from_secs(5), task)
         .await
@@ -254,31 +275,223 @@ async fn unsubscribe_stops_forwarding() {
     ));
 }
 
-#[tokio::test]
-async fn without_a_linked_identity_commands_are_refused() {
-    let server = spawn_server().await;
-    let error = connect(&server.base, None, Some(BEARER.to_owned())).unwrap_err();
-    assert!(matches!(error, HarnessCommandError::HarnessNotLinked));
-}
-
-#[tokio::test]
-async fn without_a_caller_secret_commands_are_refused() {
-    let server = spawn_server().await;
-    let error = connect(&server.base, Some("user-a"), None).unwrap_err();
-    assert!(matches!(error, HarnessCommandError::HarnessNotSetUp));
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_connection_reports_the_harness_unavailable() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let base = Url::parse(&format!("http://{address}")).unwrap();
-    let connection = connect(&base, Some("user-a"), Some(BEARER.to_owned())).unwrap();
+async fn a_dead_socket_reports_the_harness_unavailable() {
+    let (_directory, socket) = harness_dir("dead");
+    let connection = connection(&socket);
     let error = create_run(&connection, run_request("arrive nowhere", "key-4"))
         .await
         .unwrap_err();
     assert!(matches!(error, HarnessCommandError::HarnessUnavailable));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_issuer_or_subject_is_refused_by_identity() {
+    let server = spawn_server().await;
+    let connection = connection(&server.socket);
+    create_run(&connection, run_request("anchor the run", "key-5"))
+        .await
+        .unwrap();
+    for expected in [
+        ServiceIdentity {
+            issuer: "https://other-issuer.test".into(),
+            user_id: UserId(LOCAL_USER.into()),
+        },
+        ServiceIdentity {
+            issuer: ISSUER.into(),
+            user_id: UserId("user-b".into()),
+        },
+    ] {
+        let client = HarnessClient::local(server.socket.clone(), expected).unwrap();
+        let connection = HarnessConnection { client };
+        let error = create_run(&connection, run_request("wrong account", "key-6"))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            HarnessCommandError::HarnessIdentityMismatch
+        ));
+    }
+}
+
+#[tokio::test]
+async fn an_unsafe_socket_directory_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (directory, socket) = harness_dir("unsafe");
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let error = HarnessClient::local(socket, server_identity()).unwrap_err();
+    assert_eq!(error, HarnessClientError::UnsafeSocket);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fatal_stream_failure_sends_one_redacted_error_item() {
+    let server = spawn_server().await;
+    let connection = connection(&server.socket);
+    let cancel = Arc::new(Notify::new());
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let task = tokio::spawn(stream_into(
+        connection.client.clone(),
+        RunId("run-missing".into()),
+        None,
+        cancel,
+        1,
+        fence(1),
+        move |item| sender.send(item).is_ok(),
+    ));
+    assert_eq!(
+        next_item(&mut receiver).await,
+        HarnessStreamItem::Error {
+            error: HarnessClientError::NotFound,
+        }
+    );
+    task.await.unwrap();
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clean_end_reports_the_resume_cursor() {
+    let server = spawn_server().await;
+    let connection = connection(&server.socket);
+    let run = create_run(&connection, run_request("finish early", "key-resume"))
+        .await
+        .unwrap();
+    server.core.deliver_pending().await.unwrap();
+    apply(
+        &server,
+        &connection,
+        &run.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
+    apply(
+        &server,
+        &connection,
+        &run.run_id,
+        2,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let task = tokio::spawn(stream_into(
+        connection.client.clone(),
+        run.run_id,
+        Some(4),
+        Arc::new(Notify::new()),
+        1,
+        fence(1),
+        move |item| sender.send(item).is_ok(),
+    ));
+    assert_eq!(
+        next_item(&mut receiver).await,
+        HarnessStreamItem::End {
+            last_event_sequence: 4,
+        }
+    );
+    task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
+    let server = spawn_server().await;
+    let connection = connection(&server.socket);
+    let run = create_run(&connection, run_request("watch across owners", "key-fence"))
+        .await
+        .unwrap();
+    server.core.deliver_pending().await.unwrap();
+    let (generation_tx, changes) = watch::channel(1u64);
+    let cancel = Arc::new(Notify::new());
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let task = tokio::spawn(stream_into(
+        connection.client.clone(),
+        run.run_id.clone(),
+        None,
+        cancel,
+        1,
+        changes,
+        move |item| sender.send(item).is_ok(),
+    ));
+    // The missing cursor resolves to the retained-history snapshot; drain it before the switch.
+    let _ = next_item(&mut receiver).await;
+
+    // Signed out (generation 2) while events keep arriving: forwarding stops without an
+    // End item, entirely between timer ticks.
+    generation_tx.send_replace(2);
+    timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the fenced-out stream kept running")
+        .unwrap();
+    server
+        .core
+        .apply_update(
+            &run.run_id,
+            SourcePosition {
+                backend_instance: BACKEND_INSTANCE.into(),
+                thread_id: get_run(&connection, run.run_id.clone())
+                    .await
+                    .unwrap()
+                    .thread_id
+                    .unwrap(),
+                sequence: 1,
+            },
+            OrchestratorUpdate::Started,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+
+    // The same owner signs back in (generation 3) and a new subscription for the same run
+    // works again, resuming from the cursor the run actually reached.
+    apply(
+        &server,
+        &connection,
+        &run.run_id,
+        2,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let task = tokio::spawn(stream_into(
+        connection.client.clone(),
+        run.run_id.clone(),
+        Some(4),
+        Arc::new(Notify::new()),
+        3,
+        fence(3),
+        move |item| sender.send(item).is_ok(),
+    ));
+    assert_eq!(
+        next_item(&mut receiver).await,
+        HarnessStreamItem::End {
+            last_event_sequence: 4,
+        }
+    );
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_delayed_reply_is_refused_after_an_owner_switch() {
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    assert!(guard.current());
+    let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<Result<u8, HarnessCommandError>>();
+    let reply = async move { reply_rx.recv().await.unwrap() };
+    // The owner switches while the reply is still in flight; the late Ok is refused.
+    generation_tx.send_replace(2);
+    reply_tx.send(Ok(7)).unwrap();
+    assert_eq!(
+        checked_reply(&guard, reply.await),
+        Err(HarnessCommandError::HarnessNotLinked)
+    );
 }
 
 #[test]

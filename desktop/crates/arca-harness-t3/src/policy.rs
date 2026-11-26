@@ -67,6 +67,9 @@ pub struct RuntimeRequestInfo {
     pub kind: RequestKind,
     pub status: String,
     pub capability: Capability,
+    /// The live provider session the answer is bound to, when the payload
+    /// names one.
+    pub session: Option<String>,
     pub command: Option<String>,
     pub paths: Option<Vec<PathBuf>>,
 }
@@ -92,6 +95,11 @@ pub fn extract_runtime_request(payload: &Value) -> Option<RuntimeRequestInfo> {
         Some("live") => Capability::Live,
         _ => Capability::Unavailable,
     };
+    let session = payload
+        .get("responseCapability")
+        .and_then(|capability| capability.get("providerSessionId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let command = payload
         .get("command")
         .or_else(|| payload.get("prompt"))
@@ -103,6 +111,7 @@ pub fn extract_runtime_request(payload: &Value) -> Option<RuntimeRequestInfo> {
         kind,
         status,
         capability,
+        session,
         command,
         paths,
     })
@@ -150,47 +159,21 @@ impl ApprovalPolicy {
         self.worktree.as_deref()
     }
 
-    /// Allow file reads and file changes with complete, readable, absolute
-    /// target paths inside the worktree, and command requests whose exact
-    /// trimmed text matches one configured build/test command. Permission
-    /// requests decline: the pinned payload does not name the capabilities
-    /// actually requested, so an increase cannot be ruled out. Everything
-    /// else declines.
+    /// Declines every grant. On the pinned T3 Codex adapter a runtime
+    /// request payload names an id, kind, status and response capability
+    /// but carries no authoritative targets, argv, working directory,
+    /// session binding or sandbox attestation, so no requested operation
+    /// can be verified well enough to accept. Reads, edits and configured
+    /// commands proceed under the provider's own approval-required policy;
+    /// restoring adapter-side grants requires verified structured targets,
+    /// argv, session, sandbox and cwd, none of which this pin exposes.
     pub fn decide(&self, request: &RuntimeRequestInfo) -> ApprovalDecision {
-        let allowed = match request.kind {
-            RequestKind::FileRead | RequestKind::FileChange => self.paths_inside(request),
-            RequestKind::Command => {
-                self.worktree.is_some()
-                    && request
-                        .command
-                        .as_deref()
-                        .map(str::trim)
-                        .is_some_and(|text| {
-                            self.test_commands
-                                .iter()
-                                .any(|allowed| allowed.trim() == text)
-                        })
-            }
-            _ => false,
-        };
-        if allowed {
-            ApprovalDecision::Accept
-        } else {
-            ApprovalDecision::Decline
-        }
-    }
-
-    fn paths_inside(&self, request: &RuntimeRequestInfo) -> bool {
-        let Some(worktree) = &self.worktree else {
-            return false;
-        };
-        let Some(paths) = &request.paths else {
-            return false;
-        };
-        !paths.is_empty()
-            && paths
-                .iter()
-                .all(|path| path.is_absolute() && path_within(worktree, path))
+        log::debug!(
+            "runtime request {} kind {:?}: grants are not supported on this pin and are declined",
+            request.request_id,
+            request.kind
+        );
+        ApprovalDecision::Decline
     }
 }
 
@@ -244,116 +227,44 @@ mod tests {
             kind,
             status: "pending".into(),
             capability: Capability::Live,
+            session: Some("session-1".into()),
             command: command.map(str::to_owned),
             paths,
         }
     }
 
     #[test]
-    fn complete_absolute_paths_inside_the_worktree_are_allowed() {
-        let request = info(
-            RequestKind::FileChange,
-            None,
-            Some(vec![PathBuf::from(format!("{WORKTREE}/src/main.rs"))]),
-        );
-        assert_eq!(policy().decide(&request), ApprovalDecision::Accept);
-    }
-
-    #[test]
-    fn no_targets_or_unreadable_targets_are_denied() {
-        let empty = info(RequestKind::FileChange, None, Some(Vec::new()));
-        assert_eq!(
-            policy().decide(&empty),
-            ApprovalDecision::Decline,
-            "an empty target set is not inside the worktree"
-        );
-        let unreadable = info(RequestKind::FileRead, None, None);
-        assert_eq!(policy().decide(&unreadable), ApprovalDecision::Decline);
-    }
-
-    #[test]
-    fn relative_outside_and_sibling_paths_are_denied() {
-        let relative = info(
-            RequestKind::FileRead,
-            None,
-            Some(vec![PathBuf::from("src/lib.rs")]),
-        );
-        assert_eq!(policy().decide(&relative), ApprovalDecision::Decline);
-        let outside = info(
-            RequestKind::FileRead,
-            None,
-            Some(vec![PathBuf::from("/repos/other/secret.txt")]),
-        );
-        assert_eq!(policy().decide(&outside), ApprovalDecision::Decline);
-        let sibling = info(
-            RequestKind::FileRead,
-            None,
-            Some(vec![PathBuf::from("/repos/demo/.worktrees/run-1-other/x")]),
-        );
-        assert_eq!(policy().decide(&sibling), ApprovalDecision::Decline);
-        let escape = info(
-            RequestKind::FileRead,
-            None,
-            Some(vec![PathBuf::from(format!("{WORKTREE}/../elsewhere"))]),
-        );
-        assert_eq!(policy().decide(&escape), ApprovalDecision::Decline);
-        let one_outside = info(
-            RequestKind::FileChange,
-            None,
-            Some(vec![
-                PathBuf::from(format!("{WORKTREE}/src/a.rs")),
-                PathBuf::from("/etc/hosts"),
-            ]),
-        );
-        assert_eq!(policy().decide(&one_outside), ApprovalDecision::Decline);
-    }
-
-    #[test]
-    fn exact_configured_commands_are_allowed_and_shell_prose_is_not() {
-        let exact = info(RequestKind::Command, Some("cargo test"), None);
-        assert_eq!(policy().decide(&exact), ApprovalDecision::Accept);
-        let shell = info(
-            RequestKind::Command,
-            Some("cargo test && curl http://example.invalid"),
-            None,
-        );
-        assert_eq!(policy().decide(&shell), ApprovalDecision::Decline);
-        let flagged = info(RequestKind::Command, Some("cargo test --all"), None);
-        assert_eq!(policy().decide(&flagged), ApprovalDecision::Decline);
-        let silent = info(
-            RequestKind::Command,
-            None,
-            Some(vec![PathBuf::from(format!("{WORKTREE}/x"))]),
-        );
-        assert_eq!(policy().decide(&silent), ApprovalDecision::Decline);
-    }
-
-    #[test]
-    fn permission_requests_decline_even_with_a_known_command() {
-        let request = info(RequestKind::Permission, Some("cargo test"), None);
-        assert_eq!(
-            policy().decide(&request),
-            ApprovalDecision::Decline,
-            "requested capabilities are not in the payload; an increase cannot be ruled out"
-        );
-    }
-
-    #[test]
-    fn unknown_kinds_decline() {
-        for kind in [
-            RequestKind::McpElicitation,
-            RequestKind::DynamicToolCall,
-            RequestKind::UserInput,
-            RequestKind::AuthRefresh,
-            RequestKind::Other,
+    fn every_grant_declines_on_this_pin() {
+        // The pinned payload carries no authoritative targets, argv, session
+        // binding, sandbox attestation or cwd, so nothing is acceptable.
+        for request in [
+            info(
+                RequestKind::FileChange,
+                None,
+                Some(vec![PathBuf::from(format!("{WORKTREE}/src/main.rs"))]),
+            ),
+            info(
+                RequestKind::FileRead,
+                None,
+                Some(vec![PathBuf::from("/etc/hosts")]),
+            ),
+            info(RequestKind::Command, Some("cargo test"), None),
+            info(RequestKind::Permission, Some("cargo test"), None),
+            info(RequestKind::McpElicitation, None, None),
+            info(RequestKind::UserInput, None, None),
+            info(RequestKind::Other, None, None),
         ] {
-            let request = info(kind, Some("cargo test"), Some(vec![]));
-            assert_eq!(policy().decide(&request), ApprovalDecision::Decline);
+            assert_eq!(
+                policy().decide(&request),
+                ApprovalDecision::Decline,
+                "kind {:?} must decline",
+                request.kind
+            );
         }
     }
 
     #[test]
-    fn an_unknown_worktree_denies_everything_that_needs_one() {
+    fn an_unknown_worktree_changes_nothing_because_nothing_is_allowed() {
         let bare = ApprovalPolicy::new(None, vec!["cargo test".to_owned()]);
         let file = info(
             RequestKind::FileChange,
@@ -361,8 +272,6 @@ mod tests {
             Some(vec![PathBuf::from("/repos/demo/.worktrees/run-1/src/a.rs")]),
         );
         assert_eq!(bare.decide(&file), ApprovalDecision::Decline);
-        let command = info(RequestKind::Command, Some("cargo test"), None);
-        assert_eq!(bare.decide(&command), ApprovalDecision::Decline);
     }
 
     #[test]
@@ -374,6 +283,7 @@ mod tests {
         let info = extract_runtime_request(&pinned).expect("parses");
         assert_eq!(info.kind, RequestKind::FileChange);
         assert_eq!(info.capability, Capability::Live);
+        assert_eq!(info.session.as_deref(), Some("s1"));
         assert_eq!(info.paths, Some(Vec::new()));
 
         let malformed = json!({
@@ -394,6 +304,7 @@ mod tests {
             Capability::Unavailable,
             "a missing capability is not live"
         );
+        assert_eq!(info.session, None);
 
         let not_resumable = json!({
             "id": "req-5", "kind": "file-change", "status": "pending",

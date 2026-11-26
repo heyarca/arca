@@ -20,7 +20,10 @@ use crate::clock;
 use crate::orchestrator::{SourcePosition, command_id};
 use crate::policy::AuthorizedProject;
 
-const SCHEMA_VERSION: i64 = 4;
+/// Ordered schema steps. The target version is the last entry and `SCHEMA` creates that
+/// shape directly; every earlier step has an idempotent migration below.
+const MIGRATION_TARGETS: [i64; 5] = [2, 3, 4, 5, 6];
+const SCHEMA_VERSION: i64 = MIGRATION_TARGETS[MIGRATION_TARGETS.len() - 1];
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS runs (
@@ -36,6 +39,7 @@ CREATE TABLE IF NOT EXISTS runs (
     base_ref TEXT,
     stop_requested INTEGER NOT NULL DEFAULT 0,
     reconciliation_hold INTEGER NOT NULL DEFAULT 0,
+    hold_kind TEXT,
     backend_instance TEXT,
     backend_thread_id TEXT,
     backend_sequence INTEGER NOT NULL DEFAULT 0
@@ -78,6 +82,14 @@ CREATE TABLE IF NOT EXISTS approvals (
     expires_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS approval_audit (
+    audit_id TEXT PRIMARY KEY,
+    approval_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS outbox (
     intent_id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(run_id),
@@ -88,7 +100,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     created_at TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TEXT,
-    claimed_at TEXT
+    claimed_at TEXT,
+    claim_token TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_intake_run ON intake(run_id);
@@ -108,8 +121,9 @@ fn column_exists(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool
 
 /// Accepted runs from databases older than the outbox never had a delivery record; their
 /// dispatch intent is rebuilt from the persisted intake command id and first user message.
-fn backfill_accepted_dispatch_intents(conn: &Connection) -> Result<(), HarnessError> {
-    let mut statement = conn
+fn backfill_accepted_dispatch_intents_tx(tx: &Transaction<'_>) -> Result<(), HarnessError> {
+    let accepted_state = encode_state(&RunState::Accepted)?;
+    let mut statement = tx
         .prepare(
             "SELECT r.run_id, i.t3_command_id, r.user_id
              FROM runs r JOIN intake i ON i.run_id = r.run_id
@@ -117,7 +131,6 @@ fn backfill_accepted_dispatch_intents(conn: &Connection) -> Result<(), HarnessEr
                AND NOT EXISTS (SELECT 1 FROM outbox WHERE run_id = r.run_id)",
         )
         .map_err(db)?;
-    let accepted_state = encode_state(&RunState::Accepted)?;
     let rows = statement
         .query_map(params![accepted_state], |row| {
             Ok((
@@ -131,28 +144,28 @@ fn backfill_accepted_dispatch_intents(conn: &Connection) -> Result<(), HarnessEr
         .map_err(db)?;
     drop(statement);
     for (run_id, t3_command_id, _user) in rows {
-        let mut count_statement = conn
-            .prepare("SELECT kind_json FROM events WHERE run_id = ?1 AND sequence = 1")
-            .map_err(db)?;
-        let kind_json: String = count_statement
-            .query_row(params![run_id], |row| row.get(0))
+        let kind_json: String = tx
+            .query_row(
+                "SELECT kind_json FROM events WHERE run_id = ?1 AND sequence = 1",
+                params![run_id],
+                |row| row.get(0),
+            )
             .optional()
             .map_err(db)?
             .ok_or_else(|| internal("accepted run has no intake event"))?;
-        drop(count_statement);
         let kind: RunEventKind = serde_json::from_str(&kind_json)
             .map_err(|error| internal(format!("stored event does not decode: {error}")))?;
         let RunEventKind::UserMessage { text } = kind else {
             return Err(internal("first event of a run is not a user message"));
         };
-        let now: String = conn
+        let now: String = tx
             .query_row(
                 "SELECT updated_at FROM runs WHERE run_id = ?1",
                 params![run_id],
                 |row| row.get(0),
             )
             .map_err(db)?;
-        let next_seq: i64 = conn
+        let next_seq: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(outbox_seq), 0) + 1 FROM outbox WHERE run_id = ?1",
                 params![run_id],
@@ -161,7 +174,7 @@ fn backfill_accepted_dispatch_intents(conn: &Connection) -> Result<(), HarnessEr
             .map_err(db)?;
         let payload =
             serde_json::to_string(&OutboxPayload::Dispatch { text }).map_err(json_error)?;
-        conn.execute(
+        tx.execute(
             "INSERT INTO outbox (intent_id, run_id, outbox_seq, domain, command_id, payload_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -179,56 +192,125 @@ fn backfill_accepted_dispatch_intents(conn: &Connection) -> Result<(), HarnessEr
     Ok(())
 }
 
-/// Legacy in-flight runs without an authorized target are held for reconciliation instead
-/// of running on an empty repository binding.
-fn hold_legacy_runs_without_target(conn: &Connection) -> Result<(), HarnessError> {
-    let mut statement = conn
+/// Legacy in-flight runs without an authorized repository target are held for
+/// reconciliation instead of running on an empty repository binding. Terminal rows are
+/// never rewritten.
+fn hold_legacy_runs_without_target_tx(tx: &Transaction<'_>) -> Result<(), HarnessError> {
+    let terminal: Vec<String> = [RunState::Succeeded, RunState::Failed, RunState::Stopped]
+        .iter()
+        .map(encode_state)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut statement = tx
         .prepare(
-            "SELECT run_id, last_event_sequence FROM runs
+            "SELECT run_id, last_event_sequence, updated_at FROM runs
              WHERE repo_path = ''
-               AND state NOT IN ('succeeded', 'failed', 'stopped')",
+               AND reconciliation_hold = 0
+               AND state NOT IN (?1, ?2, ?3)",
         )
         .map_err(db)?;
     let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        .query_map(params![terminal[0], terminal[1], terminal[2]], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })
         .map_err(db)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db)?;
     drop(statement);
-    for (run_id, last_seq) in rows {
-        let now: String = conn
-            .query_row(
-                "SELECT updated_at FROM runs WHERE run_id = ?1",
-                params![run_id],
-                |row| row.get(0),
-            )
-            .map_err(db)?;
+    for (run_id, last_seq, now) in rows {
         let error = RunEventKind::Error {
             code: "legacyRunNeedsAuthorization".into(),
             message: "the run predates project authorization and is held for re-authorization"
                 .into(),
         };
         let error_json = serde_json::to_string(&error).map_err(json_error)?;
-        conn.execute(
+        let from_state: String = tx
+            .query_row(
+                "SELECT state FROM runs WHERE run_id = ?1",
+                params![run_id],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        tx.execute(
             "INSERT INTO events (run_id, sequence, at, kind_json) VALUES (?1, ?2, ?3, ?4)",
             params![run_id, last_seq + 1, now, error_json],
         )
         .map_err(db)?;
-        conn.execute(
-            "UPDATE runs SET state = ?2, reconciliation_hold = 1, last_event_sequence = ?3,
-             updated_at = ?4 WHERE run_id = ?1",
+        let from = decode_state(&from_state)
+            .map_err(|error| internal(format!("legacy run state does not decode: {error}")))?;
+        let transition = RunEventKind::StateChanged {
+            from,
+            to: RunState::NeedsReconciliation,
+        };
+        let transition_json = serde_json::to_string(&transition).map_err(json_error)?;
+        tx.execute(
+            "INSERT INTO events (run_id, sequence, at, kind_json) VALUES (?1, ?2, ?3, ?4)",
+            params![run_id, last_seq + 2, now, transition_json],
+        )
+        .map_err(db)?;
+        // Evidence over state: a mapped thread is an in-flight row; a threadless accepted
+        // intake is a dispatch waiting for authorization.
+        let resume = if from == RunState::Accepted && run_has_no_thread(tx, &RunId(run_id.clone()))
+        {
+            "legacyDispatch"
+        } else {
+            "legacyReconcile"
+        };
+        tx.execute(
+            "UPDATE runs SET state = ?2, reconciliation_hold = 1, hold_kind = ?3,
+             last_event_sequence = ?4, updated_at = ?5 WHERE run_id = ?1",
             params![
                 run_id,
                 encode_state(&RunState::NeedsReconciliation)?,
-                last_seq + 1,
+                resume,
+                last_seq + 2,
                 now,
             ],
         )
         .map_err(db)?;
     }
     Ok(())
+}
+
+/// Lexical path comparison for repository binding identity: equal paths mean the same
+/// repository target.
+fn same_repository_path(pinned: &str, authorized: &std::path::Path) -> bool {
+    Path::new(pinned) == authorized
+}
+
+fn events_push_tx(
+    tx: &Transaction<'_>,
+    run: &mut RunRow,
+    kind: &RunEventKind,
+    now: &str,
+) -> Result<(), HarnessError> {
+    append_event_tx(tx, run, kind, now)?;
+    Ok(())
+}
+
+fn run_summary_minimal(run_id: &RunId, now: &str) -> RunSummary {
+    RunSummary {
+        run_id: run_id.clone(),
+        project_id: ProjectId(String::new()),
+        thread_id: None,
+        state: RunState::Failed,
+        last_event_sequence: 0,
+        created_at: now.to_owned(),
+        updated_at: now.to_owned(),
+    }
+}
+
+fn run_has_no_thread(tx: &Transaction<'_>, run_id: &RunId) -> bool {
+    tx.query_row(
+        "SELECT thread_id IS NULL FROM runs WHERE run_id = ?1",
+        params![run_id.0],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|value| value != 0)
+    .unwrap_or(false)
 }
 
 fn db(error: rusqlite::Error) -> HarnessError {
@@ -258,6 +340,7 @@ pub struct RunRow {
     pub base_ref: Option<String>,
     pub stop_requested: bool,
     pub reconciliation_hold: bool,
+    pub hold_kind: Option<String>,
     pub backend_instance: Option<String>,
     pub backend_thread_id: Option<ThreadId>,
     pub backend_sequence: u64,
@@ -485,6 +568,7 @@ fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRow> {
         base_ref: row.get("base_ref")?,
         stop_requested: row.get::<_, i64>("stop_requested")? != 0,
         reconciliation_hold: row.get::<_, i64>("reconciliation_hold")? != 0,
+        hold_kind: row.get("hold_kind")?,
         backend_instance: row.get("backend_instance")?,
         backend_thread_id: row
             .get::<_, Option<String>>("backend_thread_id")?
@@ -525,7 +609,7 @@ struct StoredRequest {
 fn read_run_tx(tx: &Transaction<'_>, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
     tx.query_row(
         "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
+                repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
          FROM runs WHERE run_id = ?1",
         params![run_id.0],
         run_from_row,
@@ -660,8 +744,8 @@ fn append_event_tx(
 fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> {
     tx.execute(
         "UPDATE runs SET state = ?2, thread_id = ?3, last_event_sequence = ?4, updated_at = ?5,
-         stop_requested = ?6, reconciliation_hold = ?7, backend_instance = ?8,
-         backend_thread_id = ?9, backend_sequence = ?10
+         repo_path = ?6, base_ref = ?7, stop_requested = ?8, reconciliation_hold = ?9,
+         hold_kind = ?10, backend_instance = ?11, backend_thread_id = ?12, backend_sequence = ?13
          WHERE run_id = ?1",
         params![
             run.run_id.0,
@@ -669,8 +753,11 @@ fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> 
             run.thread_id.as_ref().map(|thread| thread.0.clone()),
             run.last_event_sequence as i64,
             run.updated_at,
+            run.repo_path,
+            run.base_ref,
             run.stop_requested as i64,
             run.reconciliation_hold as i64,
+            run.hold_kind,
             run.backend_instance,
             run.backend_thread_id
                 .as_ref()
@@ -701,9 +788,10 @@ impl Store {
                     .map_err(db)?;
             }
             SCHEMA_VERSION => {}
-            1..=3 => {
-                // Ordered, idempotent steps; each runs in one transaction together with
-                // its version stamp so an interrupted upgrade reruns cleanly.
+            version if (1..SCHEMA_VERSION).contains(&version) => {
+                // Ordered, idempotent steps keyed by TARGET version; each runs in one
+                // transaction together with its version stamp so an interrupted upgrade
+                // reruns cleanly and a predecessor at any earlier version walks every step.
                 loop {
                     let tx = conn.transaction().map_err(db)?;
                     let current: i64 = tx
@@ -713,12 +801,14 @@ impl Store {
                         tx.commit().map_err(db)?;
                         break;
                     }
-                    {
+                    let target = current + 1;
+                    if target >= 2 {
                         for (column, kind) in [
                             ("repo_path", "TEXT NOT NULL DEFAULT ''"),
                             ("base_ref", "TEXT"),
                             ("stop_requested", "INTEGER NOT NULL DEFAULT 0"),
                             ("reconciliation_hold", "INTEGER NOT NULL DEFAULT 0"),
+                            ("hold_kind", "TEXT"),
                             ("backend_instance", "TEXT"),
                             ("backend_thread_id", "TEXT"),
                             ("backend_sequence", "INTEGER NOT NULL DEFAULT 0"),
@@ -732,7 +822,7 @@ impl Store {
                             }
                         }
                     }
-                    {
+                    if target >= 3 {
                         tx.execute_batch(
                             "CREATE TABLE IF NOT EXISTS outbox (
                                 intent_id TEXT PRIMARY KEY,
@@ -749,11 +839,17 @@ impl Store {
                         )
                         .map_err(db)?;
                     }
-                    {
-                        for column in ["intent_id", "attempts", "next_attempt_at", "claimed_at"] {
+                    if target >= 4 {
+                        for column in [
+                            "intent_id",
+                            "attempts",
+                            "next_attempt_at",
+                            "claimed_at",
+                            "claim_token",
+                        ] {
                             if !column_exists(&tx, "outbox", column)? {
                                 let kind = match column {
-                                    "intent_id" => "TEXT",
+                                    "intent_id" | "claim_token" => "TEXT",
                                     "attempts" => "INTEGER NOT NULL DEFAULT 0",
                                     _ => "TEXT",
                                 };
@@ -773,7 +869,50 @@ impl Store {
                         )
                         .map_err(db)?;
                     }
-                    tx.execute(&format!("PRAGMA user_version = {};", current + 1), [])
+                    if target >= 6 {
+                        tx.execute_batch(
+                            "CREATE TABLE IF NOT EXISTS approval_audit (
+                                audit_id TEXT PRIMARY KEY,
+                                approval_id TEXT NOT NULL,
+                                run_id TEXT NOT NULL,
+                                state TEXT NOT NULL,
+                                recorded_at TEXT NOT NULL
+                            );",
+                        )
+                        .map_err(db)?;
+                    }
+                    // The legacy data migration runs exactly once, in the transaction
+                    // that stamps the version crossing into schema 4 (the predecessor
+                    // release already ran it for its own databases).
+                    if target == 4 {
+                        backfill_accepted_dispatch_intents_tx(&tx)?;
+                        hold_legacy_runs_without_target_tx(&tx)?;
+                    }
+                    if target == 5 {
+                        // Held rows from schema 4 predate hold_kind; classify them by
+                        // durable evidence: no mapped thread plus a live dispatch intent
+                        // (and its persisted intake) is a legacy dispatch waiting to be
+                        // re-authorized; anything else is a reconciled in-flight row.
+                        tx.execute(
+                            "UPDATE runs SET hold_kind = 'legacyDispatch'
+                             WHERE reconciliation_hold = 1 AND hold_kind IS NULL
+                               AND thread_id IS NULL
+                               AND EXISTS (SELECT 1 FROM intake i WHERE i.run_id = runs.run_id)
+                               AND EXISTS (
+                                 SELECT 1 FROM outbox o
+                                 WHERE o.run_id = runs.run_id AND o.domain = 'dispatch'
+                               )",
+                            [],
+                        )
+                        .map_err(db)?;
+                        tx.execute(
+                            "UPDATE runs SET hold_kind = 'legacyReconcile'
+                             WHERE reconciliation_hold = 1 AND hold_kind IS NULL",
+                            [],
+                        )
+                        .map_err(db)?;
+                    }
+                    tx.execute(&format!("PRAGMA user_version = {target};"), [])
                         .map_err(db)?;
                     tx.commit().map_err(db)?;
                 }
@@ -784,8 +923,6 @@ impl Store {
                 )));
             }
         }
-        backfill_accepted_dispatch_intents(&conn)?;
-        hold_legacy_runs_without_target(&conn)?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -798,17 +935,24 @@ impl Store {
         }
     }
 
-    /// Every run's oldest due intent (head-of-line only), oldest first. Eligibility
-    /// (due by backoff) is selected in the query, before any limiting.
+    /// Due intents where, per run, only the oldest unresolved turn (message/dispatch) is
+    /// eligible — a turn in backoff or in flight holds its run's later turns — while
+    /// cancellations and approval resolutions always flow regardless of order.
     pub(crate) fn next_outbox_intents(&self, now: &str) -> Result<Vec<OutboxIntent>, HarnessError> {
         let conn = self.lock_conn();
         let mut statement = conn
             .prepare(
                 "SELECT o.intent_id, o.run_id, o.command_id, o.payload_json
                  FROM outbox o
-                 WHERE o.outbox_seq = (SELECT MIN(outbox_seq) FROM outbox WHERE run_id = o.run_id)
-                   AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?1)
-                 ORDER BY o.created_at ASC, o.run_id ASC
+                 WHERE (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?1)
+                   AND (
+                     o.domain IN ('stop', 'approval-resolution')
+                     OR o.outbox_seq = (
+                       SELECT MIN(x.outbox_seq) FROM outbox x
+                       WHERE x.run_id = o.run_id AND x.domain IN ('message', 'dispatch')
+                     )
+                   )
+                 ORDER BY o.created_at ASC, o.run_id ASC, o.outbox_seq ASC
                  LIMIT 100000",
             )
             .map_err(db)?;
@@ -837,38 +981,45 @@ impl Store {
         Ok(intents)
     }
 
-    /// Claims one intent for delivery with a lease, so concurrent drainers never carry the
-    /// same intent and a crashed claimer's lease expires.
+    /// Claims one intent for delivery with a lease and returns the fencing token that owns
+    /// it. Concurrent drainers never carry the same intent; a crashed claimer's lease
+    /// expires and the next claim mints a fresh token that fences the old one out.
     pub(crate) fn claim_outbox_intent(
         &self,
         intent_id: &str,
         now: &str,
         lease_cutoff: &str,
-    ) -> Result<bool, HarnessError> {
+    ) -> Result<Option<String>, HarnessError> {
         let conn = self.lock_conn();
+        let token = uuid::Uuid::new_v4().to_string();
         let claimed = conn
             .execute(
-                "UPDATE outbox SET claimed_at = ?2
+                "UPDATE outbox SET claimed_at = ?2, claim_token = ?4
                  WHERE intent_id = ?1 AND (claimed_at IS NULL OR claimed_at <= ?3)",
-                params![intent_id, now, lease_cutoff],
+                params![intent_id, now, lease_cutoff, token],
             )
             .map_err(db)?;
-        Ok(claimed == 1)
+        if claimed == 1 {
+            Ok(Some(token))
+        } else {
+            Ok(None)
+        }
     }
 
-    /// Returns a transiently failed intent to the queue. The first three attempts retry
-    /// immediately; deeper attempts are deferred to `deferred_deadline`.
+    /// Returns a transiently failed intent to the queue; only the current fencing token may
+    /// release it. The first three attempts retry immediately; deeper attempts are deferred.
     pub(crate) fn release_outbox_intent(
         &self,
         intent_id: &str,
+        token: &str,
         deferred_deadline: &str,
     ) -> Result<(), HarnessError> {
         let conn = self.lock_conn();
         conn.execute(
-            "UPDATE outbox SET claimed_at = NULL, attempts = attempts + 1,
-                next_attempt_at = CASE WHEN attempts + 1 <= 3 THEN NULL ELSE ?2 END
-             WHERE intent_id = ?1",
-            params![intent_id, deferred_deadline],
+            "UPDATE outbox SET claimed_at = NULL, claim_token = NULL, attempts = attempts + 1,
+                next_attempt_at = CASE WHEN attempts + 1 <= 3 THEN NULL ELSE ?3 END
+             WHERE intent_id = ?1 AND claim_token = ?2",
+            params![intent_id, token, deferred_deadline],
         )
         .map_err(db)?;
         Ok(())
@@ -880,32 +1031,41 @@ impl Store {
     pub(crate) fn complete_outbox(
         &self,
         intent: &OutboxIntent,
+        token: &str,
         completion: OutboxCompletion,
         now: &str,
     ) -> Result<StoreMutation, HarnessError> {
         let run_id = &intent.run_id;
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
+        // Validate fencing ownership before applying any state or event.
+        let owned: Option<String> = tx
+            .query_row(
+                "SELECT claim_token FROM outbox WHERE intent_id = ?1 AND command_id = ?2",
+                params![intent.intent_id, intent.command_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        if owned.as_deref() != Some(token) {
+            // A stale holder (or an already-completed intent): no outcome, no delete.
+            return Ok(StoreMutation {
+                run: run_summary_minimal(run_id, now),
+                events: Vec::new(),
+            });
+        }
         let mut run = match read_run_tx(&tx, run_id)? {
             Some(run) => run,
             None => {
                 // The run row is gone; drop the orphaned intent by its exact identity.
                 tx.execute(
-                    "DELETE FROM outbox WHERE intent_id = ?1 AND command_id = ?2",
-                    params![intent.intent_id, intent.command_id],
+                    "DELETE FROM outbox WHERE intent_id = ?1 AND command_id = ?2 AND claim_token = ?3",
+                    params![intent.intent_id, intent.command_id, token],
                 )
                 .map_err(db)?;
                 tx.commit().map_err(db)?;
                 return Ok(StoreMutation {
-                    run: RunSummary {
-                        run_id: run_id.clone(),
-                        project_id: ProjectId(String::new()),
-                        thread_id: None,
-                        state: RunState::Failed,
-                        last_event_sequence: 0,
-                        created_at: now.to_owned(),
-                        updated_at: now.to_owned(),
-                    },
+                    run: run_summary_minimal(run_id, now),
                     events: Vec::new(),
                 });
             }
@@ -953,12 +1113,22 @@ impl Store {
                 }
             }
             OutboxCompletion::Rejected { message } => {
+                let is_stop = matches!(intent.payload, OutboxPayload::Stop { .. });
+                if is_stop {
+                    // A rejected cancellation stays retryable: release the intent marker so
+                    // a later stop key can re-arm it.
+                    run.stop_requested = false;
+                }
                 if !run.state.is_terminal() {
                     events.push(append_event_tx(
                         &tx,
                         &mut run,
                         &RunEventKind::Error {
-                            code: "deliveryRejected".into(),
+                            code: if is_stop {
+                                "stopDeliveryRejected".into()
+                            } else {
+                                "deliveryRejected".into()
+                            },
                             message,
                         },
                         now,
@@ -968,8 +1138,8 @@ impl Store {
         }
         write_run_tx(&tx, &run)?;
         tx.execute(
-            "DELETE FROM outbox WHERE intent_id = ?1 AND command_id = ?2",
-            params![intent.intent_id, intent.command_id],
+            "DELETE FROM outbox WHERE intent_id = ?1 AND command_id = ?2 AND claim_token = ?3",
+            params![intent.intent_id, intent.command_id, token],
         )
         .map_err(db)?;
         tx.commit().map_err(db)?;
@@ -979,12 +1149,15 @@ impl Store {
         })
     }
 
-    /// Authenticated, audited, evidence-based lift of a reconciliation hold. Lifting clears
-    /// the hold and moves a reconciled run back to running.
+    /// Lifts a reconciliation hold after the project target has been re-authorized through
+    /// the policy. The resolved target is persisted onto the run; a held legacy dispatch
+    /// resumes as accepted so the re-dispatch records its thread, anything else resumes as
+    /// running. The evidence is audited.
     pub fn lift_hold(
         &self,
         user: &UserId,
         run_id: &RunId,
+        authorized: &AuthorizedProject,
         evidence: &str,
         now: &str,
     ) -> Result<RunOutcome, HarnessError> {
@@ -1002,8 +1175,47 @@ impl Store {
                 to: RunState::Running,
             });
         }
-        let was_reconciled = run.state == RunState::NeedsReconciliation;
+        // Pin preservation and target safety, decided BEFORE any mutation: a run with a
+        // pinned repository is released only when the current authorization maps to the
+        // SAME repository (the pinned commit SHA is kept regardless of newer commits); a
+        // mapped run with NO verified target stays held until its thread has been verified.
+        // Only a threadless legacy dispatch intake takes the freshly authorized binding.
+        let pinned = !run.repo_path.is_empty();
+        let mapped = run.thread_id.is_some();
+        let same_repository = pinned && same_repository_path(&run.repo_path, &authorized.repo_path);
+        if pinned && !same_repository {
+            let audit = RunEventKind::Error {
+                code: "liftRepositoryMismatch".into(),
+                message: format!(
+                    "the run is pinned to {} but the project now authorizes {}; the run stays held",
+                    run.repo_path,
+                    authorized.repo_path.to_string_lossy()
+                ),
+            };
+            events_push_tx(&tx, &mut run, &audit, now)?;
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Err(HarnessError::Forbidden);
+        }
+        if mapped && !pinned {
+            let audit = RunEventKind::Error {
+                code: "liftTargetMissing".into(),
+                message: "the run has a mapped thread but no verified repository binding; the run stays held".into(),
+            };
+            events_push_tx(&tx, &mut run, &audit, now)?;
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Err(HarnessError::Forbidden);
+        }
+        let resume_accepted = run.hold_kind.as_deref() == Some("legacyDispatch")
+            && run.state == RunState::NeedsReconciliation
+            && !mapped;
+        if !pinned && resume_accepted {
+            run.repo_path = authorized.repo_path.to_string_lossy().into_owned();
+            run.base_ref = authorized.base_ref.clone();
+        }
         run.reconciliation_hold = false;
+        run.hold_kind = None;
         run.updated_at = now.to_owned();
         let mut events = Vec::new();
         events.push(append_event_tx(
@@ -1015,17 +1227,70 @@ impl Store {
             },
             now,
         )?);
-        if was_reconciled {
-            run.state = RunState::Running;
+        if run.state == RunState::NeedsReconciliation {
+            let to = if resume_accepted {
+                RunState::Accepted
+            } else {
+                RunState::Running
+            };
+            run.state = to;
             events.push(append_event_tx(
                 &tx,
                 &mut run,
                 &RunEventKind::StateChanged {
                     from: RunState::NeedsReconciliation,
-                    to: RunState::Running,
+                    to,
                 },
                 now,
             )?);
+            if resume_accepted {
+                // A resume as accepted is only valid with a live dispatch intent; create or
+                // verify it in this transaction so the re-dispatch cannot be lost.
+                let has_intent: bool = tx
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM outbox WHERE run_id = ?1 AND domain = 'dispatch')",
+                        params![run.run_id.0],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(db)?
+                    .unwrap_or(false);
+                if !has_intent {
+                    let command_id: String = tx
+                        .query_row(
+                            "SELECT t3_command_id FROM intake WHERE run_id = ?1",
+                            params![run.run_id.0],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(db)?
+                        .ok_or_else(|| {
+                            internal("accepted resume requires a persisted intake row")
+                        })?;
+                    let kind_json: String = tx
+                        .query_row(
+                            "SELECT kind_json FROM events WHERE run_id = ?1 AND sequence = 1",
+                            params![run.run_id.0],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(db)?
+                        .ok_or_else(|| internal("accepted run has no intake event"))?;
+                    let kind: RunEventKind = serde_json::from_str(&kind_json).map_err(|error| {
+                        internal(format!("stored event does not decode: {error}"))
+                    })?;
+                    let RunEventKind::UserMessage { text } = kind else {
+                        return Err(internal("first event of a run is not a user message"));
+                    };
+                    insert_outbox_tx(
+                        &tx,
+                        &run.run_id,
+                        &command_id,
+                        &OutboxPayload::Dispatch { text },
+                        now,
+                    )?;
+                }
+            }
         }
         write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
@@ -1125,7 +1390,7 @@ impl Store {
         let mut statement = conn
             .prepare(
                 "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                        repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
+                        repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
                  FROM runs",
             )
             .map_err(db)?;
@@ -1144,7 +1409,7 @@ impl Store {
         let mut statement = conn
             .prepare(
                 "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                        repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
+                        repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
                  FROM runs WHERE user_id = ?1
                  ORDER BY updated_at DESC, created_at DESC, run_id DESC
                  LIMIT ?2",
@@ -1206,14 +1471,15 @@ impl Store {
             base_ref: new.base_ref.map(str::to_owned),
             stop_requested: false,
             reconciliation_hold: false,
+            hold_kind: None,
             backend_instance: None,
             backend_thread_id: None,
             backend_sequence: 0,
         };
         tx.execute(
             "INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                               repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                               repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 run.run_id.0,
                 run.user_id.0,
@@ -1227,6 +1493,7 @@ impl Store {
                 run.base_ref,
                 run.stop_requested as i64,
                 run.reconciliation_hold as i64,
+                run.hold_kind,
                 run.backend_instance,
                 run.backend_thread_id.as_ref().map(|thread| thread.0.clone()),
                 run.backend_sequence as i64,
@@ -1452,6 +1719,7 @@ fn check_source_tx(
     if let Some(pinned) = run.backend_instance.as_deref() {
         if pinned != source.backend_instance {
             run.reconciliation_hold = true;
+            run.hold_kind = Some("foreignInstance".into());
             run.updated_at = now.to_owned();
             let error = RunEventKind::Error {
                 code: "backendInstanceChanged".into(),
@@ -1517,7 +1785,7 @@ fn cut_to_char_limit(text: &str, max_chars: usize) -> String {
 fn read_run_tx_txless(conn: &Connection, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
     conn.query_row(
         "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
+                repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
          FROM runs WHERE run_id = ?1",
         params![run_id.0],
         run_from_row,
@@ -1827,18 +2095,20 @@ impl Store {
         }
         approval.state = next;
         if run.state.is_terminal() {
-            // The run keeps its terminal transition as the last state change; the approval
-            // resolution is still audited as an event so observers of the stopped run learn
-            // the outcome.
-            events.push(append_event_tx(
-                tx,
-                run,
-                &RunEventKind::ApprovalResolved {
-                    approval_id: approval.approval_id.clone(),
-                    state: next,
-                },
-                now,
-            )?);
+            // The run keeps its terminal transition as the last event so the stream's end
+            // stays final; the late outcome lands in the durable approval audit table.
+            tx.execute(
+                "INSERT INTO approval_audit (audit_id, approval_id, run_id, state, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    approval.approval_id.0,
+                    run.run_id.0,
+                    encode_state(&next)?,
+                    now,
+                ],
+            )
+            .map_err(db)?;
             write_run_tx(tx, run)?;
             return Ok(events);
         }
@@ -1885,6 +2155,7 @@ impl Store {
         }
         let from = run.state;
         run.reconciliation_hold = true;
+        run.hold_kind = Some("restart".into());
         run.state = RunState::NeedsReconciliation;
         run.updated_at = now.to_owned();
         let restart_error = RunEventKind::Error {
@@ -2100,6 +2371,7 @@ impl Store {
             events = Self::resolve_approval_tx(&tx, &mut approval, outcome, &mut run, now, resume)?;
             if outcome == ApprovalState::NeedsReconciliation && !run.state.is_terminal() {
                 run.reconciliation_hold = true;
+                run.hold_kind = Some("unknownOutcome".into());
                 run.updated_at = now.to_owned();
                 events.push(append_event_tx(
                     &tx,
@@ -2170,6 +2442,7 @@ impl Store {
         let mut events = Self::resolve_approval_tx(&tx, &mut approval, to, &mut run, now, resume)?;
         if hold && !run.state.is_terminal() {
             run.reconciliation_hold = true;
+            run.hold_kind = Some("unknownOutcome".into());
             run.updated_at = now.to_owned();
             events.push(append_event_tx(
                 &tx,
@@ -2257,10 +2530,15 @@ mod outbox_identity_tests {
         let intent = &store.next_outbox_intents(now).unwrap()[0];
         assert_eq!(intent.command_id, "unit-dispatch-command");
         let first_id = intent.intent_id.clone();
-        // Delivering removes it; the queue is empty.
+        // Delivering claims with a fencing token and removes it; the queue is empty.
+        let token = store
+            .claim_outbox_intent(&intent.intent_id, now, "2026-11-27T00:00:02Z")
+            .unwrap()
+            .expect("the fresh intent is claimable");
         store
             .complete_outbox(
                 intent,
+                &token,
                 OutboxCompletion::DispatchReceipt {
                     thread_id: ThreadId("t1".into()),
                 },
@@ -2287,7 +2565,8 @@ mod outbox_identity_tests {
         let intents = store.next_outbox_intents(now).unwrap();
         assert_eq!(intents.len(), 1);
         assert_ne!(intents[0].intent_id, first_id);
-        // A late duplicate completion for the FIRST intent must not delete the new one.
+        // A late duplicate completion for the FIRST intent (its stale token) must not delete
+        // the new one.
         let stale = OutboxIntent {
             intent_id: first_id.clone(),
             run_id: run_id.clone(),
@@ -2297,6 +2576,7 @@ mod outbox_identity_tests {
         store
             .complete_outbox(
                 &stale,
+                &token,
                 OutboxCompletion::DispatchReceipt {
                     thread_id: ThreadId("t1".into()),
                 },
@@ -2305,8 +2585,56 @@ mod outbox_identity_tests {
             .unwrap();
         assert_eq!(store.next_outbox_intents(now).unwrap().len(), 1);
         // Completing the actual claimed intent works.
+        let live_token = store
+            .claim_outbox_intent(&intents[0].intent_id, now, "2026-11-27T00:00:02Z")
+            .unwrap()
+            .expect("the message intent is claimable");
         store
-            .complete_outbox(&intents[0], OutboxCompletion::Receipt, now)
+            .complete_outbox(&intents[0], &live_token, OutboxCompletion::Receipt, now)
+            .unwrap();
+        assert!(store.next_outbox_intents(now).unwrap().is_empty());
+    }
+
+    #[test]
+    fn fenced_claims_ignore_stale_holders() {
+        let (_dir, store) = test_store();
+        let _run_id = create_one(&store, "key-fence", "fenced work");
+        let now = "2026-11-27T00:00:01Z";
+        let intent_id = store.next_outbox_intents(now).unwrap()[0].intent_id.clone();
+        // Each claim takes its own lease and fencing token.
+        let token_a = store
+            .claim_outbox_intent(&intent_id, now, "2026-11-27T01:00:00Z")
+            .unwrap()
+            .expect("the fresh intent is claimable");
+        // The lease lapses; a second drainer claims with a new token.
+        let token_b = store
+            .claim_outbox_intent(&intent_id, "2026-11-27T01:30:00Z", "2026-11-27T01:15:00Z")
+            .unwrap()
+            .expect("an expired lease is reclaimable");
+        assert_ne!(token_a, token_b);
+        let intent = &store.next_outbox_intents("2026-11-27T01:30:00Z").unwrap()[0];
+        // The stale holder's completion is fenced out entirely: no outcome, no delete.
+        let stale = OutboxIntent {
+            intent_id: intent.intent_id.clone(),
+            run_id: intent.run_id.clone(),
+            command_id: intent.command_id.clone(),
+            payload: intent.payload.clone(),
+        };
+        let mutation = store
+            .complete_outbox(&stale, &token_a, OutboxCompletion::Receipt, now)
+            .unwrap();
+        assert!(mutation.events.is_empty());
+        assert_eq!(store.next_outbox_intents(now).unwrap().len(), 1);
+        // The current holder's completion applies.
+        store
+            .complete_outbox(
+                &stale,
+                &token_b,
+                OutboxCompletion::DispatchReceipt {
+                    thread_id: ThreadId("fenced".into()),
+                },
+                now,
+            )
             .unwrap();
         assert!(store.next_outbox_intents(now).unwrap().is_empty());
     }
