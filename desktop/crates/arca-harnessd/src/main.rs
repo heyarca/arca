@@ -40,10 +40,30 @@ async fn run() -> Result<(), Error> {
     let Some(t3) = &config.t3 else {
         return Err(Error::T3NotConfigured);
     };
-    let secret = load_or_create_t3_secret(&config.user_id)?;
+    let secret = match &t3.auth.secret_file {
+        Some(path) => {
+            let token = std::fs::read_to_string(path).map_err(|error| {
+                Error::Config(format!(
+                    "cannot read the t3 secret file {}: {error}",
+                    path.display()
+                ))
+            })?;
+            let token = token.trim();
+            if token.is_empty() {
+                return Err(Error::Config(format!(
+                    "the t3 secret file {} must not be empty",
+                    path.display()
+                )));
+            }
+            token.to_owned()
+        }
+        None => load_or_create_t3_secret(&config.user_id)?
+            .expose()
+            .to_owned(),
+    };
     let auth = match t3.auth.kind {
-        T3AuthKind::Bearer => T3Auth::Bearer(secret.expose().to_owned()),
-        T3AuthKind::WsTicket => T3Auth::WsTicket(secret.expose().to_owned()),
+        T3AuthKind::Bearer => T3Auth::Bearer(secret),
+        T3AuthKind::WsTicket => T3Auth::WsTicket(secret),
     };
     let shutdown: ShutdownSignal = Box::pin(shutdown_signal());
     let deadline = Duration::from_millis(config.worker_deadline_ms);

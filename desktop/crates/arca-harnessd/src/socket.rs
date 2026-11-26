@@ -30,7 +30,7 @@ fn current_uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
-fn refuse_symlink_components(socket_path: &Path) -> Result<(), Error> {
+pub(crate) fn refuse_symlink_components(socket_path: &Path) -> Result<(), Error> {
     let mut prefix = PathBuf::new();
     for component in socket_path.components() {
         prefix.push(component);
