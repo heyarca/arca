@@ -10,7 +10,7 @@ use std::{
 
 use arca_core::{
     arca::{ArcaClient, ArcaError, ArcaServerClient},
-    secrets::KeychainSecretStore,
+    secrets::SecretStore,
     sign_in::{POLL_INTERVAL, SignIn, SignInState, StoredOwner},
 };
 use arca_store::RelayStore;
@@ -76,8 +76,8 @@ pub(crate) fn sign_out_error(error: ArcaError) -> DesktopError {
 
 pub(crate) struct ProfileSignIn {
     profile_id: String,
-    client: Arc<ArcaClient>,
-    secrets: Arc<KeychainSecretStore>,
+    client: Arc<dyn ArcaServerClient>,
+    secrets: Arc<dyn SecretStore>,
     live: Mutex<LiveSignIn>,
     relay: Arc<RelayStore>,
     sign_out_gate: tokio::sync::Mutex<()>,
@@ -90,6 +90,7 @@ struct LiveSignIn {
     restoring: bool,
     relay_suspended: bool,
     relay_retired: bool,
+    owner_conflict: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -121,29 +122,10 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
     let secrets = Arc::new(keychain());
     let relay = relay::store(&directory)?;
     app.manage(Arc::clone(&relay));
-    let controller = Arc::new(SignIn::new(&profile_id, client.clone(), secrets.clone()));
     let (events, mut event_rx) = mpsc::unbounded_channel::<SignInStateChanged>();
-    app.manage(ProfileSignIn {
-        profile_id,
-        client,
-        secrets,
-        events,
-        relay: Arc::clone(&relay),
-        sign_out_gate: tokio::sync::Mutex::new(()),
-        live: Mutex::new(LiveSignIn {
-            controller,
-            snapshot: SignInStateChanged {
-                revision: 0,
-                state: SignInState::Starting,
-                error: None,
-                relay_generation: relay.generation(),
-                relay_configured: relay::configured(),
-            },
-            restoring: true,
-            relay_suspended: false,
-            relay_retired: false,
-        }),
-    });
+    app.manage(ProfileSignIn::new(
+        profile_id, client, secrets, relay, events,
+    ));
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = event_rx.recv().await {
@@ -170,14 +152,52 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
 }
 
 impl ProfileSignIn {
+    fn new(
+        profile_id: String,
+        client: Arc<dyn ArcaServerClient>,
+        secrets: Arc<dyn SecretStore>,
+        relay: Arc<RelayStore>,
+        events: mpsc::UnboundedSender<SignInStateChanged>,
+    ) -> Self {
+        let controller = Arc::new(SignIn::new(&profile_id, client.clone(), secrets.clone()));
+        Self {
+            profile_id,
+            client,
+            secrets,
+            events,
+            sign_out_gate: tokio::sync::Mutex::new(()),
+            live: Mutex::new(LiveSignIn {
+                controller,
+                snapshot: SignInStateChanged {
+                    revision: 0,
+                    state: SignInState::Starting,
+                    error: None,
+                    relay_generation: relay.generation(),
+                    relay_configured: relay::configured(),
+                },
+                restoring: true,
+                relay_suspended: false,
+                relay_retired: false,
+                owner_conflict: false,
+            }),
+            relay,
+        }
+    }
+
     fn publish(&self, live: &mut LiveSignIn, result: Option<&Result<(), DesktopError>>) {
-        let state = if live.restoring {
+        let state = if live.owner_conflict {
+            SignInState::Idle
+        } else if live.restoring {
             SignInState::Starting
         } else {
             live.controller.state()
         };
-        let error = live.snapshot.error_after(&state, result);
-        let relay_generation = if live.relay_suspended {
+        let error = if live.owner_conflict {
+            Some(ArcaError::AccountChanged.into())
+        } else {
+            live.snapshot.error_after(&state, result)
+        };
+        let relay_generation = if live.relay_suspended || live.owner_conflict {
             self.relay.set_profile(None)
         } else {
             relay::select_profile(
@@ -230,6 +250,9 @@ impl ProfileSignIn {
                 || live.relay_suspended
             {
                 return Ok(live.snapshot.state.clone());
+            }
+            if live.owner_conflict && !matches!(operation, Operation::SignOut) {
+                return Err(ArcaError::AccountChanged.into());
             }
             let verified_owner = if matches!(operation, Operation::SignOut) {
                 let owner = verified_sign_out_owner(live.controller.state())?;
@@ -293,6 +316,13 @@ impl ProfileSignIn {
                     }
                     if matches!(operation, Operation::SignOut) {
                         live.relay_suspended = false;
+                        // Keep the relay fenced until sign-out finishes without an owner conflict.
+                        live.owner_conflict = matches!(
+                            result,
+                            Err(DesktopError::Arca {
+                                error: ArcaError::AccountChanged
+                            })
+                        ) || (live.owner_conflict && result.is_err());
                         live.relay_retired =
                             result.is_err() && relay_retired.load(Ordering::Relaxed);
                         if result.is_ok() {

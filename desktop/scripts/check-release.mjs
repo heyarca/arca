@@ -5,15 +5,21 @@ import { basename, extname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { assertReleasePolicy } from "./security-policy.mjs";
+import { assertReleaseAclManifest, assertReleasePolicy } from "./security-policy.mjs";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const bundle = join(desktop, "target/release/bundle/macos/Arca.app/Contents");
 const releaseId = "com.thezone.arca.desktop";
 const plugin = /^tauri-plugin-wdio(?:-webdriver)? v\S+/m;
+const imeMarkers = [
+  "arca-e2e-ime-harness", "arca-e2e-ime-editor", "arca-e2e-ime-sends", "arca-e2e-ime-send",
+  "arca-e2e-ime-load-draft", "arca-e2e-ime-clear", "arca-e2e-ime-events",
+  "#ime-harness", "ime-harness-body", "Korean IME test harness", "한국어 입력기 테스트",
+];
 const binaryMarkers = [
   "tauri-plugin-wdio", "tauri_plugin_wdio", "wdio-webdriver", "plugin:wdio|",
-  "wdio:default", "TAURI_WEBDRIVER_PORT", "security_evidence",
+  "wdio:default", "TAURI_WEBDRIVER_PORT", "security_evidence", "allow-security-evidence",
+  ...imeMarkers,
 ];
 
 class Finding extends Error {}
@@ -125,6 +131,50 @@ function checkConfiguration(directory) {
   } catch (error) {
     throw new Finding(`security policy: ${error.message}`);
   }
+  const frontendDist = config.build?.frontendDist;
+  if (typeof frontendDist !== "string" || !frontendDist || /^[a-z][a-z\d+.-]*:/i.test(frontendDist)) {
+    throw new Error("The release frontend must be a local asset directory");
+  }
+  return resolve(directory, frontendDist);
+}
+
+function checkFrontend(directory) {
+  const entries = readdirSync(directory, { recursive: true, withFileTypes: true });
+  if (!entries.some((entry) => entry.isFile() && entry.parentPath === directory && entry.name === "index.html")) {
+    throw new Error("The release frontend index is missing");
+  }
+  // Embedded assets can be compressed in the executable; audit their packaging inputs too.
+  for (const entry of entries) {
+    if (entry.isDirectory()) continue;
+    const path = join(entry.parentPath, entry.name);
+    if (!entry.isFile()) throw new Error(`Could not inspect release asset: ${path}`);
+    const asset = readFileSync(path);
+    const marker = imeMarkers.find((value) => asset.includes(value));
+    if (marker) throw new Finding(`frontend: found ${marker} in ${path}`);
+  }
+}
+
+function checkReleaseAcl() {
+  const build = join(desktop, "target/release/build");
+  const candidates = readdirSync(build, { withFileTypes: true }).filter((entry) =>
+    /^arca-desktop-[a-f0-9]+$/.test(entry.name));
+  let checked = 0;
+  for (const entry of candidates) {
+    const directory = join(build, entry.name);
+    if (!entry.isDirectory()) throw new Error(`Invalid release build directory: ${directory}`);
+    const contents = readdirSync(directory);
+    if (!contents.includes("out") && !contents.includes("root-output")) continue;
+    const out = readFileSync(join(directory, "root-output"), "utf8").trim();
+    if (out !== join(directory, "out")) throw new Error(`Unexpected release OUT_DIR: ${out}`);
+    const manifest = json(join(out, "acl-manifests.json"));
+    try {
+      assertReleaseAclManifest(manifest);
+    } catch (error) {
+      throw new Finding(`release ACL: ${error.message}`);
+    }
+    checked++;
+  }
+  if (!checked) throw new Error("No release OUT_DIR ACL manifest could be read");
 }
 
 function checkBinary() {
@@ -183,9 +233,11 @@ try {
     throw new Error("Run the macOS release check without a TAURI_CONFIG override");
   }
   checkDependencies(values.e2e);
-  checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri")));
+  const frontend = checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri")));
+  checkFrontend(frontend);
+  checkReleaseAcl();
   await checkListener(checkBinary());
-  console.log("Release check passed: no WDIO dependencies, capabilities, binary markers, or listeners.");
+  console.log("Release check passed: no test dependencies, permissions, binary or frontend markers, or listeners.");
 } catch (error) {
   console.error(error.message);
   process.exitCode = error instanceof Finding ? 1 : 2;
