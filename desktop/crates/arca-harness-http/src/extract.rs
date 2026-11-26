@@ -76,7 +76,7 @@ where
     }
 }
 
-fn is_json_media_type(value: &str) -> bool {
+pub(crate) fn is_json_media_type(value: &str) -> bool {
     value
         .split(';')
         .next()

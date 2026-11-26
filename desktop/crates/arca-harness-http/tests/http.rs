@@ -47,6 +47,7 @@ struct State {
     runs: HashMap<RunId, RunRecord>,
     approvals: HashMap<ApprovalId, ApprovalSummary>,
     idempotency: HashMap<(UserId, IdempotencyKey), (String, RunId)>,
+    get_run_error: Option<HarnessError>,
     next_run: u64,
 }
 
@@ -220,6 +221,10 @@ impl MockService {
         self.tx.receiver_count()
     }
 
+    fn inject_get_run_error(&self, error: HarnessError) {
+        self.state.lock().unwrap().get_run_error = Some(error);
+    }
+
     fn after_calls(&self) -> Vec<Option<u64>> {
         self.after_calls.lock().unwrap().clone()
     }
@@ -312,6 +317,9 @@ impl HarnessService for MockService {
     async fn get_run(&self, _user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError> {
         self.get_run_count.send_modify(|count| *count += 1);
         let state = self.state.lock().unwrap();
+        if let Some(error) = &state.get_run_error {
+            return Err(error.clone());
+        }
         state
             .runs
             .get(run_id)
@@ -1048,6 +1056,52 @@ async fn sse_flushes_a_terminal_commit_that_never_broadcast() {
     let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
     assert_eq!(payload["lastEventSequence"], 3);
     assert_eq!(service.after_calls(), vec![None, Some(1), Some(2)]);
+}
+
+#[tokio::test]
+async fn unknown_routes_and_wrong_methods_are_error_body_json() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+
+    let unknown = authorized(get_request("/v3/nope"), "good");
+    let response = app.clone().oneshot(unknown).await.unwrap();
+    assert_eq!(response.status(), 404);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "notFound");
+
+    let request = axum::http::Request::builder()
+        .method("DELETE")
+        .uri("/v3/runs/run-1")
+        .header("authorization", "Bearer good")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 405);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "methodNotAllowed");
+}
+
+#[tokio::test]
+async fn server_errors_redact_internal_detail() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    service.inject_get_run_error(HarnessError::Internal("sqlite constraint detail".into()));
+    let app = app(&service);
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs/run-1"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 500);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "internal");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        !message.contains("sqlite constraint detail"),
+        "message leaked detail: {message}"
+    );
 }
 
 // ---------- loopback policy ----------
