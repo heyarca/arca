@@ -26,8 +26,9 @@ id_type!(
 /// Run lifecycle from PR #82:
 /// accepted -> queued -> running -> succeeded | failed | stopped;
 /// running -> awaiting_approval -> running | stopped; running -> needs_reconciliation.
-/// Two edges are not drawn in PR #82 and are needed in practice: accepted -> failed (the
-/// orchestrator rejected the command) and queued -> stopped (stop before the run started).
+/// Edges not drawn in PR #82 and needed in practice: accepted -> failed (the orchestrator rejected
+/// the command), queued -> stopped (stop before the run started), and needs_reconciliation ->
+/// running | stopped (an owner lifts the hold with evidence, or a stop is proven).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +63,8 @@ impl RunState {
                 | (Running, NeedsReconciliation)
                 | (AwaitingApproval, Running)
                 | (AwaitingApproval, Stopped)
+                | (NeedsReconciliation, Running)
+                | (NeedsReconciliation, Stopped)
         )
     }
 }
