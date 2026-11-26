@@ -43,6 +43,10 @@ pub struct ProjectConfig {
     pub model: Option<ModelConfig>,
     #[serde(default)]
     pub runtime_mode: Option<RuntimeMode>,
+    /// The pinned ref every per-run worktree starts from; required while t3 is
+    /// configured (the adapter refuses an unpinned launch).
+    #[serde(default)]
+    pub base_ref: Option<String>,
     #[serde(default)]
     pub test_commands: Vec<String>,
 }
@@ -125,21 +129,41 @@ impl DaemonConfig {
                 project.t3_project_id.is_some(),
                 project.model.is_some(),
                 project.runtime_mode.is_some(),
+                project.base_ref.is_some(),
             );
             match self.t3 {
-                Some(_) if configured != (true, true, true) => {
+                Some(_) if configured != (true, true, true, true) => {
                     return Err(Error::Config(format!(
-                        "project {} requires t3ProjectId, model and runtimeMode while the t3 section is configured",
+                        "project {} requires t3ProjectId, model, runtimeMode and baseRef while the t3 section is configured",
                         project.id
                     )));
                 }
-                None if configured != (false, false, false) => {
+                None if configured != (false, false, false, false) => {
                     return Err(Error::Config(format!(
                         "project {} carries t3 fields but the t3 section is null",
                         project.id
                     )));
                 }
                 _ => {}
+            }
+            if self.t3.is_some() {
+                let base_ref_unpinned = project
+                    .base_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .is_none_or(|trimmed| trimmed.is_empty());
+                if base_ref_unpinned {
+                    return Err(Error::Config(format!(
+                        "project {} baseRef must not be empty",
+                        project.id
+                    )));
+                }
+                if project.runtime_mode != Some(RuntimeMode::ApprovalRequired) {
+                    return Err(Error::Config(format!(
+                        "project {} runtimeMode must be approval-required",
+                        project.id
+                    )));
+                }
             }
         }
         if let Some(t3) = &self.t3 {

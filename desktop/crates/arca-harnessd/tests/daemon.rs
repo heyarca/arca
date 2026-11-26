@@ -15,13 +15,13 @@ use arca_harness::clock::SystemClock;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
 use arca_harness::policy::ProjectPolicy;
 use arca_harness_api::{
-    CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, IdempotencyKey, ProjectId, RunEventKind,
-    RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
+    CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, HarnessService, IdempotencyKey, ProjectId,
+    RunEvent, RunEventKind, RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
 };
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
-use arca_harnessd::{serve_core_on_socket, serve_t3_with};
+use arca_harnessd::{prepare_socket_path, serve_core_on_socket, serve_t3_with};
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
 mod support;
@@ -81,6 +81,7 @@ fn complete_project(dir: &std::path::Path) -> Value {
         "t3ProjectId": "t3-project-1",
         "model": {"instanceId": "codex-default", "model": "gpt-6.2"},
         "runtimeMode": "approval-required",
+        "baseRef": "main",
         "testCommands": ["cargo test"],
     })
 }
@@ -194,6 +195,15 @@ fn config_null_t3_rejects_project_t3_fields() {
     );
     let error = DaemonConfig::from_json(&raw).unwrap_err();
     assert!(error.to_string().contains("t3 section is null"), "{error}");
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "projects": [{"id": "p1", "repoPath": dir.path(), "baseRef": "main"}],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("t3 section is null"), "{error}");
 }
 
 #[test]
@@ -214,7 +224,49 @@ fn config_t3_requires_complete_project_fields() {
     assert!(
         error
             .to_string()
-            .contains("requires t3ProjectId, model and runtimeMode"),
+            .contains("requires t3ProjectId, model, runtimeMode and baseRef"),
+        "{error}"
+    );
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [{
+                "id": "p1",
+                "repoPath": dir.path(),
+                "t3ProjectId": "t3-project-1",
+                "model": {"instanceId": "codex-default", "model": "gpt-6.2"},
+                "runtimeMode": "approval-required",
+                "baseRef": " ",
+            }],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error.to_string().contains("baseRef must not be empty"),
+        "{error}"
+    );
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [{
+                "id": "p1",
+                "repoPath": dir.path(),
+                "t3ProjectId": "t3-project-1",
+                "model": {"instanceId": "codex-default", "model": "gpt-6.2"},
+                "runtimeMode": "auto",
+                "baseRef": "main",
+            }],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("runtimeMode must be approval-required"),
         "{error}"
     );
 }
@@ -297,6 +349,7 @@ fn config_accepts_a_complete_t3_file() {
                 "t3ProjectId": "t3-project-1",
                 "model": {"instanceId": "codex-default", "model": "gpt-6.2"},
                 "runtimeMode": "approval-required",
+                "baseRef": "main",
                 "testCommands": ["cargo test"],
             }],
         }),
@@ -308,6 +361,7 @@ fn config_accepts_a_complete_t3_file() {
     assert_eq!(t3.state_dir, dir.path().join("t3-state"));
     let project = &config.projects[0];
     assert_eq!(project.t3_project_id.as_deref(), Some("t3-project-1"));
+    assert_eq!(project.base_ref.as_deref(), Some("main"));
     assert_eq!(project.test_commands, vec!["cargo test".to_owned()]);
 }
 
@@ -354,6 +408,9 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     .await
     .unwrap();
     let socket_path = config.socket_path.clone();
+    // The daemon performs this check before it opens the database; the fake-orchestrator
+    // path mirrors it here.
+    prepare_socket_path(&config.socket_path).unwrap();
     let server = tokio::spawn(serve_core_on_socket(config, core.clone()));
 
     wait_for_socket(&socket_path).await;
@@ -452,24 +509,26 @@ async fn daemon_serves_the_harness_api_end_to_end() {
         .await
         .expect("the event stream did not end")
         .unwrap();
-    let sequences: Vec<u64> = items
-        .iter()
-        .filter_map(|item| match item {
-            StreamItem::Event(event) => Some(event.sequence),
-            StreamItem::Snapshot { .. } => None,
-        })
-        .collect();
+
+    // A subscribe without a cursor starts with a snapshot of the current history; merge
+    // its events with the ones delivered live afterwards.
+    let mut sequences: Vec<u64> = Vec::new();
+    let mut states: Vec<(RunState, RunState)> = Vec::new();
+    for item in &items {
+        let events: &[RunEvent] = match item {
+            StreamItem::Event(event) => std::slice::from_ref(event),
+            StreamItem::Snapshot { events, .. } => events,
+        };
+        for event in events {
+            if !sequences.contains(&event.sequence) {
+                sequences.push(event.sequence);
+            }
+            if let RunEventKind::StateChanged { from, to } = &event.kind {
+                states.push((*from, *to));
+            }
+        }
+    }
     assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
-    let states: Vec<(RunState, RunState)> = items
-        .iter()
-        .filter_map(|item| match item {
-            StreamItem::Event(event) => match event.kind {
-                RunEventKind::StateChanged { from, to } => Some((from, to)),
-                _ => None,
-            },
-            StreamItem::Snapshot { .. } => None,
-        })
-        .collect();
     assert_eq!(
         states,
         vec![
@@ -538,13 +597,20 @@ async fn collect_stream_items(
 #[test]
 fn policy_authorizes_only_the_configured_user_and_projects() {
     let dir = tempfile::tempdir().unwrap();
-    let config = DaemonConfig::from_json(&valid_config(dir.path())).unwrap();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
     let policy = ConfigProjectPolicy::new(UserId("user-1".into()), config.projects.clone());
     let authorized = policy
         .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
         .unwrap();
     assert_eq!(authorized.repo_path, dir.path());
-    assert_eq!(authorized.base_ref, None);
+    assert_eq!(authorized.base_ref.as_deref(), Some("main"));
     assert!(matches!(
         policy.authorize(&UserId("user-1".into()), &ProjectId("ghost".into())),
         Err(HarnessError::Forbidden)
@@ -602,6 +668,12 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         Arc::new(DisabledExecutor),
     ));
 
+    let worktree = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".worktrees")
+        .join("run-1");
     let responder = tokio::spawn(async move {
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
@@ -609,7 +681,7 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         connection
             .send_exit(
                 request["id"].as_str().unwrap(),
-                support::launch_result("thread-t3-1"),
+                support::launch_result("thread-t3-1", &worktree),
             )
             .await;
         let request = connection.next_request().await;
@@ -657,4 +729,114 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
 
     responder.abort();
     server.abort();
+}
+
+// ---------- duplicate start ----------
+
+/// A second daemon against the same config refuses while the first serves, and it must
+/// refuse before it opens and recovers the database: the seeded `running` run would be
+/// reconciled by any recovery pass, and the database digest must not change.
+#[tokio::test]
+async fn a_second_daemon_refuses_while_the_first_serves() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+
+    // Seed a run in `running` so a recovery pass would leave a visible trace.
+    let seed_config = DaemonConfig::from_json(&raw).unwrap();
+    let seed_core = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            seed_config.projects.clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    let (seeded, _) = seed_core
+        .create_run(
+            &UserId("user-1".into()),
+            CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "already running".into(),
+                idempotency_key: IdempotencyKey("seed-1".into()),
+            },
+        )
+        .await
+        .unwrap();
+    seed_core.deliver_pending().await.unwrap();
+    seed_core
+        .apply_update(
+            &seeded.run_id,
+            SourcePosition {
+                backend_instance: "seed".into(),
+                thread_id: ThreadId("thread-1".into()),
+                sequence: 1,
+            },
+            OrchestratorUpdate::Started,
+        )
+        .await
+        .unwrap();
+    drop(seed_core);
+
+    let first = tokio::spawn(serve_t3_with(
+        DaemonConfig::from_json(&raw).unwrap(),
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+    ));
+    wait_for_socket(&socket_path).await;
+    let digest_before = database_digest(&db_path);
+
+    let second = serve_t3_with(
+        DaemonConfig::from_json(&raw).unwrap(),
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+    )
+    .await;
+    let error = second.unwrap_err();
+    assert!(
+        error.to_string().contains("another harness is serving"),
+        "{error}"
+    );
+    assert_eq!(database_digest(&db_path), digest_before);
+
+    first.abort();
+}
+
+/// The database digest covers the SQLite file and its WAL sidecars.
+fn database_digest(db_path: &std::path::Path) -> [u8; 32] {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut path = db_path.as_os_str().to_owned();
+        path.push(suffix);
+        hasher.update(path.as_os_str().to_str().unwrap_or("").as_bytes());
+        match std::fs::read(&path) {
+            Ok(bytes) => hasher.update(bytes),
+            Err(_) => hasher.update([0u8; 8]),
+        }
+    }
+    hasher.finalize().into()
 }

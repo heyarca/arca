@@ -27,6 +27,7 @@ WAL database.
       "t3ProjectId": "t3-project-id",
       "model": { "instanceId": "codex-default", "model": "gpt-6.2" },
       "runtimeMode": "approval-required",
+      "baseRef": "main",
       "testCommands": ["cargo test"]
     }
   ]
@@ -46,10 +47,11 @@ WAL database.
 - `t3.backendInstance` must stay stable across restarts against one `t3.stateDir` (the core
   deduplicates adapter updates per instance). `t3.stateDir` must be absolute; the adapter
   creates it and keeps its ledger (`registry.json`) there.
-- While `t3` is configured, every project must carry `t3ProjectId`, `model` and
-  `runtimeMode` (kebab case: `approval-required`, `auto-accept-edits`, `auto`,
-  `full-access`); `testCommands` defaults to empty. When `t3` is `null`, projects must not
-  carry any t3 field, and the daemon refuses to start: there is no orchestrator without T3.
+- While `t3` is configured, every project must carry `t3ProjectId`, `model`,
+  `runtimeMode` and `baseRef`. `runtimeMode` must be `approval-required` (the adapter
+  launches no other mode); `baseRef` is the non-empty ref every per-run worktree starts
+  from; `testCommands` defaults to empty. When `t3` is `null`, projects must not carry any
+  t3 field, and the daemon refuses to start: there is no orchestrator without T3.
 - The T3 auth secret is not in the file: it is read from the macOS Keychain, service
   `com.thezone.arca.harnessd.t3`, account = `userId` (created when missing), and sent as
   the configured auth type.
@@ -71,6 +73,9 @@ review passes. Tests use an in-process fake T3 server only.
 ```sh
 cargo run -p arca-harnessd -- --config /path/to/harnessd.json
 ```
+
+A second daemon started against the same config refuses before it opens or recovers the
+database: only one harness may serve a socket path.
 
 Startup lines go to stderr. The daemon spawns the core's delivery worker after open:
 dispatch, messages, stops and approval resolutions are delivered from the outbox,

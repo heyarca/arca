@@ -28,6 +28,9 @@ pub async fn serve_t3_with(
     auth: T3Auth,
     executor: Arc<dyn ActionExecutor>,
 ) -> Result<(), Error> {
+    // A duplicate start must refuse before it opens and recovers the database, so the
+    // socket location check runs first: a live harness on the same path stops us here.
+    prepare_socket_path(&config.socket_path)?;
     let t3 = config.t3.as_ref().ok_or(Error::T3NotConfigured)?;
     let base: url::Url = t3
         .url
@@ -66,7 +69,6 @@ pub async fn serve_core_on_socket(
     core: Arc<HarnessCore>,
 ) -> Result<(), Error> {
     core.spawn_delivery_worker();
-    prepare_socket_path(&config.socket_path)?;
     let listener = UnixListener::bind(&config.socket_path)?;
     eprintln!(
         "arca-harnessd listening on {}",
