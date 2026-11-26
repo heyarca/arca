@@ -141,6 +141,7 @@ pub enum RecordedCall {
         command_id: String,
         user: String,
         project_id: String,
+        repo_path: String,
         run_id: String,
         text: String,
     },
@@ -231,6 +232,7 @@ impl OrchestratorPort for FakeOrchestrator {
             command_id: command_id.to_owned(),
             user: execution.user.0.clone(),
             project_id: execution.project.id.0.clone(),
+            repo_path: execution.project.repo_path.to_string_lossy().into_owned(),
             run_id: run.run_id.0.clone(),
             text: text.to_owned(),
         });

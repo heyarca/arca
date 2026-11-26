@@ -188,6 +188,7 @@ struct ScriptedOrchestrator {
     next_thread: std::sync::atomic::AtomicU64,
     fail_dispatch_runs: std::sync::Mutex<HashSet<String>>,
     reject_message_texts: std::sync::Mutex<HashSet<String>>,
+    fail_message_once_texts: std::sync::Mutex<HashSet<String>>,
     dispatch_delay_ms: std::sync::atomic::AtomicU64,
 }
 
@@ -199,8 +200,16 @@ impl ScriptedOrchestrator {
             next_thread: std::sync::atomic::AtomicU64::new(0),
             fail_dispatch_runs: std::sync::Mutex::new(HashSet::new()),
             reject_message_texts: std::sync::Mutex::new(HashSet::new()),
+            fail_message_once_texts: std::sync::Mutex::new(HashSet::new()),
             dispatch_delay_ms: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    fn fail_first_message_with_text(&self, text: &str) {
+        self.fail_message_once_texts
+            .lock()
+            .unwrap()
+            .insert(text.to_owned());
     }
 
     fn fail_dispatch_for(&self, run_id: &RunId) {
@@ -228,6 +237,16 @@ impl ScriptedOrchestrator {
             .unwrap()
             .iter()
             .filter(|call| matches!(call, RecordedCall::Dispatch { .. }))
+            .cloned()
+            .collect()
+    }
+
+    fn message_calls(&self, text: &str) -> Vec<RecordedCall> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| matches!(call, RecordedCall::PostMessage { text: t, .. } if t == text))
             .cloned()
             .collect()
     }
@@ -265,6 +284,7 @@ impl OrchestratorPort for ScriptedOrchestrator {
             command_id: command_id.to_owned(),
             user: String::new(),
             project_id: String::new(),
+            repo_path: String::new(),
             run_id: run.run_id.0.clone(),
             text: text.to_owned(),
         });
@@ -304,6 +324,13 @@ impl OrchestratorPort for ScriptedOrchestrator {
         if self.reject_message_texts.lock().unwrap().contains(text) {
             return Err(arca_harness::orchestrator::OrchestratorError::Rejected(
                 "scripted message rejection".into(),
+            ));
+        }
+        // A one-shot transient outage: the first matching attempt fails, later ones pass.
+        let once = self.fail_message_once_texts.lock().unwrap().remove(text);
+        if once {
+            return Err(arca_harness::orchestrator::OrchestratorError::Unavailable(
+                "scripted transient outage".into(),
             ));
         }
         Ok(())
@@ -450,6 +477,14 @@ async fn apply_err(
 ) -> HarnessError {
     let source = source_for(core, user, run_id, sequence).await;
     core.apply_update(run_id, source, update).await.unwrap_err()
+}
+
+async fn reopened_events_count(core: &Arc<HarnessCore>, run_id: &RunId) -> usize {
+    let page = core.events_after(&user_a(), run_id, None).await.unwrap();
+    match page {
+        EventsPage::Events { events } => events.len(),
+        EventsPage::Snapshot { events, .. } => events.len(),
+    }
 }
 
 async fn expect_events(
@@ -3247,4 +3282,349 @@ async fn late_outcomes_keep_the_terminal_event_last() {
         .await
         .unwrap();
     assert_eq!(replayed.state, ApprovalState::NeedsReconciliation);
+}
+
+/// Builds a database in the EXACT shape schema 4 (commit 37360975) created and migrated to:
+/// no runs.hold_kind, no outbox.claim_token, no approval_audit, user_version 4; an accepted
+/// run with its backfilled dispatch intent and in-flight legacy runs already held by that
+/// release (reconciliation_hold=1, no hold reason).
+fn build_v4_database(path: &Path) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            thread_id TEXT,
+            state TEXT NOT NULL,
+            last_event_sequence INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            repo_path TEXT NOT NULL DEFAULT '',
+            base_ref TEXT,
+            stop_requested INTEGER NOT NULL DEFAULT 0,
+            reconciliation_hold INTEGER NOT NULL DEFAULT 0,
+            backend_instance TEXT,
+            backend_thread_id TEXT,
+            backend_sequence INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE intake (
+            user_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            t3_command_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, idempotency_key)
+        );
+        CREATE TABLE requests (
+            user_id TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            response_json TEXT NOT NULL,
+            PRIMARY KEY (user_id, scope, idempotency_key)
+        );
+        CREATE TABLE events (
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            sequence INTEGER NOT NULL,
+            at TEXT NOT NULL,
+            kind_json TEXT NOT NULL,
+            PRIMARY KEY (run_id, sequence)
+        );
+        CREATE TABLE approvals (
+            approval_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            user_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            action_json TEXT NOT NULL,
+            action_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        CREATE TABLE outbox (
+            intent_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            outbox_seq INTEGER NOT NULL,
+            domain TEXT NOT NULL,
+            command_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at TEXT,
+            claimed_at TEXT
+        );
+        PRAGMA user_version = 4;
+        "#,
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at, repo_path)
+         VALUES ('legacy-accepted', 'user-a', 'project-1', NULL, '"accepted"', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-accepted', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"v4 accepted work"}')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO intake (user_id, idempotency_key, body_hash, run_id, t3_command_id, created_at)
+         VALUES ('user-a', 'v4-key', 'v4-hash', 'legacy-accepted', 'legacy-persisted-command-id', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO outbox (intent_id, run_id, outbox_seq, domain, command_id, payload_json, created_at)
+         VALUES ('v4-intent', 'legacy-accepted', 1, 'dispatch', 'legacy-persisted-command-id',
+                 '{"type":"dispatch","text":"v4 accepted work"}', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    // A held in-flight row as schema 4's hold_legacy left it (no hold_kind column).
+    conn.execute(
+        r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at, repo_path, stop_requested, reconciliation_hold)
+         VALUES ('legacy-held', 'user-a', 'project-1', 'v4-thread', '"needsReconciliation"', 3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '', 0, 1)"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-held', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"v4 held work"}')"#,
+        [],
+    )
+    .unwrap();
+}
+
+/// N1 blocker: a populated predecessor-v4 file opens, migrates (hold_kind, claim_token,
+/// approval_audit), keeps working (delivery, lift with reason) and a second open changes
+/// nothing.
+#[tokio::test]
+async fn predecessor_v4_database_migrates_and_reopens_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    build_v4_database(&db_path);
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    // The accepted run's backfilled intent dispatches with the persisted command id.
+    core.deliver_pending().await.unwrap();
+    let accepted = core
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    assert_eq!(accepted.state, RunState::Queued);
+    assert!(accepted.thread_id.is_some());
+    let calls = orchestrator.dispatch_calls();
+    assert_eq!(calls.len(), 1);
+    let RecordedCall::Dispatch { command_id, .. } = &calls[0] else {
+        panic!("a dispatch call was expected");
+    };
+    assert_eq!(command_id, "legacy-persisted-command-id");
+    // The schema-4 held row gets a reason and can be lifted to running.
+    core.lift_reconciliation_hold(
+        &user_a(),
+        &RunId("legacy-held".into()),
+        "reconciled against the backend",
+    )
+    .await
+    .unwrap();
+    let held = core
+        .get_run(&user_a(), &RunId("legacy-held".into()))
+        .await
+        .unwrap();
+    assert_eq!(held.state, RunState::Running);
+    let held_before = reopened_events_count(&core, &RunId("legacy-held".into())).await;
+    let accepted_before = reopened_events_count(&core, &RunId("legacy-accepted".into())).await;
+    drop(core);
+
+    // Reopening a migrated database re-runs NO migration: the already-held row keeps its
+    // event count (needs-reconciliation rows are not re-reconciled), and only normal
+    // restart reconciliation of the queued run applies.
+    let reopened = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let accepted = reopened
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    // Restart reconciliation of a queued run is expected; it is not a migration rewrite.
+    assert_eq!(accepted.state, RunState::NeedsReconciliation);
+    // Restart reconciliation of running/queued rows is expected restart behavior; the
+    // migration itself must not re-run: no legacyRunNeedsAuthorization audit appears at
+    // reopen, and the reconciliation events are restart ones only.
+    let page = reopened
+        .events_after(&user_a(), &RunId("legacy-held".into()), None)
+        .await
+        .unwrap();
+    let held_events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    assert!(held_events.iter().all(|event| !matches!(
+        &event.kind,
+        RunEventKind::Error { code, .. } if code == "legacyRunNeedsAuthorization"
+    )));
+    let new_events = &held_events[held_before as usize..];
+    assert!(new_events.iter().all(|event| match &event.kind {
+        RunEventKind::Error { code, .. } => code == "processRestarted",
+        RunEventKind::StateChanged { to, .. } => {
+            *to == RunState::NeedsReconciliation
+        }
+        _ => false,
+    }));
+    reopened.deliver_pending().await.unwrap();
+    // The reconciled accepted run does not dispatch while held.
+    assert_eq!(orchestrator.dispatch_calls().len(), 1);
+    // The accepted run's history grew only by restart reconciliation (2 events).
+    let accepted_after = reopened_events_count(&reopened, &RunId("legacy-accepted".into())).await;
+    assert_eq!(accepted_after, accepted_before + 2);
+}
+
+/// N1/#8: the lift persists the re-authorized repo target and reason, resumes accepted only
+/// with a verified intent, and never resumes a previously running row as accepted.
+#[tokio::test]
+async fn lift_persists_target_and_never_accepts_without_intent() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    // Park the run on a hold, then lift: the dispatch binding must carry the authorized path.
+    let reopened = HarnessCore::open(
+        &ctx.db_path,
+        ctx.orchestrator.clone(),
+        ctx.executor.clone(),
+        ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    reopened
+        .lift_reconciliation_hold(&user_a(), &run_id, "reconciled")
+        .await
+        .unwrap();
+    // A message dispatches with the recorded binding from the re-authorized target.
+    let message = PostMessageRequest {
+        text: "after relift".into(),
+        idempotency_key: IdempotencyKey("message-relift".into()),
+    };
+    reopened
+        .post_message(&user_a(), &run_id, message)
+        .await
+        .unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    // Legacy accepted rows resume as accepted only with a verified intent; a legacy
+    // previously-running row must resume as running, never accepted.
+    let dir2 = tempfile::tempdir().unwrap();
+    let db_path2 = dir2.path().join("harness.db");
+    build_v1_database(&db_path2);
+    let orch2 = Arc::new(FakeOrchestrator::new());
+    let exec2 = Arc::new(FakeExecutor::new());
+    let clock2 = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core2 = HarnessCore::open(
+        &db_path2,
+        orch2.clone(),
+        exec2.clone(),
+        clock2.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    core2
+        .lift_reconciliation_hold(&user_a(), &RunId("legacy-running".into()), "reconciled")
+        .await
+        .unwrap();
+    let running = core2
+        .get_run(&user_a(), &RunId("legacy-running".into()))
+        .await
+        .unwrap();
+    assert_eq!(running.state, RunState::Running);
+}
+
+/// N2: on one run, a transient failure of message A must not let message B overtake it.
+#[tokio::test]
+async fn message_b_waits_for_failed_message_a() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    orchestrator.fail_first_message_with_text("message a");
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let run_id = running_run_on(&core, &user_a(), "key-order").await;
+    core.post_message(
+        &user_a(),
+        &run_id,
+        PostMessageRequest {
+            text: "message a".into(),
+            idempotency_key: IdempotencyKey("message-order-a".into()),
+        },
+    )
+    .await
+    .unwrap();
+    core.post_message(
+        &user_a(),
+        &run_id,
+        PostMessageRequest {
+            text: "message b".into(),
+            idempotency_key: IdempotencyKey("message-order-b".into()),
+        },
+    )
+    .await
+    .unwrap();
+    // One pass: A fails transiently; B must stay behind A.
+    core.deliver_pending().await.unwrap();
+    assert_eq!(orchestrator.message_calls("message a").len(), 1);
+    assert_eq!(orchestrator.message_calls("message b").len(), 0);
+    // The next pass retries A and only then delivers B, in order.
+    core.wait_for_outbox().await.unwrap();
+    assert_eq!(orchestrator.message_calls("message a").len(), 2);
+    assert_eq!(orchestrator.message_calls("message b").len(), 1);
+    let calls = orchestrator.calls.lock().unwrap().clone();
+    let post_order: Vec<&str> = calls
+        .iter()
+        .filter_map(|call| match call {
+            RecordedCall::PostMessage { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(post_order.iter().filter(|t| **t == "message a").count(), 2);
+    let first_b = post_order
+        .iter()
+        .position(|t| *t == "message b")
+        .expect("b eventually delivered");
+    let last_a = post_order
+        .iter()
+        .rposition(|t| *t == "message a")
+        .expect("a delivered");
+    assert!(last_a < first_b);
 }

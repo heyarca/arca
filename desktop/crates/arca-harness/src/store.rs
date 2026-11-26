@@ -20,7 +20,10 @@ use crate::clock;
 use crate::orchestrator::{SourcePosition, command_id};
 use crate::policy::AuthorizedProject;
 
-const SCHEMA_VERSION: i64 = 4;
+/// Ordered schema steps. The target version is the last entry and `SCHEMA` creates that
+/// shape directly; every earlier step has an idempotent migration below.
+const MIGRATION_TARGETS: [i64; 5] = [2, 3, 4, 5, 6];
+const SCHEMA_VERSION: i64 = MIGRATION_TARGETS[MIGRATION_TARGETS.len() - 1];
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS runs (
@@ -248,13 +251,18 @@ fn hold_legacy_runs_without_target_tx(tx: &Transaction<'_>) -> Result<(), Harnes
             params![run_id, last_seq + 2, now, transition_json],
         )
         .map_err(db)?;
+        let resume = if from == RunState::Accepted {
+            "legacyDispatch"
+        } else {
+            "legacyReconcile"
+        };
         tx.execute(
             "UPDATE runs SET state = ?2, reconciliation_hold = 1, hold_kind = ?3,
              last_event_sequence = ?4, updated_at = ?5 WHERE run_id = ?1",
             params![
                 run_id,
                 encode_state(&RunState::NeedsReconciliation)?,
-                "legacyDispatch",
+                resume,
                 last_seq + 2,
                 now,
             ],
@@ -707,8 +715,8 @@ fn append_event_tx(
 fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> {
     tx.execute(
         "UPDATE runs SET state = ?2, thread_id = ?3, last_event_sequence = ?4, updated_at = ?5,
-         stop_requested = ?6, reconciliation_hold = ?7, backend_instance = ?8,
-         backend_thread_id = ?9, backend_sequence = ?10
+         repo_path = ?6, base_ref = ?7, stop_requested = ?8, reconciliation_hold = ?9,
+         hold_kind = ?10, backend_instance = ?11, backend_thread_id = ?12, backend_sequence = ?13
          WHERE run_id = ?1",
         params![
             run.run_id.0,
@@ -716,8 +724,11 @@ fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> 
             run.thread_id.as_ref().map(|thread| thread.0.clone()),
             run.last_event_sequence as i64,
             run.updated_at,
+            run.repo_path,
+            run.base_ref,
             run.stop_requested as i64,
             run.reconciliation_hold as i64,
+            run.hold_kind,
             run.backend_instance,
             run.backend_thread_id
                 .as_ref()
@@ -748,9 +759,10 @@ impl Store {
                     .map_err(db)?;
             }
             SCHEMA_VERSION => {}
-            1..=3 => {
-                // Ordered, idempotent steps; each runs in one transaction together with
-                // its version stamp so an interrupted upgrade reruns cleanly.
+            version if (1..SCHEMA_VERSION).contains(&version) => {
+                // Ordered, idempotent steps keyed by TARGET version; each runs in one
+                // transaction together with its version stamp so an interrupted upgrade
+                // reruns cleanly and a predecessor at any earlier version walks every step.
                 loop {
                     let tx = conn.transaction().map_err(db)?;
                     let current: i64 = tx
@@ -760,7 +772,8 @@ impl Store {
                         tx.commit().map_err(db)?;
                         break;
                     }
-                    {
+                    let target = current + 1;
+                    if target >= 2 {
                         for (column, kind) in [
                             ("repo_path", "TEXT NOT NULL DEFAULT ''"),
                             ("base_ref", "TEXT"),
@@ -780,7 +793,7 @@ impl Store {
                             }
                         }
                     }
-                    {
+                    if target >= 3 {
                         tx.execute_batch(
                             "CREATE TABLE IF NOT EXISTS outbox (
                                 intent_id TEXT PRIMARY KEY,
@@ -797,7 +810,7 @@ impl Store {
                         )
                         .map_err(db)?;
                     }
-                    {
+                    if target >= 4 {
                         for column in [
                             "intent_id",
                             "attempts",
@@ -827,7 +840,7 @@ impl Store {
                         )
                         .map_err(db)?;
                     }
-                    {
+                    if target >= 6 {
                         tx.execute_batch(
                             "CREATE TABLE IF NOT EXISTS approval_audit (
                                 audit_id TEXT PRIMARY KEY,
@@ -839,13 +852,31 @@ impl Store {
                         )
                         .map_err(db)?;
                     }
-                    // The legacy data migration runs exactly once, in the same transaction
-                    // that stamps the version crossing into the current schema.
-                    if current + 1 == 4 {
+                    // The legacy data migration runs exactly once, in the transaction
+                    // that stamps the version crossing into schema 4 (the predecessor
+                    // release already ran it for its own databases).
+                    if target == 4 {
                         backfill_accepted_dispatch_intents_tx(&tx)?;
                         hold_legacy_runs_without_target_tx(&tx)?;
                     }
-                    tx.execute(&format!("PRAGMA user_version = {};", current + 1), [])
+                    if target == 5 {
+                        // Held rows from schema 4 predate hold_kind; label them by their
+                        // recorded state so a later lift resumes reason-specifically.
+                        let accepted_state = encode_state(&RunState::Accepted)?;
+                        tx.execute(
+                            "UPDATE runs SET hold_kind = ?2
+                             WHERE reconciliation_hold = 1 AND hold_kind IS NULL AND state = ?1",
+                            params![accepted_state, "legacyDispatch"],
+                        )
+                        .map_err(db)?;
+                        tx.execute(
+                            "UPDATE runs SET hold_kind = ?1
+                             WHERE reconciliation_hold = 1 AND hold_kind IS NULL",
+                            params!["legacyReconcile"],
+                        )
+                        .map_err(db)?;
+                    }
+                    tx.execute(&format!("PRAGMA user_version = {target};"), [])
                         .map_err(db)?;
                     tx.commit().map_err(db)?;
                 }
@@ -868,8 +899,9 @@ impl Store {
         }
     }
 
-    /// Every due intent, oldest first. The caller applies the authoritative eligibility
-    /// predicate per run so a parked head never hides a later cancellation.
+    /// Due intents where, per run, only the oldest unresolved turn (message/dispatch) is
+    /// eligible — a turn in backoff or in flight holds its run's later turns — while
+    /// cancellations and approval resolutions always flow regardless of order.
     pub(crate) fn next_outbox_intents(&self, now: &str) -> Result<Vec<OutboxIntent>, HarnessError> {
         let conn = self.lock_conn();
         let mut statement = conn
@@ -877,6 +909,13 @@ impl Store {
                 "SELECT o.intent_id, o.run_id, o.command_id, o.payload_json
                  FROM outbox o
                  WHERE (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?1)
+                   AND (
+                     o.domain IN ('stop', 'approval-resolution')
+                     OR o.outbox_seq = (
+                       SELECT MIN(x.outbox_seq) FROM outbox x
+                       WHERE x.run_id = o.run_id AND x.domain IN ('message', 'dispatch')
+                     )
+                   )
                  ORDER BY o.created_at ASC, o.run_id ASC, o.outbox_seq ASC
                  LIMIT 100000",
             )
@@ -1100,7 +1139,8 @@ impl Store {
                 to: RunState::Running,
             });
         }
-        let resume_accepted = run.hold_kind.as_deref() == Some("legacyDispatch");
+        let resume_accepted = run.hold_kind.as_deref() == Some("legacyDispatch")
+            && run.state == RunState::NeedsReconciliation;
         run.repo_path = authorized.repo_path.to_string_lossy().into_owned();
         run.base_ref = authorized.base_ref.clone();
         run.reconciliation_hold = false;
@@ -1132,6 +1172,54 @@ impl Store {
                 },
                 now,
             )?);
+            if resume_accepted {
+                // A resume as accepted is only valid with a live dispatch intent; create or
+                // verify it in this transaction so the re-dispatch cannot be lost.
+                let has_intent: bool = tx
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM outbox WHERE run_id = ?1 AND domain = 'dispatch')",
+                        params![run.run_id.0],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(db)?
+                    .unwrap_or(false);
+                if !has_intent {
+                    let command_id: String = tx
+                        .query_row(
+                            "SELECT t3_command_id FROM intake WHERE run_id = ?1",
+                            params![run.run_id.0],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(db)?
+                        .ok_or_else(|| {
+                            internal("accepted resume requires a persisted intake row")
+                        })?;
+                    let kind_json: String = tx
+                        .query_row(
+                            "SELECT kind_json FROM events WHERE run_id = ?1 AND sequence = 1",
+                            params![run.run_id.0],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(db)?
+                        .ok_or_else(|| internal("accepted run has no intake event"))?;
+                    let kind: RunEventKind = serde_json::from_str(&kind_json).map_err(|error| {
+                        internal(format!("stored event does not decode: {error}"))
+                    })?;
+                    let RunEventKind::UserMessage { text } = kind else {
+                        return Err(internal("first event of a run is not a user message"));
+                    };
+                    insert_outbox_tx(
+                        &tx,
+                        &run.run_id,
+                        &command_id,
+                        &OutboxPayload::Dispatch { text },
+                        now,
+                    )?;
+                }
+            }
         }
         write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
