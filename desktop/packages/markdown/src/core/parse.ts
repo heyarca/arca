@@ -19,7 +19,7 @@ export function parse(source: string, { profile }: ParseOptions): MarkdownDocume
   const index = new SourceIndex(source);
   const original = index.normalized;
   const arca = profile === "arca";
-  const { extension, mapped, labels, math, legacyHeadings } = provenance(arca);
+  const { extension, mapped, labels, math, legacyHeadings } = provenance(arca ? original : undefined);
   const tree = fromMarkdown(original, {
     extensions: arca ? [...grammar(original)] : [gfm()],
     mdastExtensions: [gfmCompiler, extension],
