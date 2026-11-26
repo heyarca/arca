@@ -3,9 +3,8 @@
 //! open. Blocking SQLite work runs on `spawn_blocking`; the state machine rules live in the
 //! store transactions.
 
-use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -35,9 +34,6 @@ use crate::store::{
 
 /// How long a pending approval stays actionable.
 pub const APPROVAL_TTL: time::Duration = time::Duration::seconds(600);
-
-const RESTARTED_ERROR_CODE: &str = "processRestarted";
-const RESTARTED_ERROR_MESSAGE: &str = "the harness restarted while the run was in progress";
 
 #[derive(Serialize)]
 struct CreateRunBody<'a> {
@@ -77,7 +73,8 @@ pub struct HarnessCore {
     policy: Arc<dyn ProjectPolicy>,
     events_tx: broadcast::Sender<EventCommitted>,
     delivery_notify: Notify,
-    in_flight: Mutex<HashSet<(String, i64)>>,
+    /// Set once by `open`; lets service-owned tasks (approval execution) hold the core.
+    self_arc: std::sync::Mutex<std::sync::Weak<HarnessCore>>,
 }
 
 impl HarnessCore {
@@ -98,8 +95,11 @@ impl HarnessCore {
             policy,
             events_tx: broadcast::channel(1024).0,
             delivery_notify: Notify::new(),
-            in_flight: Mutex::new(HashSet::new()),
+            self_arc: std::sync::Mutex::new(std::sync::Weak::new()),
         });
+        if let Ok(mut guard) = core.self_arc.lock() {
+            *guard = Arc::downgrade(&core);
+        }
         core.recover().await?;
         Ok(core)
     }
@@ -127,55 +127,70 @@ impl HarnessCore {
     /// One delivery pass over the outbox: per run only the oldest pending intent is
     /// eligible, intents are delivered one at a time, and failures keep them pending for
     /// the next pass.
+    /// One delivery pass over the outbox: per run only the oldest due intent is eligible,
+    /// intents are claimed atomically so concurrent drainers never overlap, transient
+    /// failures go back with backoff, and permanent rejections are audited so their run's
+    /// queue advances.
     pub async fn deliver_pending(&self) -> Result<usize, HarnessError> {
+        let (_, now) = self.now_parts().await?;
+        let lease_cutoff = clock::format_timestamp(self.clock.now() - time::Duration::minutes(1))
+            .map_err(|error| {
+            HarnessError::Internal(format!("timestamp formatting failed: {error}"))
+        })?;
+        let candidates_now = now.clone();
+        let candidates = self
+            .store_call(move |store| store.next_outbox_intents(&candidates_now))
+            .await?;
         let mut delivered = 0;
-        let mut failing = HashSet::new();
-        loop {
-            let candidates = self
-                .store_call(|store| store.next_outbox_intents(16))
+        for intent in candidates {
+            let claim_now = now.clone();
+            let cutoff = lease_cutoff.clone();
+            let store_intent = intent.clone();
+            let claimed = self
+                .store_call(move |store| {
+                    store.claim_outbox_intent(&store_intent.intent_id, &claim_now, &cutoff)
+                })
                 .await?;
-            let key_of = |intent: &OutboxIntent| (intent.run_id.0.clone(), intent.outbox_seq);
-            let in_flight = self
-                .in_flight
-                .lock()
-                .map(|guard| guard.clone())
-                .unwrap_or_default();
-            let intent = candidates.into_iter().find(|intent| {
-                let key = key_of(intent);
-                !in_flight.contains(&key) && !failing.contains(&key)
-            });
-            let Some(intent) = intent else {
-                break;
-            };
-            let key = key_of(&intent);
-            self.in_flight
-                .lock()
-                .map(|mut guard| guard.insert(key.clone()))
-                .unwrap_or_default();
-            let outcome = self.deliver_intent(&intent).await;
-            self.in_flight
-                .lock()
-                .map(|mut guard| guard.remove(&key))
-                .unwrap_or_default();
-            match outcome {
+            if !claimed {
+                continue;
+            }
+            match self.deliver_intent(&intent).await {
                 Ok(true) => delivered += 1,
-                _ => {
-                    failing.insert(key);
+                Ok(false) => {
+                    // Transient: retry immediately for the first attempts, then defer.
+                    let (later_dt, _) = self.now_parts().await?;
+                    let deferred = clock::format_timestamp(later_dt + time::Duration::minutes(1))
+                        .map_err(|error| {
+                        HarnessError::Internal(format!("timestamp formatting failed: {error}"))
+                    })?;
+                    let store_intent = intent.clone();
+                    self.store_call(move |store| {
+                        store.release_outbox_intent(&store_intent.intent_id, &deferred)
+                    })
+                    .await?;
+                }
+                Err(_) => {
+                    // Storage errors release the claim without backoff; the next pass
+                    // retries immediately.
+                    let store_intent = intent.clone();
+                    self.store_call(move |store| {
+                        store.release_outbox_intent(&store_intent.intent_id, "")
+                    })
+                    .await?;
                 }
             }
         }
         Ok(delivered)
     }
 
-    /// Drives delivery passes until the outbox is fully delivered; used by tests and
-    /// graceful shutdown.
+    /// Drives delivery passes until one pass makes no progress: the outbox is empty, or
+    /// everything left is parked (held runs) or in backoff. Used by tests and graceful
+    /// shutdown.
     pub async fn wait_for_outbox(&self) -> Result<(), HarnessError> {
         for _ in 0..250 {
-            self.deliver_pending().await?;
-            if self.store_call(|store| store.outbox_pending()).await? == 0 {
+            if self.deliver_pending().await? == 0 {
                 return Ok(());
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         Err(HarnessError::Internal(
             "outbox delivery did not settle".into(),
@@ -188,6 +203,10 @@ impl HarnessCore {
                 let Some(run_row) = self.run_row(&intent.run_id).await? else {
                     return Ok(true);
                 };
+                // A held legacy run's backfilled intent stays parked until re-authorized.
+                if run_row.reconciliation_hold || run_row.state == RunState::NeedsReconciliation {
+                    return Ok(false);
+                }
                 let execution = ExecutionContext {
                     user: run_row.user_id.clone(),
                     project: AuthorizedProject {
@@ -224,6 +243,18 @@ impl HarnessCore {
                 }
             }
             crate::store::OutboxPayload::Message { thread_id, text } => {
+                // The authoritative eligibility predicate also applies at delivery: a run
+                // that entered a hold or reconciliation after admission keeps its message
+                // parked.
+                let Some(run_row) = self.run_row(&intent.run_id).await? else {
+                    return Ok(true);
+                };
+                if run_row.reconciliation_hold
+                    || run_row.state == RunState::NeedsReconciliation
+                    || run_row.state.is_terminal()
+                {
+                    return Ok(false);
+                }
                 match self
                     .orchestrator
                     .post_message(&intent.command_id, thread_id, text)
@@ -234,7 +265,14 @@ impl HarnessCore {
                             .await?;
                         Ok(true)
                     }
-                    Err(_) => Ok(false),
+                    Err(OrchestratorError::Rejected(message)) => {
+                        // Permanent: audit and advance the queue so later intents, such as
+                        // a stop, are not starved behind it.
+                        self.complete_outbox(intent, OutboxCompletion::Rejected { message })
+                            .await?;
+                        Ok(true)
+                    }
+                    Err(OrchestratorError::Unavailable(_)) => Ok(false),
                 }
             }
             crate::store::OutboxPayload::Stop { thread_id } => {
@@ -244,17 +282,31 @@ impl HarnessCore {
                             .await?;
                         Ok(true)
                     }
-                    Err(_) => Ok(false),
+                    Err(OrchestratorError::Rejected(message)) => {
+                        self.complete_outbox(intent, OutboxCompletion::Rejected { message })
+                            .await?;
+                        Ok(true)
+                    }
+                    Err(OrchestratorError::Unavailable(_)) => Ok(false),
                 }
             }
             crate::store::OutboxPayload::ResolveApproval { approval } => {
-                match self.orchestrator.resolve_approval(approval).await {
+                match self
+                    .orchestrator
+                    .resolve_approval(&intent.command_id, approval)
+                    .await
+                {
                     Ok(()) => {
                         self.complete_outbox(intent, OutboxCompletion::Receipt)
                             .await?;
                         Ok(true)
                     }
-                    Err(_) => Ok(false),
+                    Err(OrchestratorError::Rejected(message)) => {
+                        self.complete_outbox(intent, OutboxCompletion::Rejected { message })
+                            .await?;
+                        Ok(true)
+                    }
+                    Err(OrchestratorError::Unavailable(_)) => Ok(false),
                 }
             }
         }
@@ -266,10 +318,9 @@ impl HarnessCore {
         completion: OutboxCompletion,
     ) -> Result<(), HarnessError> {
         let (_, now) = self.now_parts().await?;
-        let store_run_id = intent.run_id.clone();
-        let seq = intent.outbox_seq;
+        let store_intent = intent.clone();
         let mutation = self
-            .store_call(move |store| store.complete_outbox(&store_run_id, seq, completion, &now))
+            .store_call(move |store| store.complete_outbox(&store_intent, completion, &now))
             .await?;
         self.broadcast(&mutation);
         Ok(())
@@ -294,6 +345,40 @@ impl HarnessCore {
         let store_run_id = run_id.clone();
         self.store_call(move |store| store.source_watermark(&store_run_id))
             .await
+    }
+
+    /// Authenticated, audited, evidence-based lift of a reconciliation hold. Only the run
+    /// owner can lift it; the evidence is recorded as an audit event.
+    pub async fn lift_reconciliation_hold(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+        evidence: &str,
+    ) -> Result<RunSummary, HarnessError> {
+        if evidence.trim().is_empty() {
+            return Err(HarnessError::Internal(
+                "lifting a reconciliation hold requires an evidence note".into(),
+            ));
+        }
+        let (_, now) = self.now_parts().await?;
+        let store_user = user.clone();
+        let store_run_id = run_id.clone();
+        let store_evidence = evidence.to_owned();
+        let outcome = self
+            .store_call(move |store| {
+                store.lift_hold(&store_user, &store_run_id, &store_evidence, &now)
+            })
+            .await?;
+        match outcome {
+            RunOutcome::Applied(mutation) => {
+                self.broadcast(&mutation);
+                Ok(mutation.run)
+            }
+            RunOutcome::Missing => Err(HarnessError::NotFound),
+            RunOutcome::Duplicate => Err(HarnessError::Internal(
+                "unexpected duplicate outcome while lifting a hold".into(),
+            )),
+        }
     }
 
     /// Applies one orchestrator event to a run. The T3 adapter calls this from its
@@ -397,17 +482,13 @@ impl HarnessCore {
                     RunOutcome::Duplicate | RunOutcome::Missing => {}
                 }
             }
+            // Outcomes are mapped as observed; only cancellation or interruption evidence
+            // proves a stop.
             OrchestratorUpdate::Completed => {
-                let stopping = self.stop_requested(run_id).await?;
-                let target = if stopping {
-                    RunState::Stopped
-                } else {
-                    RunState::Succeeded
-                };
                 self.transition(
                     run_id,
                     RunState::Running,
-                    target,
+                    RunState::Succeeded,
                     None,
                     Some(source.clone()),
                     now,
@@ -415,17 +496,11 @@ impl HarnessCore {
                 .await?;
             }
             OrchestratorUpdate::Failed { code, message } => {
-                let stopping = self.stop_requested(run_id).await?;
-                let target = if stopping {
-                    RunState::Stopped
-                } else {
-                    RunState::Failed
-                };
                 let error = RunEventKind::Error { code, message };
                 self.transition(
                     run_id,
                     RunState::Running,
-                    target,
+                    RunState::Failed,
                     Some(error),
                     Some(source.clone()),
                     now,
@@ -433,51 +508,20 @@ impl HarnessCore {
                 .await?;
             }
             OrchestratorUpdate::Stopped => {
-                // Terminal evidence from the orchestrator; the current state decides the
-                // legal source state for the stop.
-                let state = self.run_state(run_id).await?;
-                let expected = match state {
-                    RunState::Queued | RunState::Running | RunState::AwaitingApproval => state,
-                    other => {
-                        return Err(HarnessError::InvalidTransition {
-                            from: other,
-                            to: RunState::Stopped,
-                        });
-                    }
-                };
-                self.transition(
-                    run_id,
-                    expected,
-                    RunState::Stopped,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                let store_run_id = run_id.clone();
+                match self
+                    .store_call(move |store| {
+                        store.stop_transition(&store_run_id, Some(&source), &now)
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
         }
         Ok(())
-    }
-
-    async fn stop_requested(&self, run_id: &RunId) -> Result<bool, HarnessError> {
-        let store_run_id = run_id.clone();
-        self.store_call(move |store| {
-            Ok(store
-                .run_state_of(&store_run_id)?
-                .is_some_and(|run| run.stop_requested))
-        })
-        .await
-    }
-
-    async fn run_state(&self, run_id: &RunId) -> Result<RunState, HarnessError> {
-        let store_run_id = run_id.clone();
-        self.store_call(move |store| {
-            store
-                .run_state_of(&store_run_id)?
-                .map(|run| run.state)
-                .ok_or(HarnessError::NotFound)
-        })
-        .await
     }
 
     async fn transition(
@@ -588,21 +632,8 @@ impl HarnessCore {
                 // stop automatic execution until it is reconciled.
                 RunState::Queued | RunState::Running => {
                     let (_, now) = self.now_parts().await?;
-                    let error = RunEventKind::Error {
-                        code: RESTARTED_ERROR_CODE.into(),
-                        message: RESTARTED_ERROR_MESSAGE.into(),
-                    };
                     if let RunOutcome::Applied(mutation) = self
-                        .store_call(move |store| {
-                            store.run_transition(
-                                &run_id,
-                                row.state,
-                                RunState::NeedsReconciliation,
-                                Some(error),
-                                None,
-                                &now,
-                            )
-                        })
+                        .store_call(move |store| store.reconcile_run(&run_id, &now))
                         .await?
                     {
                         self.broadcast(&mutation);
@@ -832,8 +863,6 @@ impl HarnessService for HarnessCore {
         let hash = body_hash(&ApprovalRespondBody {
             decision: &request.decision,
         })?;
-        let claim_now = self.clock.now();
-        let (_, now_string) = self.now_parts().await?;
         let resolution_command_id = command_id(
             "approval-resolution",
             &[
@@ -846,6 +875,7 @@ impl HarnessService for HarnessCore {
         let store_approval_id = approval_id.clone();
         let store_key = request.idempotency_key.clone();
         let store_decision = request.decision;
+        let clock = Arc::clone(&self.clock);
         let claim = self
             .store_call(move |store| {
                 store.claim_approval(ApprovalClaimRequest {
@@ -855,8 +885,7 @@ impl HarnessService for HarnessCore {
                     body_hash: &hash,
                     decision: store_decision,
                     resolution_command_id: &resolution_command_id,
-                    now: claim_now,
-                    now_str: &now_string,
+                    now_fn: Box::new(move || clock.now()),
                 })
             })
             .await?;
@@ -885,8 +914,29 @@ impl HarnessService for HarnessCore {
             }
             ApprovalClaimOutcome::Claimed(claimed) => {
                 self.broadcast(&claimed.mutation);
+                // The execution is owned by the service, not by the caller's future: a
+                // cancelled HTTP request cannot strand an executing approval.
                 let key = request.idempotency_key.clone();
-                self.approve(user, approval_id, &key, claimed).await
+                let task_user = user.clone();
+                let task_approval_id = approval_id.clone();
+                let core = self
+                    .self_arc
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.upgrade())
+                    .ok_or_else(|| {
+                        HarnessError::Internal("the core is not fully started".into())
+                    })?;
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                tokio::spawn(async move {
+                    let outcome = core
+                        .approve(&task_user, &task_approval_id, &key, claimed)
+                        .await;
+                    let _ = sender.send(outcome);
+                });
+                receiver.await.map_err(|error| {
+                    HarnessError::Internal(format!("execution task lost: {error}"))
+                })?
             }
         }
     }
