@@ -20,10 +20,13 @@ use arca_harness_api::{
 };
 
 use crate::clock::{self, Clock};
-use crate::executor::{ActionExecutor, ExecuteError};
-use crate::orchestrator::{OrchestratorError, OrchestratorPort, OrchestratorUpdate};
+use crate::executor::{ActionExecutor, ApprovedExecution, ExecuteError};
+use crate::orchestrator::{
+    ExecutionContext, OrchestratorError, OrchestratorPort, OrchestratorUpdate, SourcePosition,
+};
+use crate::policy::{AuthorizedProject, ProjectPolicy};
 use crate::store::{
-    ApprovalLookup, ApprovalResolution, CreateRunOutcome, MessageOutcome, NewRun, StopCompletion,
+    ApprovalLookup, ApprovalResolution, CreateRunOutcome, MessageOutcome, NewRun, RunOutcome,
     StopLookup, Store, StoreMutation, StoredApprovalResponse,
 };
 
@@ -98,6 +101,7 @@ pub struct HarnessCore {
     orchestrator: Arc<dyn OrchestratorPort>,
     executor: Arc<dyn ActionExecutor>,
     clock: Arc<dyn Clock>,
+    policy: Arc<dyn ProjectPolicy>,
     events_tx: broadcast::Sender<EventCommitted>,
 }
 
@@ -107,6 +111,7 @@ impl HarnessCore {
         orchestrator: Arc<dyn OrchestratorPort>,
         executor: Arc<dyn ActionExecutor>,
         clock: Arc<dyn Clock>,
+        policy: Arc<dyn ProjectPolicy>,
     ) -> Result<Arc<Self>, HarnessError> {
         let db_path = path.to_path_buf();
         let store = spawn_store(move || Store::open(&db_path)).await?;
@@ -115,10 +120,22 @@ impl HarnessCore {
             orchestrator,
             executor,
             clock,
+            policy,
             events_tx: broadcast::channel(1024).0,
         });
         core.recover().await?;
         Ok(core)
+    }
+
+    /// The last applied orchestrator position for a run, if any. The adapter resumes its
+    /// subscription from this watermark instead of keeping its own cursor files.
+    pub async fn source_watermark(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<SourcePosition>, HarnessError> {
+        let store_run_id = run_id.clone();
+        self.store_call(move |store| store.source_watermark(&store_run_id))
+            .await
     }
 
     /// Applies one orchestrator event to a run. The T3 adapter calls this from its
@@ -126,25 +143,48 @@ impl HarnessCore {
     pub async fn apply_update(
         &self,
         run_id: &RunId,
+        source: SourcePosition,
         update: OrchestratorUpdate,
     ) -> Result<(), HarnessError> {
         let (_, now) = self.now_parts().await?;
         match update {
             OrchestratorUpdate::Started => {
-                self.transition(run_id, RunState::Queued, RunState::Running, None, now)
-                    .await?;
+                self.transition(
+                    run_id,
+                    RunState::Queued,
+                    RunState::Running,
+                    None,
+                    Some(source.clone()),
+                    now,
+                )
+                .await?;
             }
             OrchestratorUpdate::AgentMessage { text } => {
-                self.append(run_id, RunEventKind::AgentMessage { text }, now)
-                    .await?;
+                self.append(
+                    run_id,
+                    RunEventKind::AgentMessage { text },
+                    Some(source.clone()),
+                    now,
+                )
+                .await?;
             }
             OrchestratorUpdate::Step { step, status } => {
-                self.append(run_id, RunEventKind::WorkflowStep { step, status }, now)
-                    .await?;
+                self.append(
+                    run_id,
+                    RunEventKind::WorkflowStep { step, status },
+                    Some(source.clone()),
+                    now,
+                )
+                .await?;
             }
             OrchestratorUpdate::Diff { files } => {
-                self.append(run_id, RunEventKind::DiffAvailable { files }, now)
-                    .await?;
+                self.append(
+                    run_id,
+                    RunEventKind::DiffAvailable { files },
+                    Some(source.clone()),
+                    now,
+                )
+                .await?;
             }
             OrchestratorUpdate::Tests {
                 passed,
@@ -158,6 +198,7 @@ impl HarnessCore {
                         failed,
                         summary,
                     },
+                    Some(source.clone()),
                     now,
                 )
                 .await?;
@@ -180,30 +221,78 @@ impl HarnessCore {
                     expires_at,
                 };
                 let store_run_id = run_id.clone();
-                let mutation = self
+                let position = Some(source.clone());
+                match self
                     .store_call(move |store| {
                         store.request_approval(
                             &store_run_id,
                             &summary,
                             &action_json,
                             &action_hash,
+                            position.as_ref(),
                             &now,
                         )
                     })
-                    .await?;
-                self.broadcast(&mutation);
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Duplicate | RunOutcome::Missing => {}
+                }
             }
             OrchestratorUpdate::Completed => {
-                self.transition(run_id, RunState::Running, RunState::Succeeded, None, now)
-                    .await?;
+                let stopping = self.stop_requested(run_id).await?;
+                let target = if stopping {
+                    RunState::Stopped
+                } else {
+                    RunState::Succeeded
+                };
+                self.transition(
+                    run_id,
+                    RunState::Running,
+                    target,
+                    None,
+                    Some(source.clone()),
+                    now,
+                )
+                .await?;
             }
             OrchestratorUpdate::Failed { code, message } => {
+                let stopping = self.stop_requested(run_id).await?;
+                let target = if stopping {
+                    RunState::Stopped
+                } else {
+                    RunState::Failed
+                };
                 let error = RunEventKind::Error { code, message };
                 self.transition(
                     run_id,
                     RunState::Running,
-                    RunState::Failed,
+                    target,
                     Some(error),
+                    Some(source.clone()),
+                    now,
+                )
+                .await?;
+            }
+            OrchestratorUpdate::Stopped => {
+                // Terminal evidence from the orchestrator; the current state decides the
+                // legal source state for the stop.
+                let state = self.run_state(run_id).await?;
+                let expected = match state {
+                    RunState::Queued | RunState::Running | RunState::AwaitingApproval => state,
+                    other => {
+                        return Err(HarnessError::InvalidTransition {
+                            from: other,
+                            to: RunState::Stopped,
+                        });
+                    }
+                };
+                self.transition(
+                    run_id,
+                    expected,
+                    RunState::Stopped,
+                    None,
+                    Some(source.clone()),
                     now,
                 )
                 .await?;
@@ -212,22 +301,47 @@ impl HarnessCore {
         Ok(())
     }
 
+    async fn stop_requested(&self, run_id: &RunId) -> Result<bool, HarnessError> {
+        let store_run_id = run_id.clone();
+        self.store_call(move |store| {
+            Ok(store
+                .run_state_of(&store_run_id)?
+                .is_some_and(|run| run.stop_requested))
+        })
+        .await
+    }
+
+    async fn run_state(&self, run_id: &RunId) -> Result<RunState, HarnessError> {
+        let store_run_id = run_id.clone();
+        self.store_call(move |store| {
+            store
+                .run_state_of(&store_run_id)?
+                .map(|run| run.state)
+                .ok_or(HarnessError::NotFound)
+        })
+        .await
+    }
+
     async fn transition(
         &self,
         run_id: &RunId,
         expected: RunState,
         next: RunState,
         extra: Option<RunEventKind>,
+        source: Option<SourcePosition>,
         now: String,
     ) -> Result<(), HarnessError> {
         let store_run_id = run_id.clone();
-        let mutation = self
+        let outcome = self
             .store_call(move |store| {
-                store.run_transition(&store_run_id, expected, next, extra, &now)
+                store.run_transition(&store_run_id, expected, next, extra, source.as_ref(), &now)
             })
-            .await?
-            .ok_or(HarnessError::NotFound)?;
-        self.broadcast(&mutation);
+            .await?;
+        match outcome {
+            RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Missing => return Err(HarnessError::NotFound),
+            RunOutcome::Duplicate => {}
+        }
         Ok(())
     }
 
@@ -235,13 +349,20 @@ impl HarnessCore {
         &self,
         run_id: &RunId,
         kind: RunEventKind,
+        source: Option<SourcePosition>,
         now: String,
     ) -> Result<(), HarnessError> {
         let store_run_id = run_id.clone();
-        let mutation = self
-            .store_call(move |store| store.append_run_event(&store_run_id, kind, &now))
+        let outcome = self
+            .store_call(move |store| {
+                store.append_run_event(&store_run_id, kind, source.as_ref(), &now)
+            })
             .await?;
-        self.broadcast(&mutation);
+        match outcome {
+            RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Missing => return Err(HarnessError::NotFound),
+            RunOutcome::Duplicate => {}
+        }
         Ok(())
     }
 
@@ -314,8 +435,22 @@ impl HarnessCore {
                             ))
                         })?;
                     let summary = row.summary();
-                    self.dispatch_intake(&run_id, &summary, &info.t3_command_id, &info.text)
-                        .await?;
+                    let execution = ExecutionContext {
+                        user: row.user_id.clone(),
+                        project: AuthorizedProject {
+                            id: row.project_id.clone(),
+                            repo_path: row.repo_path.clone().into(),
+                            base_ref: row.base_ref.clone(),
+                        },
+                    };
+                    self.dispatch_intake(
+                        &run_id,
+                        &summary,
+                        &info.t3_command_id,
+                        &execution,
+                        &info.text,
+                    )
+                    .await?;
                 }
                 RunState::Running => {
                     let (_, now) = self.now_parts().await?;
@@ -323,13 +458,14 @@ impl HarnessCore {
                         code: RESTARTED_ERROR_CODE.into(),
                         message: RESTARTED_ERROR_MESSAGE.into(),
                     };
-                    if let Some(mutation) = self
+                    if let RunOutcome::Applied(mutation) = self
                         .store_call(move |store| {
                             store.run_transition(
                                 &run_id,
                                 RunState::Running,
                                 RunState::NeedsReconciliation,
                                 Some(error),
+                                None,
                                 &now,
                             )
                         })
@@ -383,9 +519,14 @@ impl HarnessCore {
         run_id: &RunId,
         run: &RunSummary,
         command_id: &str,
+        execution: &ExecutionContext,
         text: &str,
     ) -> Result<RunSummary, HarnessError> {
-        match self.orchestrator.dispatch(command_id, run, text).await {
+        match self
+            .orchestrator
+            .dispatch(command_id, execution, run, text)
+            .await
+        {
             Ok(receipt) => {
                 let (_, now) = self.now_parts().await?;
                 let store_run_id = run_id.clone();
@@ -403,18 +544,23 @@ impl HarnessCore {
                     message,
                 };
                 let store_run_id = run_id.clone();
-                let mutation = self
+                let outcome = self
                     .store_call(move |store| {
                         store.run_transition(
                             &store_run_id,
                             RunState::Accepted,
                             RunState::Failed,
                             Some(error),
+                            None,
                             &now,
                         )
                     })
-                    .await?
-                    .ok_or(HarnessError::NotFound)?;
+                    .await?;
+                let mutation = match outcome {
+                    RunOutcome::Applied(mutation) => mutation,
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => return Ok(run.clone()),
+                };
                 self.broadcast(&mutation);
                 Ok(mutation.run)
             }
@@ -440,6 +586,9 @@ impl HarnessService for HarnessCore {
         user: &UserId,
         request: CreateRunRequest,
     ) -> Result<(RunSummary, bool), HarnessError> {
+        // Authorization happens before any intake state exists; a refused project leaves
+        // nothing behind.
+        let project = self.policy.authorize(user, &request.project_id)?;
         let hash = body_hash(&CreateRunBody {
             project_id: &request.project_id,
             text: &request.text,
@@ -453,11 +602,15 @@ impl HarnessService for HarnessCore {
         let store_project = request.project_id.clone();
         let store_text = request.text.clone();
         let store_key = request.idempotency_key.clone();
+        let store_repo_path = project.repo_path.to_string_lossy().into_owned();
+        let store_base_ref = project.base_ref.clone();
         let outcome = self
             .store_call(move |store| {
                 store.create_run(NewRun {
                     user: &store_user,
                     project_id: &store_project,
+                    repo_path: &store_repo_path,
+                    base_ref: store_base_ref.as_deref(),
                     text: &store_text,
                     key: &store_key,
                     body_hash: &hash,
@@ -476,8 +629,12 @@ impl HarnessService for HarnessCore {
             }
         };
         if created {
+            let execution = ExecutionContext {
+                user: user.clone(),
+                project,
+            };
             run = self
-                .dispatch_intake(&run.run_id, &run, &command_id, &request.text)
+                .dispatch_intake(&run.run_id, &run, &command_id, &execution, &request.text)
                 .await?;
         }
         Ok((run, created))
@@ -579,39 +736,16 @@ impl HarnessService for HarnessCore {
         match lookup {
             StopLookup::Conflict => Err(HarnessError::IdempotencyConflict),
             StopLookup::Stored(summary) | StopLookup::Completed(summary) => Ok(summary),
-            StopLookup::Stopped(mutation) => {
-                self.broadcast(&mutation);
-                Ok(mutation.run)
-            }
+            StopLookup::AlreadyStopping(summary) => Ok(summary),
             StopLookup::NeedsStop { state, thread_id } => {
                 let command_id = operation_command_id(user, &scope, &request.idempotency_key);
                 self.orchestrator
                     .stop(&command_id, &thread_id)
                     .await
                     .map_err(orchestrator_unavailable)?;
-                let (_, now) = self.now_parts().await?;
-                let store_user = user.clone();
-                let store_run_id = run_id.clone();
-                let store_key = request.idempotency_key.clone();
-                let completion = self
-                    .store_call(move |store| {
-                        store.complete_stop(
-                            &store_user,
-                            &store_run_id,
-                            &store_key,
-                            &hash,
-                            state,
-                            &now,
-                        )
-                    })
-                    .await?;
-                match completion {
-                    StopCompletion::Stopped(mutation) => {
-                        self.broadcast(&mutation);
-                        Ok(mutation.run)
-                    }
-                    StopCompletion::Completed(summary) => Ok(summary),
-                }
+                let _ = state;
+                let run = self.get_run(user, run_id).await?;
+                Ok(run)
             }
         }
     }
@@ -748,7 +882,14 @@ impl HarnessCore {
             return Err(HarnessError::ApprovalConsumed);
         };
         self.broadcast(&began.mutation);
-        let outcome = match self.executor.execute(&began.approval.action).await {
+        let execution = ApprovedExecution {
+            run_id: began.approval.run_id.clone(),
+            project: began.project,
+            action: began.approval.action.clone(),
+            action_digest: began.action_digest,
+            approver: user.clone(),
+        };
+        let outcome = match self.executor.execute(&execution).await {
             Ok(()) => ApprovalState::Succeeded,
             Err(ExecuteError::Failed(_)) => ApprovalState::Failed,
             Err(ExecuteError::Unknown(_)) => ApprovalState::NeedsReconciliation,

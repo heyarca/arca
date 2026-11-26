@@ -17,8 +17,10 @@ use arca_harness_api::{
 };
 
 use crate::clock;
+use crate::orchestrator::SourcePosition;
+use crate::policy::AuthorizedProject;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS runs (
@@ -29,7 +31,14 @@ CREATE TABLE IF NOT EXISTS runs (
     state TEXT NOT NULL,
     last_event_sequence INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    repo_path TEXT NOT NULL DEFAULT '',
+    base_ref TEXT,
+    stop_requested INTEGER NOT NULL DEFAULT 0,
+    reconciliation_hold INTEGER NOT NULL DEFAULT 0,
+    backend_instance TEXT,
+    backend_thread_id TEXT,
+    backend_sequence INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS intake (
@@ -95,6 +104,13 @@ pub struct RunRow {
     pub last_event_sequence: u64,
     pub created_at: String,
     pub updated_at: String,
+    pub repo_path: String,
+    pub base_ref: Option<String>,
+    pub stop_requested: bool,
+    pub reconciliation_hold: bool,
+    pub backend_instance: Option<String>,
+    pub backend_thread_id: Option<ThreadId>,
+    pub backend_sequence: u64,
 }
 
 impl RunRow {
@@ -117,6 +133,7 @@ pub struct ApprovalRow {
     pub run_id: RunId,
     pub state: ApprovalState,
     pub action: ApprovalAction,
+    pub action_hash: String,
     pub expires_at: String,
 }
 
@@ -154,12 +171,22 @@ pub(crate) enum StoredApprovalResponse {
 pub(crate) struct NewRun<'a> {
     pub user: &'a UserId,
     pub project_id: &'a ProjectId,
+    pub repo_path: &'a str,
+    pub base_ref: Option<&'a str>,
     pub text: &'a str,
     pub key: &'a IdempotencyKey,
     pub body_hash: &'a str,
     pub run_id: &'a RunId,
     pub t3_command_id: &'a str,
     pub now: &'a str,
+}
+
+pub(crate) enum RunOutcome {
+    /// The run does not exist.
+    Missing,
+    /// A replayed source position; nothing changed.
+    Duplicate,
+    Applied(StoreMutation),
 }
 
 pub(crate) enum CreateRunOutcome {
@@ -181,16 +208,11 @@ pub(crate) enum StopLookup {
     Stored(RunSummary),
     Conflict,
     Completed(RunSummary),
-    Stopped(StoreMutation),
+    AlreadyStopping(RunSummary),
     NeedsStop {
         state: RunState,
         thread_id: ThreadId,
     },
-}
-
-pub(crate) enum StopCompletion {
-    Stopped(StoreMutation),
-    Completed(RunSummary),
 }
 
 pub(crate) enum ApprovalLookup {
@@ -208,6 +230,8 @@ pub(crate) struct ApprovalResolution {
 
 pub(crate) struct BeginExecution {
     pub approval: ApprovalSummary,
+    pub action_digest: String,
+    pub project: AuthorizedProject,
     pub mutation: StoreMutation,
 }
 
@@ -228,6 +252,7 @@ fn decode_state(raw: &str) -> Result<RunState, rusqlite::Error> {
 fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRow> {
     let state: String = row.get("state")?;
     let sequence: i64 = row.get("last_event_sequence")?;
+    let backend_sequence: i64 = row.get("backend_sequence")?;
     Ok(RunRow {
         run_id: RunId(row.get("run_id")?),
         user_id: UserId(row.get("user_id")?),
@@ -237,6 +262,15 @@ fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRow> {
         last_event_sequence: sequence.max(0) as u64,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+        repo_path: row.get("repo_path")?,
+        base_ref: row.get("base_ref")?,
+        stop_requested: row.get::<_, i64>("stop_requested")? != 0,
+        reconciliation_hold: row.get::<_, i64>("reconciliation_hold")? != 0,
+        backend_instance: row.get("backend_instance")?,
+        backend_thread_id: row
+            .get::<_, Option<String>>("backend_thread_id")?
+            .map(ThreadId),
+        backend_sequence: backend_sequence.max(0) as u64,
     })
 }
 
@@ -254,6 +288,7 @@ fn approval_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRow> {
         run_id: RunId(row.get("run_id")?),
         state,
         action,
+        action_hash: row.get("action_hash")?,
         expires_at: row.get("expires_at")?,
     })
 }
@@ -270,7 +305,8 @@ struct StoredRequest {
 
 fn read_run_tx(tx: &Transaction<'_>, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
     tx.query_row(
-        "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at
+        "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
+                repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
          FROM runs WHERE run_id = ?1",
         params![run_id.0],
         run_from_row,
@@ -284,7 +320,7 @@ fn read_approval_tx(
     approval_id: &ApprovalId,
 ) -> Result<Option<ApprovalRow>, HarnessError> {
     tx.query_row(
-        "SELECT approval_id, run_id, state, action_json, expires_at
+        "SELECT approval_id, run_id, state, action_json, action_hash, expires_at
          FROM approvals WHERE approval_id = ?1",
         params![approval_id.0],
         approval_from_row,
@@ -373,7 +409,9 @@ fn append_event_tx(
 
 fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> {
     tx.execute(
-        "UPDATE runs SET state = ?2, thread_id = ?3, last_event_sequence = ?4, updated_at = ?5
+        "UPDATE runs SET state = ?2, thread_id = ?3, last_event_sequence = ?4, updated_at = ?5,
+         stop_requested = ?6, reconciliation_hold = ?7, backend_instance = ?8,
+         backend_thread_id = ?9, backend_sequence = ?10
          WHERE run_id = ?1",
         params![
             run.run_id.0,
@@ -381,6 +419,13 @@ fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> 
             run.thread_id.as_ref().map(|thread| thread.0.clone()),
             run.last_event_sequence as i64,
             run.updated_at,
+            run.stop_requested as i64,
+            run.reconciliation_hold as i64,
+            run.backend_instance,
+            run.backend_thread_id
+                .as_ref()
+                .map(|thread| thread.0.clone()),
+            run.backend_sequence as i64,
         ],
     )
     .map_err(db)?;
@@ -403,6 +448,19 @@ impl Store {
                 conn.execute_batch(SCHEMA).map_err(db)?;
                 conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
                     .map_err(db)?;
+            }
+            1 => {
+                conn.execute_batch(
+                    "ALTER TABLE runs ADD COLUMN repo_path TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE runs ADD COLUMN base_ref TEXT;
+                     ALTER TABLE runs ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE runs ADD COLUMN reconciliation_hold INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE runs ADD COLUMN backend_instance TEXT;
+                     ALTER TABLE runs ADD COLUMN backend_thread_id TEXT;
+                     ALTER TABLE runs ADD COLUMN backend_sequence INTEGER NOT NULL DEFAULT 0;
+                     PRAGMA user_version = 2;",
+                )
+                .map_err(db)?;
             }
             SCHEMA_VERSION => {}
             other => {
@@ -462,7 +520,8 @@ impl Store {
         let conn = self.lock_conn();
         let mut statement = conn
             .prepare(
-                "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at
+                "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
+                        repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
                  FROM runs",
             )
             .map_err(db)?;
@@ -480,7 +539,8 @@ impl Store {
         let conn = self.lock_conn();
         let mut statement = conn
             .prepare(
-                "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at
+                "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
+                        repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
                  FROM runs WHERE user_id = ?1 ORDER BY updated_at DESC LIMIT ?2",
             )
             .map_err(db)?;
@@ -504,7 +564,7 @@ impl Store {
         let conn = self.lock_conn();
         let mut statement = conn
             .prepare(
-                "SELECT approval_id, run_id, state, action_json, expires_at
+                "SELECT approval_id, run_id, state, action_json, action_hash, expires_at
                  FROM approvals",
             )
             .map_err(db)?;
@@ -569,10 +629,18 @@ impl Store {
             last_event_sequence: 0,
             created_at: new.now.to_owned(),
             updated_at: new.now.to_owned(),
+            repo_path: new.repo_path.to_owned(),
+            base_ref: new.base_ref.map(str::to_owned),
+            stop_requested: false,
+            reconciliation_hold: false,
+            backend_instance: None,
+            backend_thread_id: None,
+            backend_sequence: 0,
         };
         tx.execute(
-            "INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
+                               repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 run.run_id.0,
                 run.user_id.0,
@@ -582,6 +650,13 @@ impl Store {
                 run.last_event_sequence as i64,
                 run.created_at,
                 run.updated_at,
+                run.repo_path,
+                run.base_ref,
+                run.stop_requested as i64,
+                run.reconciliation_hold as i64,
+                run.backend_instance,
+                run.backend_thread_id.as_ref().map(|thread| thread.0.clone()),
+                run.backend_sequence as i64,
             ],
         )
         .map_err(db)?;
@@ -643,21 +718,26 @@ impl Store {
     }
 
     /// One state transition plus its StateChanged event and one optional extra event (an
-    /// Error report), written in a single transaction. Returns `InvalidTransition` carrying
-    /// the actual state when the run is not in `expected`.
+    /// Error report), written in a single transaction. The extra event precedes the state
+    /// change so a terminal transition is always the last event of the flow. Returns
+    /// `InvalidTransition` carrying the actual state when the run is not in `expected`.
     pub fn run_transition(
         &self,
         run_id: &RunId,
         expected: RunState,
         next: RunState,
         extra: Option<RunEventKind>,
+        source: Option<&SourcePosition>,
         now: &str,
-    ) -> Result<Option<StoreMutation>, HarnessError> {
+    ) -> Result<RunOutcome, HarnessError> {
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
         let Some(mut run) = read_run_tx(&tx, run_id)? else {
-            return Ok(None);
+            return Ok(RunOutcome::Missing);
         };
+        if let Some(duplicate) = duplicate_source(&run, source)? {
+            return Ok(duplicate);
+        }
         if run.state != expected {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
@@ -667,6 +747,9 @@ impl Store {
         run.state = next;
         run.updated_at = now.to_owned();
         let mut events = Vec::with_capacity(2);
+        if let Some(kind) = extra {
+            events.push(append_event_tx(&tx, &mut run, &kind, now)?);
+        }
         events.push(append_event_tx(
             &tx,
             &mut run,
@@ -676,12 +759,10 @@ impl Store {
             },
             now,
         )?);
-        if let Some(kind) = extra {
-            events.push(append_event_tx(&tx, &mut run, &kind, now)?);
-        }
+        advance_source(&mut run, source);
         write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
-        Ok(Some(StoreMutation {
+        Ok(RunOutcome::Applied(StoreMutation {
             run: run.summary(),
             events,
         }))
@@ -692,11 +773,17 @@ impl Store {
         &self,
         run_id: &RunId,
         kind: RunEventKind,
+        source: Option<&SourcePosition>,
         now: &str,
-    ) -> Result<StoreMutation, HarnessError> {
+    ) -> Result<RunOutcome, HarnessError> {
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
-        let mut run = read_run_tx(&tx, run_id)?.ok_or(HarnessError::NotFound)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(RunOutcome::Missing);
+        };
+        if let Some(duplicate) = duplicate_source(&run, source)? {
+            return Ok(duplicate);
+        }
         if run.state.is_terminal() {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
@@ -705,12 +792,43 @@ impl Store {
         }
         run.updated_at = now.to_owned();
         let event = append_event_tx(&tx, &mut run, &kind, now)?;
+        advance_source(&mut run, source);
         write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
-        Ok(StoreMutation {
+        Ok(RunOutcome::Applied(StoreMutation {
             run: run.summary(),
             events: vec![event],
-        })
+        }))
+    }
+}
+
+/// Replays of an already-watermarked source position are dropped; a position on another
+/// thread than the run's mapped thread is an adapter bug.
+fn duplicate_source(
+    run: &RunRow,
+    source: Option<&SourcePosition>,
+) -> Result<Option<RunOutcome>, HarnessError> {
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    if run.thread_id.as_ref() != Some(&source.thread_id) {
+        return Err(internal(
+            "update source thread does not match the run's mapped thread",
+        ));
+    }
+    if run.backend_instance.as_deref() == Some(source.backend_instance.as_str())
+        && run.backend_sequence >= source.sequence
+    {
+        return Ok(Some(RunOutcome::Duplicate));
+    }
+    Ok(None)
+}
+
+fn advance_source(run: &mut RunRow, source: Option<&SourcePosition>) {
+    if let Some(source) = source {
+        run.backend_instance = Some(source.backend_instance.clone());
+        run.backend_thread_id = Some(source.thread_id.clone());
+        run.backend_sequence = source.sequence;
     }
 }
 
@@ -744,7 +862,8 @@ fn cut_to_char_limit(text: &str, max_chars: usize) -> String {
 
 fn read_run_tx_txless(conn: &Connection, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
     conn.query_row(
-        "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at
+        "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
+                repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
          FROM runs WHERE run_id = ?1",
         params![run_id.0],
         run_from_row,
@@ -806,18 +925,18 @@ impl Store {
                 .map_err(|error| internal(format!("stored response does not decode: {error}")))?;
             return Ok(MessageOutcome::Stored(summary));
         }
+        if run.state.is_terminal() || run.stop_requested || run.reconciliation_hold {
+            return Err(HarnessError::InvalidTransition {
+                from: run.state,
+                to: run.state,
+            });
+        }
         let Some(thread_id) = run.thread_id.clone() else {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
                 to: run.state,
             });
         };
-        if run.state.is_terminal() {
-            return Err(HarnessError::InvalidTransition {
-                from: run.state,
-                to: run.state,
-            });
-        }
         run.updated_at = now.to_owned();
         let event = append_event_tx(
             &tx,
@@ -864,41 +983,27 @@ impl Store {
                 .map_err(|error| internal(format!("stored response does not decode: {error}")))?;
             return Ok(StopLookup::Stored(summary));
         }
+        let summary = run.summary();
+        let response = serde_json::to_string(&summary).map_err(json_error)?;
         if run.state.is_terminal() {
-            let summary = run.summary();
-            let response = serde_json::to_string(&summary).map_err(json_error)?;
             insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
             tx.commit().map_err(db)?;
             return Ok(StopLookup::Completed(summary));
         }
+        if run.stop_requested {
+            return Ok(StopLookup::AlreadyStopping(summary));
+        }
         match run.state {
-            RunState::Queued => {
-                run.state = RunState::Stopped;
-                run.updated_at = now.to_owned();
-                let event = append_event_tx(
-                    &tx,
-                    &mut run,
-                    &RunEventKind::StateChanged {
-                        from: RunState::Queued,
-                        to: RunState::Stopped,
-                    },
-                    now,
-                )?;
-                write_run_tx(&tx, &run)?;
-                let summary = run.summary();
-                let response = serde_json::to_string(&summary).map_err(json_error)?;
-                insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
-                tx.commit().map_err(db)?;
-                Ok(StopLookup::Stopped(StoreMutation {
-                    run: summary,
-                    events: vec![event],
-                }))
-            }
-            RunState::Running | RunState::AwaitingApproval => {
+            RunState::Queued | RunState::Running | RunState::AwaitingApproval => {
                 let thread_id = run
                     .thread_id
                     .clone()
                     .ok_or_else(|| internal("a dispatched run is missing its thread id"))?;
+                run.stop_requested = true;
+                run.updated_at = now.to_owned();
+                write_run_tx(&tx, &run)?;
+                insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+                tx.commit().map_err(db)?;
                 Ok(StopLookup::NeedsStop {
                     state: run.state,
                     thread_id,
@@ -911,55 +1016,28 @@ impl Store {
         }
     }
 
-    pub fn complete_stop(
-        &self,
-        user: &UserId,
-        run_id: &RunId,
-        key: &IdempotencyKey,
-        body_hash: &str,
-        expected: RunState,
-        now: &str,
-    ) -> Result<StopCompletion, HarnessError> {
-        let scope = format!("stop:{}", run_id.0);
-        let mut conn = self.lock_conn();
-        let tx = conn.transaction().map_err(db)?;
-        let mut run = read_run_tx(&tx, run_id)?.ok_or(HarnessError::NotFound)?;
-        if &run.user_id != user {
-            return Err(HarnessError::NotFound);
-        }
-        if run.state == expected {
-            run.state = RunState::Stopped;
-            run.updated_at = now.to_owned();
-            let event = append_event_tx(
-                &tx,
-                &mut run,
-                &RunEventKind::StateChanged {
-                    from: expected,
-                    to: RunState::Stopped,
-                },
-                now,
-            )?;
-            write_run_tx(&tx, &run)?;
-            let summary = run.summary();
-            let response = serde_json::to_string(&summary).map_err(json_error)?;
-            insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
-            tx.commit().map_err(db)?;
-            return Ok(StopCompletion::Stopped(StoreMutation {
-                run: summary,
-                events: vec![event],
-            }));
-        }
-        if run.state.is_terminal() {
-            let summary = run.summary();
-            let response = serde_json::to_string(&summary).map_err(json_error)?;
-            insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
-            tx.commit().map_err(db)?;
-            return Ok(StopCompletion::Completed(summary));
-        }
-        Err(internal(format!(
-            "run {} moved to state {:?} while stopping",
-            run_id.0, run.state
-        )))
+    pub(crate) fn run_state_of(&self, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
+        let conn = self.lock_conn();
+        read_run_tx_txless(&conn, run_id)
+    }
+
+    /// The last applied orchestrator position for a run; `None` when the run is unknown or
+    /// no update has been applied yet.
+    pub fn source_watermark(&self, run_id: &RunId) -> Result<Option<SourcePosition>, HarnessError> {
+        let conn = self.lock_conn();
+        let Some(run) = read_run_tx_txless(&conn, run_id)? else {
+            return Ok(None);
+        };
+        let (Some(backend_instance), Some(thread_id)) =
+            (run.backend_instance, run.backend_thread_id)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(SourcePosition {
+            backend_instance,
+            thread_id,
+            sequence: run.backend_sequence,
+        }))
     }
 }
 
@@ -970,12 +1048,24 @@ impl Store {
         approval: &ApprovalSummary,
         action_json: &str,
         action_hash: &str,
+        source: Option<&SourcePosition>,
         now: &str,
-    ) -> Result<StoreMutation, HarnessError> {
+    ) -> Result<RunOutcome, HarnessError> {
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
-        let mut run = read_run_tx(&tx, run_id)?.ok_or(HarnessError::NotFound)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(RunOutcome::Missing);
+        };
+        if let Some(duplicate) = duplicate_source(&run, source)? {
+            return Ok(duplicate);
+        }
         if run.state != RunState::Running {
+            return Err(HarnessError::InvalidTransition {
+                from: run.state,
+                to: RunState::AwaitingApproval,
+            });
+        }
+        if run.stop_requested || run.reconciliation_hold {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
                 to: RunState::AwaitingApproval,
@@ -1015,12 +1105,13 @@ impl Store {
             },
             now,
         )?);
+        advance_source(&mut run, source);
         write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
-        Ok(StoreMutation {
+        Ok(RunOutcome::Applied(StoreMutation {
             run: run.summary(),
             events,
-        })
+        }))
     }
 
     pub fn approval_lookup(
@@ -1225,8 +1316,15 @@ impl Store {
             events.extend(step_events);
         }
         tx.commit().map_err(db)?;
+        let project = AuthorizedProject {
+            id: run.project_id.clone(),
+            repo_path: run.repo_path.clone().into(),
+            base_ref: run.base_ref.clone(),
+        };
         Ok(Some(BeginExecution {
             approval: approval.summary(),
+            action_digest: approval.action_hash.clone(),
+            project,
             mutation: StoreMutation {
                 run: run.summary(),
                 events,

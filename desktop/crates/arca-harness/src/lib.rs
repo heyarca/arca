@@ -6,6 +6,7 @@
 pub mod clock;
 pub mod executor;
 pub mod orchestrator;
+pub mod policy;
 pub mod service;
 
 mod store;
