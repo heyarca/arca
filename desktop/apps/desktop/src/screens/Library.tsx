@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
+import { RecordControl } from "../components/RecordControl";
 import { StatusPanel } from "../components/StatusPanel";
 import type { DesktopData, MeetingList, MeetingRead, MeetingSummary } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
@@ -19,7 +20,7 @@ export function Library({ data, relay, openProfile }: {
   const loading = relay?.configured && !relayState && (relay.busy || (!relay.stale && relay.issue === null));
   return (
     <>
-      <header className="pane-header"><h1>{t("library")}</h1></header>
+      <header className="pane-header"><h1>{t("library")}</h1><RecordControl /></header>
       {loading ? <p className="loading" role="status">{t("loading")}</p> : relay && connected ? (
         <ConnectedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
           data={data} relay={relay} repository={connected.repository.fullName} />

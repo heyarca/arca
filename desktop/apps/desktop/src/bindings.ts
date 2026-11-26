@@ -32,10 +32,17 @@ export const commands = {
 	harnessRespondApproval: (approvalId: string, decision: ApprovalDecision, idempotencyKey: string, options?: InvokeOptions) => typedError<ApprovalSummary, HarnessCommandError>(__TAURI_INVOKE("harness_respond_approval", { approvalId, decision, idempotencyKey }, options)),
 	harnessSubscribe: (runId: string, lastEventId: number | null, channel: Channel<HarnessStreamItem_Deserialize>, options?: InvokeOptions) => typedError<number, HarnessCommandError>(__TAURI_INVOKE("harness_subscribe", { runId, lastEventId, channel }, options)),
 	harnessUnsubscribe: (subscriptionId: number, options?: InvokeOptions) => typedError<null, HarnessCommandError>(__TAURI_INVOKE("harness_unsubscribe", { subscriptionId }, options)),
+	recordingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<RecordingStatus_Serialize>("recording_status", undefined, options),
+	recordingStart: (includeSystemAudio: boolean, options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_start", { includeSystemAudio }, options)),
+	recordingPause: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_pause", undefined, options)),
+	recordingResume: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_resume", undefined, options)),
+	recordingStop: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
+	recordingRecover: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_recover", undefined, options)),
 };
 
 /** Events */
 export const events = {
+	recordingStateChanged: makeEvent<RecordingStateChanged_Serialize, RecordingStateChanged_Deserialize>("recording-state-changed"),
 	signInStateChanged: makeEvent<SignInStateChanged_Serialize, SignInStateChanged_Deserialize>("sign-in-state-changed"),
 };
 
@@ -244,6 +251,38 @@ export type Meeting_Serialize = {
 };
 
 export type ProjectId = string;
+
+export type RecordingError = { kind: "notLinked" } | { kind: "alreadyRecording" } | { kind: "microphoneDenied" } | { kind: "systemAudioUnavailable" } | { kind: "noRecording" } | { kind: "nothingToRecover" } | { kind: "startFailed" } | { kind: "operationFailed" };
+
+export type RecordingPhase = "idle" | "starting" | "recording" | "paused" | "stopping" | "finished" | "failed" | "recovering";
+
+export type RecordingStateChanged = RecordingStateChanged_Serialize | RecordingStateChanged_Deserialize;
+
+export type RecordingStateChanged_Deserialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId?: string | null,
+};
+
+export type RecordingStateChanged_Serialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId: string | null,
+};
+
+export type RecordingStatus = RecordingStatus_Serialize | RecordingStatus_Deserialize;
+
+export type RecordingStatus_Deserialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId?: string | null,
+};
+
+export type RecordingStatus_Serialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId: string | null,
+};
 
 export type RelayConnection = {
 	account: GitHubAccount,

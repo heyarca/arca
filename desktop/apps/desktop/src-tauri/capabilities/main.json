@@ -29,6 +29,12 @@
     "allow-harness-respond-approval",
     "allow-harness-subscribe",
     "allow-harness-unsubscribe",
+    "allow-recording-status",
+    "allow-recording-start",
+    "allow-recording-pause",
+    "allow-recording-resume",
+    "allow-recording-stop",
+    "allow-recording-recover",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

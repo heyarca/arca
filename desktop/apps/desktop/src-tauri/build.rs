@@ -25,6 +25,12 @@ const COMMANDS: &[&str] = &[
     "harness_respond_approval",
     "harness_subscribe",
     "harness_unsubscribe",
+    "recording_status",
+    "recording_start",
+    "recording_pause",
+    "recording_resume",
+    "recording_stop",
+    "recording_recover",
     #[cfg(feature = "e2e")]
     "security_evidence",
 ];
