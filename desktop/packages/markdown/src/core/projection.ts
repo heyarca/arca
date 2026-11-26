@@ -29,7 +29,8 @@ function* blockText(blocks: readonly BlockNode[], compact: boolean): IterableIte
   yield* separated(visible, blockSeparator, function* (block) {
     switch (block.kind) {
       case "heading": case "paragraph":
-        for (const run of inlineText(block.children)) yield compact ? run.text.replace(/\n/g, " ") : run;
+        if (compact) yield Array.from(inlineText(block.children), (run) => run.text).join("").replace(/[ \t]*\n[ \t]*/g, " ");
+        else yield* inlineText(block.children);
         break;
       case "code": case "literal":
         yield block.run;

@@ -13,7 +13,7 @@ export const tokenAtom = (token: Token, text: string): Atom => ({
   start: token.start.offset, end: token.end.offset, text,
 });
 
-export function provenance() {
+export function provenance(preserveCodeIndent: boolean) {
   const mapped = new WeakMap<object, Atom[]>();
   const lengths = new WeakMap<Text, number>();
   const labels = new WeakMap<object, readonly PhrasingContent[]>();
@@ -79,18 +79,26 @@ export function provenance() {
         } else {
           if (token.type === "codeFenced" && atoms[0]?.text === "\n") atoms.shift();
           if ((token.type === "codeFenced" || token.type === "codeIndented") && atoms.at(-1)?.text === "\n") atoms.pop();
+          if (token.type === "codeIndented" && preserveCodeIndent && tail.type === "code") {
+            tail.value = atoms.map((atom) => atom.text).join("");
+          }
           mapped.set(tail, atoms);
         }
       }
+      const active = this.tokenStack.at(-1)?.[0];
+      if (preserveCodeIndent && token.type === "linePrefix" && active?.type === "codeIndented" && owner?.type === "code") {
+        const atoms = buffered.get(active) ?? [];
+        atoms.push(tokenAtom(token, this.sliceSerialize(token)));
+        buffered.set(active, atoms);
+      }
       if (textTokens.has(token.type) && parent?.type === "fragment" && tail?.type === "text" && owner &&
           (owner.type === "inlineCode" || owner.type === "code" || owner.type === "html")) {
-        const open = this.tokenStack.at(-1)?.[0];
         const atom = mapped.get(tail)?.at(-1);
-        if (open && atom && atom.end === token.end.offset &&
+        if (active && atom && atom.end === token.end.offset &&
             (owner.type !== "code" || token.type === "codeFlowValue" || token.type === "lineEnding")) {
-          const atoms = buffered.get(open) ?? [];
+          const atoms = buffered.get(active) ?? [];
           atoms.push(token.type === "lineEnding" && owner.type === "inlineCode" ? { ...atom, text: " " } : atom);
-          buffered.set(open, atoms);
+          buffered.set(active, atoms);
         }
       }
     },

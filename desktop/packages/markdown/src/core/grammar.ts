@@ -25,13 +25,13 @@ export function grammar(source: string): readonly Extension[] {
   if (!table) throw new Error("The pinned GFM grammar does not provide its table construct.");
   const display = math(source, true);
   const inline = math(source, false);
-  const ordered = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [48 + i, arcaList(source)]));
+  const ordered = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [48 + i, arcaList]));
   return [
     { ...base, flow: { ...base.flow, null: arcaTables(source, table) } },
     {
       flow: { 36: display, 92: display, 42: legacyHeading(source), null: noLazyList },
       text: { 36: inline, 92: inline, 42: koreanStrong(source) },
-      document: { ...ordered, 42: arcaList(source), 43: arcaList(source), 45: arcaList(source) },
+      document: { ...ordered, 42: arcaList, 43: arcaList, 45: arcaList },
     },
   ];
 }
@@ -42,10 +42,11 @@ function koreanStrong(source: string): Construct {
     tokenize(effects, ok, nok) {
       const start = this.now().offset;
       const prefix = source.slice(Math.max(0, start - 2), start);
-      const repair = /\p{P}$/u.test(prefix) && /^\*\*(?=\p{Script=Hangul})/u.test(source.slice(start, start + 4)) &&
-        this.events.some(([phase, token]) => phase === "exit" && token.type === "attentionSequence" && token._open &&
-          source.slice(token.start.offset, token.end.offset) === "**");
-      if (!repair) return attention.tokenize.call(this, effects, ok, nok);
+      const prior = /\p{P}$/u.test(prefix) && /^\*\*(?=\p{Script=Hangul})/u.test(source.slice(start, start + 4))
+        ? this.events.findLast(([phase, token]) => phase === "exit" && token.type === "attentionSequence" &&
+          source.slice(token.start.offset, token.end.offset) === "**")
+        : undefined;
+      if (!prior?.[1]._open) return attention.tokenize.call(this, effects, ok, nok);
       let closing: ReturnType<typeof effects.exit> | undefined;
       return attention.tokenize.call(this, {
         ...effects,
@@ -79,7 +80,8 @@ function math(source: string, display: boolean): Construct {
       const close = head === "$$" ? "$$" : head === "\\[" ? "\\]" :
         !display && head === "\\(" ? "\\)" : !display && /^\$[^\s]/u.test(head) ? "$" : null;
       if (!close) return nok;
-      if (head === "\\[" && /^\\\[[ xX]\]/.test(source.slice(start, start + 4))) return nok;
+      if (head === "\\[" && /^\\\[[ xX]\]/.test(source.slice(start, start + 4)) &&
+          !source.includes("\\]", start + 4)) return nok;
       const width = close.length;
       let opens = width;
       let ends = 0;
@@ -223,25 +225,20 @@ const noLazyList: Construct = {
   },
 };
 
-function arcaList(source: string): Construct {
-  return {
-    ...list,
-    tokenize(effects, ok, nok) {
-      const start = this.now().offset;
-      const line = source.slice(start, lineEnd(source, start));
-      if (/^(?:[*+-]|\d{1,9}[.)])[ \t]*$/.test(line) && start + line.length === source.length) return nok;
-      let nested = false;
-      const lineNumber = this.now().line;
-      for (let i = this.events.length - 1; i >= 0; i--) {
-        const token = this.events[i]![1];
-        if (token.start.line !== lineNumber) break;
-        if (token.type === "listItemIndent") {
-          nested = true;
-          break;
-        }
+const arcaList: Construct = {
+  ...list,
+  tokenize(effects, ok, nok) {
+    let nested = false;
+    const lineNumber = this.now().line;
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const token = this.events[i]![1];
+      if (token.start.line !== lineNumber) break;
+      if (token.type === "listItemIndent") {
+        nested = true;
+        break;
       }
-      const context = nested ? Object.assign(Object.create(this) as TokenizeContext, { interrupt: false }) : this;
-      return list.tokenize.call(context, effects, ok, nok);
-    },
-  };
-}
+    }
+    const context = nested ? Object.assign(Object.create(this) as TokenizeContext, { interrupt: false }) : this;
+    return list.tokenize.call(context, effects, ok, nok);
+  },
+};

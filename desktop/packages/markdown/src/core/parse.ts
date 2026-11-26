@@ -17,9 +17,9 @@ const gfmCompiler = gfmFromMarkdown().map((extension) =>
 
 export function parse(source: string, { profile }: ParseOptions): MarkdownDocument {
   const index = new SourceIndex(source);
-  const { extension, mapped, labels, math, legacyHeadings } = provenance();
   const original = index.normalized;
   const arca = profile === "arca";
+  const { extension, mapped, labels, math, legacyHeadings } = provenance(arca);
   const tree = fromMarkdown(original, {
     extensions: arca ? [...grammar(original)] : [gfm()],
     mdastExtensions: [gfmCompiler, extension],
@@ -65,9 +65,14 @@ export function parse(source: string, { profile }: ParseOptions): MarkdownDocume
       case "paragraph": return [{ kind: "paragraph", ...position, children: node.children.map(inline) }];
       case "heading": return [{ kind: "heading", ...position, level: node.depth, legacy: legacyHeadings.has(node), children: node.children.map(inline) }];
       case "blockquote": return [{ kind: "quote", ...position, blocks: node.children.flatMap((child) => block(child, depth)) }];
-      case "list": return arca && depth >= maxListDepth
-        ? [{ kind: "literal", ...position, run: literalRun(node) }]
-        : [listBlock(node, depth + 1)];
+      case "list": {
+        if (arca && depth >= maxListDepth) return [{ kind: "literal", ...position, run: literalRun(node) }];
+        if (arca && node.children.length === 1 && node.children[0]?.children.length === 0 &&
+            bounds(node).end === original.length && /^(?:[*+-]|\d{1,9}[.)])[ \t]*$/.test(original.slice(bounds(node).start))) {
+          return [{ kind: "paragraph", ...position, children: [{ kind: "text", ...position, run: literalRun(node) }] }];
+        }
+        return [listBlock(node, depth + 1)];
+      }
       case "code": {
         const firstLine = original.slice(bounds(node).start, bounds(node).end).split("\n", 1)[0]!;
         const rawInfo = /^(?:`{3,}|~{3,})(.*)$/.exec(firstLine)?.[1];

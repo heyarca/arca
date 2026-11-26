@@ -25,11 +25,16 @@ export function bindCanonical(projection: CanonicalProjection, expected: Canonic
   if (projection.key.projectionVersion !== canonicalProjectionVersion || projection.text !== expected.text ||
       !keys.every((key) => projection.key[key] && projection.key[key] === expected.key[key])) return null;
   const runs = new Map<string, CanonicalRun>();
-  for (const run of projection.runs) {
-    if (runs.has(run.run.id)) return null;
-    runs.set(run.run.id, run);
-  }
   const bytes = utf8Boundaries(projection.text);
+  let previous = 0;
+  for (const entry of projection.runs) {
+    const { run, canonicalUtf16: { start, end } } = entry;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < previous || end <= start ||
+        end > projection.text.length || bytes[start] === -1 || bytes[end] === -1 ||
+        projection.text.slice(start, end) !== run.text || runs.has(run.id)) return null;
+    runs.set(run.id, entry);
+    previous = end;
+  }
   const graphemes = Array.from(segmenter.segment(projection.text), ({ index }) => index);
   graphemes.push(projection.text.length);
   const graphemeUtf16 = new Map(graphemes.map((index) => [bytes[index]!, index]));
@@ -42,7 +47,7 @@ function locate(binding: Binding, point: RenderedPoint): number | undefined {
   const entry = binding.runs.get(point.runId);
   if (!entry || !Number.isInteger(point.offset) || point.offset < 0 || point.offset > entry.run.text.length) return;
   const index = entry.canonicalUtf16.start + point.offset;
-  if (binding.bytes[index] !== -1) return index;
+  if ((binding.bytes[index] ?? -1) >= 0) return index;
 }
 
 function graphemeBoundary(graphemes: readonly number[], index: number, ceil: boolean): number {
