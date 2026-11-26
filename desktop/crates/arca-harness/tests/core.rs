@@ -1,22 +1,40 @@
 //! State machine and recovery tests for the Harness core, using the fake orchestrator,
 //! the fake executor and an advancing test clock against temporary SQLite databases.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::TestClock;
-use arca_harness::executor::{ExecutorBehavior, FakeExecutor};
+use arca_harness::executor::{ApprovedExecution, ExecutorBehavior, FakeExecutor};
 use arca_harness::orchestrator::{
-    DispatchBehavior, FakeOrchestrator, OrchestratorUpdate, RecordedCall,
+    DispatchBehavior, FakeOrchestrator, OrchestratorUpdate, RecordedCall, SourcePosition,
 };
+use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
-    ApprovalAction, ApprovalDecision, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest,
-    EventsPage, HarnessError, HarnessService, IdempotencyKey, PostMessageRequest, ProjectId,
-    RUN_TITLE_MAX_CHARS, RunEventKind, RunId, RunState, StopRunRequest, UserId,
+    ApprovalAction, ApprovalDecision, ApprovalRespondRequest, ApprovalState, ApprovalSummary,
+    CreateRunRequest, EventsPage, HarnessError, HarnessService, IdempotencyKey, PostMessageRequest,
+    ProjectId, RUN_TITLE_MAX_CHARS, RunEventKind, RunId, RunState, StopRunRequest, ThreadId,
+    UserId,
 };
 use time::Duration;
 use time::OffsetDateTime;
+
+struct AllowAllPolicy;
+
+impl ProjectPolicy for AllowAllPolicy {
+    fn authorize(
+        &self,
+        _user: &UserId,
+        project: &ProjectId,
+    ) -> Result<AuthorizedProject, HarnessError> {
+        Ok(AuthorizedProject {
+            id: project.clone(),
+            repo_path: PathBuf::from("/tmp/synthetic-repo"),
+            base_ref: Some("main".into()),
+        })
+    }
+}
 
 struct Ctx {
     _dir: tempfile::TempDir,
@@ -40,6 +58,7 @@ async fn setup() -> Ctx {
         orchestrator.clone(),
         executor.clone(),
         clock.clone(),
+        Arc::new(AllowAllPolicy),
     )
     .await
     .unwrap();
@@ -91,6 +110,44 @@ fn push_action() -> ApprovalAction {
     }
 }
 
+/// A source position on the run's own mapped thread.
+async fn source_for(
+    core: &Arc<HarnessCore>,
+    user: &UserId,
+    run_id: &RunId,
+    sequence: u64,
+) -> SourcePosition {
+    let run = core.get_run(user, run_id).await.unwrap();
+    let thread_id: ThreadId = run.thread_id.expect("dispatched run has a thread");
+    SourcePosition {
+        backend_instance: "test-backend".into(),
+        thread_id,
+        sequence,
+    }
+}
+
+async fn apply(
+    core: &Arc<HarnessCore>,
+    user: &UserId,
+    run_id: &RunId,
+    sequence: u64,
+    update: OrchestratorUpdate,
+) {
+    let source = source_for(core, user, run_id, sequence).await;
+    core.apply_update(run_id, source, update).await.unwrap();
+}
+
+async fn apply_err(
+    core: &Arc<HarnessCore>,
+    user: &UserId,
+    run_id: &RunId,
+    sequence: u64,
+    update: OrchestratorUpdate,
+) -> HarnessError {
+    let source = source_for(core, user, run_id, sequence).await;
+    core.apply_update(run_id, source, update).await.unwrap_err()
+}
+
 async fn expect_events(
     core: &Arc<HarnessCore>,
     user: &UserId,
@@ -111,10 +168,14 @@ async fn running_run(ctx: &Ctx) -> RunId {
         .await
         .unwrap();
     assert!(created);
-    ctx.core
-        .apply_update(&summary.run_id, OrchestratorUpdate::Started)
-        .await
-        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
     summary.run_id
 }
 
@@ -129,19 +190,24 @@ async fn pending_approval(ctx: &Ctx, key: &str) -> ApprovalSummary {
         .await
         .unwrap();
     assert!(created);
-    ctx.core
-        .apply_update(&summary.run_id, OrchestratorUpdate::Started)
-        .await
-        .unwrap();
-    ctx.core
-        .apply_update(
-            &summary.run_id,
-            OrchestratorUpdate::ApprovalNeeded {
-                action: push_action(),
-            },
-        )
-        .await
-        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        2,
+        OrchestratorUpdate::ApprovalNeeded {
+            action: push_action(),
+        },
+    )
+    .await;
     let events = expect_events(&ctx.core, &user_a(), &summary.run_id).await;
     for kind in events {
         let RunEventKind::ApprovalRequested { approval } = kind else {
@@ -291,18 +357,17 @@ async fn dispatch_rejection_fails_the_run_with_an_error_event() {
     assert_eq!(summary.state, RunState::Failed);
     let kinds = expect_events(&ctx.core, &user_a(), &summary.run_id).await;
     assert_eq!(kinds.len(), 3);
+    // The terminal transition is the last event; the diagnostic precedes it.
+    assert!(
+        matches!(&kinds[1], RunEventKind::Error { code, .. } if code == "orchestratorRejected")
+    );
     assert!(matches!(
-        kinds[1],
+        kinds[2],
         RunEventKind::StateChanged {
             from: RunState::Accepted,
             to: RunState::Failed,
         }
     ));
-    let RunEventKind::Error { code, message } = &kinds[2] else {
-        panic!("expected an error event");
-    };
-    assert_eq!(code, "orchestratorRejected");
-    assert_eq!(message, "synthetic dispatch rejection");
 }
 
 #[tokio::test]
@@ -324,6 +389,7 @@ async fn dispatch_outage_recovers_on_reopen_with_the_same_command_id() {
         ctx.orchestrator.clone(),
         ctx.executor.clone(),
         ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
     )
     .await
     .unwrap();
@@ -335,32 +401,35 @@ async fn dispatch_outage_recovers_on_reopen_with_the_same_command_id() {
         dispatch_command_id(&calls[0]),
         dispatch_command_id(&calls[1])
     );
-    assert!(matches!(
-        (&calls[0], &calls[1]),
-        (
-            RecordedCall::Dispatch { text: first, .. },
-            RecordedCall::Dispatch { text: second, .. }
-        ) if first == second
-    ));
+    assert!(matches!((&calls[0], &calls[1]),
+            (
+                RecordedCall::Dispatch { text: first, user: user_one, .. },
+                RecordedCall::Dispatch { text: second, user: user_two, .. }
+            ) if first == second && user_one == "user-a" && user_two == "user-a"));
 }
 
 #[tokio::test]
 async fn update_sequence_reaches_succeeded_with_contiguous_sequences() {
     let ctx = setup().await;
     let run_id = running_run(&ctx).await;
-    ctx.core
-        .apply_update(
-            &run_id,
-            OrchestratorUpdate::AgentMessage {
-                text: "editing now".into(),
-            },
-        )
-        .await
-        .unwrap();
-    ctx.core
-        .apply_update(&run_id, OrchestratorUpdate::Completed)
-        .await
-        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::AgentMessage {
+            text: "editing now".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Succeeded);
     assert_eq!(run.last_event_sequence, 5);
@@ -406,11 +475,14 @@ async fn completed_on_a_queued_run_is_rejected_without_change() {
         .create_run(&user_a(), run_request("queued work", "key-8"))
         .await
         .unwrap();
-    let error = ctx
-        .core
-        .apply_update(&summary.run_id, OrchestratorUpdate::Completed)
-        .await
-        .unwrap_err();
+    let error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
     assert!(matches!(
         error,
         HarnessError::InvalidTransition {
@@ -436,10 +508,22 @@ async fn approval_approve_runs_the_executor_once_and_returns_to_running() {
         )
         .await
         .unwrap();
-    assert_eq!(summary.state, arca_harness_api::ApprovalState::Succeeded);
+    assert_eq!(summary.state, ApprovalState::Succeeded);
     let calls = ctx.executor.calls();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0], push_action());
+    let ApprovedExecution {
+        run_id,
+        project,
+        action,
+        action_digest,
+        approver,
+    } = &calls[0];
+    assert_eq!(run_id, &approval.run_id);
+    assert_eq!(action, &push_action());
+    assert_eq!(approver, &user_a());
+    assert_eq!(project.id, ProjectId("project-1".into()));
+    assert_eq!(project.repo_path, Path::new("/tmp/synthetic-repo"));
+    assert_eq!(action_digest.len(), 64);
     let run = ctx.core.get_run(&user_a(), &approval.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
     let kinds = expect_events(&ctx.core, &user_a(), &approval.run_id).await;
@@ -478,10 +562,7 @@ async fn approve_with_unknown_outcome_needs_reconciliation() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        summary.state,
-        arca_harness_api::ApprovalState::NeedsReconciliation
-    );
+    assert_eq!(summary.state, ApprovalState::NeedsReconciliation);
     let run = ctx.core.get_run(&user_a(), &approval.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
 }
@@ -499,7 +580,7 @@ async fn approval_rejection_never_runs_the_executor() {
         )
         .await
         .unwrap();
-    assert_eq!(summary.state, arca_harness_api::ApprovalState::Rejected);
+    assert_eq!(summary.state, ApprovalState::Rejected);
     assert!(ctx.executor.calls().is_empty());
     let run = ctx.core.get_run(&user_a(), &approval.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
@@ -526,7 +607,7 @@ async fn expired_approval_returns_approval_expired() {
     assert!(matches!(
         kinds[kinds.len() - 2],
         RunEventKind::ApprovalResolved {
-            state: arca_harness_api::ApprovalState::Expired,
+            state: ApprovalState::Expired,
             ..
         }
     ));
@@ -567,40 +648,45 @@ async fn consumed_approval_answers_by_key() {
 }
 
 #[tokio::test]
-async fn run_lists_are_scoped_ordered_and_titles_are_cut() {
+async fn stop_persists_an_intent_and_terminal_proof_moves_the_run() {
     let ctx = setup().await;
-    let (old_run, _) = ctx
+    let run_id = running_run(&ctx).await;
+    let stop = StopRunRequest {
+        idempotency_key: IdempotencyKey("stop-1".into()),
+    };
+    let summary = ctx.core.stop_run(&user_a(), &run_id, stop).await.unwrap();
+    // The receipt alone does not stop the run; the state holds until terminal proof.
+    assert_eq!(summary.state, RunState::Running);
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // The persisted stop intent bars new messages immediately.
+    let message = PostMessageRequest {
+        text: "late message".into(),
+        idempotency_key: IdempotencyKey("message-after-stop".into()),
+    };
+    let error = ctx
         .core
-        .create_run(&user_a(), run_request("first run text", "key-list-1"))
+        .post_message(&user_a(), &run_id, message)
         .await
-        .unwrap();
-    ctx.clock.advance(Duration::seconds(1));
-    let (b_run, _) = ctx
-        .core
-        .create_run(&user_b(), run_request("user b run", "key-list-b"))
-        .await
-        .unwrap();
-    ctx.clock.advance(Duration::seconds(1));
-    let long_title = "\u{ac00}".repeat(150);
-    let (new_run, _) = ctx
-        .core
-        .create_run(&user_a(), run_request(long_title.as_str(), "key-list-2"))
-        .await
-        .unwrap();
-
-    let list = ctx.core.list_runs(&user_a()).await.unwrap();
-    assert_eq!(list.runs.len(), 2);
-    assert_eq!(list.runs[0].run.run_id, new_run.run_id);
-    assert_eq!(list.runs[1].run.run_id, old_run.run_id);
-    let cut_title = list.runs[0].title.clone().unwrap();
-    assert_eq!(cut_title.chars().count(), RUN_TITLE_MAX_CHARS);
-    assert_eq!(cut_title, "\u{ac00}".repeat(RUN_TITLE_MAX_CHARS));
-    assert_eq!(list.runs[1].title.as_deref(), Some("first run text"));
-
-    let b_list = ctx.core.list_runs(&user_b()).await.unwrap();
-    assert_eq!(b_list.runs.len(), 1);
-    assert_eq!(b_list.runs[0].run.run_id, b_run.run_id);
-    assert_eq!(b_list.runs[0].title.as_deref(), Some("user b run"));
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        HarnessError::InvalidTransition {
+            from: RunState::Running,
+            to: RunState::Running,
+        }
+    ));
+    // Terminal proof from the orchestrator completes the stop.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
 }
 
 #[tokio::test]
@@ -620,13 +706,26 @@ async fn stop_from_running_with_orchestrator_failure_changes_nothing() {
     assert!(matches!(error, HarnessError::Unavailable(_)));
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
-    assert_eq!(run.last_event_sequence, 3);
+    // A second stop on the same run is answered without touching the orchestrator again.
     ctx.orchestrator.fail_stop_with(None);
+    let calls_before = ctx.orchestrator.stop_calls().len();
     let stop = StopRunRequest {
         idempotency_key: IdempotencyKey("stop-2".into()),
     };
     let summary = ctx.core.stop_run(&user_a(), &run_id, stop).await.unwrap();
-    assert_eq!(summary.state, RunState::Stopped);
+    assert_eq!(summary.state, RunState::Running);
+    assert_eq!(ctx.orchestrator.stop_calls().len(), calls_before);
+    // The original proof path still completes the stop.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
 }
 
 #[tokio::test]
@@ -680,23 +779,25 @@ async fn reopen_marks_running_runs_needs_reconciliation() {
         ctx.orchestrator.clone(),
         ctx.executor.clone(),
         ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
     )
     .await
     .unwrap();
     let run = reopened.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::NeedsReconciliation);
     let kinds = expect_events(&reopened, &user_a(), &run_id).await;
+    // The diagnostic precedes the non-terminal state change.
+    let RunEventKind::Error { code, .. } = &kinds[kinds.len() - 2] else {
+        panic!("expected an error event");
+    };
+    assert_eq!(code, "processRestarted");
     assert!(matches!(
-        kinds[kinds.len() - 2],
+        kinds[kinds.len() - 1],
         RunEventKind::StateChanged {
             from: RunState::Running,
             to: RunState::NeedsReconciliation,
         }
     ));
-    let RunEventKind::Error { code, .. } = &kinds[kinds.len() - 1] else {
-        panic!("expected an error event");
-    };
-    assert_eq!(code, "processRestarted");
     assert_eq!(ctx.orchestrator.dispatch_calls().len(), 1);
 }
 
@@ -744,11 +845,92 @@ async fn broadcast_delivers_committed_events_in_order() {
     assert_eq!(first.run_id, summary.run_id);
     assert_eq!(first.sequence, 1);
     assert_eq!(second.sequence, 2);
-    ctx.core
-        .apply_update(&summary.run_id, OrchestratorUpdate::Started)
-        .await
-        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
     let third = receiver.recv().await.unwrap();
     assert_eq!(third.sequence, 3);
     assert!(receiver.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn replayed_source_positions_are_deduplicated() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    // Sequence 1 (Started) was already applied; the replay changes nothing.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        1,
+        OrchestratorUpdate::AgentMessage {
+            text: "replayed text".into(),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    assert_eq!(run.last_event_sequence, 3);
+    let watermark = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
+    assert_eq!(watermark.sequence, 1);
+    assert_eq!(watermark.backend_instance, "test-backend");
+    // A fresh position applies and advances the watermark in the same commit.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
+    let watermark = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
+    assert_eq!(watermark.sequence, 2);
+    let kinds = expect_events(&ctx.core, &user_a(), &run_id).await;
+    assert!(
+        !kinds
+            .iter()
+            .any(|kind| matches!(kind, RunEventKind::AgentMessage { .. }))
+    );
+}
+
+#[tokio::test]
+async fn run_lists_are_scoped_ordered_and_titles_are_cut() {
+    let ctx = setup().await;
+    let (old_run, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("first run text", "key-list-1"))
+        .await
+        .unwrap();
+    ctx.clock.advance(Duration::seconds(1));
+    let (b_run, _) = ctx
+        .core
+        .create_run(&user_b(), run_request("user b run", "key-list-b"))
+        .await
+        .unwrap();
+    ctx.clock.advance(Duration::seconds(1));
+    let long_title = "\u{ac00}".repeat(150);
+    let (new_run, _) = ctx
+        .core
+        .create_run(&user_a(), run_request(long_title.as_str(), "key-list-2"))
+        .await
+        .unwrap();
+
+    let list = ctx.core.list_runs(&user_a()).await.unwrap();
+    assert_eq!(list.runs.len(), 2);
+    assert_eq!(list.runs[0].run.run_id, new_run.run_id);
+    assert_eq!(list.runs[1].run.run_id, old_run.run_id);
+    let cut_title = list.runs[0].title.clone().unwrap();
+    assert_eq!(cut_title.chars().count(), RUN_TITLE_MAX_CHARS);
+    assert_eq!(cut_title, "\u{ac00}".repeat(RUN_TITLE_MAX_CHARS));
+    assert_eq!(list.runs[1].title.as_deref(), Some("first run text"));
+
+    let b_list = ctx.core.list_runs(&user_b()).await.unwrap();
+    assert_eq!(b_list.runs.len(), 1);
+    assert_eq!(b_list.runs[0].run.run_id, b_run.run_id);
+    assert_eq!(b_list.runs[0].title.as_deref(), Some("user b run"));
 }
