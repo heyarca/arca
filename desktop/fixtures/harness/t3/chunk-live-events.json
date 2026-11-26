@@ -1,0 +1,40 @@
+{
+  "_tag": "Chunk",
+  "requestId": "2",
+  "values": [
+    {
+      "kind": "event",
+      "sequence": 91,
+      "event": {
+        "id": "evt-synthetic-91",
+        "threadId": "thread-synthetic-1",
+        "runId": "run-synthetic-1",
+        "occurredAt": "2026-11-27T09:01:00.000Z",
+        "type": "run.updated",
+        "payload": {
+          "id": "run-synthetic-1",
+          "threadId": "thread-synthetic-1",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "kind": "event",
+      "sequence": 92,
+      "event": {
+        "id": "evt-synthetic-92",
+        "threadId": "thread-synthetic-1",
+        "runId": "run-synthetic-1",
+        "occurredAt": "2026-11-27T09:02:00.000Z",
+        "type": "runtime-request.updated",
+        "payload": {
+          "id": "req-synthetic-1",
+          "threadId": "thread-synthetic-1",
+          "runId": "run-synthetic-1",
+          "kind": "permission",
+          "status": "pending"
+        }
+      }
+    }
+  ]
+}

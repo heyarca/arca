@@ -91,12 +91,16 @@ pub struct AccountStats {
 /// This credential and the browser URL that contains it must stay out of WebView IPC.
 /// The native shell opens the URL directly.
 #[derive(Clone)]
-pub struct DeviceCredential(String);
+pub struct DeviceCredential {
+    token: String,
+    proof: HeaderValue,
+}
+
+const DEVICE_CREDENTIAL_HEADER: &str = "x-arca-device";
 
 impl DeviceCredential {
     pub fn parse(token: String) -> Result<Self, ArcaError> {
-        let credential = Self(token);
-        let mut parts = credential.0.split('.');
+        let mut parts = token.split('.');
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some("d1"), Some(id), Some(signature), None)
                 if [id, signature].into_iter().all(|part| {
@@ -104,20 +108,39 @@ impl DeviceCredential {
                         && part
                             .bytes()
                             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-                }) =>
-            {
-                Ok(credential)
-            }
-            _ => Err(ArcaError::InvalidCredential),
+                }) => {}
+            _ => return Err(ArcaError::InvalidCredential),
         }
+        let mut proof = HeaderValue::from_str(&token).map_err(|_| ArcaError::InvalidCredential)?;
+        proof.set_sensitive(true);
+        Ok(Self { token, proof })
+    }
+
+    /// Attaches the device credential to a request as the proof header without
+    /// exposing the token.
+    pub fn authorize(&self, request: HttpRequest) -> HttpRequest {
+        let mut request = request;
+        request
+            .headers
+            .insert(DEVICE_CREDENTIAL_HEADER, self.proof.clone());
+        request
     }
 
     pub(crate) fn token(&self) -> &str {
-        &self.0
+        &self.token
     }
 
     fn device_id(&self) -> &str {
-        self.0.split('.').nth(1).expect("Validated device token")
+        self.token
+            .split('.')
+            .nth(1)
+            .expect("Validated device token")
+    }
+}
+
+impl std::fmt::Debug for DeviceCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DeviceCredential([redacted])")
     }
 }
 
@@ -282,11 +305,10 @@ impl ArcaServerClient for ArcaClient {
         credential: &DeviceCredential,
     ) -> Result<DeviceStatus, ArcaError> {
         let endpoint = ArcaEndpoint::Me;
-        let mut request = HttpRequest::new(Method::GET, endpoint_url(&self.origin, endpoint));
-        let mut proof =
-            HeaderValue::from_str(credential.token()).map_err(|_| ArcaError::InvalidCredential)?;
-        proof.set_sensitive(true);
-        request.headers.insert("x-arca-device", proof);
+        let request = credential.authorize(HttpRequest::new(
+            Method::GET,
+            endpoint_url(&self.origin, endpoint),
+        ));
         let me: MeResponse = self.read_json(endpoint, request).await?;
         if me.device_id != credential.device_id() {
             return Err(ArcaError::InvalidResponse { endpoint });
