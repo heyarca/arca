@@ -2,13 +2,15 @@
 //! orchestrator on a loopback port, driven through the bridge functions without the Tauri
 //! runtime. All credentials are synthetic bearer values against the in-process server.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::TestClock;
 use arca_harness::executor::FakeExecutor;
-use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate};
+use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
+use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
     Authenticator, CreateRunRequest, HarnessError, IdempotencyKey, ProjectId, RunEvent,
     RunEventKind, RunState, UserId,
@@ -25,6 +27,24 @@ use url::Url;
 use super::*;
 
 const BEARER: &str = "good";
+const BACKEND_INSTANCE: &str = "test-backend";
+
+/// Authorizes every project into one synthetic repository path.
+struct FixturePolicy;
+
+impl ProjectPolicy for FixturePolicy {
+    fn authorize(
+        &self,
+        _user: &UserId,
+        project: &ProjectId,
+    ) -> Result<AuthorizedProject, HarnessError> {
+        Ok(AuthorizedProject {
+            id: project.clone(),
+            repo_path: PathBuf::from("/tmp/synthetic-repo"),
+            base_ref: None,
+        })
+    }
+}
 
 struct TestAuth;
 
@@ -52,6 +72,7 @@ async fn spawn_server() -> Server {
         Arc::new(FakeOrchestrator::new()),
         Arc::new(FakeExecutor::new()),
         Arc::new(TestClock::new(time::OffsetDateTime::UNIX_EPOCH)),
+        Arc::new(FixturePolicy),
     )
     .await
     .unwrap();
@@ -77,6 +98,28 @@ fn run_request(text: &str, key: &str) -> CreateRunRequest {
     }
 }
 
+/// Applies one orchestrator update from a source position on the run's mapped thread.
+async fn apply(
+    server: &Server,
+    connection: &HarnessConnection,
+    run_id: &RunId,
+    sequence: u64,
+    update: OrchestratorUpdate,
+) {
+    let run = get_run(connection, run_id.clone()).await.unwrap();
+    let thread_id = run.thread_id.expect("dispatched run has a thread");
+    let source = SourcePosition {
+        backend_instance: BACKEND_INSTANCE.into(),
+        thread_id,
+        sequence,
+    };
+    server
+        .core
+        .apply_update(run_id, source, update)
+        .await
+        .unwrap();
+}
+
 async fn next_item(receiver: &mut mpsc::UnboundedReceiver<HarnessStreamItem>) -> HarnessStreamItem {
     timeout(Duration::from_secs(5), receiver.recv())
         .await
@@ -98,7 +141,9 @@ async fn create_list_get_round_trip() {
     let run = create_run(&connection, run_request("ship the fix", "key-1"))
         .await
         .unwrap();
-    assert_eq!(run.state, RunState::Queued);
+    // Intake stores the run as accepted; the queued state arrives with the outbox delivery.
+    assert_eq!(run.state, RunState::Accepted);
+    server.core.deliver_pending().await.unwrap();
     let list = list_runs(&connection).await.unwrap();
     assert_eq!(list.runs.len(), 1);
     assert_eq!(list.runs[0].run.run_id, run.run_id);
@@ -114,6 +159,7 @@ async fn subscribe_forwards_events_then_end() {
     let run = create_run(&connection, run_request("watch this run", "key-2"))
         .await
         .unwrap();
+    server.core.deliver_pending().await.unwrap();
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
         connection.client.clone(),
@@ -133,22 +179,28 @@ async fn subscribe_forwards_events_then_end() {
         RunEventKind::StateChanged { from: RunState::Accepted, to: RunState::Queued }
             if second.sequence == 2
     ));
-    server
-        .core
-        .apply_update(&run.run_id, OrchestratorUpdate::Started)
-        .await
-        .unwrap();
+    apply(
+        &server,
+        &connection,
+        &run.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
     let third = next_event(&mut receiver).await;
     assert!(matches!(
         third.kind,
         RunEventKind::StateChanged { from: RunState::Queued, to: RunState::Running }
             if third.sequence == 3
     ));
-    server
-        .core
-        .apply_update(&run.run_id, OrchestratorUpdate::Completed)
-        .await
-        .unwrap();
+    apply(
+        &server,
+        &connection,
+        &run.run_id,
+        2,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
     let fourth = next_event(&mut receiver).await;
     assert!(matches!(
         fourth.kind,
@@ -171,6 +223,7 @@ async fn unsubscribe_stops_forwarding() {
     let run = create_run(&connection, run_request("cancel me", "key-3"))
         .await
         .unwrap();
+    server.core.deliver_pending().await.unwrap();
     let cancel = Arc::new(Notify::new());
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
@@ -187,11 +240,14 @@ async fn unsubscribe_stops_forwarding() {
         .await
         .expect("the forward task ignored the cancel")
         .unwrap();
-    server
-        .core
-        .apply_update(&run.run_id, OrchestratorUpdate::Started)
-        .await
-        .unwrap();
+    apply(
+        &server,
+        &connection,
+        &run.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
     assert!(matches!(
         receiver.try_recv(),
         Err(mpsc::error::TryRecvError::Disconnected)
