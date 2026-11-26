@@ -22,14 +22,14 @@ use arca_harness_api::{
 use crate::clock::{self, Clock};
 use crate::executor::{ActionExecutor, ApprovedExecution, ExecuteError};
 use crate::orchestrator::{
-    ExecutionContext, OrchestratorError, OrchestratorPort, OrchestratorUpdate, SourcePosition,
-    command_id,
+    ExecutionContext, OrchestratorError, OrchestratorPort, OrchestratorSnapshot,
+    OrchestratorUpdate, SourcePosition, command_id,
 };
 use crate::policy::{AuthorizedProject, ProjectPolicy};
 use crate::store::{
     ApprovalClaimOutcome, ApprovalClaimRequest, CreateRunOutcome, MessageOutcome, MessageRequest,
     NewRun, OutboxCompletion, OutboxIntent, RunOutcome, StopLookup, Store, StoreMutation,
-    StoredApprovalResponse,
+    StoredApprovalResponse, TurnRecord,
 };
 
 /// How long a pending approval stays actionable.
@@ -560,6 +560,26 @@ impl HarnessCore {
                 )
                 .await?;
             }
+            OrchestratorUpdate::TurnStarted {
+                message_command_id,
+                backend_turn_id,
+            } => {
+                let store_run_id = run_id.clone();
+                match self
+                    .store_call(move |store| {
+                        store.turn_started(
+                            &store_run_id,
+                            &message_command_id,
+                            &backend_turn_id,
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    Some(mutation) => self.broadcast(&mutation),
+                    None => return Err(HarnessError::NotFound),
+                }
+            }
             OrchestratorUpdate::Stopped => {
                 let store_run_id = run_id.clone();
                 match self
@@ -575,6 +595,62 @@ impl HarnessCore {
             }
         }
         Ok(())
+    }
+
+    /// Applies a thread snapshot atomically, deduplicated by watermark like
+    /// `apply_update`. Queued -> running -> terminal edges are applied in order with their
+    /// events; a rolled-back snapshot lands on a held reconciliation state, never a false
+    /// terminal.
+    pub async fn apply_snapshot(
+        &self,
+        run_id: &RunId,
+        source: SourcePosition,
+        snapshot: OrchestratorSnapshot,
+    ) -> Result<(), HarnessError> {
+        let (_, now) = self.now_parts().await?;
+        let store_run_id = run_id.clone();
+        match self
+            .store_call(move |store| store.apply_snapshot(&store_run_id, &source, &snapshot, &now))
+            .await?
+        {
+            RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Missing => return Err(HarnessError::NotFound),
+            RunOutcome::Duplicate => {}
+        }
+        Ok(())
+    }
+
+    /// Adapter-requested reconciliation hold: blocks new effects (messages, approvals,
+    /// dispatch delivery) while reads continue. Audited with the given reason.
+    pub async fn hold_for_reconciliation(
+        &self,
+        run_id: &RunId,
+        reason: &str,
+    ) -> Result<RunSummary, HarnessError> {
+        let (_, now) = self.now_parts().await?;
+        let store_run_id = run_id.clone();
+        let store_reason = reason.to_owned();
+        let mutation = self
+            .store_call(move |store| {
+                store.hold_for_reconciliation(&store_run_id, &store_reason, &now)
+            })
+            .await?
+            .ok_or(HarnessError::NotFound)?;
+        self.broadcast(&mutation);
+        Ok(mutation.run)
+    }
+
+    /// Owner-scoped turn lineage for a run, oldest first.
+    pub async fn turns(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+    ) -> Result<Vec<TurnRecord>, HarnessError> {
+        let store_user = user.clone();
+        let store_run_id = run_id.clone();
+        self.store_call(move |store| store.turns_for_user(&store_user, &store_run_id))
+            .await?
+            .ok_or(HarnessError::NotFound)
     }
 
     async fn transition(

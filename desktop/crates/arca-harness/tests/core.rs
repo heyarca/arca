@@ -11,8 +11,8 @@ use arca_harness::executor::{
     ActionExecutor, ApprovedExecution, ExecuteError, ExecutorBehavior, FakeExecutor,
 };
 use arca_harness::orchestrator::{
-    DispatchBehavior, ExecutionContext, FakeOrchestrator, OrchestratorPort, OrchestratorUpdate,
-    RecordedCall, SourcePosition, command_id,
+    DispatchBehavior, ExecutionContext, FakeOrchestrator, OrchestratorPort, OrchestratorSnapshot,
+    OrchestratorUpdate, RecordedCall, SourcePosition, command_id,
 };
 use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
@@ -3835,4 +3835,291 @@ async fn lift_keeps_the_pinned_target_of_mapped_runs() {
     // policy's newer commit.
     assert_eq!(calls[0].project.repo_path, Path::new("/tmp/synthetic-repo"));
     assert_eq!(calls[0].project.base_ref, Some("main".into()));
+}
+
+// ---- Re-review round: snapshot, hold-for-reconciliation, turn lineage --------------
+
+/// apply_snapshot moves a queued run to succeeded in ONE transaction: edges applied in
+/// order with their events, replacement content recorded, watermark advanced; a replay is
+/// a no-op; rolled_back lands on a held reconciliation state, never a false terminal.
+#[tokio::test]
+async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
+    let ctx = setup().await;
+    let (summary, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("snapshot jump", "key-snap"))
+        .await
+        .unwrap();
+    ctx.core.deliver_pending().await.unwrap();
+    let summary = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(summary.state, RunState::Queued);
+    let source = source_for(&ctx.core, &user_a(), &summary.run_id, 1).await;
+    ctx.core
+        .apply_snapshot(
+            &summary.run_id,
+            source.clone(),
+            OrchestratorSnapshot {
+                state: arca_harness::orchestrator::OrchestratorSnapshotState::Completed,
+                agent_message: Some("snapshot replacement text".into()),
+                diff: vec![arca_harness_api::DiffFile {
+                    path: "src/lib.rs".into(),
+                    old_path: Some("src/old.rs".into()),
+                    additions: Some(12),
+                    deletions: None,
+                    patch: None,
+                }],
+                test_result: Some((7, 0, "7 passed".into())),
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+    let page = ctx
+        .core
+        .events_after(&user_a(), &summary.run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    // Replacement content precedes the edges; edges in order; terminal last.
+    assert_eq!(events.len(), 7);
+    assert!(matches!(events[0].kind, RunEventKind::UserMessage { .. }));
+    assert!(matches!(
+        events[1].kind,
+        RunEventKind::StateChanged {
+            from: RunState::Accepted,
+            to: RunState::Queued,
+        }
+    ));
+    assert!(matches!(events[2].kind, RunEventKind::AgentMessage { .. }));
+    let RunEventKind::DiffAvailable { files } = &events[3].kind else {
+        panic!("expected a diff event");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "src/lib.rs");
+    assert_eq!(files[0].old_path.as_deref(), Some("src/old.rs"));
+    assert_eq!(files[0].additions, Some(12));
+    assert_eq!(files[0].deletions, None);
+    assert!(matches!(
+        events[4].kind,
+        RunEventKind::TestResult {
+            passed: 7,
+            failed: 0,
+            ..
+        }
+    ));
+    assert!(matches!(
+        events[5].kind,
+        RunEventKind::StateChanged {
+            from: RunState::Queued,
+            to: RunState::Running,
+        }
+    ));
+    assert!(matches!(
+        events[6].kind,
+        RunEventKind::StateChanged {
+            from: RunState::Running,
+            to: RunState::Succeeded,
+        }
+    ));
+    // Replay is a no-op.
+    ctx.core
+        .apply_snapshot(
+            &summary.run_id,
+            source,
+            OrchestratorSnapshot {
+                state: arca_harness::orchestrator::OrchestratorSnapshotState::Completed,
+                agent_message: None,
+                diff: Vec::new(),
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+    assert_eq!(run.last_event_sequence, 7);
+
+    // A rolled-back snapshot on a fresh queued run lands on a held reconciliation state.
+    let (rb, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("rolled back", "key-snap-rb"))
+        .await
+        .unwrap();
+    ctx.core.deliver_pending().await.unwrap();
+    let rb_source = source_for(&ctx.core, &user_a(), &rb.run_id, 1).await;
+    ctx.core
+        .apply_snapshot(
+            &rb.run_id,
+            rb_source,
+            OrchestratorSnapshot {
+                state: arca_harness::orchestrator::OrchestratorSnapshotState::RolledBack,
+                agent_message: None,
+                diff: Vec::new(),
+                test_result: None,
+                failure: Some((
+                    "backendRolledBack".into(),
+                    "the turn was rolled back".into(),
+                )),
+            },
+        )
+        .await
+        .unwrap();
+    let rb_run = ctx.core.get_run(&user_a(), &rb.run_id).await.unwrap();
+    assert_eq!(rb_run.state, RunState::NeedsReconciliation);
+    // Messages are refused while held.
+    let error = ctx
+        .core
+        .post_message(
+            &user_a(),
+            &rb.run_id,
+            PostMessageRequest {
+                text: "held".into(),
+                idempotency_key: IdempotencyKey("message-snap-rb".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+}
+
+/// hold_for_reconciliation blocks new effects while reads continue.
+#[tokio::test]
+async fn adapter_hold_blocks_effects_but_keeps_reads() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let held = ctx
+        .core
+        .hold_for_reconciliation(&run_id, "adapter requested drain")
+        .await
+        .unwrap();
+    assert_eq!(held.state, RunState::NeedsReconciliation);
+    // Reads continue.
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    let _ = ctx
+        .core
+        .events_after(&user_a(), &run_id, None)
+        .await
+        .unwrap();
+    // New effects are refused.
+    let message = PostMessageRequest {
+        text: "held".into(),
+        idempotency_key: IdempotencyKey("message-ahold".into()),
+    };
+    let error = ctx
+        .core
+        .post_message(&user_a(), &run_id, message)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    // Approvals are refused over the hold: a new approval request cannot be claimed.
+    let approval_error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::ApprovalNeeded {
+            action: push_action(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        approval_error,
+        HarnessError::InvalidTransition { .. }
+    ));
+    // Reads again.
+    let kinds = expect_events(&ctx.core, &user_a(), &run_id).await;
+    assert!(kinds.iter().any(|kind| matches!(
+        kind,
+        RunEventKind::Error { code, .. } if code == "reconciliationHoldRequested"
+    )));
+}
+
+/// Turn lineage: TurnStarted records the backend mapping, moves queued -> running, and
+/// `turns` exposes it; a follow-up turn keeps the run non-terminal until completion.
+#[tokio::test]
+async fn turn_lineage_records_and_keeps_followup_non_terminal() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let message_a = command_id("message", &["user-a", &run_id.0, "turn-a"]);
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("turn-a-key".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core.wait_for_outbox().await.unwrap();
+    let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
+    ctx.core
+        .apply_update(
+            &run_id,
+            source,
+            OrchestratorUpdate::TurnStarted {
+                message_command_id: message_a.clone(),
+                backend_turn_id: "backend-turn-1".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].message_command_id, message_a);
+    assert_eq!(turns[0].backend_turn_id, "backend-turn-1");
+    // A follow-up turn starts while the run stays non-terminal.
+    let message_b = command_id("message", &["user-a", &run_id.0, "turn-b"]);
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "follow-up".into(),
+                idempotency_key: IdempotencyKey("turn-b-key".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
+    ctx.core
+        .apply_update(
+            &run_id,
+            source,
+            OrchestratorUpdate::TurnStarted {
+                message_command_id: message_b.clone(),
+                backend_turn_id: "backend-turn-2".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    // The follow-up turn keeps the run non-terminal until its own completion.
+    assert_eq!(run.state, RunState::Running);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert_eq!(turns.len(), 2);
+    let turn_b = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "backend-turn-2")
+        .expect("the follow-up turn is recorded");
+    assert_eq!(turn_b.message_command_id, message_b);
+    // The follow-up turn's completion (arriving after the first) seals the run.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
 }

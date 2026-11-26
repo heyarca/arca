@@ -93,6 +93,38 @@ pub enum OrchestratorUpdate {
     },
     /// Terminal evidence that the orchestrator cancelled or interrupted the thread.
     Stopped,
+    /// A backend turn started for a previously admitted message. The stable Arca message
+    /// command id ties the backend turn to the run's turn lineage.
+    TurnStarted {
+        message_command_id: String,
+        backend_turn_id: String,
+    },
+}
+
+/// The target state of an orchestrator thread snapshot. `RolledBack` never maps to a
+/// terminal run state: it always lands on a held reconciliation state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrchestratorSnapshotState {
+    Running,
+    Completed,
+    Failed,
+    Stopped,
+    RolledBack,
+}
+
+/// A thread snapshot: the observed target state plus replacement content. Applied
+/// atomically, deduplicated by source watermark like incremental updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrchestratorSnapshot {
+    pub state: OrchestratorSnapshotState,
+    /// Replacement assistant text, when the snapshot carries one.
+    pub agent_message: Option<String>,
+    /// Replacement diff summary (supersedes any earlier diff for the run).
+    pub diff: Vec<DiffFile>,
+    /// Replacement test summary (passed, failed, summary text).
+    pub test_result: Option<(u32, u32, String)>,
+    /// Failure code and message when `state` is `Failed`.
+    pub failure: Option<(String, String)>,
 }
 
 #[async_trait]

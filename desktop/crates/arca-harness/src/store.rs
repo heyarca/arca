@@ -17,12 +17,14 @@ use arca_harness_api::{
 };
 
 use crate::clock;
-use crate::orchestrator::{SourcePosition, command_id};
+use crate::orchestrator::{
+    OrchestratorSnapshot, OrchestratorSnapshotState, SourcePosition, command_id,
+};
 use crate::policy::AuthorizedProject;
 
 /// Ordered schema steps. The target version is the last entry and `SCHEMA` creates that
 /// shape directly; every earlier step has an idempotent migration below.
-const MIGRATION_TARGETS: [i64; 5] = [2, 3, 4, 5, 6];
+const MIGRATION_TARGETS: [i64; 6] = [2, 3, 4, 5, 6, 7];
 const SCHEMA_VERSION: i64 = MIGRATION_TARGETS[MIGRATION_TARGETS.len() - 1];
 
 const SCHEMA: &str = r#"
@@ -89,6 +91,16 @@ CREATE TABLE IF NOT EXISTS approval_audit (
     state TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS turns (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    message_command_id TEXT NOT NULL,
+    backend_turn_id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, message_command_id)
+);
+
+CREATE INDEX idx_turns_run ON turns(run_id);
 
 CREATE TABLE IF NOT EXISTS outbox (
     intent_id TEXT PRIMARY KEY,
@@ -417,6 +429,15 @@ impl OutboxPayload {
             Self::ResolveApproval { .. } => "approval-resolution",
         }
     }
+}
+
+/// One recorded backend turn for a run's message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnRecord {
+    pub message_command_id: String,
+    pub backend_turn_id: String,
+    pub started_at: String,
 }
 
 #[derive(Debug, Clone)]
@@ -887,6 +908,19 @@ impl Store {
                     if target == 4 {
                         backfill_accepted_dispatch_intents_tx(&tx)?;
                         hold_legacy_runs_without_target_tx(&tx)?;
+                    }
+                    if target == 7 {
+                        tx.execute_batch(
+                            "CREATE TABLE IF NOT EXISTS turns (
+                                run_id TEXT NOT NULL REFERENCES runs(run_id),
+                                message_command_id TEXT NOT NULL,
+                                backend_turn_id TEXT NOT NULL,
+                                started_at TEXT NOT NULL,
+                                PRIMARY KEY (run_id, message_command_id)
+                            );
+                             CREATE INDEX IF NOT EXISTS idx_turns_run ON turns(run_id);",
+                        )
+                        .map_err(db)?;
                     }
                     if target == 5 {
                         // Held rows from schema 4 predate hold_kind; classify them by
@@ -2482,6 +2516,421 @@ impl Store {
         write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
         Ok(Some(StoreMutation {
+            run: run.summary(),
+            events,
+        }))
+    }
+}
+
+impl Store {
+    /// Records (or refreshes) the backend turn for a message and moves a queued run to
+    /// running. Returns `None` when the run is missing.
+    pub(crate) fn turn_started(
+        &self,
+        run_id: &RunId,
+        message_command_id: &str,
+        backend_turn_id: &str,
+        now: &str,
+    ) -> Result<Option<StoreMutation>, HarnessError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(None);
+        };
+        tx.execute(
+            "INSERT INTO turns (run_id, message_command_id, backend_turn_id, started_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (run_id, message_command_id)
+             DO UPDATE SET backend_turn_id = excluded.backend_turn_id",
+            params![run.run_id.0, message_command_id, backend_turn_id, now],
+        )
+        .map_err(db)?;
+        let mut events = Vec::new();
+        if run.state == RunState::Queued {
+            run.state = RunState::Running;
+            run.updated_at = now.to_owned();
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::StateChanged {
+                    from: RunState::Queued,
+                    to: RunState::Running,
+                },
+                now,
+            )?);
+            write_run_tx(&tx, &run)?;
+        }
+        tx.commit().map_err(db)?;
+        Ok(Some(StoreMutation {
+            run: run.summary(),
+            events,
+        }))
+    }
+
+    /// The run's turn lineage, oldest first.
+    pub fn turns(&self, run_id: &RunId) -> Result<Vec<TurnRecord>, HarnessError> {
+        let conn = self.lock_conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT message_command_id, backend_turn_id, started_at FROM turns
+                 WHERE run_id = ?1 ORDER BY started_at ASC, message_command_id ASC",
+            )
+            .map_err(db)?;
+        let rows = statement
+            .query_map(params![run_id.0], |row| {
+                Ok(TurnRecord {
+                    message_command_id: row.get(0)?,
+                    backend_turn_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db)?;
+        Ok(rows)
+    }
+
+    /// Owner-scoped turn lineage for reads.
+    pub fn turns_for_user(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+    ) -> Result<Option<Vec<TurnRecord>>, HarnessError> {
+        let run = self.get_run(user, run_id)?;
+        match run {
+            None => Ok(None),
+            Some(_) => Ok(Some(self.turns(run_id)?)),
+        }
+    }
+
+    /// Adapter-requested reconciliation hold: blocks new effects (messages, approvals,
+    /// dispatch delivery) while reads continue. Idempotent; audited once per request.
+    pub(crate) fn hold_for_reconciliation(
+        &self,
+        run_id: &RunId,
+        reason: &str,
+        now: &str,
+    ) -> Result<Option<StoreMutation>, HarnessError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(None);
+        };
+        if run.state.is_terminal() {
+            return Ok(None);
+        }
+        if run.reconciliation_hold && run.hold_kind.as_deref() == Some("adapterRequest") {
+            return Ok(None);
+        }
+        run.reconciliation_hold = true;
+        run.hold_kind = Some("adapterRequest".into());
+        run.updated_at = now.to_owned();
+        let mut events = Vec::new();
+        if run.state != RunState::NeedsReconciliation {
+            let from = run.state;
+            run.state = RunState::NeedsReconciliation;
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::Error {
+                    code: "reconciliationHoldRequested".into(),
+                    message: reason.to_owned(),
+                },
+                now,
+            )?);
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::StateChanged {
+                    from,
+                    to: RunState::NeedsReconciliation,
+                },
+                now,
+            )?);
+        } else {
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::Error {
+                    code: "reconciliationHoldRequested".into(),
+                    message: reason.to_owned(),
+                },
+                now,
+            )?);
+        }
+        write_run_tx(&tx, &run)?;
+        tx.commit().map_err(db)?;
+        Ok(Some(StoreMutation {
+            run: run.summary(),
+            events,
+        }))
+    }
+
+    /// Applies a thread snapshot atomically: watermark dedupe, queued -> running -> terminal
+    /// edges in order with their events, replacement content recorded before the terminal
+    /// event, rolled back mapped to a held reconciliation state (never a false terminal),
+    /// and terminal runs left untouched by stale snapshots.
+    pub(crate) fn apply_snapshot(
+        &self,
+        run_id: &RunId,
+        source: &crate::orchestrator::SourcePosition,
+        snapshot: &OrchestratorSnapshot,
+        now: &str,
+    ) -> Result<RunOutcome, HarnessError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(RunOutcome::Missing);
+        };
+        match check_source_tx(&tx, &mut run, Some(source), now)? {
+            SourceCheck::Duplicate => return Ok(RunOutcome::Duplicate),
+            SourceCheck::ForeignInstance(foreign) => {
+                tx.commit().map_err(db)?;
+                return Err(foreign_instance_error(&foreign));
+            }
+            SourceCheck::NotDuplicate => {}
+        }
+        let mut events = Vec::new();
+        run.updated_at = now.to_owned();
+        let edge = |run: &mut RunRow,
+                    from: RunState,
+                    to: RunState,
+                    events: &mut Vec<RunEvent>|
+         -> Result<(), HarnessError> {
+            run.state = to;
+            run.updated_at = now.to_owned();
+            let event = append_event_tx(&tx, run, &RunEventKind::StateChanged { from, to }, now)?;
+            events.push(event);
+            Ok(())
+        };
+        // Replacement content first so the terminal event stays last.
+        if let Some(text) = &snapshot.agent_message {
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::AgentMessage { text: text.clone() },
+                now,
+            )?);
+        }
+        if !snapshot.diff.is_empty() {
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::DiffAvailable {
+                    files: snapshot.diff.clone(),
+                },
+                now,
+            )?);
+        }
+        if let Some((passed, failed, summary)) = &snapshot.test_result {
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::TestResult {
+                    passed: *passed,
+                    failed: *failed,
+                    summary: summary.clone(),
+                },
+                now,
+            )?);
+        }
+        // Edge chain: queued -> running -> terminal (or the rolled-back hold).
+        match snapshot.state {
+            OrchestratorSnapshotState::Running => match run.state {
+                RunState::Accepted => {
+                    edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                    edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                }
+                RunState::Queued | RunState::AwaitingApproval | RunState::NeedsReconciliation => {
+                    let from = run.state;
+                    edge(&mut run, from, RunState::Running, &mut events)?;
+                }
+                RunState::Running => {}
+                other => {
+                    return Err(HarnessError::InvalidTransition {
+                        from: other,
+                        to: RunState::Running,
+                    });
+                }
+            },
+            OrchestratorSnapshotState::Completed => match run.state {
+                RunState::Succeeded => {}
+                RunState::Accepted => {
+                    edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                    edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    edge(
+                        &mut run,
+                        RunState::Running,
+                        RunState::Succeeded,
+                        &mut events,
+                    )?;
+                }
+                RunState::Queued => {
+                    edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    edge(
+                        &mut run,
+                        RunState::Running,
+                        RunState::Succeeded,
+                        &mut events,
+                    )?;
+                }
+                RunState::Running | RunState::AwaitingApproval => {
+                    let from = run.state;
+                    if from == RunState::AwaitingApproval {
+                        edge(&mut run, from, RunState::Running, &mut events)?;
+                    }
+                    edge(
+                        &mut run,
+                        RunState::Running,
+                        RunState::Succeeded,
+                        &mut events,
+                    )?;
+                }
+                other => {
+                    return Err(HarnessError::InvalidTransition {
+                        from: other,
+                        to: RunState::Succeeded,
+                    });
+                }
+            },
+            OrchestratorSnapshotState::Failed => match run.state {
+                RunState::Failed => {}
+                RunState::Accepted
+                | RunState::Queued
+                | RunState::Running
+                | RunState::AwaitingApproval => {
+                    let failure = snapshot.failure.clone().unwrap_or_else(|| {
+                        (
+                            "snapshotFailed".into(),
+                            "the snapshot reported a failure".into(),
+                        )
+                    });
+                    events.push(append_event_tx(
+                        &tx,
+                        &mut run,
+                        &RunEventKind::Error {
+                            code: failure.0,
+                            message: failure.1,
+                        },
+                        now,
+                    )?);
+                    if run.state == RunState::Accepted {
+                        edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                    }
+                    if run.state == RunState::Queued {
+                        edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    }
+                    if run.state == RunState::AwaitingApproval {
+                        let from = run.state;
+                        edge(&mut run, from, RunState::Running, &mut events)?;
+                    }
+                    edge(&mut run, RunState::Running, RunState::Failed, &mut events)?;
+                }
+                other => {
+                    return Err(HarnessError::InvalidTransition {
+                        from: other,
+                        to: RunState::Failed,
+                    });
+                }
+            },
+            OrchestratorSnapshotState::Stopped => match run.state {
+                RunState::Stopped => {}
+                RunState::Queued
+                | RunState::Running
+                | RunState::AwaitingApproval
+                | RunState::NeedsReconciliation => {
+                    let from = run.state;
+                    edge(&mut run, from, RunState::Stopped, &mut events)?;
+                }
+                other => {
+                    return Err(HarnessError::InvalidTransition {
+                        from: other,
+                        to: RunState::Stopped,
+                    });
+                }
+            },
+            OrchestratorSnapshotState::RolledBack => match run.state {
+                RunState::NeedsReconciliation => {
+                    run.reconciliation_hold = true;
+                    run.hold_kind = Some("rolledBack".into());
+                }
+                RunState::Accepted
+                | RunState::Queued
+                | RunState::Running
+                | RunState::AwaitingApproval => {
+                    // Walk to running first so the reconciliation edge is legal; each walk
+                    // step is an explicit event appended in order.
+                    let mut from = run.state;
+                    if from == RunState::Accepted {
+                        let accepted_event = append_event_tx(
+                            &tx,
+                            &mut run,
+                            &RunEventKind::StateChanged {
+                                from: RunState::Accepted,
+                                to: RunState::Queued,
+                            },
+                            now,
+                        )?;
+                        events.push(accepted_event);
+                        from = RunState::Queued;
+                    }
+                    if from == RunState::Queued || from == RunState::AwaitingApproval {
+                        let running_event = append_event_tx(
+                            &tx,
+                            &mut run,
+                            &RunEventKind::StateChanged {
+                                from,
+                                to: RunState::Running,
+                            },
+                            now,
+                        )?;
+                        events.push(running_event);
+                    }
+                    let failure = snapshot.failure.clone().unwrap_or_else(|| {
+                        (
+                            "rolledBack".into(),
+                            "the backend rolled the turn back".into(),
+                        )
+                    });
+                    events.push(append_event_tx(
+                        &tx,
+                        &mut run,
+                        &RunEventKind::Error {
+                            code: failure.0,
+                            message: failure.1,
+                        },
+                        now,
+                    )?);
+                    run.reconciliation_hold = true;
+                    run.hold_kind = Some("rolledBack".into());
+                    run.state = RunState::NeedsReconciliation;
+                    run.updated_at = now.to_owned();
+                    events.push(append_event_tx(
+                        &tx,
+                        &mut run,
+                        &RunEventKind::StateChanged {
+                            from: RunState::Running,
+                            to: RunState::NeedsReconciliation,
+                        },
+                        now,
+                    )?);
+                }
+                _ => {
+                    // A sealed terminal run is never rewritten by a rolled-back snapshot.
+                    advance_source(&mut run, Some(source));
+                    write_run_tx(&tx, &run)?;
+                    tx.commit().map_err(db)?;
+                    return Ok(RunOutcome::Applied(StoreMutation {
+                        run: run.summary(),
+                        events: Vec::new(),
+                    }));
+                }
+            },
+        }
+        advance_source(&mut run, Some(source));
+        write_run_tx(&tx, &run)?;
+        tx.commit().map_err(db)?;
+        Ok(RunOutcome::Applied(StoreMutation {
             run: run.summary(),
             events,
         }))
