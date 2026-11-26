@@ -116,7 +116,13 @@ pub trait OrchestratorPort: Send + Sync + 'static {
         command_id: &str,
         thread_id: &ThreadId,
     ) -> Result<StopReceipt, OrchestratorError>;
-    async fn resolve_approval(&self, approval: &ApprovalSummary) -> Result<(), OrchestratorError>;
+    /// Notifies the orchestrator that an approval was resolved; `command_id` is the stable
+    /// operation id for deduplicating the notification.
+    async fn resolve_approval(
+        &self,
+        command_id: &str,
+        approval: &ApprovalSummary,
+    ) -> Result<(), OrchestratorError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +154,7 @@ pub enum RecordedCall {
         thread_id: String,
     },
     ResolveApproval {
+        command_id: String,
         approval_id: String,
     },
 }
@@ -287,8 +294,13 @@ impl OrchestratorPort for FakeOrchestrator {
         }
     }
 
-    async fn resolve_approval(&self, approval: &ApprovalSummary) -> Result<(), OrchestratorError> {
+    async fn resolve_approval(
+        &self,
+        command_id: &str,
+        approval: &ApprovalSummary,
+    ) -> Result<(), OrchestratorError> {
         self.lock().calls.push(RecordedCall::ResolveApproval {
+            command_id: command_id.to_owned(),
             approval_id: approval.approval_id.0.clone(),
         });
         Ok(())
