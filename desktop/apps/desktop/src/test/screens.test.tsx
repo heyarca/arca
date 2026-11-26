@@ -7,8 +7,9 @@ import { fixtureData, identity, meeting, relayConnection } from "./fixtures";
 
 const labels = catalogs.en;
 const linked = async () => ({ status: "linked", identity }) satisfies SignInState;
+const linkedSnapshot = async () => ({ state: await linked(), error: null });
 const attached: Partial<DesktopData> = {
-  restoreSignIn: linked,
+  signInState: linkedSnapshot,
   restoreRelay: async () => ({ generation: 3, value: relayConnection }),
 };
 
@@ -73,7 +74,9 @@ describe("Arca account", () => {
 
   it("offers logout after an identity change without restoring the relay", async () => {
     const restoreRelay = vi.fn();
-    render(<App data={fixtureData({ restoreSignIn: async () => { throw { kind: "accountChanged" }; }, restoreRelay })} />);
+    render(<App data={fixtureData({ signInState: async () => ({
+      state: { status: "idle" }, error: { kind: "arca", error: { kind: "accountChanged" } },
+    }), restoreRelay })} />);
     open("profile");
     expect(await screen.findByText(labels.accountChanged)).toBeTruthy();
     expect(restoreRelay).not.toHaveBeenCalled();
@@ -84,7 +87,7 @@ describe("Arca account", () => {
 
 describe("GitHub attach and library", () => {
   async function confirmRepo(overrides: Partial<DesktopData> = {}) {
-    render(<App data={fixtureData({ restoreSignIn: linked, ...overrides })} />);
+    render(<App data={fixtureData({ signInState: linkedSnapshot, ...overrides })} />);
     open("profile");
     fireEvent.click(await button(labels.continueWithGithub));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(relayConnection.repository.fullName) }));
@@ -96,7 +99,7 @@ describe("GitHub attach and library", () => {
 
   it("shows the GitHub code and opens the approval page only by a click", async () => {
     const openRelayAuthorization = vi.fn(async () => {});
-    render(<App data={fixtureData({ restoreSignIn: linked, openRelayAuthorization, startRelayAuthorization: async () => ({
+    render(<App data={fixtureData({ signInState: linkedSnapshot, openRelayAuthorization, startRelayAuthorization: async () => ({
       generation: 2, value: { userCode: "TEST-ONLY", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 30, expiresInSeconds: 600 },
     }) })} />);
     open("profile");

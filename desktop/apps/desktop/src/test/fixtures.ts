@@ -21,9 +21,9 @@ export const meeting: Meeting = {
 
 export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
   return {
-    restoreSignIn: async () => ({ status: "idle" }),
+    signInState: async () => ({ state: { status: "idle" }, error: null }),
+    subscribeSignIn: async () => () => {},
     startSignIn: async () => ({ status: "waiting" }),
-    pollSignIn: async () => ({ status: "waiting" }),
     checkSignIn: async () => ({ status: "linked", identity }),
     cancelSignIn: async () => ({ status: "cancelled" }),
     signOut: async () => ({ status: "idle" }),

@@ -20,7 +20,10 @@ export function MarkdownContent({ source, variant, rootRef, data }: {
   const run = async (action: () => Promise<void>, failure: StringKey) => {
     setError(null);
     try { await action(); }
-    catch { setError(failure); }
+    catch (error) {
+      const kind = typeof error === "object" && error && "kind" in error ? error.kind : null;
+      setError(kind === "clipboardUnavailable" ? "clipboardUnavailable" : kind === "invalidLink" ? "invalidLink" : failure);
+    }
   };
 
   return (
