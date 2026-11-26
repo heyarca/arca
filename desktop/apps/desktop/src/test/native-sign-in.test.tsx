@@ -3,23 +3,23 @@ import { expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { SignInSnapshot } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData, identity } from "./fixtures";
+import { fixtureData, identity, snapshot } from "./fixtures";
 
 const labels = catalogs.en;
-const linked = { state: { status: "linked", identity }, error: null } as const;
+const linked = snapshot({ status: "linked", identity });
 
 function openAccount() {
   fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.profile }));
 }
 
 it("subscribes before reading the snapshot and reacts to native polling without invoking check again", async () => {
-  let snapshot: SignInSnapshot = { state: { status: "waiting" }, error: null };
-  let invalidate!: () => void;
+  let currentSnapshot = snapshot({ status: "waiting" });
+  let invalidate!: (value: SignInSnapshot) => void;
   const stop = vi.fn();
   const order: string[] = [];
   const checkSignIn = vi.fn(fixtureData().checkSignIn);
   const app = render(<App data={fixtureData({
-    signInState: async () => { order.push("read"); return snapshot; },
+    signInState: async () => { order.push("read"); return currentSnapshot; },
     subscribeSignIn: async (callback) => { order.push("subscribe"); invalidate = callback; return stop; },
     checkSignIn,
   })} />);
@@ -27,12 +27,12 @@ it("subscribes before reading the snapshot and reacts to native polling without 
   await screen.findByText(labels.signInWaiting);
   expect(order).toEqual(["subscribe", "read"]);
   await act(async () => {
-    snapshot = { state: { status: "waiting" }, error: { kind: "arca", error: { kind: "http", error: { kind: "requestFailed" } } } };
-    invalidate();
+    currentSnapshot = snapshot({ status: "waiting" }, { error: { kind: "arca", error: { kind: "http", error: { kind: "requestFailed" } } } });
+    invalidate(currentSnapshot);
   });
   expect(screen.getByRole("alert").textContent).toBe(labels.checkSignInError);
   expect(screen.getByRole("button", { name: labels.checkAgain })).toBeTruthy();
-  await act(async () => { snapshot = linked; invalidate(); });
+  await act(async () => { currentSnapshot = linked; invalidate(currentSnapshot); });
   expect(screen.getByText(identity.email)).toBeTruthy();
   expect(checkSignIn).not.toHaveBeenCalled();
   app.unmount();
@@ -41,14 +41,14 @@ it("subscribes before reading the snapshot and reacts to native polling without 
 
 it("does not show a late snapshot from before cancellation", async () => {
   let resolve!: (snapshot: SignInSnapshot) => void;
-  let invalidate!: () => void;
+  let invalidate!: (value: SignInSnapshot) => void;
   const read = vi.fn<() => Promise<SignInSnapshot>>()
-    .mockResolvedValueOnce({ state: { status: "waiting" }, error: null })
+    .mockResolvedValueOnce(snapshot({ status: "waiting" }))
     .mockImplementationOnce(() => new Promise((finish) => { resolve = finish; }));
   render(<App data={fixtureData({ signInState: read, subscribeSignIn: async (callback) => { invalidate = callback; return () => {}; } })} />);
   openAccount();
   await screen.findByText(labels.signInWaiting);
-  await act(async () => invalidate());
+  await act(async () => invalidate(snapshot({ status: "waiting" })));
   fireEvent.click(screen.getByRole("button", { name: labels.cancel }));
   expect(await screen.findByText(labels.signInCancelled)).toBeTruthy();
   await act(async () => resolve(linked));

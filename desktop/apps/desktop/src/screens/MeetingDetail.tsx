@@ -26,7 +26,7 @@ function speakerIndex(name: string) {
 
 export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: DesktopData }) {
   const { lang, t } = useLanguage();
-  const { summary, segments } = meeting;
+  const { summary, segments, omittedNoteSections } = meeting;
   const decisions = meeting.decisions ?? [];
   const actionItems = meeting.actionItems ?? [];
   const relative = relativeDay(summary.createdAt, new Date());
@@ -40,7 +40,7 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
         <div className="meeting-meta">
           {relative && <span>{t(relative)}</span>}
           <time dateTime={summary.createdAt}>{dateAndTime(summary.createdAt, lang)}</time>
-          <span>{duration(summary.duration, lang)}</span>
+          {summary.duration !== null && <span>{duration(summary.duration, lang)}</span>}
         </div>
       </header>
       <section className="paper">
@@ -57,7 +57,10 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
             <MarkdownContent source={text} variant="wiki" data={data} />{assigneeName && <strong>{assigneeName}</strong>}
           </li>)}</ul>
         </>}
-        {!meeting.summaryMarkdown && !myNotes && !decisions.length && !actionItems.length && <p>{t("noNotes")}</p>}
+        {omittedNoteSections.map((section) => (
+          <p key={section} role="status">{t(section === "decisions" ? "omittedDecisions" : "omittedActionItems")}</p>
+        ))}
+        {!meeting.summaryMarkdown && !myNotes && !decisions.length && !actionItems.length && !omittedNoteSections.length && <p>{t("noNotes")}</p>}
       </section>
       <section className="transcript">
         <h3>{t("transcript")}</h3>
@@ -67,7 +70,7 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
               const name = speakerLabel(segment, t);
               return (
                 <li key={index} className="transcript-segment" data-speaker={speakerIndex(name)}>
-                  <div><strong>{name}</strong><span>{transcriptTime(segment.start, lang)}</span></div>
+                  <div><strong>{name}</strong>{segment.start !== null && <span>{transcriptTime(segment.start, lang)}</span>}</div>
                   <p>{segment.text}</p>
                 </li>
               );

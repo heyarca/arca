@@ -1,12 +1,8 @@
 import { Icon } from "../components/Icon";
-import type { AttachRefusal } from "../data/contract";
+import { errorKind } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
-import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
-
-export const refusalLabels = {
-  wrongAccount: "wrongAccount", publicRepository: "publicRepoNotAllowed", revoked: "revoked",
-} satisfies Record<AttachRefusal, StringKey>;
+import { useRelayNotice } from "./RelayNotice";
 
 export function RelayAttach({ relay }: { relay: ReturnType<typeof useRelay> }) {
   return (
@@ -24,27 +20,46 @@ function RelayHeading() {
 
 function AttachContent({ relay }: { relay: ReturnType<typeof useRelay> }) {
   const { t } = useLanguage();
-  const { state, busy } = relay;
+  const { state, busy, issue, configured, stale } = relay;
+  const notice = useRelayNotice(issue ?? { kind: "stale" });
+  if (!configured || errorKind(issue) === "notConfigured") return <p role="status">{t("relayNotConfigured")}</p>;
+  if (state === null) {
+    if (busy || (issue === null && !stale)) return <p role="status">{t("loading")}</p>;
+    return (
+      <>
+        <p className="notice" role="alert">{notice}</p>
+        <div className="actions">
+          <button type="button" className="button" onClick={relay.restore}>{t("refreshRelay")}</button>
+          <button type="button" className="button" onClick={relay.start}>{t("reconnect")}</button>
+        </div>
+      </>
+    );
+  }
+  const status = issue !== null && <p className="notice" role="alert">{notice}</p>;
   switch (state.status) {
-    case "loading": return <p role="status">{t("loading")}</p>;
     case "needsAuthorization": return (
       <>
+        {status}
         <h3>{t("syncOffer")}</h3><p>{t("syncReadOnly")}</p>
         <button type="button" className="button primary" onClick={relay.start} disabled={busy}>{t("continueWithGithub")}</button>
       </>
     );
     case "authorizing": return (
       <>
+        {status}
         <h3>{t("approveOnGithub")}</h3>
+        <p>{state.authorization.verificationUrl}</p>
         <p className="user-code"><code>{state.authorization.userCode}</code></p>
         <div className="actions">
           <button type="button" className="button primary" onClick={relay.open} disabled={busy}>{t("openGithub")}</button>
+          {issue !== null && <button type="button" className="button" onClick={relay.resumePoll} disabled={busy}>{t("checkAgain")}</button>}
           <button type="button" className="button" onClick={relay.cancel} disabled={busy}>{t("cancel")}</button>
         </div>
       </>
     );
     case "choose": return (
       <>
+        {status}
         <h3>{t("chooseRepo")}</h3>
         <dl className="metadata"><dt>{t("github")}</dt><dd>{state.account.login}</dd></dl>
         <ul className="action-list">
@@ -63,6 +78,7 @@ function AttachContent({ relay }: { relay: ReturnType<typeof useRelay> }) {
     );
     case "confirm": return (
       <>
+        {status}
         <h3>{t("repoConfirmation")}</h3>
         <RepoIdentity login={state.account.login} repository={state.repository.fullName} />
         <p>{t("syncReadOnly")}</p>
@@ -74,20 +90,10 @@ function AttachContent({ relay }: { relay: ReturnType<typeof useRelay> }) {
     );
     case "attached": return (
       <>
+        {status}
         <p className="badge" role="status"><Icon name="check" />{t("syncOn")}</p>
         <RepoIdentity login={state.connection.account.login} repository={state.connection.repository.fullName} />
-      </>
-    );
-    case "refused": return (
-      <>
-        <p className="notice" role="alert">{t(refusalLabels[state.reason])}</p>
-        <button type="button" className="button" onClick={relay.start} disabled={busy}>{t("reconnect")}</button>
-      </>
-    );
-    case "error": return (
-      <>
-        <p className="notice" role="alert">{t("syncError")}</p>
-        <button type="button" className="button" onClick={relay.start} disabled={busy}>{t("tryAgain")}</button>
+        <button type="button" className="button" onClick={relay.disconnect} disabled={busy}>{t("disconnectRelay")}</button>
       </>
     );
   }
