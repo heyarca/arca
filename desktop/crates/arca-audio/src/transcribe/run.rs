@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::{
-    client::{TranscribeClient, TranscribeOptions},
+    client::{RequestAuthorizer, TranscribeClient, TranscribeOptions},
     consent::TranscriptionPolicy,
     error::TranscribeError,
     job::RecordingPcm,
@@ -16,12 +16,14 @@ use super::{
 /// - Uploads chunks in order, persisting each completion before the next
 ///   upload so a crash or a stop never re-sends a finished chunk.
 /// - On a 413 splits the chunk and continues while halves stay splittable.
+/// - On a transport timeout returns `TimedOut` with the chunk still pending:
+///   resuming the run retries only what is left.
 /// - Stops on every other error (401, 429, 5xx, transport), keeping the
 ///   remaining chunks pending in the queue file; the caller honors
 ///   `RateLimited { retry_after }` by waiting before resuming.
 pub async fn transcribe_recording(
     client: &TranscribeClient,
-    device_token: &str,
+    authorizer: &dyn RequestAuthorizer,
     policy: &TranscriptionPolicy,
     options: &TranscribeOptions,
     recording: &RecordingPcm,
@@ -35,7 +37,7 @@ pub async fn transcribe_recording(
         let filename = format!("clip-{sequence}.wav");
         let seconds = samples as f64 / f64::from(crate::pcm::SAMPLE_RATE);
         let result = client
-            .transcribe(device_token, options, &filename, &wav, seconds)
+            .transcribe(authorizer, options, &filename, &wav, seconds)
             .await;
         match result {
             Ok(_) => queue.mark_done(sequence, queue_path)?,

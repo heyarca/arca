@@ -17,8 +17,8 @@ mod time;
 mod wav;
 
 pub use client::{
-    Engine, TRANSCRIBE_PATH, TranscribeClient, TranscribeOptions, TranscriptResult,
-    TranscriptSegment,
+    Engine, RequestAuthorizer, TRANSCRIBE_PATH, TranscribeClient, TranscribeOptions,
+    TranscriptResult, TranscriptSegment, UPLOAD_TIMEOUT,
 };
 pub use consent::{CONSENT_SCOPE, CloudConsent, TranscriptionPolicy};
 pub use error::TranscribeError;
