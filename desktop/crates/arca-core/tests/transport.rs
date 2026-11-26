@@ -159,3 +159,46 @@ async fn response_limit_stops_reading_before_chunked_body_finishes() {
     server.await.unwrap();
     assert!(matches!(result, Ok(Err(HttpError::ResponseTooLarge))));
 }
+
+#[tokio::test]
+async fn with_timeout_enforces_the_deadline_as_a_typed_timeout() {
+    use std::time::{Duration, Instant};
+
+    use arca_core::transport::HttpTransport;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(2)))
+        .mount(&server)
+        .await;
+    let transport = ReqwestTransport::with_timeout(Duration::from_millis(100)).unwrap();
+    let request = HttpRequest::new(
+        Method::GET,
+        Url::parse(&format!("{}/clip", server.uri())).unwrap(),
+    );
+    let started = Instant::now();
+    assert!(matches!(
+        transport.send(request).await,
+        Err(HttpError::Timeout)
+    ));
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[tokio::test]
+async fn with_timeout_passes_fast_responses_through() {
+    use std::time::Duration;
+
+    use arca_core::transport::HttpTransport;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let transport = ReqwestTransport::with_timeout(Duration::from_millis(100)).unwrap();
+    let request = HttpRequest::new(
+        Method::GET,
+        Url::parse(&format!("{}/clip", server.uri())).unwrap(),
+    );
+    assert!(transport.send(request).await.is_ok());
+}

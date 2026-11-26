@@ -9,7 +9,7 @@ use std::{
 };
 
 use arca_core::{
-    arca::{ArcaClient, ArcaError, ArcaServerClient},
+    arca::{AccountIdentity, ArcaClient, ArcaError, ArcaServerClient},
     secrets::SecretStore,
     sign_in::{POLL_INTERVAL, SignIn, SignInState, StoredOwner},
 };
@@ -227,6 +227,18 @@ impl ProfileSignIn {
 
     pub(crate) fn relay_generation(&self) -> u32 {
         self.snapshot().relay_generation
+    }
+
+    /// The linked identity, only while the published sign-in state is Linked.
+    pub(crate) fn linked_identity(&self) -> Option<AccountIdentity> {
+        let live = match self.live.lock() {
+            Ok(live) => live,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        match live.snapshot.state.clone() {
+            SignInState::Linked { identity } => Some(identity),
+            _ => None,
+        }
     }
 
     fn snapshot(&self) -> SignInStateChanged {

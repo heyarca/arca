@@ -1,0 +1,357 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { DesktopData } from "../data/contract";
+import type {
+  ApprovalRespondRequest, ApprovalState, ApprovalSummary, DiffFile, EventsPage, HarnessData,
+  RunEvent, RunListItem, RunState, RunSummary,
+} from "../data/harness";
+import { Actions } from "../screens/actions/ActionsScreen";
+import { LanguageProvider } from "../strings/language";
+import { catalogs } from "../strings/catalog";
+
+const labels = catalogs.en;
+const at = "2026-11-26T09:00:00Z";
+const runId = "run-fixture";
+const title = "Fix the login bug";
+const desktop: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink"> = {
+  copyMarkdownCode: async () => {},
+  openMarkdownLink: async () => {},
+};
+
+function summary(state: RunState = "running", id = runId): RunSummary {
+  return { runId: id, projectId: "fixture-project", threadId: null, state, lastEventSequence: 0, createdAt: at, updatedAt: at };
+}
+
+function event(sequence: number, kind: RunEvent["kind"]): RunEvent {
+  return { sequence, runId, at, kind };
+}
+
+function approvalSummary(state: ApprovalState): ApprovalSummary {
+  return {
+    approvalId: "approval-fixture",
+    runId,
+    state,
+    action: { type: "gitPush", remote: "origin", branch: "desktop/ui-tasks", commit: "abc1234" },
+    expiresAt: "2026-11-26T10:00:00Z",
+  };
+}
+
+function baseEvents(): RunEvent[] {
+  return [
+    event(1, { type: "userMessage", text: title }),
+    event(2, { type: "stateChanged", from: "queued", to: "running" }),
+    event(3, { type: "agentMessage", text: "Starting on it." }),
+  ];
+}
+
+function harnessFixture(options: {
+  runs?: RunListItem[];
+  events?: RunEvent[];
+  runState?: RunState;
+  listRuns?: HarnessData["listRuns"];
+  createRun?: HarnessData["createRun"];
+  getRun?: HarnessData["getRun"];
+  postMessage?: HarnessData["postMessage"];
+  stopRun?: HarnessData["stopRun"];
+  respondApproval?: HarnessData["respondApproval"];
+} = {}) {
+  const subscribers = new Map<string, Array<(page: EventsPage) => void>>();
+  const runState = options.runState ?? "running";
+  const unused = { code: "internal", message: "unused" };
+  const data: HarnessData = {
+    listRuns: options.listRuns ?? (async () => options.runs ?? []),
+    createRun: options.createRun ?? (async () => { throw unused; }),
+    getRun: options.getRun ?? (async () => summary(runState)),
+    subscribe: async (id, lastEventId, onItem) => {
+      subscribers.set(id, [...(subscribers.get(id) ?? []), onItem]);
+      const events = options.events ?? [];
+      onItem(lastEventId === null
+        ? { type: "snapshot", run: summary(runState, id), events }
+        : { type: "events", events: events.filter((item) => item.sequence > (lastEventId ?? 0)) });
+      return () => { subscribers.set(id, (subscribers.get(id) ?? []).filter((entry) => entry !== onItem)); };
+    },
+    postMessage: options.postMessage ?? (async () => { throw unused; }),
+    stopRun: options.stopRun ?? (async () => { throw unused; }),
+    respondApproval: options.respondApproval ?? (async () => { throw unused; }),
+  };
+  return {
+    data,
+    emit(id: string, page: EventsPage) { for (const onItem of subscribers.get(id) ?? []) onItem(page); },
+    subscriberCount(id: string) { return (subscribers.get(id) ?? []).length; },
+  };
+}
+
+function renderActions(fx: ReturnType<typeof harnessFixture>) {
+  return render(<LanguageProvider><Actions harness={fx.data} desktop={desktop} /></LanguageProvider>);
+}
+
+async function openRun(fx: ReturnType<typeof harnessFixture>) {
+  renderActions(fx);
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+  return await screen.findByRole("article");
+}
+
+describe("Actions list", () => {
+  it("shows the empty state with the new run form", async () => {
+    renderActions(harnessFixture());
+    expect(await screen.findByText(labels.emptyRuns)).toBeTruthy();
+    expect(screen.getByLabelText(labels.project)).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("lists runs with the state badge and updated time and opens the detail", async () => {
+    const fx = harnessFixture({ runs: [{ run: summary("running"), title }], events: baseEvents() });
+    renderActions(fx);
+    const row = await screen.findByRole("button", { name: new RegExp(title) });
+    expect(within(row).getByText(labels.stateRunning)).toBeTruthy();
+    expect(row.querySelector("time")?.getAttribute("datetime")).toBe(at);
+    fireEvent.click(row);
+    const article = await screen.findByRole("article");
+    expect(within(article).getByRole("heading", { name: title })).toBeTruthy();
+  });
+
+  it.each([
+    [{ code: "unavailable", message: "down" }, labels.errUnavailable],
+    [{ code: "somethingNew", message: "?" }, labels.loadError],
+  ])("reports a failed run list with localized text per code", async (error, copy) => {
+    const fx = harnessFixture({ listRuns: async () => { throw error; } });
+    renderActions(fx);
+    expect(await screen.findByText(copy)).toBeTruthy();
+  });
+});
+
+describe("Run detail", () => {
+  it("renders events in sequence order and ignores duplicates", async () => {
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents() });
+    const article = await openRun(fx);
+    const timeline = within(article).getByRole("list", { name: labels.activity });
+    await act(async () => {
+      fx.emit(runId, { type: "events", events: [event(4, { type: "agentMessage", text: "Done." }), event(4, { type: "agentMessage", text: "Done." })] });
+    });
+    const items = within(timeline).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining(title),
+      expect.stringContaining("Queued"),
+      expect.stringContaining("Starting on it."),
+      expect.stringContaining("Done."),
+    ]);
+    await act(async () => {
+      fx.emit(runId, { type: "events", events: [event(4, { type: "agentMessage", text: "Done." })] });
+    });
+    expect(within(timeline).getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("replaces the local events and summary when a snapshot arrives", async () => {
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents() });
+    const article = await openRun(fx);
+    await act(async () => {
+      fx.emit(runId, { type: "snapshot", run: summary("stopped"), events: [event(7, { type: "agentMessage", text: "Stopped early." })] });
+    });
+    const timeline = within(article).getByRole("list", { name: labels.activity });
+    expect(within(timeline).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(article).getByText(labels.stateStopped)).toBeTruthy();
+  });
+
+  it("keeps the first user message as the title", async () => {
+    const fx = harnessFixture({
+      runs: [{ run: summary(), title }],
+      events: [...baseEvents(), event(4, { type: "userMessage", text: "Also add tests" })],
+    });
+    const article = await openRun(fx);
+    expect(within(article).getByRole("heading", { name: title })).toBeTruthy();
+  });
+
+  it("ignores a stale response for a run the user already left", async () => {
+    let finish!: (value: RunSummary) => void;
+    const fx = harnessFixture({
+      runs: [{ run: summary(), title }],
+      events: baseEvents(),
+      getRun: async () => new Promise<RunSummary>((resolve) => { finish = resolve; }),
+    });
+    const article = await openRun(fx);
+    expect(fx.subscriberCount(runId)).toBe(1);
+    fireEvent.click(within(article).getByRole("button", { name: labels.back }));
+    expect(screen.queryByRole("article")).toBeNull();
+    await act(async () => { finish(summary("failed")); });
+    await waitFor(() => expect(fx.subscriberCount(runId)).toBe(0));
+    expect(screen.getByRole("heading", { name: labels.newRun })).toBeTruthy();
+  });
+});
+
+describe("Workflow graph", () => {
+  it("shows the fixed steps with the latest status and adds conditional steps", async () => {
+    const fx = harnessFixture({
+      runs: [{ run: summary(), title }],
+      events: [
+        ...baseEvents(),
+        event(4, { type: "workflowStep", step: "intake", status: "succeeded" }),
+        event(5, { type: "workflowStep", step: "edit", status: "running" }),
+        event(6, { type: "workflowStep", step: "approval", status: "pending" }),
+      ],
+    });
+    const article = await openRun(fx);
+    const graph = within(article).getByRole("list", { name: labels.workflow });
+    const steps = within(graph).getAllByRole("listitem");
+    expect(steps.map((step) => step.getAttribute("data-step"))).toEqual(
+      ["intake", "worktree", "edit", "test", "review", "approval"],
+    );
+    expect(graph.querySelector('li[data-step="pullRequest"]')).toBeNull();
+    expect(steps.find((step) => step.getAttribute("data-step") === "intake")?.textContent).toContain(labels.stateSucceeded);
+    expect(steps.find((step) => step.getAttribute("data-step") === "edit")?.textContent).toContain(labels.stateRunning);
+    expect(steps.find((step) => step.getAttribute("data-step") === "worktree")?.textContent).toContain(labels.stepPending);
+  });
+});
+
+describe("Diff viewer", () => {
+  it("lists files with counts and colored patch lines", async () => {
+    const files: DiffFile[] = [
+      { path: "src/app.ts", additions: 3, deletions: 1, patch: "@@ -1,2 +1,4 @@\n context line\n-removed line\n+added one\n+added two\n+added three" },
+      { path: "docs/readme.md", additions: 1, deletions: 0, patch: null },
+    ];
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: [...baseEvents(), event(4, { type: "diffAvailable", files })] });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const diff = await screen.findByRole("region", { name: labels.changes });
+    expect(within(diff).getByText("src/app.ts")).toBeTruthy();
+    expect(within(diff).getByText("+3")).toBeTruthy();
+    expect(within(diff).getByText("-1")).toBeTruthy();
+    expect(within(diff).getByText("+1")).toBeTruthy();
+    expect(within(diff).getByText("-0")).toBeTruthy();
+    const container = document;
+    expect(container.querySelectorAll('.diff-line[data-line="added"]')).toHaveLength(3);
+    expect(container.querySelectorAll('.diff-line[data-line="removed"]')).toHaveLength(1);
+    expect(container.querySelectorAll('.diff-line[data-line="context"]')).toHaveLength(1);
+    expect(container.querySelectorAll(".diff-patch")).toHaveLength(1);
+  });
+});
+
+describe("Approval card", () => {
+  function openWithApproval(respondApproval: HarnessData["respondApproval"]) {
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [...baseEvents(), event(4, { type: "approvalRequested", approval: approvalSummary("pending") })],
+      respondApproval,
+    });
+    return openRun(fx);
+  }
+
+  it("approves with a stable idempotency key across retries and disables the buttons", async () => {
+    const keys: string[] = [];
+    const respondApproval = vi.fn(async (_approvalId: string, request: ApprovalRespondRequest) => {
+      keys.push(request.idempotencyKey);
+      if (keys.length === 1) throw { code: "unavailable", message: "first attempt fails" };
+      return { ...approvalSummary("pending"), state: "approved" as ApprovalState };
+    });
+    const article = await openWithApproval(respondApproval);
+    const approve = await within(article).findByRole("button", { name: labels.approve });
+    fireEvent.click(approve);
+    expect(await within(article).findByText(labels.errUnavailable)).toBeTruthy();
+    fireEvent.click(within(article).getByRole("button", { name: labels.approve }));
+    expect(await within(article).findByText(labels.approvalApproved)).toBeTruthy();
+    expect(respondApproval).toHaveBeenCalledTimes(2);
+    expect(respondApproval.mock.calls.map(([id]) => id)).toEqual(["approval-fixture", "approval-fixture"]);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("rejects once and shows the rejected state", async () => {
+    const respondApproval = vi.fn(async (_approvalId: string, request: ApprovalRespondRequest) => {
+      expect(request.decision).toBe("reject");
+      return { ...approvalSummary("pending"), state: "rejected" as ApprovalState };
+    });
+    const article = await openWithApproval(respondApproval);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.reject }));
+    expect(await within(article).findByText(labels.approvalRejected)).toBeTruthy();
+    expect(respondApproval).toHaveBeenCalledTimes(1);
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the expired state without buttons after an expiry event", async () => {
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [
+        ...baseEvents(),
+        event(4, { type: "approvalRequested", approval: approvalSummary("pending") }),
+        event(5, { type: "approvalResolved", approvalId: "approval-fixture", state: "expired" }),
+      ],
+    });
+    const article = await openRun(fx);
+    expect(await within(article).findByText(labels.approvalExpired)).toBeTruthy();
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("reports an approval failure with localized text per code", async () => {
+    const respondApproval = vi.fn(async () => { throw { code: "approvalExpired", message: "gone" }; });
+    const article = await openWithApproval(respondApproval);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.approve }));
+    expect(await within(article).findByText(labels.errApprovalExpired)).toBeTruthy();
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("Stop and follow-up messages", () => {
+  it("stops a run through stopRun and hides the button once terminal", async () => {
+    const stopRun = vi.fn<HarnessData["stopRun"]>(async () => summary("stopped"));
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents(), stopRun });
+    const article = await openRun(fx);
+    fireEvent.click(within(article).getByRole("button", { name: labels.stopRun }));
+    expect(await within(article).findByText(labels.stateStopped)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    expect(stopRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no stop button and a locked composer for a terminal run", async () => {
+    const fx = harnessFixture({ runs: [{ run: summary("succeeded"), title }], events: baseEvents(), runState: "succeeded" });
+    const article = await openRun(fx);
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca }) as HTMLTextAreaElement;
+    expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("sends a follow-up message through postMessage", async () => {
+    const postMessage = vi.fn<HarnessData["postMessage"]>(async () => summary("running"));
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents(), postMessage });
+    const article = await openRun(fx);
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca });
+    fireEvent.input(field, { target: { value: "Please also update the docs" } });
+    fireEvent.click(within(article).getByRole("button", { name: labels.send }));
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+    const [id, request] = postMessage.mock.calls[0]!;
+    expect(id).toBe(runId);
+    expect(request.text).toBe("Please also update the docs");
+    expect(typeof request.idempotencyKey).toBe("string");
+  });
+});
+
+describe("New run form", () => {
+  it("requires a project before creating a run", async () => {
+    const createRun = vi.fn(async () => summary("accepted", "run-new"));
+    const fx = harnessFixture({ runs: [], createRun });
+    renderActions(fx);
+    const field = await screen.findByRole("textbox", { name: labels.talkToArca });
+    fireEvent.input(field, { target: { value: "Ship the fix" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(await screen.findByText(labels.projectRequired)).toBeTruthy();
+    expect(createRun).not.toHaveBeenCalled();
+  });
+
+  it("creates a run and opens its detail", async () => {
+    const createRun = vi.fn<HarnessData["createRun"]>(async () => summary("accepted", "run-new"));
+    const fx = harnessFixture({ runs: [], createRun });
+    renderActions(fx);
+    fireEvent.change(await screen.findByLabelText(labels.project), { target: { value: "fixture-project" } });
+    const field = screen.getByRole("textbox", { name: labels.talkToArca });
+    fireEvent.input(field, { target: { value: "Ship the fix" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(await screen.findByRole("article")).toBeTruthy();
+    expect(createRun).toHaveBeenCalledTimes(1);
+    const [projectId, text, key] = createRun.mock.calls[0]!;
+    expect(projectId).toBe("fixture-project");
+    expect(text).toBe("Ship the fix");
+    expect(typeof key).toBe("string");
+    expect(screen.getByRole("button", { name: new RegExp("Ship the fix") })).toBeTruthy();
+  });
+});
