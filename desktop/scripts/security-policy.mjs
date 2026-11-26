@@ -62,3 +62,20 @@ export function assertPackagedPolicy({ cspHeaders, allowedCommands }) {
   const expected = [...appCommands, "plugin:event|listen", "plugin:event|unlisten", ...testCommands];
   assert.deepEqual([...allowedCommands].sort(), expected.sort(), "Unexpected runtime command grants for main");
 }
+
+export function assertReleaseAclManifest(manifests) {
+  assert.ok(manifests && typeof manifests === "object" && !Array.isArray(manifests), "Invalid release ACL manifest");
+  for (const plugin of ["wdio", "wdio-webdriver"]) {
+    assert.ok(!Object.hasOwn(manifests, plugin), `Test plugin ${plugin} appears in the release ACL`);
+  }
+  const app = manifests["__app-acl__"];
+  assert.ok(app?.permissions, "Missing app permissions in the release ACL");
+  assert.equal(app.default_permission, null, "Unexpected default app permission in the release ACL");
+  assert.deepEqual(app.permission_sets, {}, "Unexpected permission sets in the release ACL");
+  const expected = Object.fromEntries(appCommands.map((command) => [`allow-${command.replaceAll("_", "-")}`, command]));
+  assert.deepEqual(Object.keys(app.permissions).sort(), Object.keys(expected).sort(), "Unexpected app permissions in the release ACL");
+  for (const [permission, command] of Object.entries(expected)) {
+    assert.equal(app.permissions[permission].identifier, permission, `Unexpected permission identifier for ${command}`);
+    assert.deepEqual(app.permissions[permission].commands, { allow: [command], deny: [] }, `Unexpected ACL commands for ${permission}`);
+  }
+}
