@@ -35,6 +35,9 @@ function checkDependencies(e2e) {
   if (!tree.startsWith("arca-desktop v")) throw new Error("Could not read the release dependency tree");
   const match = tree.match(plugin);
   if (match) throw new Finding(`dependency: ${match[0].trim()} is in the release dependency tree`);
+  if (/^tauri-plugin-single-instance v\S+/m.test(tree)) {
+    throw new Finding("dependency: machine-wide single-instance rendezvous is in the release dependency tree");
+  }
 }
 
 function json(path) {

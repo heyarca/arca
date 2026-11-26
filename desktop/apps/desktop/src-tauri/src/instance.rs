@@ -9,7 +9,7 @@ pub(crate) struct InstanceLock {
 }
 
 impl InstanceLock {
-    pub(crate) fn acquire(directory: &Path) -> io::Result<Self> {
+    pub(crate) fn try_acquire(directory: &Path) -> io::Result<Option<Self>> {
         fs::create_dir_all(directory)?;
         let file = OpenOptions::new()
             .read(true)
@@ -17,14 +17,26 @@ impl InstanceLock {
             .create(true)
             .truncate(false)
             .open(directory.join("instance.lock"))?;
-        file.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "Arca is already using this local profile.",
-            ),
-            TryLockError::Error(error) => error,
-        })?;
-        Ok(Self { _file: file })
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+pub(crate) fn duplicate_launch_message() -> &'static str {
+    let language = objc2_foundation::NSLocale::preferredLanguages()
+        .firstObject()
+        .map(|language| language.to_string());
+    message_for_language(language.as_deref())
+}
+
+fn message_for_language(language: Option<&str>) -> &'static str {
+    if language.and_then(|tag| tag.split('-').next()) == Some("ko") {
+        "Arca가 이 프로필에서 이미 실행 중입니다."
+    } else {
+        "Arca is already running for this profile."
     }
 }
 
@@ -39,18 +51,22 @@ mod tests {
     #[test]
     fn profile_lock_excludes_a_concurrent_process_and_allows_restart() {
         let directory = tempfile::tempdir().unwrap();
-        let parent = InstanceLock::acquire(directory.path()).unwrap();
-        let spawn = |expected| {
+        let independent = tempfile::tempdir().unwrap();
+        let parent = InstanceLock::try_acquire(directory.path())
+            .unwrap()
+            .unwrap();
+        let spawn = |path: &Path, expected| {
             let mut child = Command::new(std::env::current_exe().unwrap());
             child
                 .args(["--exact", "instance::tests::probe_child_lock"])
-                .env(CHILD_DIRECTORY, directory.path())
+                .env(CHILD_DIRECTORY, path)
                 .env("ARCA_INSTANCE_TEST_EXPECT_BLOCKED", expected);
             assert!(child.status().unwrap().success());
         };
-        spawn("yes");
+        spawn(directory.path(), "yes");
+        spawn(independent.path(), "no");
         drop(parent);
-        spawn("no");
+        spawn(directory.path(), "no");
     }
 
     #[test]
@@ -58,13 +74,29 @@ mod tests {
         let Some(directory) = std::env::var_os(CHILD_DIRECTORY) else {
             return;
         };
-        let locked = InstanceLock::acquire(Path::new(&directory));
+        let locked = InstanceLock::try_acquire(Path::new(&directory)).unwrap();
         if std::env::var_os("ARCA_INSTANCE_TEST_EXPECT_BLOCKED").as_deref()
             == Some(std::ffi::OsStr::new("yes"))
         {
-            assert!(matches!(locked, Err(error) if error.kind() == io::ErrorKind::AlreadyExists));
+            assert!(locked.is_none());
         } else {
-            assert!(locked.is_ok());
+            assert!(locked.is_some());
         }
+    }
+
+    #[test]
+    fn duplicate_launch_uses_the_supported_preferred_language() {
+        assert_eq!(
+            message_for_language(Some("ko-KR")),
+            "Arca가 이 프로필에서 이미 실행 중입니다."
+        );
+        assert_eq!(
+            message_for_language(Some("en-US")),
+            "Arca is already running for this profile."
+        );
+        assert_eq!(
+            message_for_language(None),
+            message_for_language(Some("en-US"))
+        );
     }
 }

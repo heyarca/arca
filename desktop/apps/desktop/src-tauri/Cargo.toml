@@ -21,7 +21,6 @@ specta = "=2.0.0-rc.28"
 tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-clipboard-manager = "=2.5.0"
 tauri-plugin-opener = "=2.7.3"
-tauri-plugin-single-instance = "=2.5.5"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tempfile = "3.27"
 tokio = { version = "1", features = ["sync", "time"] }
@@ -34,7 +33,7 @@ tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSWorkspace"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSLocale", "NSString", "NSURL"] }
 
 [dev-dependencies]
 async-trait = "0.1"
