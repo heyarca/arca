@@ -1,0 +1,13 @@
+{
+  "identifier": "com.thezone.arca.desktop.e2e",
+  "build": {
+    "beforeBuildCommand": "pnpm build:e2e",
+    "frontendDist": "../dist/e2e"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": ["main", "e2e"]
+    }
+  }
+}
