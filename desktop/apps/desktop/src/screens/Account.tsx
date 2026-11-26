@@ -1,4 +1,3 @@
-import { errorKind } from "../data/contract";
 import type { useSignIn } from "../data/useSignIn";
 import type { useRelay } from "../data/useRelay";
 import { Icon } from "../components/Icon";
@@ -31,10 +30,9 @@ export function Account({ signIn, relay }: {
           </dl>
           {signIn.signOutRelayError && <p role="alert">{t("signOutRelayError")}</p>}
           <div className="actions">
-            <button type="button" className="button" disabled={relay?.busy} onClick={async () => {
-              if (errorKind(signIn.signOutRelayError?.error) === "stale" && (!relay || !(await relay.restore()))) return;
-              await signIn.signOut();
-            }}>{t(signIn.signOutRelayError ? "retrySignOut" : "signOut")}</button>
+            <button type="button" className="button" disabled={relay?.busy} onClick={signIn.signOut}>
+              {t(signIn.signOutRelayError ? "retrySignOut" : "signOut")}
+            </button>
           </div>
         </div>
       ) : (

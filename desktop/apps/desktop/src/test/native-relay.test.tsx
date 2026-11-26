@@ -68,12 +68,14 @@ it("shows retry-after seconds and keeps the attachment when a list is rate-limit
   expect(await screen.findByText(labels.syncOn)).toBeTruthy();
 });
 
-it("keeps Arca linked after a stale relay sign-out and restores the connection before retry", async () => {
+it("can retry local sign-out even when GitHub is offline", async () => {
   let current = linked(1);
-  const restoreRelay = vi.fn<DesktopData["restoreRelay"]>(async (generation) => {
-    current = linked(generation + 1);
-    return { generation: generation + 1, value: relayConnection };
-  });
+  const restoreRelay = vi.fn<DesktopData["restoreRelay"]>()
+    .mockImplementationOnce(async (generation) => {
+      current = linked(generation + 1);
+      return { generation: generation + 1, value: relayConnection };
+    })
+    .mockRejectedValue({ kind: "offline" });
   const signOut = vi.fn<DesktopData["signOut"]>()
     .mockImplementationOnce(async () => {
       current = linked(7, { error: { kind: "signOutRelay", error: { kind: "stale" } } });
@@ -86,10 +88,10 @@ it("keeps Arca linked after a stale relay sign-out and restores the connection b
   fireEvent.click(screen.getByRole("button", { name: labels.signOut }));
   expect(await screen.findByText(labels.signOutRelayError)).toBeTruthy();
   expect(screen.getByText(identity.email)).toBeTruthy();
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.retrySignOut }).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: labels.retrySignOut }));
   await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
-  expect(restoreRelay).toHaveBeenLastCalledWith(7);
+  expect(restoreRelay).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(identity.email)).toBeNull();
 });
 
 it("reports unreadable notes and shows the available transcript", async () => {
