@@ -20,7 +20,8 @@ export const meeting: Meeting = {
 };
 
 export function snapshot(state: SignInState = { status: "idle" }, fields: Partial<Omit<SignInSnapshot, "state">> = {}): SignInSnapshot {
-  return { state, error: null, relayConfigured: true, relayGeneration: 0, ...fields };
+  const initial = { state, error: null, relayConfigured: true, relayGeneration: 0, revision: 0 };
+  return { ...initial, ...fields };
 }
 
 export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
