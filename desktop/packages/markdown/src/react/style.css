@@ -1,0 +1,146 @@
+/* Text tokens inherit from the host, including separate chat and paper palettes. */
+.arca-markdown {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--arca-markdown-ink, inherit);
+  overflow-wrap: anywhere;
+}
+
+/* Keep Korean words together unless an overlong word cannot fit. */
+.arca-markdown:lang(ko) {
+  word-break: keep-all;
+}
+
+.arca-markdown :where(p, h1, h2, h3, h4, h5, h6, th, td) {
+  white-space: pre-wrap;
+}
+
+.arca-markdown > :first-child,
+.arca-markdown li :where(p, blockquote):first-child {
+  margin-block-start: 0;
+}
+
+.arca-markdown > :last-child,
+.arca-markdown li :where(p, blockquote):last-child {
+  margin-block-end: 0;
+}
+
+.arca-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, hr, .arca-markdown-table, .arca-markdown-code) {
+  margin-block: 0.6em;
+}
+
+.arca-markdown :where(h1, h2, h3, h4, h5, h6) { font-weight: 700; }
+.arca-markdown :where(h1) { font-size: 1.5em; }
+.arca-markdown :where(h2) { font-size: 1.3em; }
+.arca-markdown :where(h3, h4, h5, h6) { font-size: 1.1em; }
+.arca-markdown-wiki :where(h1) { font-size: 1.8em; }
+.arca-markdown-wiki :where(h2) { font-size: 1.45em; }
+
+.arca-markdown :where(ol, ul) { padding-inline-start: 1.5em; }
+.arca-markdown :where(ol) { list-style: decimal; }
+.arca-markdown :where(ul) { list-style: disc; }
+
+.arca-markdown :where(blockquote) {
+  margin-inline: 0;
+  padding-inline-start: 0.75em;
+  border-inline-start: 0.15em solid var(--arca-markdown-line, currentColor);
+}
+
+.arca-markdown :where(hr) {
+  border: 0;
+  border-block-start: 1px solid var(--arca-markdown-line, currentColor);
+}
+
+.arca-markdown-task {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5em;
+  align-items: start;
+}
+
+.arca-markdown-task input { margin-block-start: 0.3em; accent-color: var(--arca-markdown-link, auto); }
+
+.arca-markdown-link {
+  color: var(--arca-markdown-link, inherit);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.arca-markdown-scroll {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.arca-markdown-table,
+.arca-markdown-code {
+  border: 1px solid var(--arca-markdown-line, currentColor);
+  border-radius: 0.5em;
+}
+
+.arca-markdown-table table {
+  inline-size: 100%;
+  min-inline-size: calc(var(--arca-markdown-columns) * 6.25rem);
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: inherit;
+}
+
+.arca-markdown-table :where(th, td) {
+  padding: 0.5em 0.625em;
+  text-align: start;
+  vertical-align: top;
+}
+
+.arca-markdown-table thead { background: var(--arca-markdown-header, transparent); }
+.arca-markdown-table td { border-block-start: 1px solid var(--arca-markdown-line, currentColor); }
+.arca-markdown-table :where(td, th) + :where(td, th) { border-inline-start: 1px solid var(--arca-markdown-line, currentColor); }
+.arca-markdown-table [data-align="left"] { text-align: left; }
+.arca-markdown-table [data-align="center"] { text-align: center; }
+.arca-markdown-table [data-align="right"] { text-align: right; }
+
+.arca-markdown :where(code) { font-family: var(--arca-markdown-mono, monospace); }
+.arca-markdown :where(:not(pre) > code, .arca-markdown-code) { background: var(--arca-markdown-surface, transparent); }
+
+.arca-markdown-code-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.4em 0.625em;
+  border-radius: 0.5em 0.5em 0 0;
+  background: var(--arca-markdown-header, transparent);
+  color: var(--arca-markdown-dim, inherit);
+  font: 0.875em var(--arca-markdown-mono, monospace);
+  user-select: none;
+}
+
+.arca-markdown-code-header button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.arca-markdown-code pre {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.625em;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.arca-markdown mark {
+  background: var(--arca-markdown-highlight, transparent);
+  color: var(--arca-markdown-highlight-ink, inherit);
+  text-decoration: underline dotted;
+}
+
+.arca-markdown-compact {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
