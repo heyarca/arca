@@ -72,9 +72,9 @@ impl Lifecycle {
         let next = match (self.phase, event) {
             (Idle | Paused, Start) => Starting,
             (Starting | Recovering, Open) => Recording,
-            (Recording | Recovering, Pause) => Paused,
-            (Idle | Recording, Recover) => Recovering,
-            (Recording | Paused | Recovering, Stop) => Stopping,
+            (Starting | Recording | Recovering, Pause) => Paused,
+            (Idle | Starting | Recording | Paused | Recovering | Stopping, Recover) => Recovering,
+            (Starting | Recording | Paused | Recovering, Stop) => Stopping,
             (Stopping, Finish) => Finished,
             (Starting | Recording | Paused | Stopping | Recovering, Fail) => Failed,
             (phase, event) => {

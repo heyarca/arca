@@ -5,6 +5,7 @@ mod lifecycle;
 mod parts;
 mod pcm;
 mod recording;
+mod session_fs;
 mod source;
 
 #[cfg(target_os = "macos")]
@@ -17,6 +18,6 @@ pub use parts::{
 pub use pcm::SAMPLE_RATE;
 pub use recording::Recording;
 pub use source::{
-    AudioSource, Clock, MicrophoneSource, MonotonicClock, PcmPacket, SourceEvent,
+    AudioSource, CaptureGate, Clock, MicrophoneSource, MonotonicClock, PcmPacket, SourceEvent,
     SystemAudioSource, fake,
 };

@@ -7,43 +7,46 @@ mod tap;
 pub use microphone::CpalMicrophone;
 pub use tap::CoreAudioSystemAudio;
 
-use crate::{PcmPacket, SourceEvent};
+use crate::{CaptureGate, PcmPacket, SourceEvent};
+use std::cell::Cell;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
 const QUEUE_PACKETS: usize = 32;
 const ROUTE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+const LIVE: u8 = 0;
+const LOST: u8 = 1;
+const CHANGED: u8 = 2;
 
 struct PacketQueue {
     packets: Receiver<PcmPacket>,
-    failed: Arc<AtomicBool>,
-    changed: Arc<AtomicBool>,
+    status: Arc<AtomicU8>,
+    reported: Cell<bool>,
 }
 
 #[derive(Clone)]
 struct PacketWriter {
     packets: SyncSender<PcmPacket>,
-    failed: Arc<AtomicBool>,
-    changed: Arc<AtomicBool>,
+    status: Arc<AtomicU8>,
+    gate: CaptureGate,
 }
 
 impl PacketQueue {
-    fn new() -> (Self, PacketWriter) {
+    fn new(gate: CaptureGate) -> (Self, PacketWriter) {
         let (tx, rx) = mpsc::sync_channel(QUEUE_PACKETS);
-        let failed = Arc::new(AtomicBool::new(false));
-        let changed = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(AtomicU8::new(LIVE));
         (
             Self {
                 packets: rx,
-                failed: failed.clone(),
-                changed: changed.clone(),
+                status: status.clone(),
+                reported: Cell::new(false),
             },
             PacketWriter {
                 packets: tx,
-                failed,
-                changed,
+                status,
+                gate,
             },
         )
     }
@@ -52,22 +55,156 @@ impl PacketQueue {
         if let Ok(packet) = self.packets.try_recv() {
             return Ok(Some(SourceEvent::Pcm(packet)));
         }
-        if self.failed.swap(false, Ordering::Relaxed) {
-            return Err(io::Error::other(
-                "Audio callback failed or the capture queue overflowed",
-            ));
+        let status = self.status.load(Ordering::Acquire);
+        if status == LIVE || self.reported.replace(true) {
+            return Ok(None);
         }
-        Ok(self
-            .changed
-            .swap(false, Ordering::Relaxed)
-            .then_some(SourceEvent::DeviceChanged))
+        // Seeing the latch also makes any earlier enqueue visible. Recheck in
+        // case the final pre-discontinuity packet raced the first try_recv.
+        if let Ok(packet) = self.packets.try_recv() {
+            self.reported.set(false);
+            return Ok(Some(SourceEvent::Pcm(packet)));
+        }
+        if status == LOST {
+            Err(io::Error::other(
+                "Audio callback failed or the capture queue overflowed",
+            ))
+        } else {
+            Ok(Some(SourceEvent::DeviceChanged))
+        }
     }
 }
 
 impl PacketWriter {
+    fn accepting(&self) -> bool {
+        self.gate.is_open() && self.status.load(Ordering::Acquire) == LIVE
+    }
+
+    fn interrupt(&self, reason: u8) {
+        self.gate.close();
+        let _ = self
+            .status
+            .compare_exchange(LIVE, reason, Ordering::AcqRel, Ordering::Acquire);
+    }
+
     fn write(&self, packet: PcmPacket) {
-        if let Err(TrySendError::Full(_)) = self.packets.try_send(packet) {
-            self.failed.store(true, Ordering::Relaxed);
+        if self.accepting()
+            && let Err(TrySendError::Full(_)) = self.packets.try_send(packet)
+        {
+            self.interrupt(LOST);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_keeps_only_the_prefix_before_overflow() {
+        let gate = CaptureGate::default();
+        let (queue, writer) = PacketQueue::new(gate.clone());
+        let packet = || PcmPacket {
+            sample_rate: 16_000,
+            channels: 1,
+            samples: vec![0.0],
+        };
+        for _ in 0..=QUEUE_PACKETS {
+            writer.write(packet());
+        }
+        assert!(queue.read().unwrap().is_none());
+        let (peer, peer_writer) = PacketQueue::new(gate.clone());
+        gate.open();
+        peer_writer.write(packet());
+        for _ in 0..=QUEUE_PACKETS {
+            writer.write(packet());
+        }
+        assert!(matches!(queue.read().unwrap(), Some(SourceEvent::Pcm(_))));
+        writer.write(packet()); // freeing space must not let post-gap PCM through
+        for _ in 1..QUEUE_PACKETS {
+            assert!(matches!(queue.read().unwrap(), Some(SourceEvent::Pcm(_))));
+        }
+        assert!(queue.read().is_err());
+        peer_writer.write(packet()); // the cutoff covers both tracks
+        assert!(matches!(peer.read().unwrap(), Some(SourceEvent::Pcm(_))));
+        assert!(peer.read().unwrap().is_none());
+        writer.write(packet());
+        assert!(queue.read().unwrap().is_none());
+    }
+
+    #[test]
+    fn stopping_after_real_queue_overflow_retains_both_tracks() {
+        use crate::{
+            AudioSource, Channel, MicrophoneSource, Phase, Recording, SystemAudioSource,
+            fake::ManualClock,
+        };
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct QueuedSource {
+            queue: Option<PacketQueue>,
+            writer: Arc<Mutex<Option<PacketWriter>>>,
+        }
+        impl AudioSource for QueuedSource {
+            fn prepare(&mut self, gate: CaptureGate) -> io::Result<()> {
+                let (queue, writer) = PacketQueue::new(gate);
+                self.queue = Some(queue);
+                *self.writer.lock().unwrap() = Some(writer);
+                Ok(())
+            }
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+                self.queue.as_ref().unwrap().read()
+            }
+            fn stop(&mut self) {}
+        }
+        impl MicrophoneSource for QueuedSource {}
+        impl SystemAudioSource for QueuedSource {}
+
+        let parent = tempfile::tempdir().unwrap();
+        let mic = QueuedSource::default();
+        let system = QueuedSource::default();
+        let (mic_writer, system_writer) = (mic.writer.clone(), system.writer.clone());
+        let mut recording = Recording::new(
+            Box::new(mic),
+            Some(Box::new(system)),
+            Box::new(ManualClock::default()),
+        );
+        recording.start(&parent.path().join("overflow")).unwrap();
+        let packet = |n| PcmPacket {
+            sample_rate: crate::SAMPLE_RATE,
+            channels: 1,
+            samples: vec![0.0; n],
+        };
+        system_writer
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .write(packet(1_200));
+        for _ in 0..=QUEUE_PACKETS {
+            mic_writer
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .write(packet(1));
+        }
+        assert!(recording.stop().is_err());
+        assert_eq!(recording.snapshot().phase, Phase::Recovering);
+        let tracks = recording.stop().unwrap();
+        assert_eq!(
+            tracks
+                .files
+                .iter()
+                .map(|f| (f.channel, f.frames))
+                .collect::<Vec<_>>(),
+            [
+                (Channel::Microphone, QUEUE_PACKETS as u64),
+                (Channel::SystemAudio, 1_200),
+            ]
+        );
     }
 }

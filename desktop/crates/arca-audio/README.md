@@ -2,10 +2,19 @@
 
 `Recording` owns one capture on a Rust worker. Construct it with a
 `MicrophoneSource`, optional `SystemAudioSource`, and `Clock`. The worker calls
-`start`, polls regularly, and handles `pause`, `resume`, and `stop`. Native
-callbacks queue PCM; only the worker writes files. `Snapshot` contains phase and
-elapsed time, not audio. Keep the source traits, PCM packets, and file access in
-Rust; publish only status through IPC.
+`start`, polls regularly, and handles `pause`, `resume`, and `stop`. It prepares
+both sources and the files before arming capture. The sources share a gate that
+admits PCM only after both are armed. Only the worker writes files. `Snapshot`
+contains phase and elapsed time, not audio. Keep the source traits, PCM packets,
+and file access in Rust; publish only status through IPC.
+
+The timer starts only when each configured channel has sent frames. Silent
+samples count; empty packets do not. After two seconds without frames from a
+required source, `poll` reports a timeout and leaves prior audio recoverable.
+On callback overflow, admission stops for both tracks and the worker saves each
+queued prefix. An interrupted `poll` or `stop` can return a source error with
+phase `Recovering`; the caller can resume into a new part or call `stop` to save
+what remains. A capture without PCM returns an error and is not published.
 
 ## Recording parts
 
@@ -24,19 +33,23 @@ are never mixed. A route change seals the old part and tries the new route once.
 If opening the new route fails, the worker may retry `resume` or finalize with
 `stop`. Opening a crashed recording does not start either device.
 
-Desktop finalization differs from Swift consolidation: it closes and syncs the
-parts, then atomically creates a `finished` marker. `RecordingArtifacts` lists
-playable files in numeric part order. The parts remain authoritative; stop does
-not duplicate the audio on disk or risk replaying a partly completed merge.
-Track durations are derived from their frames. The live timer uses the monotonic
-clock and excludes pauses and rebinds; after a crash it restarts from recovered
-PCM duration. The caller owns session discovery and enforces one writer per
-recording directory.
+Desktop finalization differs from Swift consolidation: it syncs retained PCM
+and directories, writes and syncs a versioned marker, renames it to `finished`,
+then syncs the recording directory again. Reopening checks the marker and PCM.
+`RecordingArtifacts` lists playable files in numeric part order. The parts
+remain authoritative, so stop does not duplicate audio or risk replaying a partly
+completed merge. Recovery adds the longest channel in each sequential part;
+per-track durations remain independent. The live timer excludes pauses and
+rebinds. The caller supplies a trusted parent directory and enforces one writer
+per recording. Recovery does not follow session, part, or track symlinks and
+refuses multiply linked files.
 
-Microphone maps to Me and system audio maps to Other. `label_utterance` emits one
-label for each identified utterance and prefers the direct system copy when both
-channels heard it. Matching transcripts across channels belongs to P3b; the
-capture stage preserves both tracks and does not guess which audio is echo.
+Microphone maps to Me and system audio maps to Other. `label_utterance` accepts
+an already matched utterance pair and prefers the direct system copy. Capture
+preserves both tracks and does not infer acoustic echo. The helper test does not
+verify deduplication at storage or display. P3b must use stable utterance
+identity to save and emit one item for matched copies, including delayed updates
+and replay, without dropping distinct concurrent speech.
 
 ## macOS binding spike
 
