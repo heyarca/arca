@@ -46,7 +46,7 @@ function resolvePoint(root: Element, node: Node, offset: number, forward: boolea
   if (enclosingRun) {
     const run = mountedRuns.get(enclosingRun);
     if (!run) return null;
-    const prefix = node.ownerDocument!.createRange();
+    const prefix = root.ownerDocument.createRange();
     prefix.selectNodeContents(enclosingRun);
     prefix.setEnd(node, offset);
     return { element: enclosingRun, run, offset: prefix.toString().length };
@@ -118,6 +118,31 @@ function domPoint(element: Element, offset: number) {
     offset -= node.length;
   }
   return null;
+}
+
+export function captureSelection(root: HTMLElement, mapping: CanonicalMapping) {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection?.anchorNode || !root.contains(selection.anchorNode)) return null;
+  const resolved = resolveSelection(selection);
+  if (resolved?.mounted.mapping !== mapping) return null;
+  const range = selection.getRangeAt(0);
+  const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  return { ...resolved, backwards };
+}
+
+export function restoreSelection(root: HTMLElement, snapshot: NonNullable<ReturnType<typeof captureSelection>>) {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection || mountedRoots.get(root) !== snapshot.mounted ||
+      !root.contains(snapshot.start.element) || !root.contains(snapshot.end.element)) return;
+  const current = resolveSelection(selection);
+  if (current?.start.element === snapshot.start.element && current.end.element === snapshot.end.element &&
+      current.start.offset === snapshot.start.offset && current.end.offset === snapshot.end.offset) return;
+
+  const start = domPoint(snapshot.start.element, snapshot.start.offset);
+  const end = domPoint(snapshot.end.element, snapshot.end.offset);
+  if (!start || !end) return;
+  const [anchor, focus] = snapshot.backwards ? [end, start] : [start, end];
+  selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
 }
 
 /** The root disambiguates multiple mounted views of the same revision. */

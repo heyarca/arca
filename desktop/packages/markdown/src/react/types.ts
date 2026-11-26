@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import type { CanonicalMapping, ExternalMarkdownLink } from "../core/index.js";
+import type { CanonicalMapping, ExternalMarkdownLink, ProjectionKey } from "../core/index.js";
 
 export interface RenderLabels {
   readonly copy: string;
@@ -24,6 +24,7 @@ export interface RenderHooks {
   /** Supply a bound mapping only for the displayed committed revision. */
   readonly mapping?: CanonicalMapping;
   readonly highlights?: {
+    readonly key: ProjectionKey;
     readonly items: readonly StoredHighlight[];
     readonly label: (count: number) => string;
   };

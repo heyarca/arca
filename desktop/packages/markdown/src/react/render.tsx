@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo } from "react";
+import { Fragment, useCallback, useMemo, useRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { projectVariant } from "../core/index.js";
 import type {
@@ -6,6 +6,7 @@ import type {
 } from "../core/index.js";
 import { projectMarks, SelectableRun } from "./highlight.js";
 import { MarkdownLink } from "./link.js";
+import { PreserveSelection } from "./preserve-selection.js";
 import { ScrollRegion } from "./scroll-region.js";
 import { mountedRoots } from "./selection.js";
 import type { RenderHooks } from "./types.js";
@@ -21,13 +22,16 @@ function Markdown({ document, variant, hooks }: {
 }) {
   const projection = useMemo(() => projectVariant(document, variant), [document, variant]);
   const { rootRef, mapping, highlights } = hooks;
+  const internalRoot = useRef<HTMLDivElement>(null);
   const marks = useMemo(() => projection.kind !== "compact" && mapping && highlights
     ? projectMarks(mapping, highlights) : null, [projection.kind, mapping, highlights]);
   const ref = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
+    internalRoot.current = element;
     if (rootRef) rootRef.current = element;
     if (variant !== "compact") mountedRoots.set(element, { document, mapping });
     return () => {
+      internalRoot.current = null;
       if (rootRef?.current === element) rootRef.current = null;
       mountedRoots.delete(element);
     };
@@ -141,9 +145,11 @@ function Markdown({ document, variant, hooks }: {
   }
 
   return (
-    <div ref={ref} data-markdown-root="" className={`arca-markdown arca-markdown-${projection.kind}`} lang={hooks.lang}>
-      {projection.kind === "compact" ? projection.text : blocks(projection.blocks)}
-    </div>
+    <PreserveSelection root={internalRoot} mapping={mapping} marks={marks}>
+      <div ref={ref} data-markdown-root="" className={`arca-markdown arca-markdown-${projection.kind}`} lang={hooks.lang}>
+        {projection.kind === "compact" ? projection.text : blocks(projection.blocks)}
+      </div>
+    </PreserveSelection>
   );
 }
 

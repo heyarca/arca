@@ -31,9 +31,9 @@ export function MarkdownLink({ target, open, children }: {
         cancel(event);
         if (event.button === 0 && !modified(event)) {
           const selection = event.currentTarget.ownerDocument.getSelection();
-          if (!selection || selection.isCollapsed || !selection.containsNode(event.currentTarget, true)) {
-            void open(allowed.url, allowed.kind);
-          }
+          const isSelecting = selection && selection.rangeCount > 0 && !selection.isCollapsed &&
+            selection.getRangeAt(0).intersectsNode(event.currentTarget);
+          if (!isSelecting) void open(allowed.url, allowed.kind);
         }
       }}
       onAuxClick={cancel}

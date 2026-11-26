@@ -10,9 +10,14 @@ interface RunMarks {
 }
 
 export function projectMarks(mapping: CanonicalMapping, highlights: NonNullable<RenderHooks["highlights"]>) {
-  const runs = new Map(mapping.projection.runs.map(({ run }) => [run.id, run]));
   const marks = new Map<string, RunMarks>();
+  const key = mapping.projection.key;
+  const scope = highlights.key;
+  if (key.profile !== scope.profile || key.collection !== scope.collection || key.thread !== scope.thread ||
+      key.message !== scope.message || key.sourceRevision !== scope.sourceRevision ||
+      key.projectionVersion !== scope.projectionVersion) return marks;
 
+  const runs = new Map(mapping.projection.runs.map(({ run }) => [run.id, run]));
   for (const { start, end, quote } of highlights.items) {
     const span = verifyCanonicalSpan(start, end, quote, mapping);
     if (!span) continue;
@@ -38,24 +43,22 @@ export function SelectableRun({ run, marks, label }: {
     return () => { mountedRuns.delete(element); };
   }, [run]);
 
-  const ranges = marks?.run === run ? marks.ranges : [];
+  if (!label || marks?.run !== run) return <span ref={ref} data-markdown-run={run.id}>{run.text}</span>;
+
   const edges = new Map([[0, 0], [run.text.length, 0]]);
-  for (const { start, end } of ranges) {
+  for (const { start, end } of marks.ranges) {
     edges.set(start, (edges.get(start) ?? 0) + 1);
     edges.set(end, (edges.get(end) ?? 0) - 1);
   }
   const offsets = [...edges.keys()].sort((a, b) => a - b);
   let count = 0;
-  return (
-    <span ref={ref} data-markdown-run={run.id}>
-      {ranges.length === 0 || !label ? run.text : offsets.slice(1).map((end, index) => {
-        const start = offsets[index]!;
-        count += edges.get(start) ?? 0;
-        const text = run.text.slice(start, end);
-        return count > 0 ? (
-          <mark key={start} role="group" aria-label={label(count)}>{text}</mark>
-        ) : text;
-      })}
-    </span>
-  );
+  let start = 0;
+  const children = offsets.slice(1).map((end) => {
+    count += edges.get(start) ?? 0;
+    const text = run.text.slice(start, end);
+    const key = start;
+    start = end;
+    return count > 0 ? <mark key={key} role="group" aria-label={label(count)}>{text}</mark> : text;
+  });
+  return <span ref={ref} data-markdown-run={run.id}>{children}</span>;
 }

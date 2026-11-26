@@ -80,7 +80,7 @@
 
 .arca-markdown-table table {
   inline-size: 100%;
-  min-inline-size: calc(var(--arca-markdown-columns) * 6.25rem);
+  min-inline-size: calc(var(--arca-markdown-columns) * 6.25em);
   border-spacing: 0;
   table-layout: fixed;
   font-size: inherit;
