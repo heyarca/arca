@@ -2,26 +2,30 @@
 //! auth secret is not part of the file; it is read from the macOS Keychain (see
 //! `crate::secret`).
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use arca_harness_http::ensure_loopback;
+use arca_harness_api::DEFAULT_SOCKET_PATH;
 use arca_t3::RuntimeMode;
 use serde::Deserialize;
 use url::Url;
 
 use crate::Error;
 
-fn default_bind() -> SocketAddr {
-    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 4733)
+/// `$HOME` joined with the contract's per-user socket path.
+fn default_socket_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    Path::new(&home).join(DEFAULT_SOCKET_PATH)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DaemonConfig {
     pub database_path: PathBuf,
-    #[serde(default = "default_bind")]
-    pub bind: SocketAddr,
+    /// Canonical origin of the Arca deployment that issued `userId`; served as the
+    /// identity issuer and checked by local clients.
+    pub issuer: String,
+    #[serde(default = "default_socket_path")]
+    pub socket_path: PathBuf,
     pub user_id: String,
     #[serde(default)]
     pub t3: Option<T3Config>,
@@ -93,7 +97,15 @@ impl DaemonConfig {
     }
 
     fn validate(&self) -> Result<(), Error> {
-        ensure_loopback(self.bind).map_err(|error| Error::Config(error.to_string()))?;
+        if self.issuer.trim().is_empty() {
+            return Err(Error::Config("issuer must not be empty".to_owned()));
+        }
+        if !self.socket_path.is_absolute() {
+            return Err(Error::Config(format!(
+                "socketPath must be an absolute path: {}",
+                self.socket_path.display()
+            )));
+        }
         for project in &self.projects {
             if !project.repo_path.is_absolute() {
                 return Err(Error::Config(format!(

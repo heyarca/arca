@@ -1,4 +1,5 @@
 //! An in-process fake T3 Orchestrator V2 WebSocket server for the adapter
+#![allow(dead_code)] // shared by every integration test crate, used unevenly
 //! tests. Frames follow the pinned Effect RPC JSON codec; every payload is
 //! synthetic. Connections are handed to the test in accept order so a
 //! reconnect can be observed as a second `FakeConnection`.
@@ -250,4 +251,93 @@ pub fn runtime_request_event(
         );
     }
     stream_event(sequence, "runtime-request.updated", payload)
+}
+
+/// A raw `runtime-request.updated` frame built from an explicit payload, for
+/// pinned-shape requests that carry no detail fields.
+pub fn runtime_request_payload(sequence: u64, payload: Value) -> Value {
+    stream_event(sequence, "runtime-request.updated", payload)
+}
+
+/// A `snapshot` stream item with an explicit projection.
+pub fn snapshot_frame(sequence: u64, projection: Value) -> Value {
+    serde_json::json!({
+        "kind": "snapshot",
+        "snapshotSequence": sequence,
+        "projection": projection
+    })
+}
+
+/// A server that upgrades the first connection and immediately closes every
+/// later one, the way an expired-ticket endpoint refuses reconnections.
+/// A server that upgrades the first connection and immediately closes every
+/// later connection, the way an expired-ticket endpoint refuses reconnections.
+#[allow(clippy::result_large_err)]
+pub async fn start_ticketless_server() -> FakeT3Server {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback");
+    let address = listener.local_addr().expect("local addr");
+    let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
+    let connections_tx = Arc::new(connections_tx);
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((socket, _)) = listener.accept().await {
+            if first {
+                first = false;
+                let queued_tx = Arc::clone(&connections_tx);
+                tokio::spawn(async move {
+                    let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
+                    let (outgoing_tx, mut outgoing_rx) = mpsc::channel::<String>(64);
+                    let (control_tx, mut control_rx) = mpsc::channel::<()>(4);
+                    let upgraded =
+                        accept_hdr_async(socket, move |_request: &Request, response: Response| {
+                            Ok::<Response, ErrorResponse>(response)
+                        })
+                        .await;
+                    let Ok(websocket) = upgraded else {
+                        return;
+                    };
+                    let (mut sink, mut source) = websocket.split();
+                    let connection = FakeConnection {
+                        incoming: Mutex::new(incoming_rx),
+                        outgoing: outgoing_tx,
+                        control: control_tx,
+                    };
+                    if queued_tx.send(connection).await.is_err() {
+                        return;
+                    }
+                    loop {
+                        tokio::select! {
+                            outgoing = outgoing_rx.recv() => match outgoing {
+                                Some(text) => {
+                                    if sink.send(Message::Text(text.into())).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                None => return,
+                            },
+                            _control = control_rx.recv() => return,
+                            incoming = source.next() => match incoming {
+                                Some(Ok(Message::Text(text))) => {
+                                    if incoming_tx.send(text.to_string()).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                Some(Ok(_)) => continue,
+                                _ => return,
+                            },
+                        }
+                    }
+                });
+            } else {
+                // Refuse the upgrade: drop the socket mid-handshake.
+                drop(socket);
+            }
+        }
+    });
+    FakeT3Server {
+        url: format!("ws://{address}"),
+        connections: Mutex::new(connections_rx),
+    }
 }

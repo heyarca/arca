@@ -15,23 +15,30 @@ maps T3 thread events onto harness updates applied with
   as the initial message and `command_id` as T3's commandId. A retried
   dispatch with a known ledger entry returns the stored thread without a
   second launch, so retries are idempotent.
-- Workspace strategy: `Worktree { baseRef }` from `AuthorizedProject.base_ref`
-  when the policy pinned one, otherwise `Root`. The learned `worktreePath`
-  from the launch projection or thread events is kept in the ledger and used
-  by the approval policy; the repository root is the fallback.
-- The T3 project id, model selection, runtime mode (`approval-required`) and
-  configured build/test commands come from the adapter `ProjectMap`, keyed by
-  the harness project id. An unknown project is rejected.
+- Workspace strategy: always `Worktree { baseRef }` from
+  `AuthorizedProject.base_ref`. A project that pins no base ref is rejected
+  before any T3 traffic; there is no root fallback. The learned
+  `worktreePath` from the launch projection or thread events is kept in the
+  ledger and used by the approval policy; while it is unknown, every request
+  that needs a location declines (the repository root is never used as a
+  sandbox).
+- The T3 project id, model selection, runtime mode and configured build/test
+  commands come from the adapter `ProjectMap`, keyed by the harness project
+  id. An unknown project, an unsupported runtime mode (anything but
+  approval-required) or a missing base ref is rejected before launch.
 - `post_message` dispatches `message.dispatch` with `queue_after_active`; the
   message id derives from the command id, so retries carry the same id.
-- `stop` cancels queued work (`queued-run.cancel` for T3 runs in preparing,
-  queued or starting) or interrupts the active turn (`run.interrupt`); with no
-  known T3 run it reports the stop accepted without sending a command. The
-  receipt alone does not stop the run: terminal evidence arrives as a
-  `Stopped` update (T3 `interrupted` or `cancelled`), which the core maps
-  against the persisted stop intent.
-- `resolve_approval` is a no-op: Arca push and pull request approvals are
-  executed by the Harness executor, never by T3.
+- `stop` cancels exactly a queued T3 run (`queued-run.cancel`, status
+  `queued` only) or interrupts the active run (`run.interrupt` with the
+  queue held). With no stoppable T3 run known, an unmapped thread or a
+  quarantined mapping it fails typed, so the core's stop intent stays
+  pending instead of being consumed silently. The receipt alone does not
+  stop the run: terminal evidence arrives as a `Stopped` update (T3
+  `interrupted` or `cancelled`), which the core maps against the persisted
+  stop intent.
+- `resolve_approval` is a logged no-op keyed by the stable operation command
+  id: Arca push and pull request approvals are executed by the Harness
+  executor, never by T3.
 
 ## Thread following and watermarks
 
@@ -43,16 +50,32 @@ maps T3 thread events onto harness updates applied with
   append diagnostics and deduplicate against the watermark.
 - Every mapped update is applied with
   `SourcePosition { backend_instance, thread_id, sequence }`; the core commits
-  the watermark with the update, so replays deduplicate.
+  the watermark with the update, so replays deduplicate. An event whose
+  header names another thread quarantines the mapping and stops the
+  follower; a storage failure stops the stream at the failing position so
+  the replay re-derives instead of advancing past a loss.
 - Events that map to no update do not advance the stored watermark; after a
   reconnect they replay harmlessly and are dropped or re-derived from the
-  snapshot state.
+  snapshot state. Runtime request answers are recorded as durable intents
+  before they are sent and confirmed after a receipt, so an unconfirmed
+  answer replays on the re-established connection and T3 deduplicates it by
+  command id.
 - On a dropped connection the follower reconnects with a 500 ms backoff that
   doubles up to 10 s and resumes from the watermark. A snapshot item is
-  re-derived from its projection (the highest-ordinal run decides) at the
-  snapshot sequence.
-- The follower stops once a terminal update (`Completed`, `Failed` or
-  `Stopped`) is applied or deduplicated and marks the ledger entry terminal.
+  re-derived from its projection at the snapshot sequence: the
+  highest-ordinal run decides the lifecycle (a terminal status re-derives
+  through running; interrupted and cancelled map to `Stopped`; rolled-back
+  is reconciled, never mapped), pending runtime requests are answered with
+  the same deduplicated command ids, and the run identity is recorded.
+  Re-deriving the terminal state of a queued Arca run needs a core-side
+  snapshot transaction and is reported for reconciliation (see OPEN in the
+  adapter report).
+- A terminal update that was durably consumed marks the ledger entry
+  terminal, but the follower keeps observing the thread: queued follow-ups
+  must stay observed, and a delivered follow-up (`post_message`) always
+  re-arms the follower after a restart.
+- With a non-renewable websocket ticket, a refused reconnect stops the
+  retry loops and surfaces reauthentication instead of spinning.
 
 ## Event mapping
 
@@ -67,8 +90,11 @@ Source of every field: the pinned contract
 | `run.updated` | payload `status: "interrupted"` or `"cancelled"` | `Stopped` |
 | `run.updated` | `preparing`, `queued`, `starting`, `waiting`, `rolled_back` | none |
 | `run.created` | any | none: the harness run is already `queued` |
+
+Run identity is recorded only from `run.*` events; the headers of other
+events never retarget stop or approval decisions.
 | `message.updated` | `role: "assistant"` and `streaming: false` | `AgentMessage { text }` |
-| `turn-item.updated` | `type: "file_change"`, `status: "completed"` | `Diff { files: [DiffFile { path: fileName, additions, deletions, patch: diffStr when at most MAX_PATCH_BYTES }] }` |
+| `turn-item.updated` | `type: "file_change"`, `status: "completed"` | `Diff { files }`: every path from `changes` (the pinned Codex adapter names only the first file in `fileName` and lists the rest in `changes`), each normalized at ingestion into a display path relative to the authorized project root; absolute-out-of-project and escaping paths are omitted, and a diff with no validated path maps to nothing. `additions`/`deletions`/`patch: diffStr when at most MAX_PATCH_BYTES` attach to the file `fileName` names; the rest read 0/0/no-patch, meaning unknown |
 | `turn-item.updated` | `type: "command_execution"`, finished, `input` matches a configured test command | `Tests { passed: 1 or 0, failed: 0 or 1, summary: output head, exit code, or "output withheld" }` |
 | `turn-item.updated` | `type: "command_execution"`, finished, otherwise | `Step { step: Test, status: Succeeded or Failed }` judged by `exitCode` and `outputIndicatesFailure` |
 | `turn-item.updated` | `type: "assistant_message"` | none: `message.updated` is the source of agent text |
@@ -84,24 +110,46 @@ characters.
 
 ## Runtime request approval policy
 
-- Allowed: file reads and file changes whose paths all stay inside the run
-  worktree (relative paths resolve inside it), and command or permission
-  requests whose trimmed command text exactly matches one configured
-  build/test command.
-- Denied: everything else, including paths outside the worktree, arbitrary
-  shell, network commands, git credentials, MCP elicitation, user input,
-  auth refresh, dynamic tool calls and unknown kinds.
+The pinned runtime request payload names an id, kind, status and response
+capability but no targets or command, so a real Codex approval carries no
+readable target and declines. Decisions use only what the payload proves:
+
+- Allowed: file reads and file changes with a complete, readable, non-empty
+  set of absolute target paths that all stay lexically inside the known run
+  worktree, and command requests whose exact trimmed command text matches
+  one configured build/test command while a worktree is known.
+- Denied: requests whose target entries are malformed or unreadable
+  (a malformed set is never treated as an empty-but-inside set), requests
+  with no targets at all, relative paths (nothing pins their resolution),
+  paths outside the worktree, commands with any other text (flags, env
+  prefixes, shell operators do not match an allowlist entry), permission
+  requests (the payload does not name the capabilities actually requested,
+  so an increase cannot be ruled out), MCP elicitation, user input, auth
+  refresh, dynamic tool calls and unknown kinds. A request is never
+  answered at all when its response capability is missing or not live.
+  Symlink targets, rename endpoints and new-file parents are the executing
+  sandbox's boundary; the adapter enforces the lexical rule only.
 - Answers go out as `runtime-request.respond` with decision `accept` or
   `decline`. The respond command id derives from the request id, so a
   replayed request answers with the same command and T3 deduplicates it.
+  The intent is durable before the send (see following above).
 - Decisions are logged through the `log` facade and produce no harness
-  events.
+  events. Quarantined mappings are never answered.
 
 ## Ledger
 
 `connect(state_dir)` keeps `registry.json`: per harness run the T3 thread id,
-project id, repository root, learned worktree, last seen T3 run id and status,
-and the terminal flag. Writes are atomic (temp file, fsync, rename). Event
+project id, the backend instance that launched it, the repository root (for
+diff-path normalization only), the learned worktree, per-T3-run statuses,
+durable runtime-response intents, and the terminal and quarantined flags.
+Writes are atomic (private temp file, fsync, rename, directory fsync) and
+propagated: a dispatch whose ledger write fails returns no receipt and
+replays. The directory is held under an exclusive `registry.lock` (removed on
+drop; a lock left by a killed process is removed by hand). Any read error
+other than a missing file refuses the open. A ledger entry authorizes work
+only against its launching backend instance; `attach` quarantines entries
+from other instances instead of reusing them, and quarantined mappings are
+never subscribed, dispatched to, messaged, stopped or answered. Event
 watermarks are not stored here; they live in the harness core and are read
 with `HarnessCore::source_watermark`.
 

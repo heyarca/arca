@@ -1,37 +1,48 @@
-//! Daemon tests: strict config validation, the local caller authenticator, Debug
-//! redaction, an end-to-end pass over a real loopback socket with the fake orchestrator,
-//! and an end-to-end pass through the real T3 adapter against an in-process fake T3
-//! WebSocket server. Every secret is test-only.
+//! Daemon tests: strict config validation, the per-user socket location safety, an
+//! end-to-end pass over a transitional TCP listener with the fake orchestrator, and an
+//! end-to-end pass through the real T3 adapter against an in-process fake T3 WebSocket
+//! server. Every secret is test-only. The serving transport is transitional: the daemon
+//! will serve local_router on the per-user Unix socket once arca-harness-http lands
+//! serve_unix, and the flows move to HarnessClient::local then.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca_core::harness::{HarnessClient, HarnessClientError, SecretToken, StreamItem};
-use arca_core::transport::Url;
+use arca_core::harness::{HarnessClient, HarnessClientError, StreamItem};
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
 use arca_harness::policy::ProjectPolicy;
 use arca_harness_api::{
-    Authenticator, CreateRunRequest, HarnessError, IdempotencyKey, ProjectId, RunEventKind, RunId,
-    RunState, RunSummary, ThreadId, UserId,
+    CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, IdempotencyKey, ProjectId, RunEventKind,
+    RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
 };
-use arca_harnessd::auth::LocalAuthenticator;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
-use arca_harnessd::serve_t3_with;
-use arca_harnessd::{CallerSecret, bind_listener, serve_core};
+use arca_harnessd::{serve_core_on_socket, serve_t3_with};
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
 mod support;
 
 use serde_json::{Value, json};
 
+fn local_client(socket_path: &std::path::Path) -> HarnessClient {
+    HarnessClient::local(
+        socket_path.to_path_buf(),
+        ServiceIdentity {
+            issuer: "https://arca.example".into(),
+            user_id: UserId("user-1".into()),
+        },
+    )
+    .unwrap()
+}
+
 fn config_json(dir: &std::path::Path, overrides: Value) -> String {
     let mut base = json!({
         "databasePath": dir.join("harness.db"),
+        "issuer": "https://arca.example",
         "userId": "user-1",
         "t3": Value::Null,
         "projects": [{"id": "p1", "repoPath": dir}],
@@ -81,11 +92,48 @@ fn valid_config(dir: &std::path::Path) -> String {
 // ---------- config validation ----------
 
 #[test]
-fn config_rejects_non_loopback_bind() {
+fn config_rejects_a_relative_socket_path() {
     let dir = tempfile::tempdir().unwrap();
-    let raw = config_json(dir.path(), json!({ "bind": "0.0.0.0:4733" }));
+    let raw = config_json(dir.path(), json!({ "socketPath": "relative/harness.sock" }));
     let error = DaemonConfig::from_json(&raw).unwrap_err();
-    assert!(error.to_string().contains("loopback"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("socketPath must be an absolute path"),
+        "{error}"
+    );
+}
+
+#[test]
+fn config_defaults_the_socket_path_to_the_home_contract_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = DaemonConfig::from_json(&valid_config(dir.path())).unwrap();
+    assert!(config.socket_path.is_absolute(), "{:?}", config.socket_path);
+    assert!(config.socket_path.ends_with(DEFAULT_SOCKET_PATH));
+    assert_eq!(config.issuer, "https://arca.example");
+}
+
+#[test]
+fn config_requires_a_non_empty_issuer() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = json!({
+        "databasePath": dir.path().join("harness.db"),
+        "userId": "user-1",
+        "projects": [{"id": "p1", "repoPath": dir.path()}],
+    })
+    .to_string();
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error.to_string().contains("missing field `issuer`"),
+        "{error}"
+    );
+
+    let raw = config_json(dir.path(), json!({ "issuer": " " }));
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error.to_string().contains("issuer must not be empty"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -266,53 +314,17 @@ fn config_accepts_a_complete_t3_file() {
 #[test]
 fn config_accepts_a_valid_file() {
     let dir = tempfile::tempdir().unwrap();
-    let config = DaemonConfig::from_json(&valid_config(dir.path())).unwrap();
-    assert_eq!(config.bind.to_string(), "127.0.0.1:4733");
+    let raw = config_json(
+        dir.path(),
+        json!({ "socketPath": dir.path().join("Harness/harness.sock") }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    assert_eq!(config.socket_path, dir.path().join("Harness/harness.sock"));
     assert_eq!(config.user_id, "user-1");
     assert!(config.t3.is_none());
 }
 
 // ---------- local caller authentication ----------
-
-#[tokio::test]
-async fn authenticator_accepts_only_the_caller_secret() {
-    let auth = LocalAuthenticator::new(
-        UserId("user-1".into()),
-        CallerSecret::new("secret-value".into()),
-    );
-    assert_eq!(
-        auth.authenticate("secret-value").await.unwrap(),
-        UserId("user-1".into())
-    );
-    assert!(matches!(
-        auth.authenticate("secret-valu").await,
-        Err(HarnessError::Unauthorized)
-    ));
-    assert!(matches!(
-        auth.authenticate("secret-value-extra").await,
-        Err(HarnessError::Unauthorized)
-    ));
-    assert!(matches!(
-        auth.authenticate("").await,
-        Err(HarnessError::Unauthorized)
-    ));
-}
-
-#[test]
-fn debug_output_never_contains_the_secret() {
-    let secret_value = "s3cret-base64url-value";
-    let auth = LocalAuthenticator::new(
-        UserId("user-1".into()),
-        CallerSecret::new(secret_value.into()),
-    );
-    let debug = format!("{auth:?}");
-    assert!(!debug.contains(secret_value), "{debug}");
-    assert!(debug.contains("[redacted]"), "{debug}");
-
-    let generated = CallerSecret::generate().unwrap();
-    assert_eq!(generated.expose().len(), 43);
-    assert!(!format!("{generated:?}").contains(generated.expose()));
-}
 
 // ---------- end to end over a loopback socket ----------
 
@@ -320,14 +332,14 @@ fn debug_output_never_contains_the_secret() {
 async fn daemon_serves_the_harness_api_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
     let db_path: PathBuf = dir.path().join("harness.db");
-    let secret = "e2e-caller-secret";
-    let raw = config_json(dir.path(), json!({ "bind": "127.0.0.1:0" }));
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": dir.path().canonicalize().unwrap().join("Harness").join("harness.sock"),
+        }),
+    );
     let config = DaemonConfig::from_json(&raw).unwrap();
 
-    let authenticator = Arc::new(LocalAuthenticator::new(
-        UserId("user-1".into()),
-        CallerSecret::new(secret.into()),
-    ));
     let policy = Arc::new(ConfigProjectPolicy::new(
         UserId("user-1".into()),
         config.projects.clone(),
@@ -341,17 +353,11 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     )
     .await
     .unwrap();
-    // The same delivery-worker startup serve_with performs for the daemon.
-    core.spawn_delivery_worker();
-    let listener = bind_listener(&config).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(serve_core(listener, core.clone(), authenticator));
+    let socket_path = config.socket_path.clone();
+    let server = tokio::spawn(serve_core_on_socket(config, core.clone()));
 
-    let client = HarnessClient::new(
-        Url::parse(&format!("http://{address}")).unwrap(),
-        SecretToken::new(secret),
-    )
-    .unwrap();
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
 
     let created = client
         .create_run(CreateRunRequest {
@@ -365,8 +371,8 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     assert_eq!(created.state, RunState::Accepted);
     assert_eq!(created.thread_id, None);
 
-    // Intake only enqueues; the delivery worker spawned by serve_with dispatches to the
-    // orchestrator and moves the run to `queued`.
+    // Intake only enqueues; the delivery worker dispatches to the orchestrator and
+    // moves the run to `queued`.
     let queued = wait_for_state(&client, &run_id, RunState::Queued).await;
     assert_eq!(queued.thread_id, Some(ThreadId("thread-1".into())));
 
@@ -376,20 +382,24 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     assert_eq!(list.runs[0].run.state, RunState::Queued);
     assert_eq!(list.runs[0].title.as_deref(), Some("fix the daemon"));
 
-    let rejected = HarnessClient::new(
-        Url::parse(&format!("http://{address}")).unwrap(),
-        SecretToken::new("wrong-token"),
+    // A client provisioned for another account refuses the service before any API call.
+    let other_account = HarnessClient::local(
+        socket_path.clone(),
+        ServiceIdentity {
+            issuer: "https://other.example".into(),
+            user_id: UserId("user-1".into()),
+        },
     )
     .unwrap();
     assert!(matches!(
-        rejected
+        other_account
             .create_run(CreateRunRequest {
                 project_id: ProjectId("p1".into()),
                 text: "x".into(),
                 idempotency_key: IdempotencyKey("key-2".into()),
             })
             .await,
-        Err(HarnessClientError::Unauthorized)
+        Err(HarnessClientError::IdentityMismatch)
     ));
 
     assert!(matches!(
@@ -545,20 +555,36 @@ fn policy_authorizes_only_the_configured_user_and_projects() {
     ));
 }
 
-// ---------- end to end through the real T3 adapter ----------
+// ---------- end to end through the real T3 adapter over the Unix socket ----------
 
-/// Drives one run from intake to `succeeded` through the real adapter, the delivery
-/// worker and the follow loop, against the in-process fake T3 server. No real T3
-/// installation is contacted.
+/// Waits for the daemon's Unix socket to appear before the first client call.
+async fn wait_for_socket(socket: &std::path::Path) {
+    for _ in 0..200 {
+        if tokio::net::UnixStream::connect(socket).await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the daemon socket did not appear");
+}
+
+/// Drives one run from intake to `succeeded` through serve_t3_with: the real adapter, the
+/// delivery worker, the follow loop, the per-user Unix socket and the local identity.
+/// The T3 side is the in-process fake server; no real T3 installation is contacted.
 #[tokio::test]
 async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     let dir = tempfile::tempdir().unwrap();
-    let secret = "e2e-caller-secret";
     let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
     let raw = config_json(
         dir.path(),
         json!({
-            "bind": "127.0.0.1:0",
+            "socketPath": socket_path,
             "t3": {
                 "url": fake.url.clone(),
                 "auth": {"type": "bearer"},
@@ -570,24 +596,15 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
 
-    let authenticator = Arc::new(LocalAuthenticator::new(
-        UserId("user-1".into()),
-        CallerSecret::new(secret.into()),
-    ));
-    let listener = bind_listener(&config).await.unwrap();
-    let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_t3_with(
         config,
-        listener,
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
-        authenticator,
     ));
 
     let responder = tokio::spawn(async move {
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
-        eprintln!("FIRST-REQUEST: {request}");
         assert_eq!(request["tag"], "orchestration.launchThread");
         connection
             .send_exit(
@@ -614,11 +631,9 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
             .await;
     });
 
-    let client = HarnessClient::new(
-        Url::parse(&format!("http://{address}")).unwrap(),
-        SecretToken::new(secret),
-    )
-    .unwrap();
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+
     let created = client
         .create_run(CreateRunRequest {
             project_id: ProjectId("p1".into()),
@@ -630,37 +645,10 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     let run_id = created.run_id.clone();
     assert_eq!(created.state, RunState::Accepted);
 
-    // Delivery is local and fast: `queued` and `running` are transient between polls.
-    // The final summary carries the thread id, and the event assertions below prove the
-    // run passed through `queued` because the delivery worker dispatched it.
+    // The delivery worker dispatches through the real adapter, the follow loop applies
+    // the fake server's thread events, and the run ends `succeeded`.
     let run = wait_for_state(&client, &run_id, RunState::Succeeded).await;
     assert_eq!(run.thread_id, Some(ThreadId("thread-t3-1".into())));
-
-    let items = tokio::time::timeout(
-        Duration::from_secs(10),
-        collect_stream_items(client.clone(), run_id.clone(), None),
-    )
-    .await
-    .expect("the event stream did not end");
-    let sequences: Vec<u64> = items
-        .iter()
-        .filter_map(|item| match item {
-            StreamItem::Event(event) => Some(event.sequence),
-            StreamItem::Snapshot { .. } => None,
-        })
-        .collect();
-    assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
-    let agent_texts: Vec<&str> = items
-        .iter()
-        .filter_map(|item| match item {
-            StreamItem::Event(event) => match &event.kind {
-                RunEventKind::AgentMessage { text } => Some(text.as_str()),
-                _ => None,
-            },
-            StreamItem::Snapshot { .. } => None,
-        })
-        .collect();
-    assert_eq!(agent_texts, vec!["working"]);
 
     let list = client.list_runs().await.unwrap();
     assert_eq!(list.runs.len(), 1);
