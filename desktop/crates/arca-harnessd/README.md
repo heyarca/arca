@@ -49,9 +49,12 @@ WAL database.
   creates it and keeps its ledger (`registry.json`) there.
 - While `t3` is configured, every project must carry `t3ProjectId`, `model`,
   `runtimeMode` and `baseRef`. `runtimeMode` must be `approval-required` (the adapter
-  launches no other mode); `baseRef` is the non-empty ref every per-run worktree starts
-  from; `testCommands` defaults to empty. When `t3` is `null`, projects must not carry any
-  t3 field, and the daemon refuses to start: there is no orchestrator without T3.
+  launches no other mode). `baseRef` is a non-empty ref in the repository; authorization
+  resolves it to the commit it names at intake time (`git rev-parse` in the repository,
+  no network) and pins that commit for the run, so a moving branch cannot change an
+  accepted run's base. `testCommands` defaults to empty. When `t3` is `null`, projects
+  must not carry any t3 field, and the daemon refuses to start: there is no orchestrator
+  without T3.
 - The T3 auth secret is not in the file: it is read from the macOS Keychain, service
   `com.thezone.arca.harnessd.t3`, account = `userId` (created when missing), and sent as
   the configured auth type.
@@ -75,7 +78,10 @@ cargo run -p arca-harnessd -- --config /path/to/harnessd.json
 ```
 
 A second daemon started against the same config refuses before it opens or recovers the
-database: only one harness may serve a socket path.
+database: only one harness may serve a socket path. Independently of that socket check,
+the daemon takes an exclusive advisory lock on `<databasePath>.lock` before it opens the
+database and holds it for its lifetime, so two processes can never open the database for
+writing even if the socket check races.
 
 Startup lines go to stderr. The daemon spawns the core's delivery worker after open:
 dispatch, messages, stops and approval resolutions are delivered from the outbox,
