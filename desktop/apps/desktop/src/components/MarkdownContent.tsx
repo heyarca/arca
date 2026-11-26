@@ -1,14 +1,40 @@
-import type { ReactNode, Ref } from "react";
+import { parse } from "@arca/markdown/core";
+import type { MarkdownVariant } from "@arca/markdown/core";
+import { render } from "@arca/markdown/react";
+import "@arca/markdown/react/style.css";
+import { useMemo, useState } from "react";
+import type { RefObject } from "react";
 import type { DesktopData } from "../data/contract";
+import type { StringKey } from "../strings/catalog";
+import { useLanguage } from "../strings/language";
 
-type Variant = "chat" | "wiki" | "compact";
-
-// Until the Markdown workspace package is integrated, render its source as inert text.
-export function MarkdownContent({ source, variant, rootRef }: {
+export function MarkdownContent({ source, variant, rootRef, data }: {
   source: string;
-  variant: Variant;
+  variant: MarkdownVariant;
   data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
-  rootRef?: Ref<HTMLDivElement>;
-}): ReactNode {
-  return <div className={`markdown markdown-${variant} markdown-source`} ref={rootRef}>{source}</div>;
+  rootRef?: RefObject<HTMLDivElement | null>;
+}) {
+  const { lang, t } = useLanguage();
+  const document = useMemo(() => parse(source, { profile: "arca" }), [source]);
+  const [error, setError] = useState<StringKey | null>(null);
+  const run = async (action: () => Promise<void>, failure: StringKey) => {
+    setError(null);
+    try { await action(); }
+    catch { setError(failure); }
+  };
+
+  return (
+    <>
+      {render(document, variant, {
+        lang, rootRef,
+        labels: {
+          copy: t("copyCode"), table: t("table"), code: t("code"),
+          checkedTask: t("checked"), uncheckedTask: t("unchecked"),
+        },
+        onCopyCode: (payload) => run(() => data.copyMarkdownCode(payload), "copyError"),
+        onOpenLink: (url) => run(() => data.openMarkdownLink(url), "linkError"),
+      })}
+      {error && <p role="alert">{t(error)}</p>}
+    </>
+  );
 }
