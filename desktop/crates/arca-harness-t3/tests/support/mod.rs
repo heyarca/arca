@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::ErrorResponse;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::handshake::server::Response;
+use tokio_tungstenite::tungstenite::http::StatusCode;
 
 /// The thread and run ids of the one synthetic run most tests drive.
 pub const SYNTHETIC_THREAD: &str = "thread-synthetic-1";
@@ -178,6 +179,15 @@ pub fn chunk(request_id: &str, values: Vec<Value>) -> Value {
     serde_json::json!({"_tag": "Chunk", "requestId": request_id, "values": values})
 }
 
+/// The `synchronized` marker the server appends to a replay when the
+/// subscription requested a completion marker.
+pub fn synchronized(request_id: &str) -> Value {
+    chunk(
+        request_id,
+        vec![serde_json::json!({"kind": "synchronized"})],
+    )
+}
+
 /// The `OrchestrationV2ThreadLaunchResult` of a synthetic launch.
 pub fn launch_result(thread_id: &str) -> Value {
     serde_json::json!({
@@ -280,11 +290,11 @@ pub async fn start_ticketless_server() -> FakeT3Server {
     let address = listener.local_addr().expect("local addr");
     let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
     let connections_tx = Arc::new(connections_tx);
+    let first_connection = Arc::new(std::sync::atomic::AtomicBool::new(true));
     tokio::spawn(async move {
-        let mut first = true;
         while let Ok((socket, _)) = listener.accept().await {
-            if first {
-                first = false;
+            let authenticated = first_connection.swap(false, std::sync::atomic::Ordering::SeqCst);
+            if authenticated {
                 let queued_tx = Arc::clone(&connections_tx);
                 tokio::spawn(async move {
                     let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
@@ -331,8 +341,23 @@ pub async fn start_ticketless_server() -> FakeT3Server {
                     }
                 });
             } else {
-                // Refuse the upgrade: drop the socket mid-handshake.
-                drop(socket);
+                // Refuse the upgrade the way an expired ticket is refused:
+                // an HTTP 401 response, then no socket.
+                let _ = accept_hdr_async(
+                    socket,
+                    move |request: &Request,
+                          _response: Response|
+                          -> Result<
+                        Response,
+                        tokio_tungstenite::tungstenite::http::Response<Option<String>>,
+                    > {
+                        let _ = request;
+                        let mut refused = tokio_tungstenite::tungstenite::http::Response::new(None);
+                        *refused.status_mut() = StatusCode::UNAUTHORIZED;
+                        Err(refused)
+                    },
+                )
+                .await;
             }
         }
     });

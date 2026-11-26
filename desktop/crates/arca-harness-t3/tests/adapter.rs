@@ -53,6 +53,7 @@ const STEPS: usize = 240;
 
 struct FixedPolicy {
     repo_root: PathBuf,
+    base_ref: Option<String>,
 }
 
 impl ProjectPolicy for FixedPolicy {
@@ -64,7 +65,7 @@ impl ProjectPolicy for FixedPolicy {
         Ok(AuthorizedProject {
             id: project.clone(),
             repo_path: self.repo_root.clone(),
-            base_ref: Some("main".to_owned()),
+            base_ref: self.base_ref.clone(),
         })
     }
 }
@@ -118,6 +119,7 @@ async fn open_core(
         )),
         Arc::new(FixedPolicy {
             repo_root: dir.path().join("repo"),
+            base_ref: Some("9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5".to_owned()),
         }),
     )
     .await
@@ -223,7 +225,10 @@ async fn dispatch_launches_a_thread_and_the_run_reaches_queued() {
     let launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
     assert_eq!(launch["payload"]["projectId"], "t3-project-1");
     assert_eq!(launch["payload"]["workspaceStrategy"]["type"], "worktree");
-    assert_eq!(launch["payload"]["workspaceStrategy"]["baseRef"], "main");
+    assert_eq!(
+        launch["payload"]["workspaceStrategy"]["baseRef"],
+        "9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5"
+    );
     assert_eq!(launch["payload"]["runtimeMode"], "approval-required");
     assert_eq!(
         launch["payload"]["initialMessage"]["text"],
@@ -642,7 +647,7 @@ async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
 
     for (expected_request, expected_decision) in [
         ("req-outside", "decline"),
-        ("req-inside", "accept"),
+        ("req-inside", "decline"),
         ("req-cargo", "decline"),
         ("req-shell", "decline"),
     ] {

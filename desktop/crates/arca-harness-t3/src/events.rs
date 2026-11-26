@@ -23,20 +23,21 @@ pub const FAILED_RUN_CODE: &str = "runFailed";
 pub const FAILED_RUN_MESSAGE: &str = "the T3 run reported status failed";
 
 /// Maps one T3 domain event against the project's configured build/test
-/// commands and the authorized project root. `test_commands` decides whether
-/// a finished `command_execution` turn item is a `Tests` result or a plain
-/// `Step`; `project_root` validates every diff path into a relative display
-/// path, and a diff whose paths all fail validation maps to nothing.
+/// commands and the normalization root. `test_commands` decides whether a
+/// finished `command_execution` turn item is a `Tests` result or a plain
+/// `Step`; the root (the verified run worktree) validates every diff path
+/// into a relative display path, and a diff whose paths all fail validation
+/// maps to nothing.
 pub fn map_event(
     event: &DomainEvent,
     test_commands: &[String],
-    project_root: Option<&Path>,
+    worktree_root: Option<&Path>,
 ) -> Vec<OrchestratorUpdate> {
     let payload = &event.payload;
     match event.event_type.as_str() {
         "run.updated" => map_run_updated(payload),
         "message.updated" => map_message(payload),
-        "turn-item.updated" => map_turn_item(payload, test_commands, project_root),
+        "turn-item.updated" => map_turn_item(payload, test_commands, worktree_root),
         _ => Vec::new(),
     }
 }
@@ -101,13 +102,17 @@ pub fn worktree_from_value(value: &Value) -> Option<PathBuf> {
     }
 }
 
-/// What a snapshot re-derives: replacement state for the run, plus the
-/// pending runtime requests the projection still carries.
+/// What a snapshot re-derives: replacement state for the run, the full run
+/// status set it carries, the thread identity to validate, and the pending
+/// runtime requests the projection still carries.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SnapshotReconciliation {
     pub updates: Vec<OrchestratorUpdate>,
+    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     pub run_id: Option<String>,
     pub run_status: Option<String>,
+    pub runs: Vec<(String, String)>,
     pub pending_requests: Vec<Value>,
 }
 
@@ -155,6 +160,19 @@ pub fn reconcile_snapshot(projection: &Value) -> SnapshotReconciliation {
             _ => {}
         }
     }
+    let runs = projection
+        .get("runs")
+        .and_then(Value::as_array)
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|run| {
+                    let id = run.get("id").and_then(Value::as_str)?;
+                    let status = run.get("status").and_then(Value::as_str)?;
+                    Some((id.to_owned(), status.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let pending_requests = projection
         .get("runtimeRequests")
         .and_then(Value::as_array)
@@ -166,10 +184,23 @@ pub fn reconcile_snapshot(projection: &Value) -> SnapshotReconciliation {
                 .collect()
         })
         .unwrap_or_default();
+    let thread_id = projection
+        .get("thread")
+        .and_then(|thread| thread.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let project_id = projection
+        .get("thread")
+        .and_then(|thread| thread.get("projectId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     SnapshotReconciliation {
         updates,
+        thread_id,
+        project_id,
         run_id,
         run_status,
+        runs,
         pending_requests,
     }
 }
@@ -203,7 +234,7 @@ fn map_message(payload: &Value) -> Vec<OrchestratorUpdate> {
 fn map_turn_item(
     payload: &Value,
     test_commands: &[String],
-    project_root: Option<&Path>,
+    worktree_root: Option<&Path>,
 ) -> Vec<OrchestratorUpdate> {
     let item_type = payload
         .get("type")
@@ -214,7 +245,7 @@ fn map_turn_item(
         .and_then(Value::as_str)
         .unwrap_or_default();
     match (item_type, status) {
-        ("file_change", "completed") => match file_change_diff(payload, project_root) {
+        ("file_change", "completed") => match file_change_diff(payload, worktree_root) {
             Some(diff) => vec![diff],
             None => Vec::new(),
         },
@@ -237,8 +268,8 @@ fn failed_run() -> OrchestratorUpdate {
 /// the subscription projection can strip diff bodies, so per-file patch and
 /// counts are attached only when the item carries them, and a file without
 /// readable metrics is still listed.
-fn file_change_diff(payload: &Value, project_root: Option<&Path>) -> Option<OrchestratorUpdate> {
-    let root = project_root?;
+fn file_change_diff(payload: &Value, worktree_root: Option<&Path>) -> Option<OrchestratorUpdate> {
+    let root = worktree_root?;
     let primary_raw = payload
         .get("fileName")
         .and_then(Value::as_str)
@@ -650,6 +681,7 @@ mod tests {
         assert_eq!(reconciliation.updates, vec![OrchestratorUpdate::Started]);
         assert_eq!(reconciliation.run_id.as_deref(), Some("run-2"));
         assert_eq!(reconciliation.run_status.as_deref(), Some("running"));
+        assert_eq!(reconciliation.runs.len(), 2);
         assert_eq!(reconciliation.pending_requests.len(), 1);
         assert_eq!(
             worktree_from_value(&projection),
@@ -673,6 +705,7 @@ mod tests {
         let reconciliation = reconcile_snapshot(&empty);
         assert!(reconciliation.updates.is_empty());
         assert_eq!(reconciliation.run_id, None);
+        assert_eq!(reconciliation.runs, Vec::new());
         assert!(reconciliation.pending_requests.is_empty());
     }
 
