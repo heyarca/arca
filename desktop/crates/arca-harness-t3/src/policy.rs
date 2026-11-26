@@ -113,31 +113,16 @@ pub fn extract_runtime_request(payload: &Value) -> Option<RuntimeRequestInfo> {
 fn extract_paths(payload: &Value) -> Option<Vec<PathBuf>> {
     let mut paths = Vec::new();
     if let Some(single) = payload.get("path") {
-        let Some(text) = single.as_str() else {
-            return None;
-        };
-        paths.push(PathBuf::from(text));
+        paths.push(PathBuf::from(single.as_str()?));
     }
     if let Some(list) = payload.get("paths") {
-        let Some(items) = list.as_array() else {
-            return None;
-        };
-        for item in items {
-            let Some(text) = item.as_str() else {
-                return None;
-            };
-            paths.push(PathBuf::from(text));
+        for item in list.as_array()? {
+            paths.push(PathBuf::from(item.as_str()?));
         }
     }
     if let Some(changes) = payload.get("changes") {
-        let Some(items) = changes.as_array() else {
-            return None;
-        };
-        for change in items {
-            let Some(text) = change.get("path").and_then(Value::as_str) else {
-                return None;
-            };
-            paths.push(PathBuf::from(text));
+        for change in changes.as_array()? {
+            paths.push(PathBuf::from(change.get("path").and_then(Value::as_str)?));
         }
     }
     Some(paths)
@@ -220,7 +205,7 @@ pub fn path_within(worktree: &Path, raw: &Path) -> bool {
     }
 }
 
-fn lexically_normalized(path: &Path) -> PathBuf {
+pub(crate) fn lexically_normalized(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

@@ -270,6 +270,9 @@ pub fn snapshot_frame(sequence: u64, projection: Value) -> Value {
 
 /// A server that upgrades the first connection and immediately closes every
 /// later one, the way an expired-ticket endpoint refuses reconnections.
+/// A server that upgrades the first connection and immediately closes every
+/// later connection, the way an expired-ticket endpoint refuses reconnections.
+#[allow(clippy::result_large_err)]
 pub async fn start_ticketless_server() -> FakeT3Server {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -277,15 +280,12 @@ pub async fn start_ticketless_server() -> FakeT3Server {
     let address = listener.local_addr().expect("local addr");
     let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
     let connections_tx = Arc::new(connections_tx);
-    let (first_upgrade_tx, first_upgrade_rx) = tokio::sync::oneshot::channel::<()>();
-    let first_upgrade_tx = Arc::new(tokio::sync::Mutex::new(Some(first_upgrade_tx)));
     tokio::spawn(async move {
         let mut first = true;
         while let Ok((socket, _)) = listener.accept().await {
             if first {
                 first = false;
                 let queued_tx = Arc::clone(&connections_tx);
-                let upgrade_signal = first_upgrade_tx.lock().await.take();
                 tokio::spawn(async move {
                     let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
                     let (outgoing_tx, mut outgoing_rx) = mpsc::channel::<String>(64);
@@ -298,9 +298,6 @@ pub async fn start_ticketless_server() -> FakeT3Server {
                     let Ok(websocket) = upgraded else {
                         return;
                     };
-                    if let Some(signal) = upgrade_signal {
-                        let _ = signal.send(());
-                    }
                     let (mut sink, mut source) = websocket.split();
                     let connection = FakeConnection {
                         incoming: Mutex::new(incoming_rx),
@@ -339,7 +336,6 @@ pub async fn start_ticketless_server() -> FakeT3Server {
             }
         }
     });
-    let _ = first_upgrade_rx.await;
     FakeT3Server {
         url: format!("ws://{address}"),
         connections: Mutex::new(connections_rx),

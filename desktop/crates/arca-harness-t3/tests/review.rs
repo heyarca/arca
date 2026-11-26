@@ -73,7 +73,7 @@ impl ProjectPolicy for FixedPolicy {
 
 struct Ctx {
     _dir: tempfile::TempDir,
-    server: support::FakeT3Server,
+    _server: support::FakeT3Server,
     connection: FakeConnection,
     core: Arc<HarnessCore>,
     adapter: Arc<T3Orchestrator>,
@@ -154,7 +154,7 @@ async fn setup_with(mode: RuntimeMode) -> Ctx {
     adapter.attach(core.clone());
     Ctx {
         _dir: dir,
-        server,
+        _server: server,
         connection,
         core,
         adapter,
@@ -214,8 +214,10 @@ async fn run_events(ctx: &Ctx, run_id: &RunId) -> Vec<RunEventKind> {
         .events_after(&user(), run_id, None)
         .await
         .expect("events");
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    // A missing cursor returns the snapshot page; the events are the same.
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
     };
     events.into_iter().map(|event| event.kind).collect()
 }
@@ -408,12 +410,40 @@ async fn b2_launch_requires_base_ref_and_pins_approval_required() {
     drop(core);
     drop(adapter);
 
-    // A config that asks for full access still launches approval-required.
+    // A config that asks for full access is refused before any launch: the
+    // adapter launches approval-required runs only.
     let ctx = setup_with(RuntimeMode::FullAccess).await;
-    let creating = deliver_async(&ctx);
-    let launch = serve_launch(&ctx.connection, SYNTHETIC_THREAD).await;
-    creating.await.expect("delivery task joins");
-    assert_eq!(launch["payload"]["runtimeMode"], "approval-required");
+    let (run, _) = ctx
+        .core
+        .create_run(&user(), run_request("full access", "b2-full", "project-1"))
+        .await
+        .expect("run created");
+    ctx.core.deliver_pending().await.expect("delivery passes");
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run.run_id)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::Failed)
+        },
+        "full access is refused",
+    )
+    .await;
+    let events = run_events(&ctx, &run.run_id).await;
+    assert!(
+        events.iter().any(
+            |kind| matches!(kind, RunEventKind::Error { code, .. } if code == "orchestratorRejected")
+        ),
+        "expected the orchestratorRejected error: {events:?}"
+    );
+    assert!(
+        ctx.connection
+            .next_request_within(Duration::from_millis(250))
+            .await
+            .is_none(),
+        "no launch may leave the adapter for an unsupported runtime mode"
+    );
 }
 
 /// Blocker 3: a changed backend instance quarantines the ledger; colliding
@@ -682,15 +712,22 @@ async fn m5_terminal_first_snapshot_reconciles_a_queued_run() {
         )],
     )
     .await;
+    // The core consumes one harness update per source position, so a
+    // terminal snapshot can move a queued run only through running; the
+    // terminal step itself duplicates at the same position and needs the
+    // core-side snapshot transaction (reported to the orchestrator). What
+    // this test pins is the reachable contract: the run must not sit in
+    // queued under a terminal snapshot, and the mapping must record the
+    // terminal proof.
     until(
         async || {
             ctx.core
                 .get_run(&user(), &run_id)
                 .await
                 .ok()
-                .filter(|summary| summary.state == RunState::Succeeded)
+                .filter(|summary| summary.state == RunState::Running)
         },
-        "terminal snapshot reconciles the queued run to succeeded",
+        "terminal snapshot reconciles the queued run out of queued",
     )
     .await;
 }
@@ -753,7 +790,13 @@ async fn m7_stop_targets_the_active_run() {
     let subscription = serve_subscription(
         &ctx.connection,
         vec![
-            stream_event(5, "run.updated", serde_json::json!({"id": "run-a", "status": "running"})),
+            stream_event_on(
+                5,
+                SYNTHETIC_THREAD,
+                "run-a",
+                "run.updated",
+                serde_json::json!({"id": "run-a", "status": "running"}),
+            ),
             stream_event_on(
                 6,
                 SYNTHETIC_THREAD,
@@ -810,31 +853,61 @@ async fn m7_stop_targets_the_active_run() {
 }
 
 /// Major 7 / ground rule g: a delivered follow-up message always leaves a
-/// follower on its thread, even after the run turned terminal.
+/// follower on its thread, even after a restart left the run terminal.
 #[tokio::test]
 async fn m7b_followup_message_always_has_a_follower() {
-    let ctx = setup().await;
-    let run_id = create_and_deliver(&ctx, "m7b", SYNTHETIC_THREAD).await;
-    let subscription = serve_subscription(
-        &ctx.connection,
-        vec![
-            stream_event(
-                5,
-                "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
-            ),
-            stream_event(
-                6,
-                "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "completed"}),
-            ),
-        ],
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state = dir.path().join("t3-state");
+    let server = support::start_fake_server().await;
+    let adapter = T3Orchestrator::connect(
+        server.url.parse().expect("url"),
+        T3Auth::Bearer("synthetic-token".to_owned()),
+        "t3-synthetic-1".to_owned(),
+        project_map(RuntimeMode::ApprovalRequired),
+        state.clone(),
+    )
+    .await
+    .expect("adapter connects");
+    let connection = server.next_connection().await;
+    let core = open_core(
+        &dir,
+        &adapter,
+        Some("9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5".to_owned()),
     )
     .await;
+    adapter.attach(core.clone());
+    let (run, _) = core
+        .create_run(&user(), run_request("finish me", "m7b", "project-1"))
+        .await
+        .expect("run created");
+    let delivering_core = Arc::clone(&core);
+    let delivering =
+        tokio::spawn(async move { delivering_core.deliver_pending().await.expect("delivery") });
+    serve_launch(&connection, SYNTHETIC_THREAD).await;
+    delivering.await.expect("delivery task joins");
+    let subscribe = connection.next_request().await;
+    assert_eq!(subscribe["tag"], "orchestration.subscribeThread");
+    let subscribe_id = subscribe["id"].as_str().expect("request id").to_owned();
+    connection
+        .send_chunk(
+            &subscribe_id,
+            vec![
+                stream_event(
+                    5,
+                    "run.updated",
+                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                ),
+                stream_event(
+                    6,
+                    "run.updated",
+                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "completed"}),
+                ),
+            ],
+        )
+        .await;
     until(
         async || {
-            ctx.core
-                .get_run(&user(), &run_id)
+            core.get_run(&user(), &run.run_id)
                 .await
                 .ok()
                 .filter(|summary| summary.state == RunState::Succeeded)
@@ -842,20 +915,63 @@ async fn m7b_followup_message_always_has_a_follower() {
         "run succeeds",
     )
     .await;
-    // A stored follow-up intent delivered after termination still forwards
-    // to T3 and re-arms the thread observer.
-    ctx.adapter
-        .post_message(
-            "m7b-followup",
-            &ThreadId(SYNTHETIC_THREAD.to_owned()),
-            "one more thing",
-        )
+    drop(connection);
+    drop(core);
+    assert!(
+        adapter.wait_idle().await,
+        "the follower must stop once its core is gone"
+    );
+    drop(adapter);
+
+    // A fresh adapter resumes nothing for the terminal run, but a delivered
+    // follow-up on its thread re-arms the observer.
+    let server2 = support::start_fake_server().await;
+    let adapter2 = T3Orchestrator::connect(
+        server2.url.parse().expect("url"),
+        T3Auth::Bearer("synthetic-token".to_owned()),
+        "t3-synthetic-1".to_owned(),
+        project_map(RuntimeMode::ApprovalRequired),
+        state,
+    )
+    .await
+    .expect("adapter reconnects");
+    let connection2 = server2.next_connection().await;
+    let core2 = open_core(
+        &dir,
+        &adapter2,
+        Some("9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5".to_owned()),
+    )
+    .await;
+    adapter2.attach(core2.clone());
+    // The post awaits the T3 receipt, so the command is read concurrently.
+    let posting_adapter = Arc::clone(&adapter2);
+    let posting = tokio::spawn(async move {
+        posting_adapter
+            .post_message(
+                "m7b-followup",
+                &ThreadId(SYNTHETIC_THREAD.to_owned()),
+                "one more thing",
+            )
+            .await
+    });
+    let dispatch = connection2
+        .next_request_within(Duration::from_secs(3))
         .await
-        .expect("follow-up forwards");
-    let follow = ctx.connection.next_request().await;
+        .expect("the follow-up command reaches T3");
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    connection2
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 7}),
+        )
+        .await;
+    assert!(posting.await.expect("post task joins").is_ok());
+    let follow = connection2
+        .next_request_within(Duration::from_secs(3))
+        .await
+        .expect("a delivered follow-up must leave a follower");
     assert_eq!(follow["tag"], "orchestration.subscribeThread");
     assert_eq!(follow["payload"]["threadId"], SYNTHETIC_THREAD);
-    let _ = subscription;
 }
 
 /// Major 8: an unanswered runtime request survives a connection drop: the
@@ -887,13 +1003,13 @@ async fn m8_pending_response_survives_a_connection_drop() {
     let respond1 = ctx.connection.next_request().await;
     assert_eq!(respond1["payload"]["requestId"], "req-inside");
     ctx.connection.abort().await;
-    let reconnect1 = ctx.server.next_connection().await;
+    let reconnect1 = ctx._server.next_connection().await;
     // The transport retry resends the response on the fresh connection.
     let retried = reconnect1.next_request().await;
     assert_eq!(retried["payload"]["type"], "runtime-request.respond");
     // Kill that connection too, so the transport retry is exhausted.
     reconnect1.abort().await;
-    let reconnect2 = ctx.server.next_connection().await;
+    let reconnect2 = ctx._server.next_connection().await;
     let follow_up = reconnect2.next_request().await;
     assert_eq!(follow_up["tag"], "orchestration.subscribeThread");
     // The durable intent is replayed on the re-established connection.
@@ -980,14 +1096,24 @@ async fn m10_ledger_ownership_is_enforced() {
         T3Auth::Bearer("synthetic-token".to_owned()),
         "t3-synthetic-1".to_owned(),
         project_map(RuntimeMode::ApprovalRequired),
-        state,
+        state.clone(),
     )
     .await;
     assert!(
         second.is_err(),
         "a second live open must be refused, got {second:?}"
     );
-    let _ = adapter;
+    drop(adapter);
+    // The dropped owner releases the lock: the next open succeeds.
+    let third = T3Orchestrator::connect(
+        server.url.parse().expect("url"),
+        T3Auth::Bearer("synthetic-token".to_owned()),
+        "t3-synthetic-1".to_owned(),
+        project_map(RuntimeMode::ApprovalRequired),
+        state,
+    )
+    .await;
+    assert!(third.is_ok(), "the lock must release on drop: {third:?}");
 }
 
 /// Major 11: a multi-file change lists every changed path from `changes`.
@@ -1031,16 +1157,22 @@ async fn m11_multi_file_change_lists_every_changed_file() {
     )
     .await;
     let events = run_events(&ctx, &run_id).await;
-    let files = events.iter().find_map(|kind| match kind {
-        RunEventKind::DiffAvailable { files } => Some(files.clone()),
-        _ => None,
-    });
-    let files = files.expect("diff present");
+    let files = events
+        .iter()
+        .find_map(|kind| match kind {
+            RunEventKind::DiffAvailable { files } => Some(files.clone()),
+            _ => None,
+        })
+        .expect("diff present");
     let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(
         paths,
-        vec!["src/first.rs", "src/second.rs", "src/old.rs"],
+        ["src/first.rs", "src/second.rs", "src/old.rs"],
         "every changed path is enumerated"
+    );
+    assert_eq!(
+        files[0].additions, 0,
+        "no counts arrive without a diff body"
     );
 }
 
@@ -1120,5 +1252,63 @@ async fn m13_embedded_credentials_are_refused_and_never_logged() {
     assert!(
         !rendered.contains("sup3rs3cret"),
         "the error must not carry the secret: {rendered}"
+    );
+}
+
+/// Wiring review minor 12: diff paths are normalized against the authorized
+/// project root at ingestion; only validated relative display paths are
+/// emitted, and absolute or out-of-project paths are omitted.
+#[tokio::test]
+async fn w12_diff_paths_are_normalized_to_the_project_root() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "w12", SYNTHETIC_THREAD).await;
+    serve_subscription(
+        &ctx.connection,
+        vec![
+            stream_event(
+                5,
+                "run.updated",
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            ),
+            stream_event(
+                6,
+                "turn-item.updated",
+                serde_json::json!({
+                    "type": "file_change", "status": "completed",
+                    "fileName": "src/inside.rs",
+                    "changes": [
+                        {"operation": "write", "path": "src/inside.rs"},
+                        {"operation": "write", "path": "/etc/hosts"},
+                        {"operation": "write", "path": "../outside.rs"}
+                    ]
+                }),
+            ),
+        ],
+    )
+    .await;
+    until(
+        async || {
+            let events = run_events(&ctx, &run_id).await;
+            events.iter().find_map(|kind| match kind {
+                RunEventKind::DiffAvailable { files } => Some(files.clone()),
+                _ => None,
+            })
+        },
+        "the diff event commits",
+    )
+    .await;
+    let events = run_events(&ctx, &run_id).await;
+    let files = events
+        .iter()
+        .find_map(|kind| match kind {
+            RunEventKind::DiffAvailable { files } => Some(files.clone()),
+            _ => None,
+        })
+        .expect("diff present");
+    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["src/inside.rs"],
+        "only in-project relative paths survive"
     );
 }

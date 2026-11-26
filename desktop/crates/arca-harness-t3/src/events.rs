@@ -4,6 +4,7 @@
 //! to nothing still replay after a reconnect and are re-derived from the
 //! snapshot state; they are never dropped silently.
 
+use std::path::Path;
 use std::path::PathBuf;
 
 use arca_harness::orchestrator::OrchestratorUpdate;
@@ -22,16 +23,41 @@ pub const FAILED_RUN_CODE: &str = "runFailed";
 pub const FAILED_RUN_MESSAGE: &str = "the T3 run reported status failed";
 
 /// Maps one T3 domain event against the project's configured build/test
-/// commands. `test_commands` decides whether a finished `command_execution`
-/// turn item is a `Tests` result or a plain `Step`.
-pub fn map_event(event: &DomainEvent, test_commands: &[String]) -> Vec<OrchestratorUpdate> {
+/// commands and the authorized project root. `test_commands` decides whether
+/// a finished `command_execution` turn item is a `Tests` result or a plain
+/// `Step`; `project_root` validates every diff path into a relative display
+/// path, and a diff whose paths all fail validation maps to nothing.
+pub fn map_event(
+    event: &DomainEvent,
+    test_commands: &[String],
+    project_root: Option<&Path>,
+) -> Vec<OrchestratorUpdate> {
     let payload = &event.payload;
     match event.event_type.as_str() {
         "run.updated" => map_run_updated(payload),
         "message.updated" => map_message(payload),
-        "turn-item.updated" => map_turn_item(payload, test_commands),
+        "turn-item.updated" => map_turn_item(payload, test_commands, project_root),
         _ => Vec::new(),
     }
+}
+
+/// Normalizes one upstream path into a display path relative to the
+/// authorized project root. Absolute paths must already sit inside the
+/// root; relative paths resolve against it. Anything that escapes the root
+/// or has no root to resolve against is omitted.
+pub fn normalized_display_path(root: &Path, raw: &Path) -> Option<String> {
+    let candidate = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root.join(raw)
+    };
+    let normalized = crate::policy::lexically_normalized(&candidate);
+    let base = crate::policy::lexically_normalized(root);
+    let relative = normalized.strip_prefix(&base).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+    Some(relative.to_string_lossy().into_owned())
 }
 
 /// The T3 run id of a run event, from the header or the payload `id`. Non-run
@@ -174,7 +200,11 @@ fn map_message(payload: &Value) -> Vec<OrchestratorUpdate> {
     Vec::new()
 }
 
-fn map_turn_item(payload: &Value, test_commands: &[String]) -> Vec<OrchestratorUpdate> {
+fn map_turn_item(
+    payload: &Value,
+    test_commands: &[String],
+    project_root: Option<&Path>,
+) -> Vec<OrchestratorUpdate> {
     let item_type = payload
         .get("type")
         .and_then(Value::as_str)
@@ -184,7 +214,10 @@ fn map_turn_item(payload: &Value, test_commands: &[String]) -> Vec<OrchestratorU
         .and_then(Value::as_str)
         .unwrap_or_default();
     match (item_type, status) {
-        ("file_change", "completed") => vec![file_change_diff(payload)],
+        ("file_change", "completed") => match file_change_diff(payload, project_root) {
+            Some(diff) => vec![diff],
+            None => Vec::new(),
+        },
         ("command_execution", "completed" | "failed") => {
             vec![command_outcome(payload, test_commands, status)]
         }
@@ -204,8 +237,9 @@ fn failed_run() -> OrchestratorUpdate {
 /// the subscription projection can strip diff bodies, so per-file patch and
 /// counts are attached only when the item carries them, and a file without
 /// readable metrics is still listed.
-fn file_change_diff(payload: &Value) -> OrchestratorUpdate {
-    let primary_path = payload
+fn file_change_diff(payload: &Value, project_root: Option<&Path>) -> Option<OrchestratorUpdate> {
+    let root = project_root?;
+    let primary_raw = payload
         .get("fileName")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -217,10 +251,7 @@ fn file_change_diff(payload: &Value) -> OrchestratorUpdate {
         .and_then(Value::as_str)
         .filter(|text| text.len() <= MAX_PATCH_BYTES)
         .map(str::to_owned);
-    let has_detail =
-        payload.get("additions").is_some() || payload.get("deletions").is_some() || patch.is_some();
-    let mut files = Vec::new();
-    let changed = payload
+    let mut raw_paths = payload
         .get("changes")
         .and_then(Value::as_array)
         .map(|changes| {
@@ -231,48 +262,27 @@ fn file_change_diff(payload: &Value) -> OrchestratorUpdate {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    if changed.is_empty() {
-        files.push(DiffFile {
-            path: primary_path.clone(),
-            additions,
-            deletions,
-            patch: patch.clone(),
-        });
-    } else {
-        for path in &changed {
-            if path == &primary_path {
-                files.push(DiffFile {
-                    path: path.clone(),
-                    additions,
-                    deletions,
-                    patch: patch.clone(),
-                });
-            } else {
-                files.push(DiffFile {
-                    path: path.clone(),
-                    additions: 0,
-                    deletions: 0,
-                    patch: None,
-                });
-            }
-        }
-        // A first file the changes list does not name is still real.
-        if !changed.contains(&primary_path) {
-            files.insert(
-                0,
-                DiffFile {
-                    path: primary_path,
-                    additions,
-                    deletions,
-                    patch,
-                },
-            );
-        }
+    if raw_paths.is_empty() {
+        raw_paths.push(primary_raw.clone());
     }
-    let _ = has_detail;
-    OrchestratorUpdate::Diff { files }
+    let mut files = Vec::new();
+    for raw in &raw_paths {
+        let Some(display) = normalized_display_path(root, Path::new(raw)) else {
+            continue;
+        };
+        let carries_detail = raw == &primary_raw;
+        files.push(DiffFile {
+            path: display,
+            additions: if carries_detail { additions } else { 0 },
+            deletions: if carries_detail { deletions } else { 0 },
+            patch: if carries_detail { patch.clone() } else { None },
+        });
+    }
+    if files.is_empty() {
+        return None;
+    }
+    Some(OrchestratorUpdate::Diff { files })
 }
-
 fn count_field(value: Option<&Value>) -> u32 {
     value
         .and_then(Value::as_u64)
@@ -336,6 +346,8 @@ mod tests {
     use arca_t3::ThreadId;
     use serde_json::json;
 
+    const ROOT: &str = "/repos/demo";
+
     fn event(event_type: &str, payload: Value) -> DomainEvent {
         DomainEvent {
             id: EventId::new("evt-1"),
@@ -356,18 +368,21 @@ mod tests {
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "running"})),
             &[],
+            Some(Path::new(ROOT)),
         );
         assert_eq!(updates, vec![OrchestratorUpdate::Started]);
 
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "completed"})),
             &[],
+            Some(Path::new(ROOT)),
         );
         assert_eq!(updates, vec![OrchestratorUpdate::Completed]);
 
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "failed"})),
             &[],
+            Some(Path::new(ROOT)),
         );
         assert_eq!(
             updates,
@@ -381,6 +396,7 @@ mod tests {
             let updates = map_event(
                 &event("run.updated", json!({"id": "run-1", "status": status})),
                 &[],
+                Some(Path::new(ROOT)),
             );
             assert_eq!(
                 updates,
@@ -396,6 +412,7 @@ mod tests {
             let updates = map_event(
                 &event("run.updated", json!({"id": "run-1", "status": status})),
                 &[],
+                Some(Path::new(ROOT)),
             );
             assert!(updates.is_empty(), "status {status} must not map");
         }
@@ -409,6 +426,7 @@ mod tests {
                 json!({"id": "msg-1", "role": "assistant", "text": "done", "streaming": false}),
             ),
             &[],
+            Some(Path::new(ROOT)),
         );
         assert_eq!(
             updates,
@@ -425,7 +443,14 @@ mod tests {
             json!({"id": "m", "role": "user", "text": "go", "streaming": false}),
             json!({"id": "m", "role": "system", "text": "note", "streaming": false}),
         ] {
-            assert!(map_event(&event("message.updated", payload), &[]).is_empty());
+            assert!(
+                map_event(
+                    &event("message.updated", payload),
+                    &[],
+                    Some(Path::new(ROOT))
+                )
+                .is_empty()
+            );
         }
     }
 
@@ -441,6 +466,7 @@ mod tests {
                 }),
             ),
             &[],
+            Some(Path::new(ROOT)),
         );
         let OrchestratorUpdate::Diff { files } = small.into_iter().next().unwrap() else {
             panic!("expected a diff");
@@ -460,6 +486,7 @@ mod tests {
                 }),
             ),
             &[],
+            Some(Path::new(ROOT)),
         );
         let OrchestratorUpdate::Diff { files } = large.into_iter().next().unwrap() else {
             panic!("expected a diff");
@@ -483,6 +510,7 @@ mod tests {
                 }),
             ),
             &[],
+            Some(Path::new(ROOT)),
         );
         let OrchestratorUpdate::Diff { files } = updates.into_iter().next().unwrap() else {
             panic!("expected a diff");
@@ -506,6 +534,7 @@ mod tests {
                 }),
             ),
             &commands,
+            Some(Path::new(ROOT)),
         );
         assert_eq!(
             tests,
@@ -525,6 +554,7 @@ mod tests {
                 }),
             ),
             &commands,
+            Some(Path::new(ROOT)),
         );
         assert_eq!(
             step,
@@ -543,6 +573,7 @@ mod tests {
                 }),
             ),
             &commands,
+            Some(Path::new(ROOT)),
         );
         assert_eq!(
             failed_step,
@@ -561,6 +592,7 @@ mod tests {
                 }),
             ),
             &commands,
+            Some(Path::new(ROOT)),
         );
         assert_eq!(
             failed_test,
@@ -580,7 +612,14 @@ mod tests {
             json!({"type": "approval_request", "status": "pending"}),
             json!({"type": "reasoning", "status": "completed", "text": "hmm"}),
         ] {
-            assert!(map_event(&event("turn-item.updated", payload), &[]).is_empty());
+            assert!(
+                map_event(
+                    &event("turn-item.updated", payload),
+                    &[],
+                    Some(Path::new(ROOT))
+                )
+                .is_empty()
+            );
         }
     }
 
@@ -589,6 +628,7 @@ mod tests {
         let updates = map_event(
             &event("thread.settled", json!({"id": "thread-1", "settled": true})),
             &[],
+            Some(Path::new(ROOT)),
         );
         assert!(updates.is_empty());
     }

@@ -486,17 +486,21 @@ impl T3Orchestrator {
             events::t3_run_status(&event),
         );
         let position = self.position(thread_id, sequence);
-        let test_commands = self
+        let (test_commands, project_root) = self
             .ledger
             .get(&run_id.0)
-            .and_then(|entry| {
+            .map(|entry| {
                 let project = arca_harness_api::ProjectId(entry.project_id.clone());
-                self.projects
-                    .get(&project)
-                    .map(|project| project.test_commands.clone())
+                (
+                    self.projects
+                        .get(&project)
+                        .map(|project| project.test_commands.clone())
+                        .unwrap_or_default(),
+                    entry.repo_root,
+                )
             })
             .unwrap_or_default();
-        let updates = events::map_event(&event, &test_commands);
+        let updates = events::map_event(&event, &test_commands, Some(&project_root));
         self.apply(core, run_id, position, updates).await
     }
 
@@ -996,10 +1000,16 @@ impl OrchestratorPort for T3Orchestrator {
     }
 
     /// Arca-level push and pull request approvals are executed by the
-    /// harness executor, not by T3; nothing to forward.
-    async fn resolve_approval(&self, approval: &ApprovalSummary) -> Result<(), OrchestratorError> {
+    /// harness executor, not by T3; nothing to forward. The command id is
+    /// the stable operation id: re-delivered notifications log once here and
+    /// deduplicate on the core side.
+    async fn resolve_approval(
+        &self,
+        command_id: &str,
+        approval: &ApprovalSummary,
+    ) -> Result<(), OrchestratorError> {
         log::info!(
-            "approval {} resolved at the harness; no T3 action",
+            "approval {} resolved at the harness (operation {command_id}); no T3 action",
             approval.approval_id.0
         );
         Ok(())

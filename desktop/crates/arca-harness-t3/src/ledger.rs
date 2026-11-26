@@ -119,8 +119,6 @@ impl Ledger {
     pub fn open(state_dir: &Path) -> Result<Self, T3AdapterError> {
         std::fs::create_dir_all(state_dir)
             .map_err(|error| T3AdapterError::State(format!("{}: {error}", state_dir.display())))?;
-        let lock_path = state_dir.join(LOCK_FILE);
-        let lock = acquire_lock(&lock_path)?;
         let path = state_dir.join(LEDGER_FILE);
         let state = match File::open(&path) {
             Ok(mut file) => {
@@ -140,6 +138,10 @@ impl Ledger {
                 )));
             }
         };
+        // The lock is taken only after the ledger parsed cleanly, so a
+        // failed open never strands the lock file.
+        let lock_path = state_dir.join(LOCK_FILE);
+        let lock = acquire_lock(&lock_path)?;
         Ok(Self {
             path,
             lock_path,

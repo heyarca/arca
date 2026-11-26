@@ -197,8 +197,10 @@ async fn run_events(ctx: &Ctx, run_id: &RunId) -> Vec<RunEventKind> {
         .events_after(&user(), run_id, None)
         .await
         .expect("events");
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    // A missing cursor returns the snapshot page; the events are the same.
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
     };
     events.into_iter().map(|event| event.kind).collect()
 }
@@ -591,8 +593,9 @@ async fn run_count(core: &Arc<HarnessCore>, run_id: &RunId) -> usize {
         .events_after(&user(), run_id, None)
         .await
         .expect("events");
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
     };
     events.len()
 }
