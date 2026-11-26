@@ -7,12 +7,14 @@
 pub mod auth;
 pub mod config;
 pub mod executor;
+pub mod policy;
 pub mod secret;
 pub mod server;
 
 pub use auth::LocalAuthenticator;
 pub use config::DaemonConfig;
 pub use executor::DisabledExecutor;
+pub use policy::ConfigProjectPolicy;
 pub use secret::CallerSecret;
 pub use server::{bind_listener, run_with, serve_core, serve_with};
 

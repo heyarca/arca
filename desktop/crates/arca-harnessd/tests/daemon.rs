@@ -8,11 +8,13 @@ use std::time::Duration;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
-use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate};
-use arca_harness_api::{Authenticator, HarnessError, RunId, UserId};
+use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
+use arca_harness::policy::ProjectPolicy;
+use arca_harness_api::{Authenticator, HarnessError, ProjectId, RunId, ThreadId, UserId};
 use arca_harnessd::auth::LocalAuthenticator;
 use arca_harnessd::config::DaemonConfig;
 use arca_harnessd::executor::DisabledExecutor;
+use arca_harnessd::policy::ConfigProjectPolicy;
 use arca_harnessd::{CallerSecret, bind_listener, serve_core};
 use serde_json::{Value, json};
 
@@ -158,11 +160,16 @@ async fn daemon_serves_the_harness_api_end_to_end() {
         UserId("user-1".into()),
         CallerSecret::new(secret.into()),
     ));
+    let policy = Arc::new(ConfigProjectPolicy::new(
+        UserId("user-1".into()),
+        config.projects.clone(),
+    ));
     let core = HarnessCore::open(
         &db_path,
         Arc::new(FakeOrchestrator::new()),
         Arc::new(DisabledExecutor),
         Arc::new(SystemClock),
+        policy,
     )
     .await
     .unwrap();
@@ -220,6 +227,24 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     let error: Value = response.json().await.unwrap();
     assert_eq!(error["code"], "unauthorized");
 
+    let response = client
+        .post(format!("http://{address}/v3/runs"))
+        .header("Authorization", &bearer)
+        .header("Content-Type", "application/json")
+        .body(json!({"projectId": "ghost", "text": "x", "idempotencyKey": "key-3"}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+    let error: Value = response.json().await.unwrap();
+    assert_eq!(error["code"], "forbidden");
+
+    let thread_id = ThreadId(created["threadId"].as_str().unwrap().to_owned());
+    let position = |sequence: u64| SourcePosition {
+        backend_instance: "fake".into(),
+        thread_id: thread_id.clone(),
+        sequence,
+    };
     let stream_run_id = run_id.clone();
     let events_url = move |after: Option<u64>| match after {
         Some(sequence) => {
@@ -233,20 +258,31 @@ async fn daemon_serves_the_harness_api_end_to_end() {
         bearer.clone(),
     ));
 
-    core.apply_update(&RunId(run_id.clone()), OrchestratorUpdate::Started)
-        .await
-        .unwrap();
     core.apply_update(
         &RunId(run_id.clone()),
+        position(1),
+        OrchestratorUpdate::Started,
+    )
+    .await
+    .unwrap();
+    core.apply_update(
+        &RunId(run_id.clone()),
+        position(2),
         OrchestratorUpdate::AgentMessage {
             text: "working".into(),
         },
     )
     .await
     .unwrap();
-    core.apply_update(&RunId(run_id.clone()), OrchestratorUpdate::Completed)
-        .await
-        .unwrap();
+    core.apply_update(
+        &RunId(run_id.clone()),
+        position(3),
+        OrchestratorUpdate::Completed,
+    )
+    .await
+    .unwrap();
+    let watermark = core.source_watermark(&RunId(run_id.clone())).await.unwrap();
+    assert_eq!(watermark, Some(position(3)));
 
     let (sequences, states) = tokio::time::timeout(Duration::from_secs(10), stream)
         .await
@@ -303,4 +339,26 @@ async fn stream_events_to_succeeded(
         after = sequences.last().copied();
     }
     panic!("the run did not reach succeeded within the reconnect budget");
+}
+
+// ---------- project policy ----------
+
+#[test]
+fn policy_authorizes_only_the_configured_user_and_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = DaemonConfig::from_json(&valid_config(dir.path())).unwrap();
+    let policy = ConfigProjectPolicy::new(UserId("user-1".into()), config.projects.clone());
+    let authorized = policy
+        .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
+        .unwrap();
+    assert_eq!(authorized.repo_path, dir.path());
+    assert_eq!(authorized.base_ref, None);
+    assert!(matches!(
+        policy.authorize(&UserId("user-1".into()), &ProjectId("ghost".into())),
+        Err(HarnessError::Forbidden)
+    ));
+    assert!(matches!(
+        policy.authorize(&UserId("other".into()), &ProjectId("p1".into())),
+        Err(HarnessError::Forbidden)
+    ));
 }
