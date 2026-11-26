@@ -1,8 +1,12 @@
 use arca_core::arca::ArcaError;
 use arca_store::RelayError;
 use serde::Serialize;
+#[cfg(feature = "e2e")]
+use tauri::Manager;
 use tauri::{AppHandle, Wry};
+#[cfg(not(feature = "e2e"))]
 use tauri_plugin_clipboard_manager::ClipboardExt;
+#[cfg(not(feature = "e2e"))]
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{links::is_external_link, relay, sign_in};
@@ -31,17 +35,31 @@ fn open_external_link(app: AppHandle, url: String) -> Result<(), DesktopError> {
     if !is_external_link(&url) {
         return Err(DesktopError::InvalidLink);
     }
-    app.opener()
+    #[cfg(not(feature = "e2e"))]
+    return app
+        .opener()
         .open_url(url, None::<&str>)
-        .map_err(|_| DesktopError::OpenExternalLink)
+        .map_err(|_| DesktopError::OpenExternalLink);
+    #[cfg(feature = "e2e")]
+    {
+        app.state::<crate::security::Observer>().opened(url);
+        Ok(())
+    }
 }
 
 #[tauri::command]
 #[specta::specta]
 fn copy_text(app: AppHandle, text: String) -> Result<(), DesktopError> {
-    app.clipboard()
+    #[cfg(not(feature = "e2e"))]
+    return app
+        .clipboard()
         .write_text(text)
-        .map_err(|_| DesktopError::ClipboardUnavailable)
+        .map_err(|_| DesktopError::ClipboardUnavailable);
+    #[cfg(feature = "e2e")]
+    {
+        app.state::<crate::security::Observer>().copied(text);
+        Ok(())
+    }
 }
 
 #[derive(Serialize, specta::Type)]

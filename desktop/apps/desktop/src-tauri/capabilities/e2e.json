@@ -3,6 +3,7 @@
   "identifier": "e2e",
   "windows": ["main"],
   "permissions": [
+    "allow-security-evidence",
     "core:window:allow-title",
     "wdio:default",
     "wdio-webdriver:default"
