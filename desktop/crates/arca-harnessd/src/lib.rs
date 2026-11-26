@@ -4,19 +4,19 @@
 //! Keychain-backed bearer secret, and serves the arca-harness-http router until SIGTERM or
 //! SIGINT.
 
-pub mod auth;
 pub mod config;
 pub mod executor;
 pub mod policy;
 pub mod secret;
 pub mod server;
+pub mod socket;
 
-pub use auth::LocalAuthenticator;
 pub use config::DaemonConfig;
 pub use executor::DisabledExecutor;
 pub use policy::ConfigProjectPolicy;
 pub use secret::CallerSecret;
-pub use server::{bind_listener, serve_core, serve_t3_with};
+pub use server::{build_project_map, serve_t3_with};
+pub use socket::prepare_socket_path;
 
 /// Every failure the daemon reports at startup or while serving.
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +25,8 @@ pub enum Error {
     Config(String),
     #[error("local secret store failed: {0}")]
     SecretSource(String),
+    #[error("the per-user socket location is not safe: {0}")]
+    Socket(String),
     #[error("the t3 section is missing; the harness serves nothing without an orchestrator")]
     T3NotConfigured,
     #[error("the t3 adapter failed: {0}")]

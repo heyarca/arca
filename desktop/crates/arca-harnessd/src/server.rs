@@ -9,29 +9,24 @@ use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::executor::ActionExecutor;
 use arca_harness::policy::ProjectPolicy;
-use arca_harness_api::{Authenticator, HarnessService, ProjectId, UserId};
-use arca_harness_http::router;
+use arca_harness_api::{HarnessService, ProjectId, ServiceIdentity, UserId};
+use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
-use tokio::net::TcpListener;
+use tokio::net::UnixListener;
 
 use crate::Error;
 use crate::config::{DaemonConfig, ModelConfig};
 use crate::policy::ConfigProjectPolicy;
-
-pub async fn bind_listener(config: &DaemonConfig) -> Result<TcpListener, Error> {
-    let listener = TcpListener::bind(config.bind).await?;
-    Ok(listener)
-}
+use crate::socket::prepare_socket_path;
 
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
-/// attach the adapter to the core, spawn the delivery worker, and serve until shutdown.
+/// attach the adapter to the core, spawn the delivery worker, prepare the per-user Unix
+/// socket location, and serve until shutdown.
 pub async fn serve_t3_with(
     config: DaemonConfig,
-    listener: TcpListener,
     auth: T3Auth,
     executor: Arc<dyn ActionExecutor>,
-    authenticator: Arc<dyn Authenticator>,
 ) -> Result<(), Error> {
     let t3 = config.t3.as_ref().ok_or(Error::T3NotConfigured)?;
     let base: url::Url = t3
@@ -61,10 +56,23 @@ pub async fn serve_t3_with(
     .await?;
     orchestrator.attach(core.clone());
     core.spawn_delivery_worker();
-    serve_core(listener, core, authenticator).await
+    prepare_socket_path(&config.socket_path)?;
+    let listener = UnixListener::bind(&config.socket_path)?;
+    eprintln!(
+        "arca-harnessd listening on {}",
+        config.socket_path.display()
+    );
+    let service: Arc<dyn HarnessService> = core;
+    let identity = ServiceIdentity {
+        issuer: config.issuer.clone(),
+        user_id: UserId(config.user_id.clone()),
+    };
+    let served = serve_unix(listener, local_router(service, identity)).await;
+    eprintln!("arca-harnessd shutting down");
+    Ok(served?)
 }
 
-fn build_project_map(config: &DaemonConfig) -> Result<ProjectMap, Error> {
+pub fn build_project_map(config: &DaemonConfig) -> Result<ProjectMap, Error> {
     let mut entries = HashMap::new();
     for project in &config.projects {
         let Some(t3_project_id) = &project.t3_project_id else {
@@ -103,44 +111,5 @@ fn model_selection(model: &ModelConfig) -> ModelSelection {
         instance_id: ProviderInstanceId::new(model.instance_id.clone()),
         model: model.model.clone(),
         options: model.options.clone(),
-    }
-}
-
-/// Serves an already-open core on an already-bound listener. Exposed for tests that hold
-/// the core handle.
-pub async fn serve_core(
-    listener: TcpListener,
-    core: Arc<HarnessCore>,
-    authenticator: Arc<dyn Authenticator>,
-) -> Result<(), Error> {
-    let service: Arc<dyn HarnessService> = core;
-    let address = listener.local_addr()?;
-    eprintln!("arca-harnessd listening on {address}");
-    let result = axum::serve(listener, router(service, authenticator))
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
-    eprintln!("arca-harnessd shutting down");
-    Ok(result?)
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut stream) => {
-                stream.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    let interrupt = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    tokio::select! {
-        _ = terminate => {},
-        _ = interrupt => {},
     }
 }
