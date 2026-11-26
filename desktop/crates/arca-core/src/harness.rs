@@ -465,10 +465,12 @@ impl EventStreamState {
             },
             "end" => match serde_json::from_str::<EndOfStream>(&frame.data) {
                 Ok(end) => {
-                    // `end` carries the final cursor: everything up to it was flushed.
-                    self.cursor = Some(self.cursor.map_or(end.last_event_sequence, |cursor| {
-                        cursor.max(end.last_event_sequence)
-                    }));
+                    // The stream is complete only when every event up to N was delivered.
+                    // An `end` ahead of the delivered cursor is a gap in the tail.
+                    let delivered = self.cursor.unwrap_or(0);
+                    if end.last_event_sequence > delivered {
+                        return Step::Desync;
+                    }
                     Step::Finished
                 }
                 Err(_) => Step::Fatal(HarnessClientError::Decode),
@@ -496,7 +498,8 @@ impl HarnessClient {
     /// with `Last-Event-ID` set to the last delivered sequence, a pruned cursor recovers
     /// through a snapshot item, a forward gap drops the connection and buffered frames and
     /// resumes from the last contiguous sequence, and the stream ends only on the final
-    /// `end` event; a close without `end` is a dropped connection.
+    /// `end` event whose `lastEventSequence` the delivered cursor has reached; a close
+    /// without `end`, or an `end` ahead of the delivered cursor, is a gap.
     pub fn events(
         &self,
         run_id: RunId,
