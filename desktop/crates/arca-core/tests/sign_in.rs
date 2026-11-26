@@ -684,6 +684,7 @@ struct BlockingStore {
     store: MemorySecretStore,
     read_gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<bool>>>,
     write_gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<bool>>>,
+    delete_fails: AtomicBool,
     entered: tokio::sync::Notify,
 }
 
@@ -734,6 +735,9 @@ impl arca_core::secrets::SecretStore for BlockingStore {
     }
 
     fn delete(&self, account: &str) -> Result<(), arca_core::secrets::SecretStoreError> {
+        if self.delete_fails.load(Ordering::SeqCst) {
+            return Err(arca_core::secrets::SecretStoreError::Unavailable);
+        }
         self.store.delete(account)
     }
 }
@@ -864,6 +868,170 @@ async fn reordered_saves_preserve_both_profiles_and_do_not_publish_the_departing
             .await
             .unwrap(),
         linked_b
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn reentering_a_profile_drains_its_retired_save_before_starting() {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(2)
+        .mount(&server)
+        .await;
+    whoami_with(NEXT_TOKEN)
+        .respond_with(next_owner())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = with_client(&server);
+    let store = Arc::new(BlockingStore::default());
+    let original = Arc::new(SignIn::new("local-p", client.clone(), store.clone()));
+    original.start().await.unwrap().unwrap();
+    let blocked_write = store.gate(true);
+    let save = tokio::spawn({
+        let original = original.clone();
+        async move { original.check_again().await }
+    });
+    store.reach().await;
+    original.deactivate();
+    let other = SignIn::new("local-q", client.clone(), store.clone());
+    assert_eq!(other.restore().await.unwrap(), SignInState::Idle);
+    other.deactivate();
+
+    let reopened = SignIn::new("local-p", client, store);
+    let mut start = std::pin::pin!(reopened.start());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), start.as_mut())
+            .await
+            .is_err(),
+        "Reopened profile started before its previous save finished"
+    );
+    blocked_write.send(true).unwrap();
+    assert_eq!(save.await.unwrap().unwrap(), SignInState::Cancelled);
+    assert_eq!(browser_token(&start.await.unwrap().unwrap()), NEXT_TOKEN);
+    assert_eq!(
+        reopened.poll().await.unwrap_err(),
+        ArcaError::AccountChanged
+    );
+    assert_eq!(reopened.restore().await.unwrap(), expected_linked());
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn sign_out_refuses_an_in_progress_verified_save() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = with_client(&server);
+    let store = Arc::new(BlockingStore::default());
+    let flow = Arc::new(SignIn::new(PROFILE, client.clone(), store.clone()));
+    flow.start().await.unwrap().unwrap();
+
+    let write = store.gate(true);
+    let save = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.check_again().await }
+    });
+    store.reach().await;
+    assert_eq!(
+        flow.sign_out().await.unwrap_err(),
+        ArcaError::SignOutWhileSaving
+    );
+    assert_eq!(flow.state(), SignInState::Saving);
+    write.send(true).unwrap();
+    assert_eq!(save.await.unwrap().unwrap(), expected_linked());
+    flow.sign_out().await.unwrap();
+    assert_eq!(
+        SignIn::new(PROFILE, client, store).restore().await.unwrap(),
+        SignInState::Idle
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn sign_out_deletes_the_saved_proof_and_discards_a_late_link() {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    whoami()
+        .respond_with(linked_response())
+        .up_to_n_times(1)
+        .expect(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    whoami()
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    whoami_with(NEXT_TOKEN)
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "linked": true, "deviceId": NEXT_DEVICE, "userId": "fixture-user",
+            "organizationId": "fixture-org", "email": "fixture@example.test"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (gate, client) = Delay::client(&server, ME, false);
+    let store = Arc::new(MemorySecretStore::default());
+    let flow = Arc::new(SignIn::new(PROFILE, client.clone(), store.clone()));
+    flow.start().await.unwrap().unwrap();
+    assert_eq!(flow.poll().await.unwrap(), expected_linked());
+    assert!(flow.restore().await.is_err());
+    flow.start().await.unwrap().unwrap();
+
+    gate.enabled.store(true, Ordering::SeqCst);
+    let late = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.poll().await }
+    });
+    gate.reach().await;
+    flow.sign_out().await.unwrap();
+    gate.release.notify_one();
+    assert_eq!(late.await.unwrap().unwrap(), SignInState::Cancelled);
+    assert!(flow.start().await.unwrap().is_none());
+    assert_eq!(
+        SignIn::new(PROFILE, client, store).restore().await.unwrap(),
+        SignInState::Idle
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn sign_out_surfaces_store_failure_and_remains_retired() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Arc::new(BlockingStore::default());
+    let client = with_client(&server);
+    let flow = SignIn::new(PROFILE, client.clone(), store.clone());
+    flow.start().await.unwrap().unwrap();
+    assert_eq!(flow.poll().await.unwrap(), expected_linked());
+
+    store.delete_fails.store(true, Ordering::SeqCst);
+    assert_eq!(
+        flow.sign_out().await.unwrap_err(),
+        arca_core::secrets::SecretStoreError::Unavailable.into()
+    );
+    assert_eq!(flow.state(), SignInState::Cancelled);
+    assert!(flow.start().await.unwrap().is_none());
+    store.delete_fails.store(false, Ordering::SeqCst);
+    flow.sign_out().await.unwrap();
+    assert_eq!(
+        SignIn::new(PROFILE, client, store).restore().await.unwrap(),
+        SignInState::Idle
     );
     server.verify().await;
 }
