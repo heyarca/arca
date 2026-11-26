@@ -19,15 +19,14 @@ pub enum TranscribeError {
     RateLimited { retry_after: Duration },
     #[error("Arca Cloud refused this clip as too large to split further.")]
     TooLarge,
+    #[error("The upload timed out; the chunk stays pending for a later retry.")]
+    TimedOut,
     #[error("Arca Cloud returned HTTP {status} from /api/arca/transcribe.")]
     Server { status: u16 },
     #[error("Arca Cloud returned an invalid transcription response.")]
     InvalidResponse,
-    #[error("Cloud transcription transport failed: {error}")]
-    Http {
-        #[from]
-        error: HttpError,
-    },
+    #[error("Cloud transcription transport failed: {0}")]
+    Http(HttpError),
     #[error("The saved transcription queue is unreadable or does not match this recording.")]
     InvalidQueue,
     #[error("Recording or transcription state file operation failed: {error}")]

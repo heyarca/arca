@@ -1,8 +1,9 @@
 use std::net::IpAddr;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use arca_core::arca::DeviceCredential;
 use arca_core::transport::{
-    HeaderValue, HttpClient, HttpRequest, HttpTransport, Method, StatusCode, Url,
+    HeaderValue, HttpClient, HttpError, HttpRequest, HttpTransport, Method, StatusCode, Url,
 };
 use serde::Deserialize;
 
@@ -13,6 +14,24 @@ use super::{error::TranscribeError, multipart};
 const RESPONSE_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 pub const TRANSCRIBE_PATH: &str = "/api/arca/transcribe";
+
+/// Per-request timeout for one clip upload. A 120 second WAV chunk is about
+/// 3.8 MB, roughly 31 s on a 1 Mbps link, and the provider typically needs
+/// another 10-30 s to transcribe it; the Swift client allows the same 120 s
+/// per chunk. Covers a slow link without hanging the queue.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Attaches the caller's cloud credential to an upload request. Implemented
+/// for `DeviceCredential`, whose token never crosses this boundary.
+pub trait RequestAuthorizer: Send + Sync {
+    fn authorize(&self, request: HttpRequest) -> HttpRequest;
+}
+
+impl RequestAuthorizer for DeviceCredential {
+    fn authorize(&self, request: HttpRequest) -> HttpRequest {
+        DeviceCredential::authorize(self, request)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Engine {
@@ -98,15 +117,35 @@ pub struct TranscriptResult {
     pub segments: Vec<TranscriptSegment>,
 }
 
-/// POSTs prepared WAV clips to the one allowed URL. Keeping the device
-/// token out of logs and IPC stays the caller's job.
+/// POSTs prepared WAV clips to the one allowed URL. It stores only the
+/// endpoint and the transport; credentials ride per request through
+/// [`RequestAuthorizer`], so no token is ever held or logged here.
+#[derive(Clone)]
 pub struct TranscribeClient {
     http: HttpClient,
     endpoint: Url,
 }
 
+/// Debug output shows the endpoint only; credentials are per request.
+impl std::fmt::Debug for TranscribeClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TranscribeClient")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TranscribeClient {
-    pub fn new(
+    /// The production client: an upload transport with the per-clip
+    /// [`UPLOAD_TIMEOUT`].
+    pub fn new(origin: &str) -> Result<Self, TranscribeError> {
+        let transport = arca_core::transport::ReqwestTransport::with_timeout(UPLOAD_TIMEOUT)
+            .map_err(TranscribeError::Http)?;
+        Self::with_transport(origin, transport)
+    }
+
+    pub fn with_transport(
         origin: &str,
         transport: impl HttpTransport + 'static,
     ) -> Result<Self, TranscribeError> {
@@ -123,7 +162,7 @@ impl TranscribeClient {
     /// `TranscriptionPolicy::require_consent` before using this.
     pub async fn transcribe(
         &self,
-        device_token: &str,
+        authorizer: &dyn RequestAuthorizer,
         options: &TranscribeOptions,
         filename: &str,
         wav: &[u8],
@@ -131,16 +170,13 @@ impl TranscribeClient {
     ) -> Result<TranscriptResult, TranscribeError> {
         let form = multipart::build(&options.multipart_fields(audio_seconds), filename, wav);
         let mut request = HttpRequest::new(Method::POST, self.endpoint.clone());
-        let mut proof =
-            HeaderValue::from_str(device_token).map_err(|_| TranscribeError::Unauthorized)?;
-        proof.set_sensitive(true);
-        request.headers.insert("x-arca-device", proof);
         let content_type = HeaderValue::from_str(&form.content_type)
             .map_err(|_| TranscribeError::InvalidResponse)?;
         request.headers.insert("content-type", content_type);
         request.body = form.bytes;
         request.response_body_limit = RESPONSE_BODY_LIMIT;
-        let response = self.http.send(request).await?;
+        let request = authorizer.authorize(request);
+        let response = self.http.send(request).await.map_err(map_transport_error)?;
         match response.status {
             StatusCode::OK => decode(&response.body),
             StatusCode::UNAUTHORIZED => Err(TranscribeError::Unauthorized),
@@ -152,6 +188,15 @@ impl TranscribeClient {
                 status: status.as_u16(),
             }),
         }
+    }
+}
+
+/// A timed-out upload is transient: the chunk stays pending and a later
+/// run retries it.
+fn map_transport_error(error: HttpError) -> TranscribeError {
+    match error {
+        HttpError::Timeout => TranscribeError::TimedOut,
+        error => TranscribeError::Http(error),
     }
 }
 
