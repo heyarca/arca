@@ -10,15 +10,19 @@ const textTokens = new Set([
 ]);
 
 export const tokenAtom = (token: Token, text: string): Atom => ({
-  start: token.start.offset, end: token.end.offset, text,
+  start: token.start.offset,
+  end: token.type === "lineEnding" ? token.start.offset + 1 : token.end.offset,
+  text,
 });
 
-export function provenance(preserveCodeIndent: boolean) {
+export function provenance(arcaSource: string | undefined) {
   const mapped = new WeakMap<object, Atom[]>();
   const lengths = new WeakMap<Text, number>();
   const labels = new WeakMap<object, readonly PhrasingContent[]>();
   const math = new WeakSet<Html>();
   const legacyHeadings = new WeakSet<object>();
+  const openedFences = new WeakSet<Token>();
+  const closingFenceOffsets = new WeakMap<Token, number>();
   const extension: Extension = {
     enter: {
       arcaMath(token) {
@@ -73,20 +77,32 @@ export function provenance(preserveCodeIndent: boolean) {
       }
       if ((token.type === "codeText" || token.type === "codeFenced" || token.type === "codeIndented" ||
            token.type === "htmlText" || token.type === "htmlFlow") && tail) {
-        const atoms = buffered.get(token) ?? [];
+        let atoms = buffered.get(token) ?? [];
+        if (token.type === "codeFenced" && arcaSource !== undefined) {
+          const closing = closingFenceOffsets.get(token) ?? Number.POSITIVE_INFINITY;
+          // The initial flow prefixes are outside this buffer. Inside it, keep
+          // code-line prefixes but not the prefix of the closing fence itself.
+          atoms = atoms.filter((atom) => atom.start < closing && atom.start < atom.end)
+            .map((atom) => ({ ...atom, text: arcaSource.slice(atom.start, atom.end) }));
+        }
         if (token.type === "codeText") {
           mapped.set(tail, parent?.type === "tableCell" || this.data.inTable ? atoms.flatMap(unescapePipe) : atoms);
         } else {
           if (token.type === "codeFenced" && atoms[0]?.text === "\n") atoms.shift();
           if ((token.type === "codeFenced" || token.type === "codeIndented") && atoms.at(-1)?.text === "\n") atoms.pop();
-          if (token.type === "codeIndented" && preserveCodeIndent && tail.type === "code") {
+          if (arcaSource !== undefined && (token.type === "codeIndented" || token.type === "codeFenced") && tail.type === "code") {
             tail.value = atoms.map((atom) => atom.text).join("");
           }
           mapped.set(tail, atoms);
         }
       }
       const active = this.tokenStack.at(-1)?.[0];
-      if (preserveCodeIndent && token.type === "linePrefix" && active?.type === "codeIndented" && owner?.type === "code") {
+      if (token.type === "codeFencedFence" && active?.type === "codeFenced") {
+        if (openedFences.has(active)) closingFenceOffsets.set(active, token.start.offset);
+        else openedFences.add(active);
+      }
+      if (arcaSource !== undefined && token.type === "linePrefix" && owner?.type === "code" &&
+          (active?.type === "codeIndented" || active?.type === "codeFenced")) {
         const atoms = buffered.get(active) ?? [];
         atoms.push(tokenAtom(token, this.sliceSerialize(token)));
         buffered.set(active, atoms);
@@ -94,7 +110,7 @@ export function provenance(preserveCodeIndent: boolean) {
       if (textTokens.has(token.type) && parent?.type === "fragment" && tail?.type === "text" && owner &&
           (owner.type === "inlineCode" || owner.type === "code" || owner.type === "html")) {
         const atom = mapped.get(tail)?.at(-1);
-        if (active && atom && atom.end === token.end.offset &&
+        if (active && atom && atom.start === token.start.offset &&
             (owner.type !== "code" || token.type === "codeFlowValue" || token.type === "lineEnding")) {
           const atoms = buffered.get(active) ?? [];
           atoms.push(token.type === "lineEnding" && owner.type === "inlineCode" ? { ...atom, text: " " } : atom);

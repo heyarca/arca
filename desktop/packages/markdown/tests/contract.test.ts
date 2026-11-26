@@ -9,7 +9,8 @@ const fixtures = new URL("../../../fixtures/markdown/", import.meta.url);
 const contract = new URL("contract/", fixtures);
 const inputs = process.env.ARCA_MARKDOWN_TEST_INPUTS ?? fileURLToPath(new URL("inputs/", fixtures));
 const evidence = new URL("../../../../docs/rust-rewrite/evidence/markdown/adversarial.json", import.meta.url);
-const cases = readdirSync(contract).filter((name) => name.endsWith(".json"));
+const cases = readdirSync(contract).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)).sort();
+const expectedCases = JSON.parse(readFileSync(new URL("contract-ids.json", import.meta.url), "utf8")) as readonly string[];
 const classifications = new Set(["kept Arca behavior", "accepted difference", "Swift bug corrected"]);
 
 interface ContractCase {
@@ -39,16 +40,19 @@ function input(id: string): string {
 }
 
 describe("named Arca contract", () => {
+  test("keeps the reviewed contract inventory", () => {
+    expect(cases).toEqual(expectedCases);
+  });
+
   test("covers the checked-in adversarial corpus without changing its inputs", () => {
-    expect(cases.length).toBeGreaterThan(0);
     const corpus = JSON.parse(readFileSync(evidence, "utf8")) as { name: string; source: string }[];
     for (const { name, source } of corpus) {
-      expect(cases).toContain(`adv-${name}.json`);
+      expect(expectedCases).toContain(`adv-${name}`);
       expect(input(`adv-${name}`)).toBe(source);
     }
   });
 
-  test.each(cases.map((file) => file.slice(0, -5)))("%s", (id) => {
+  test.each(expectedCases)("%s", (id) => {
     const { inputId, difference, reason, expected } = JSON.parse(readFileSync(new URL(`${id}.json`, contract), "utf8")) as ContractCase;
     expect(inputId).toBe(id);
     expect(classifications.has(difference)).toBe(true);
