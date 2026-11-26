@@ -1,0 +1,18 @@
+{
+  "_tag": "Exit",
+  "requestId": "4",
+  "exit": {
+    "_tag": "Success",
+    "value": {
+      "threadId": "thread-synthetic-2",
+      "projection": {
+        "threadId": "thread-synthetic-2",
+        "projectId": "project-synthetic-1",
+        "title": "Synthetic launch",
+        "status": "idle"
+      },
+      "resumed": false,
+      "sequence": 7
+    }
+  }
+}
