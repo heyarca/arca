@@ -17,6 +17,7 @@ use tokio::net::UnixListener;
 
 use crate::Error;
 use crate::config::{DaemonConfig, ModelConfig};
+use crate::lock::DatabaseLock;
 use crate::policy::ConfigProjectPolicy;
 use crate::socket::prepare_socket_path;
 
@@ -31,6 +32,9 @@ pub async fn serve_t3_with(
     // A duplicate start must refuse before it opens and recovers the database, so the
     // socket location check runs first: a live harness on the same path stops us here.
     prepare_socket_path(&config.socket_path)?;
+    // The single-writer lock is the authoritative guard: even if the socket check races,
+    // a second process cannot open the database for writing.
+    let database_lock = DatabaseLock::acquire(&config.database_path)?;
     let t3 = config.t3.as_ref().ok_or(Error::T3NotConfigured)?;
     let base: url::Url = t3
         .url
@@ -58,15 +62,18 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
-    serve_core_on_socket(config, core).await
+    serve_core_on_socket(config, core, database_lock).await
 }
 
 /// Spawns the delivery worker, prepares the per-user socket location, and serves the local
-/// router with the service identity until shutdown. Exposed for hosts that hold the core
-/// handle (for an adapter that attaches before serving, and for tests).
+/// router with the service identity until shutdown. The caller holds the database lock for
+/// the daemon's lifetime; exposed for hosts that hold the core handle (for an adapter that
+/// attaches before serving, and for tests).
 pub async fn serve_core_on_socket(
     config: DaemonConfig,
     core: Arc<HarnessCore>,
+    // Held for the daemon's lifetime; the lock itself is never used again.
+    _database_lock: DatabaseLock,
 ) -> Result<(), Error> {
     core.spawn_delivery_worker();
     let listener = UnixListener::bind(&config.socket_path)?;

@@ -21,7 +21,7 @@ use arca_harness_api::{
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
-use arca_harnessd::{prepare_socket_path, serve_core_on_socket, serve_t3_with};
+use arca_harnessd::{DatabaseLock, prepare_socket_path, serve_core_on_socket, serve_t3_with};
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
 mod support;
@@ -394,6 +394,9 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
 
+    // Production order: the socket check and the database lock precede the core open.
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let policy = Arc::new(ConfigProjectPolicy::new(
         UserId("user-1".into()),
         config.projects.clone(),
@@ -408,10 +411,7 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     .await
     .unwrap();
     let socket_path = config.socket_path.clone();
-    // The daemon performs this check before it opens the database; the fake-orchestrator
-    // path mirrors it here.
-    prepare_socket_path(&config.socket_path).unwrap();
-    let server = tokio::spawn(serve_core_on_socket(config, core.clone()));
+    let server = tokio::spawn(serve_core_on_socket(config, core.clone(), database_lock));
 
     wait_for_socket(&socket_path).await;
     let client = local_client(&socket_path);
@@ -597,11 +597,13 @@ async fn collect_stream_items(
 #[test]
 fn policy_authorizes_only_the_configured_user_and_projects() {
     let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let base_commit = init_repo(&repo);
     let raw = config_json(
         dir.path(),
         json!({
             "t3": t3_section(dir.path(), json!({})),
-            "projects": [complete_project(dir.path())],
+            "projects": [complete_project(&repo)],
         }),
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
@@ -609,8 +611,8 @@ fn policy_authorizes_only_the_configured_user_and_projects() {
     let authorized = policy
         .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
         .unwrap();
-    assert_eq!(authorized.repo_path, dir.path());
-    assert_eq!(authorized.base_ref.as_deref(), Some("main"));
+    assert_eq!(authorized.repo_path, repo);
+    assert_eq!(authorized.base_ref.as_deref(), Some(base_commit.as_str()));
     assert!(matches!(
         policy.authorize(&UserId("user-1".into()), &ProjectId("ghost".into())),
         Err(HarnessError::Forbidden)
@@ -647,6 +649,8 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         .unwrap()
         .join("Harness")
         .join("harness.sock");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
     let raw = config_json(
         dir.path(),
         json!({
@@ -657,7 +661,7 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
                 "backendInstance": "t3-daemon-test",
                 "stateDir": dir.path().join("t3-state"),
             },
-            "projects": [complete_project(dir.path())],
+            "projects": [complete_project(&repo)],
         }),
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
@@ -668,12 +672,7 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         Arc::new(DisabledExecutor),
     ));
 
-    let worktree = dir
-        .path()
-        .canonicalize()
-        .unwrap()
-        .join(".worktrees")
-        .join("run-1");
+    let worktree = repo.join(".worktrees").join("run-1");
     let responder = tokio::spawn(async move {
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
@@ -731,6 +730,109 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     server.abort();
 }
 
+// ---------- base ref pinning ----------
+
+/// `git -C <repo> ...` output helper; the fixture commits carry the owner's identity.
+fn git_in(repo: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .arg("-c")
+        .arg("user.name=Junho Yeo")
+        .arg("-c")
+        .arg("user.email=i@junho.io")
+        .arg("-c")
+        .arg("commit.gpgsign=false")
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn init_repo(path: &std::path::Path) -> String {
+    std::fs::create_dir_all(path).unwrap();
+    git_in(path, &["init", "-b", "main"]);
+    git_in(path, &["commit", "--allow-empty", "-m", "fixture base"]);
+    git_in(path, &["rev-parse", "main"])
+}
+
+#[test]
+fn policy_pins_the_resolved_commit_of_the_base_ref() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let first_commit = init_repo(&repo);
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    let policy = ConfigProjectPolicy::new(UserId("user-1".into()), config.projects.clone());
+
+    // The branch name resolves to the commit it names right now.
+    let authorized = policy
+        .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
+        .unwrap();
+    assert_eq!(authorized.base_ref.as_deref(), Some(first_commit.as_str()));
+
+    // A moved branch pins the new commit at the next intake, never the old one.
+    git_in(&repo, &["commit", "--allow-empty", "-m", "fixture moved"]);
+    let second_commit = git_in(&repo, &["rev-parse", "main"]);
+    assert_ne!(second_commit, first_commit);
+    let authorized = policy
+        .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
+        .unwrap();
+    assert_eq!(authorized.base_ref.as_deref(), Some(second_commit.as_str()));
+}
+
+#[test]
+fn policy_refuses_an_unresolvable_base_ref() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let mut config = DaemonConfig::from_json(&raw).unwrap();
+    config.projects[0].base_ref = Some("no-such-ref".into());
+    let policy = ConfigProjectPolicy::new(UserId("user-1".into()), config.projects.clone());
+    let error = policy
+        .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("does not resolve to a commit"),
+        "{error}"
+    );
+
+    // A repoPath that is not a repository cannot resolve anything.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let raw = config_json(
+        elsewhere.path(),
+        json!({
+            "t3": t3_section(elsewhere.path(), json!({})),
+            "projects": [complete_project(elsewhere.path())],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    let policy = ConfigProjectPolicy::new(UserId("user-1".into()), config.projects.clone());
+    let error = policy
+        .authorize(&UserId("user-1".into()), &ProjectId("p1".into()))
+        .unwrap_err();
+    assert!(error.to_string().contains("does not resolve"), "{error}");
+}
+
 // ---------- duplicate start ----------
 
 /// A second daemon against the same config refuses while the first serves, and it must
@@ -747,6 +849,8 @@ async fn a_second_daemon_refuses_while_the_first_serves() {
         .join("Harness")
         .join("harness.sock");
     let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
     let raw = config_json(
         dir.path(),
         json!({
@@ -757,7 +861,7 @@ async fn a_second_daemon_refuses_while_the_first_serves() {
                 "backendInstance": "t3-daemon-test",
                 "stateDir": dir.path().join("t3-state"),
             },
-            "projects": [complete_project(dir.path())],
+            "projects": [complete_project(&repo)],
         }),
     );
 
@@ -839,4 +943,77 @@ fn database_digest(db_path: &std::path::Path) -> [u8; 32] {
         }
     }
     hasher.finalize().into()
+}
+/// The lock is the authoritative single-writer guard: with the lock held by another
+/// process and no live socket, the daemon refuses before it opens the database.
+#[tokio::test]
+async fn a_daemon_refuses_when_another_process_holds_the_database_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    let held = DatabaseLock::acquire(&config.database_path).unwrap();
+    let digest_before = database_digest(&db_path);
+
+    let refused = serve_t3_with(
+        DaemonConfig::from_json(&raw).unwrap(),
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+    )
+    .await;
+    let error = refused.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("another harness holds the database lock"),
+        "{error}"
+    );
+    assert_eq!(database_digest(&db_path), digest_before);
+    drop(held);
+
+    // With the lock released the daemon starts and serves the socket. Under a loaded
+    // test runner the release can land a moment late, so the start is retried briefly.
+    let mut server = None;
+    for _ in 0..30 {
+        let task = tokio::spawn(serve_t3_with(
+            DaemonConfig::from_json(&raw).unwrap(),
+            T3Auth::Bearer("fake-t3-token".into()),
+            Arc::new(DisabledExecutor),
+        ));
+        let mut bound = false;
+        for _ in 0..40 {
+            if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+                bound = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if bound {
+            server = Some(task);
+            break;
+        }
+        task.abort();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let server = server.expect("the daemon never started after the lock was released");
+    server.abort();
 }

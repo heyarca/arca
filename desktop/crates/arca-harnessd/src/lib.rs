@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod executor;
+pub mod lock;
 pub mod policy;
 pub mod secret;
 pub mod server;
@@ -13,6 +14,7 @@ pub mod socket;
 
 pub use config::DaemonConfig;
 pub use executor::DisabledExecutor;
+pub use lock::DatabaseLock;
 pub use policy::ConfigProjectPolicy;
 pub use secret::CallerSecret;
 pub use server::{build_project_map, serve_core_on_socket, serve_t3_with};
@@ -27,6 +29,8 @@ pub enum Error {
     SecretSource(String),
     #[error("the per-user socket location is not safe: {0}")]
     Socket(String),
+    #[error("the database is already in use: {0}")]
+    Lock(String),
     #[error("the t3 section is missing; the harness serves nothing without an orchestrator")]
     T3NotConfigured,
     #[error("the t3 adapter failed: {0}")]
