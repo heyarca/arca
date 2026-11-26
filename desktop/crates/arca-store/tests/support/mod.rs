@@ -43,6 +43,11 @@ pub struct GitHubFixture {
     pub malformed_note: AtomicBool,
     pub branch_missing: AtomicBool,
     pub branch_renamed: AtomicBool,
+    pub branch_redirect: AtomicBool,
+    pub ambiguous_commit_conflict: AtomicBool,
+    pub commits_denied: AtomicBool,
+    pub commit_probes: AtomicUsize,
+    pub forbidden_user: Mutex<Option<ForbiddenResponse>>,
     pub empty_repository: AtomicBool,
     pub directory_entry_count: AtomicUsize,
     pub tree_reads: AtomicUsize,
@@ -58,6 +63,15 @@ pub struct GitHubFixture {
     pub token_polls: AtomicUsize,
     pub pause_file: Mutex<Option<Pause>>,
     pub pause_branch: Mutex<Option<Pause>>,
+    pub pause_user: Mutex<Option<Pause>>,
+}
+
+#[derive(Clone, Copy)]
+pub enum ForbiddenResponse {
+    RetryAfter,
+    Exhausted,
+    Secondary,
+    Permission,
 }
 
 type Pause = (oneshot::Sender<()>, oneshot::Receiver<()>);
@@ -211,10 +225,15 @@ impl HttpTransport for MockTransport {
                 StatusCode::OK,
                 json!({"id": 200, "login": LOGIN}),
             )),
-            "/user" => Ok(json_response(
-                StatusCode::OK,
-                json!({"id": 100, "login": LOGIN}),
-            )),
+            "/user" => {
+                pause(&github.pause_user).await;
+                let forbidden = *github.forbidden_user.lock().unwrap();
+                Ok(if let Some(forbidden) = forbidden {
+                    forbidden_response(forbidden)
+                } else {
+                    json_response(StatusCode::OK, json!({"id": 100, "login": LOGIN}))
+                })
+            }
             "/user/installations" if github.discovery_revoked.load(SeqCst) => {
                 Ok(empty(StatusCode::UNAUTHORIZED))
             }
@@ -266,15 +285,18 @@ impl HttpTransport for MockTransport {
             "/branches/main" | "/branches/renamed" => {
                 github.branch_reads.fetch_add(1, SeqCst);
                 pause(&github.pause_branch).await;
-                if github.empty_repository.load(SeqCst) {
-                    return Ok(json_response(
-                        StatusCode::CONFLICT,
-                        json!({"message": "Git Repository is empty."}),
-                    ));
+                if path.ends_with("/main") && github.branch_renamed.load(SeqCst) {
+                    if github.branch_redirect.load(SeqCst) {
+                        let mut response = empty(StatusCode::MOVED_PERMANENTLY);
+                        response.headers.insert(
+                            "location",
+                            HeaderValue::from_static("https://redirect.invalid/branch"),
+                        );
+                        return Ok(response);
+                    }
+                    return Ok(empty(StatusCode::NOT_FOUND));
                 }
-                if (path.ends_with("/main") && github.branch_renamed.load(SeqCst))
-                    || github.branch_missing.load(SeqCst)
-                {
+                if github.empty_repository.load(SeqCst) || github.branch_missing.load(SeqCst) {
                     return Ok(empty(StatusCode::NOT_FOUND));
                 }
                 let revision = if github.move_branch_after_listing.load(SeqCst)
@@ -288,6 +310,27 @@ impl HttpTransport for MockTransport {
                     StatusCode::OK,
                     json!({"commit": {"sha": revision, "commit": {"tree": {"sha": ROOT_TREE}}}}),
                 ))
+            }
+            "/commits" => {
+                assert!(
+                    request
+                        .url
+                        .query_pairs()
+                        .eq([("per_page".into(), "1".into())])
+                );
+                github.commit_probes.fetch_add(1, SeqCst);
+                Ok(if github.commits_denied.load(SeqCst) {
+                    empty(StatusCode::FORBIDDEN)
+                } else if github.ambiguous_commit_conflict.load(SeqCst) {
+                    json_response(StatusCode::CONFLICT, json!({"message": "Conflict"}))
+                } else if github.empty_repository.load(SeqCst) {
+                    json_response(
+                        StatusCode::CONFLICT,
+                        json!({"message": "Git Repository is empty."}),
+                    )
+                } else {
+                    json_response(StatusCode::OK, json!([{"sha": CURRENT_REVISION}]))
+                })
             }
             tree if tree == format!("/git/trees/{ROOT_TREE}") => {
                 github.tree_reads.fetch_add(1, SeqCst);
@@ -349,6 +392,31 @@ impl HttpTransport for MockTransport {
             _ => panic!("unexpected GitHub endpoint: {}", request.url),
         }
     }
+}
+
+fn forbidden_response(kind: ForbiddenResponse) -> HttpResponse {
+    let message = match kind {
+        ForbiddenResponse::Secondary => {
+            "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."
+        }
+        ForbiddenResponse::Permission => "Resource not accessible by integration",
+        _ => "Request delayed",
+    };
+    let mut response = json_response(StatusCode::FORBIDDEN, json!({"message": message}));
+    match kind {
+        ForbiddenResponse::RetryAfter => {
+            response
+                .headers
+                .insert("retry-after", HeaderValue::from_static("30"));
+        }
+        ForbiddenResponse::Exhausted => {
+            response
+                .headers
+                .insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+        }
+        _ => {}
+    }
+    response
 }
 
 fn repo(full_name: &str, id: u64, public: bool, branch: &str) -> Value {

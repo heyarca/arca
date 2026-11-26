@@ -11,7 +11,7 @@ use arca_core::{
 use crate::{
     AttachmentRecord, AttachmentStore, CredentialSlot, GitHubAccount, GitHubEndpoints,
     MeetingSummary, RelayConnection, RelayError, RelayRepository, Scoped,
-    credentials::{Persistence, fingerprint},
+    credentials::{Confirmation, Persistence, fingerprint},
     device::DeviceFlow,
     github::{GitHub, Revision, User, valid_repo},
 };
@@ -30,6 +30,7 @@ pub(crate) struct State {
     pub(crate) authorized: Option<Authorized>,
     pub(crate) attachment: Option<AttachmentRecord>,
     credential: Option<AttachmentRecord>,
+    confirmation: Option<Confirmation>,
     pub(crate) cache: Option<MeetingCache>,
 }
 
@@ -84,6 +85,7 @@ impl RelayStore {
         let mut state = self.lock();
         if state.profile != profile {
             state.reset();
+            state.confirmation = None;
             state.profile = profile;
         }
         state.generation
@@ -98,7 +100,11 @@ impl RelayStore {
         state.require_generation(expected_generation)?;
         state.reset();
         if let (Some(persistence), Some(profile)) = (&self.persistence, &state.profile) {
-            persistence.disconnect(profile)?;
+            persistence.disconnect(
+                profile,
+                state.confirmation.as_ref().unwrap_or(&Confirmation::Absent),
+            )?;
+            state.confirmation = Some(Confirmation::Absent);
         }
         Ok(state.generation)
     }
@@ -113,9 +119,11 @@ impl RelayStore {
                 return Ok(None);
             };
             let profile = state.profile.as_deref().ok_or(RelayError::NoProfile)?;
-            let saved = persistence.restore(profile)?;
-            state.credential = saved.as_ref().map(|(record, _)| record.clone());
-            Ok(saved)
+            let restored = persistence.restore(profile)?;
+            state.confirmation = Some(restored.confirmation);
+            let binding = restored.binding?;
+            state.credential = binding.as_ref().map(|(record, _)| record.clone());
+            Ok(binding)
         })?;
         let Some((record, token)) = saved else {
             return scope.scoped(None);
@@ -201,11 +209,20 @@ impl RelayStore {
             };
             if let Some(persistence) = &self.persistence {
                 let profile = state.profile.clone().ok_or(RelayError::NoProfile)?;
-                let expected = state.credential.clone();
-                persistence.replace(&profile, expected.as_ref(), record, &auth.token, |record| {
-                    state.credential = Some(record.clone());
-                    publish(state, record)
-                })
+                let credential = state.credential.clone();
+                let expected = state.confirmation.clone().unwrap_or_default();
+                persistence.replace(
+                    &profile,
+                    &expected,
+                    credential.as_ref(),
+                    record,
+                    &auth.token,
+                    |record| {
+                        state.confirmation = Some(Confirmation::of(Some(&record)));
+                        state.credential = Some(record.clone());
+                        publish(state, record)
+                    },
+                )
             } else {
                 Ok(publish(state, record))
             }
@@ -232,6 +249,19 @@ impl RelayStore {
     pub(crate) fn expected_scope(&self, expected_generation: u32) -> Result<Scope<'_>, RelayError> {
         let state = self.lock();
         state.require_generation(expected_generation)?;
+        Ok(self.scope_at(state.generation))
+    }
+
+    pub(crate) fn start_flow(&self, expected_generation: u32) -> Result<Scope<'_>, RelayError> {
+        let mut state = self.lock();
+        state.require_generation(expected_generation)?;
+        if state.confirmation.is_none()
+            && let Some(persistence) = &self.persistence
+            && let Some(profile) = &state.profile
+        {
+            state.confirmation = Some(persistence.confirmation(profile)?);
+        }
+        state.reset();
         Ok(self.scope_at(state.generation))
     }
 

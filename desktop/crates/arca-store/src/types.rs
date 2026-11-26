@@ -142,7 +142,11 @@ pub struct MeetingActionItem {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum RelayError {
     #[error("Could not initialize the GitHub relay.")]
     Initialization,
@@ -172,6 +176,8 @@ pub enum RelayError {
     RevisionChanged,
     #[error("GitHub refused this request.")]
     Forbidden,
+    #[error("GitHub rate limited this request. Try again later.")]
+    RateLimited { retry_after_seconds: Option<u32> },
     #[error("GitHub is offline or unreachable.")]
     Offline,
     #[error("GitHub returned HTTP {status}.")]

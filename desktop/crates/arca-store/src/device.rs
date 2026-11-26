@@ -57,7 +57,7 @@ impl RelayStore {
             .client_id
             .as_deref()
             .ok_or(RelayError::NotConfigured)?;
-        let scope = self.reset_flow(expected_generation)?;
+        let scope = self.start_flow(expected_generation)?;
         let response: CodeResponse = github
             .form(scope, &github.device_code, &[("client_id", client_id)])
             .await?;
@@ -144,6 +144,14 @@ impl RelayStore {
         if let Some(token) = response.access_token.filter(|token| !token.is_empty()) {
             let account = github.user(scope, &token).await?;
             return scope.publish(|state| {
+                if state
+                    .device
+                    .as_ref()
+                    .is_none_or(|flow| Instant::now() >= flow.expires_at)
+                {
+                    state.device = None;
+                    return Err(RelayError::DeviceFlowExpired);
+                }
                 state.device = None;
                 let login = account.login.clone();
                 state.authorized = Some(Authorized { account, token });

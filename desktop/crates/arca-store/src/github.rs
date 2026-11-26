@@ -103,6 +103,9 @@ impl GitHub {
             HttpError::ResponseTooLarge => RelayError::ResponseTooLarge,
             _ => RelayError::Initialization,
         })?;
+        if let Some(error) = rate_limit(&response) {
+            return Err(error);
+        }
         match response.status {
             StatusCode::UNAUTHORIZED => scope.refuse(RelayError::InvalidToken),
             StatusCode::FORBIDDEN => scope.refuse(RelayError::Forbidden),
@@ -213,19 +216,55 @@ impl GitHub {
         repo: &Repository,
     ) -> Result<Option<Revision>, RelayError> {
         let first = self.branch(scope, token, repo).await?;
-        if first.status != StatusCode::NOT_FOUND {
-            return branch_revision(first);
+        if !matches!(
+            first.status,
+            StatusCode::MOVED_PERMANENTLY | StatusCode::NOT_FOUND
+        ) {
+            return branch_revision(first).map(Some);
         }
+        // Re-read trusted metadata rather than following a redirect Location.
         let current = self
             .private_repository(scope, token, &repo.full_name)
             .await?;
         if current.id != repo.id {
             return scope.refuse(RelayError::RepositoryUnavailable);
         }
-        if current.default_branch == repo.default_branch {
-            return Err(RelayError::RevisionChanged);
+        let branch = if current.default_branch != repo.default_branch {
+            self.branch(scope, token, &current).await?
+        } else {
+            first
+        };
+        match branch.status {
+            StatusCode::MOVED_PERMANENTLY => Err(RelayError::RevisionChanged),
+            StatusCode::NOT_FOUND => self.empty_repository(scope, token, &current).await,
+            _ => branch_revision(branch).map(Some),
         }
-        branch_revision(self.branch(scope, token, &current).await?)
+    }
+
+    async fn empty_repository(
+        &self,
+        scope: Scope<'_>,
+        token: &str,
+        repo: &Repository,
+    ) -> Result<Option<Revision>, RelayError> {
+        let (owner, name) = repo_parts(&repo.full_name)?;
+        let mut url = self.api_path(&["repos", owner, name, "commits"]);
+        url.query_pairs_mut().append_pair("per_page", "1");
+        let response = self.get(scope, url, token, JSON).await?;
+        if response.status == StatusCode::CONFLICT
+            && error_message(&response).is_some_and(|message| {
+                message
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case("Git Repository is empty")
+            })
+        {
+            return Ok(None);
+        }
+        if response.status == StatusCode::NOT_FOUND {
+            return scope.refuse(RelayError::RepositoryUnavailable);
+        }
+        require_success(response.status)?;
+        Err(RelayError::RevisionChanged)
     }
 
     async fn branch(
@@ -340,7 +379,7 @@ pub(crate) struct Revision {
     pub(crate) tree: String,
 }
 
-fn branch_revision(response: HttpResponse) -> Result<Option<Revision>, RelayError> {
+fn branch_revision(response: HttpResponse) -> Result<Revision, RelayError> {
     #[derive(Deserialize)]
     struct Branch {
         commit: BranchCommit,
@@ -358,34 +397,60 @@ fn branch_revision(response: HttpResponse) -> Result<Option<Revision>, RelayErro
     struct Tree {
         sha: String,
     }
-    #[derive(Deserialize)]
-    struct ErrorResponse {
-        message: String,
-    }
 
-    if response.status == StatusCode::NOT_FOUND {
-        return Err(RelayError::RevisionChanged);
-    }
-    if response.status == StatusCode::CONFLICT
-        && serde_json::from_slice::<ErrorResponse>(&response.body).is_ok_and(|error| {
-            error
-                .message
-                .trim_end_matches('.')
-                .eq_ignore_ascii_case("Git Repository is empty")
-        })
-    {
-        return Ok(None);
-    }
     let Branch {
         commit: BranchCommit { sha, commit },
     } = response_json(response)?;
     if !valid_sha(&sha) || !valid_sha(&commit.tree.sha) {
         return Err(RelayError::InvalidResponse);
     }
-    Ok(Some(Revision {
+    Ok(Revision {
         commit: sha,
         tree: commit.tree.sha,
-    }))
+    })
+}
+
+fn error_message(response: &HttpResponse) -> Option<String> {
+    #[derive(Deserialize)]
+    struct ErrorResponse {
+        message: String,
+    }
+    serde_json::from_slice::<ErrorResponse>(&response.body)
+        .ok()
+        .map(|error| error.message)
+}
+
+fn rate_limit(response: &HttpResponse) -> Option<RelayError> {
+    if !matches!(
+        response.status,
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+    ) {
+        return None;
+    }
+    let retry_after = response
+        .headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok());
+    let exhausted = response
+        .headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|value| value == "0");
+    let message = || {
+        error_message(response).is_some_and(|message| {
+            let text = message.to_ascii_lowercase();
+            text.contains("secondary rate limit") || text.contains("api rate limit exceeded")
+        })
+    };
+    if response.status == StatusCode::TOO_MANY_REQUESTS
+        || retry_after.is_some()
+        || exhausted
+        || message()
+    {
+        return Some(RelayError::RateLimited {
+            retry_after_seconds: retry_after.and_then(|value| value.trim().parse().ok()),
+        });
+    }
+    None
 }
 
 pub(crate) fn valid_sha(sha: &str) -> bool {
