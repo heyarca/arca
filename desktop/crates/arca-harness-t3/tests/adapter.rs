@@ -197,8 +197,10 @@ async fn run_events(ctx: &Ctx, run_id: &RunId) -> Vec<RunEventKind> {
         .events_after(&user(), run_id, None)
         .await
         .expect("events");
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    // A missing cursor returns the snapshot page; the events are the same.
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
     };
     events.into_iter().map(|event| event.kind).collect()
 }
@@ -550,8 +552,14 @@ async fn a_restart_with_the_same_state_does_not_reapply_finished_runs() {
     .await;
     let events_before = run_count(&core, &run.run_id).await;
 
+    // Kill the stream first so the follower wakes from the socket instead of
+    // the liveness tick, then drop the core it would reconnect for.
     drop(connection);
     drop(core);
+    assert!(
+        adapter.wait_idle().await,
+        "the follower must stop once its core is gone"
+    );
     drop(adapter);
 
     let server2 = support::start_fake_server().await;
@@ -585,8 +593,9 @@ async fn run_count(core: &Arc<HarnessCore>, run_id: &RunId) -> usize {
         .events_after(&user(), run_id, None)
         .await
         .expect("events");
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
     };
     events.len()
 }
@@ -634,7 +643,7 @@ async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
     for (expected_request, expected_decision) in [
         ("req-outside", "decline"),
         ("req-inside", "accept"),
-        ("req-cargo", "accept"),
+        ("req-cargo", "decline"),
         ("req-shell", "decline"),
     ] {
         let respond = ctx.connection.next_request().await;
