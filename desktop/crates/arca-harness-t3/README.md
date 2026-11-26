@@ -8,6 +8,9 @@ maps T3 thread events onto harness updates applied with
 
 ## Launch and dispatch
 
+- The harness delivers every orchestrator command from its outbox (the host
+  calls `HarnessCore::spawn_delivery_worker` once at startup); the adapter is
+  called by that delivery loop, never from a request path.
 - `dispatch` launches a thread with `orchestration.launchThread`, the run text
   as the initial message and `command_id` as T3's commandId. A retried
   dispatch with a known ledger entry returns the stored thread without a
@@ -23,8 +26,10 @@ maps T3 thread events onto harness updates applied with
   message id derives from the command id, so retries carry the same id.
 - `stop` cancels queued work (`queued-run.cancel` for T3 runs in preparing,
   queued or starting) or interrupts the active turn (`run.interrupt`); with no
-  known T3 run it reports the stop accepted without sending a command.
-  Terminal evidence arrives as an update either way.
+  known T3 run it reports the stop accepted without sending a command. The
+  receipt alone does not stop the run: terminal evidence arrives as a
+  `Stopped` update (T3 `interrupted` or `cancelled`), which the core maps
+  against the persisted stop intent.
 - `resolve_approval` is a no-op: Arca push and pull request approvals are
   executed by the Harness executor, never by T3.
 
@@ -33,7 +38,9 @@ maps T3 thread events onto harness updates applied with
 - After a successful dispatch, and on `attach` for every non-terminal ledger
   entry, the adapter subscribes with `requestCompletionMarker: true` and
   `afterSequence` equal to the core watermark for that run (exclusive), only
-  when the watermark belongs to this backend instance.
+  when the watermark belongs to this backend instance. A run that was queued
+  or running at a restart is reconciled by the core; late thread events still
+  append diagnostics and deduplicate against the watermark.
 - Every mapped update is applied with
   `SourcePosition { backend_instance, thread_id, sequence }`; the core commits
   the watermark with the update, so replays deduplicate.

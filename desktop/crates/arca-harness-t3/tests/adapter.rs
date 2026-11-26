@@ -1,6 +1,8 @@
 //! Adapter integration tests: a real `HarnessCore` on a temporary database
 //! driven through an in-process fake T3 WebSocket server that replays
-//! synthetic Orchestrator V2 frames.
+//! synthetic Orchestrator V2 frames. Orchestrator commands travel through
+//! the harness outbox; the tests drive `deliver_pending` directly, the way
+//! `spawn_delivery_worker` would.
 
 mod support;
 
@@ -145,6 +147,15 @@ async fn setup() -> Ctx {
     }
 }
 
+/// One delivery pass, run off-task because the adapter awaits the fake
+/// server's replies while it delivers.
+fn deliver_async(ctx: &Ctx) -> tokio::task::JoinHandle<()> {
+    let core = Arc::clone(&ctx.core);
+    tokio::spawn(async move {
+        core.deliver_pending().await.expect("delivery passes");
+    })
+}
+
 async fn until<T>(mut probe: impl AsyncFnMut() -> Option<T>, what: &str) -> T {
     for _ in 0..STEPS {
         if let Some(value) = probe().await {
@@ -195,15 +206,17 @@ async fn run_events(ctx: &Ctx, run_id: &RunId) -> Vec<RunEventKind> {
 #[tokio::test]
 async fn dispatch_launches_a_thread_and_the_run_reaches_queued() {
     let ctx = setup().await;
-    let core = Arc::clone(&ctx.core);
-    let creating = tokio::spawn(async move {
-        core.create_run(
+    let (run, created) = ctx
+        .core
+        .create_run(
             &user(),
             run_request("fix the failing test", "key-1", "project-1"),
         )
         .await
-        .expect("run created")
-    });
+        .expect("run created");
+    assert!(created);
+    assert_eq!(run.state, RunState::Accepted);
+    let delivering = deliver_async(&ctx);
 
     let launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
     assert_eq!(launch["payload"]["projectId"], "t3-project-1");
@@ -215,12 +228,21 @@ async fn dispatch_launches_a_thread_and_the_run_reaches_queued() {
         "fix the failing test"
     );
     assert_eq!(launch["payload"]["title"], "fix the failing test");
+    delivering.await.expect("delivery task joins");
 
-    let (run, created) = creating.await.expect("create task joins");
-    assert!(created);
-    assert_eq!(run.state, RunState::Queued);
+    let queued = until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run.run_id)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::Queued)
+        },
+        "run reaches queued after delivery",
+    )
+    .await;
     assert_eq!(
-        run.thread_id.as_ref().map(|t| t.0.as_str()),
+        queued.thread_id.as_ref().map(|t| t.0.as_str()),
         Some(SYNTHETIC_THREAD)
     );
 
@@ -243,7 +265,20 @@ async fn unknown_project_is_rejected_without_a_launch() {
         .create_run(&user(), run_request("fix it", "key-2", "project-unknown"))
         .await
         .expect("run stored");
-    assert_eq!(run.state, RunState::Failed);
+    let delivering = deliver_async(&ctx);
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run.run_id)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::Failed)
+        },
+        "run fails from the dispatch rejection",
+    )
+    .await;
+    delivering.await.expect("delivery task joins");
+
     let events = run_events(&ctx, &run.run_id).await;
     let rejected = events.iter().any(
         |kind| matches!(kind, RunEventKind::Error { code, .. } if code == "orchestratorRejected"),
@@ -264,17 +299,18 @@ async fn unknown_project_is_rejected_without_a_launch() {
 #[tokio::test]
 async fn scripted_events_drive_the_run_from_running_to_succeeded_in_order() {
     let ctx = setup().await;
-    let core = Arc::clone(&ctx.core);
-    let creating = tokio::spawn(async move {
-        core.create_run(
+    let (run, _) = ctx
+        .core
+        .create_run(
             &user(),
             run_request("fix the failing test", "key-3", "project-1"),
         )
         .await
-        .expect("run created")
-    });
+        .expect("run created");
+    let delivering = deliver_async(&ctx);
     let _launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
-    let (run, _) = creating.await.expect("create task joins");
+    delivering.await.expect("delivery task joins");
+
     serve_subscription(
         &ctx,
         vec![
@@ -359,14 +395,14 @@ async fn scripted_events_drive_the_run_from_running_to_succeeded_in_order() {
 #[tokio::test]
 async fn a_dropped_connection_resumes_from_the_persisted_watermark_without_duplicates() {
     let ctx = setup().await;
-    let core = Arc::clone(&ctx.core);
-    let creating = tokio::spawn(async move {
-        core.create_run(&user(), run_request("watch a drop", "key-4", "project-1"))
-            .await
-            .expect("run created")
-    });
+    let (run, _) = ctx
+        .core
+        .create_run(&user(), run_request("watch a drop", "key-4", "project-1"))
+        .await
+        .expect("run created");
+    let delivering = deliver_async(&ctx);
     let _launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
-    let (run, _) = creating.await.expect("create task joins");
+    delivering.await.expect("delivery task joins");
 
     serve_subscription(
         &ctx,
@@ -465,13 +501,13 @@ async fn a_restart_with_the_same_state_does_not_reapply_finished_runs() {
     let core = open_core(&dir, &adapter, db_path.clone()).await;
     adapter.attach(core.clone());
 
-    let creating_core = Arc::clone(&core);
-    let creating = tokio::spawn(async move {
-        creating_core
-            .create_run(&user(), run_request("finish me", "key-5", "project-1"))
-            .await
-            .expect("run created")
-    });
+    let (run, _) = core
+        .create_run(&user(), run_request("finish me", "key-5", "project-1"))
+        .await
+        .expect("run created");
+    let delivering_core = Arc::clone(&core);
+    let delivering =
+        tokio::spawn(async move { delivering_core.deliver_pending().await.expect("delivery") });
     let request = connection.next_request().await;
     assert_eq!(request["tag"], "orchestration.launchThread");
     connection
@@ -480,7 +516,7 @@ async fn a_restart_with_the_same_state_does_not_reapply_finished_runs() {
             launch_result(SYNTHETIC_THREAD),
         )
         .await;
-    let (run, _) = creating.await.expect("create task joins");
+    delivering.await.expect("delivery task joins");
 
     let subscribe = connection.next_request().await;
     assert_eq!(subscribe["tag"], "orchestration.subscribeThread");
@@ -558,14 +594,15 @@ async fn run_count(core: &Arc<HarnessCore>, run_id: &RunId) -> usize {
 #[tokio::test]
 async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
     let ctx = setup().await;
-    let core = Arc::clone(&ctx.core);
-    let creating = tokio::spawn(async move {
-        core.create_run(&user(), run_request("edit files", "key-6", "project-1"))
-            .await
-            .expect("run created")
-    });
+    let (run, _) = ctx
+        .core
+        .create_run(&user(), run_request("edit files", "key-6", "project-1"))
+        .await
+        .expect("run created");
+    let delivering = deliver_async(&ctx);
     let _launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
-    let (run, _) = creating.await.expect("create task joins");
+    delivering.await.expect("delivery task joins");
+
     serve_subscription(
         &ctx,
         vec![
@@ -617,6 +654,14 @@ async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
             .await;
     }
 
+    until(
+        async || {
+            let events = run_events(&ctx, &run.run_id).await;
+            (events.len() >= 3).then_some(events)
+        },
+        "the running transition commits",
+    )
+    .await;
     let events = run_events(&ctx, &run.run_id).await;
     assert_eq!(events.len(), 3, "decisions must not produce harness events");
 }
@@ -624,31 +669,29 @@ async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
 #[tokio::test]
 async fn post_message_queues_after_the_active_turn_with_a_derived_message_id() {
     let ctx = setup().await;
-    let core = Arc::clone(&ctx.core);
-    let creating = tokio::spawn(async move {
-        core.create_run(&user(), run_request("first turn", "key-7", "project-1"))
-            .await
-            .expect("run created")
-    });
+    let (run, _) = ctx
+        .core
+        .create_run(&user(), run_request("first turn", "key-7", "project-1"))
+        .await
+        .expect("run created");
+    let delivering = deliver_async(&ctx);
     let _launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
-    let (run, _) = creating.await.expect("create task joins");
+    delivering.await.expect("delivery task joins");
     let follow = ctx.connection.next_request().await;
     assert_eq!(follow["tag"], "orchestration.subscribeThread");
 
-    let posting_core = Arc::clone(&ctx.core);
-    let posting = tokio::spawn(async move {
-        posting_core
-            .post_message(
-                &user(),
-                &run.run_id,
-                PostMessageRequest {
-                    text: "one more thing".to_owned(),
-                    idempotency_key: IdempotencyKey("msg-key-7".to_owned()),
-                },
-            )
-            .await
-            .expect("message stored")
-    });
+    ctx.core
+        .post_message(
+            &user(),
+            &run.run_id,
+            PostMessageRequest {
+                text: "one more thing".to_owned(),
+                idempotency_key: IdempotencyKey("msg-key-7".to_owned()),
+            },
+        )
+        .await
+        .expect("message stored");
+    let delivering = deliver_async(&ctx);
 
     let dispatch = ctx.connection.next_request().await;
     assert_eq!(dispatch["tag"], "orchestration.dispatchCommand");
@@ -671,23 +714,23 @@ async fn post_message_queues_after_the_active_turn_with_a_derived_message_id() {
             serde_json::json!({"sequence": 12}),
         )
         .await;
-    posting.await.expect("post task joins");
+    delivering.await.expect("delivery task joins");
 }
 
 #[tokio::test]
 async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
     let ctx = setup().await;
-    let core = Arc::clone(&ctx.core);
-    let creating = tokio::spawn(async move {
-        core.create_run(
+    let (run, _) = ctx
+        .core
+        .create_run(
             &user(),
             run_request("stop me running", "key-8", "project-1"),
         )
         .await
-        .expect("run created")
-    });
+        .expect("run created");
+    let delivering = deliver_async(&ctx);
     let _launch = serve_launch(&ctx, SYNTHETIC_THREAD).await;
-    let (run, _) = creating.await.expect("create task joins");
+    delivering.await.expect("delivery task joins");
     let subscription = serve_subscription(
         &ctx,
         vec![stream_event(
@@ -709,20 +752,17 @@ async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
     )
     .await;
 
-    let stopping_core = Arc::clone(&ctx.core);
-    let stopping_run = run.run_id.clone();
-    let stopping = tokio::spawn(async move {
-        stopping_core
-            .stop_run(
-                &user(),
-                &stopping_run,
-                StopRunRequest {
-                    idempotency_key: IdempotencyKey("stop-key-8".to_owned()),
-                },
-            )
-            .await
-            .expect("stop stored")
-    });
+    ctx.core
+        .stop_run(
+            &user(),
+            &run.run_id,
+            StopRunRequest {
+                idempotency_key: IdempotencyKey("stop-key-8".to_owned()),
+            },
+        )
+        .await
+        .expect("stop intent stored");
+    let delivering = deliver_async(&ctx);
     let interrupt = ctx.connection.next_request().await;
     assert_eq!(interrupt["payload"]["type"], "run.interrupt");
     assert_eq!(interrupt["payload"]["runId"], SYNTHETIC_RUN);
@@ -732,8 +772,9 @@ async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
             serde_json::json!({"sequence": 13}),
         )
         .await;
+    delivering.await.expect("delivery task joins");
     // The receipt alone does not stop the run; terminal proof does.
-    let confirmed = stopping.await.expect("stop task joins");
+    let confirmed = ctx.core.get_run(&user(), &run.run_id).await.expect("run");
     assert_eq!(confirmed.state, RunState::Running);
     ctx.connection
         .send_chunk(
@@ -757,15 +798,14 @@ async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
     )
     .await;
 
-    let core2 = Arc::clone(&ctx.core);
-    let creating2 = tokio::spawn(async move {
-        core2
-            .create_run(&user(), run_request("stop me queued", "key-9", "project-1"))
-            .await
-            .expect("run created")
-    });
+    let (run2, _) = ctx
+        .core
+        .create_run(&user(), run_request("stop me queued", "key-9", "project-1"))
+        .await
+        .expect("second run created");
+    let delivering2 = deliver_async(&ctx);
     let _launch2 = serve_launch(&ctx, "thread-synthetic-2").await;
-    let (run2, _) = creating2.await.expect("second create task joins");
+    delivering2.await.expect("second delivery task joins");
     let subscription2 = serve_subscription(
         &ctx,
         vec![stream_event_on(
@@ -778,20 +818,17 @@ async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
     )
     .await;
 
-    let stopping_core2 = Arc::clone(&ctx.core);
-    let stopping_run2 = run2.run_id.clone();
-    let stopping2 = tokio::spawn(async move {
-        stopping_core2
-            .stop_run(
-                &user(),
-                &stopping_run2,
-                StopRunRequest {
-                    idempotency_key: IdempotencyKey("stop-key-9".to_owned()),
-                },
-            )
-            .await
-            .expect("stop stored")
-    });
+    ctx.core
+        .stop_run(
+            &user(),
+            &run2.run_id,
+            StopRunRequest {
+                idempotency_key: IdempotencyKey("stop-key-9".to_owned()),
+            },
+        )
+        .await
+        .expect("second stop intent stored");
+    let delivering3 = deliver_async(&ctx);
     let cancel = ctx.connection.next_request().await;
     assert_eq!(cancel["payload"]["type"], "queued-run.cancel");
     assert_eq!(cancel["payload"]["runId"], "run-synthetic-2");
@@ -801,7 +838,8 @@ async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
             serde_json::json!({"sequence": 14}),
         )
         .await;
-    let confirmed2 = stopping2.await.expect("second stop task joins");
+    delivering3.await.expect("third delivery task joins");
+    let confirmed2 = ctx.core.get_run(&user(), &run2.run_id).await.expect("run");
     assert_eq!(confirmed2.state, RunState::Queued);
     ctx.connection
         .send_chunk(
