@@ -16,9 +16,9 @@ mod types;
 mod wire;
 
 pub use attachment::{
-    AttachmentRecord, AttachmentStore, AttachmentTransaction, CredentialSlot, JsonAttachmentStore,
-    MemoryAttachmentStore,
+    AttachmentEntry, AttachmentRecord, AttachmentStore, AttachmentTransaction, CredentialSlot,
+    JsonAttachmentStore, MemoryAttachmentStore,
 };
 pub use github::GitHubEndpoints;
-pub use store::RelayStore;
+pub use store::{DisconnectOutcome, LocalAttachment, RelayStore};
 pub use types::*;

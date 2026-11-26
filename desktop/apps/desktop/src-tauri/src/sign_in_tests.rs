@@ -31,6 +31,7 @@ async fn successful_sign_out_retry_clears_the_published_error() {
     let controller = SignIn::new("synthetic-profile", client.clone(), secrets.clone());
     assert_eq!(controller.restore().await.unwrap(), SignInState::Idle);
     let mut snapshot = SignInStateChanged {
+        revision: 0,
         state: SignInState::Cancelled,
         error: None,
         relay_generation: 0,

@@ -1,0 +1,30 @@
+{
+  "inputId": "adv-indented-code-interrupts-prose",
+  "difference": "kept Arca behavior",
+  "reason": "Indented examples immediately following a paragraph remain verbatim. Link and emphasis syntax cannot become interactive markup.",
+  "expected": {
+    "blocks": [
+      {
+        "kind": "paragraph",
+        "children": [
+          {
+            "kind": "text",
+            "run": {
+              "text": "Read this:"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "code",
+        "info": null,
+        "run": {
+          "text": "    [literal](https://example.test) *not emphasis*"
+        },
+        "copyText": "    [literal](https://example.test) *not emphasis*"
+      }
+    ],
+    "compact": "Read this:     [literal](https://example.test) *not emphasis*",
+    "search": "Read this: [literal](https://example.test) *not emphasis*"
+  }
+}

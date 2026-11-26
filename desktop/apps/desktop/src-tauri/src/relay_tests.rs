@@ -1,7 +1,16 @@
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use arca_core::{
+    arca::{AccountIdentity, ArcaClient, ArcaError, ArcaServerClient},
     secrets::{SecretStore, SecretStoreError},
+    sign_in::SignIn,
     transport::{HttpError, HttpRequest, HttpResponse, HttpTransport, Method, StatusCode, Url},
 };
 use arca_store::{GitHubEndpoints, MemoryAttachmentStore};
@@ -11,6 +20,8 @@ use super::*;
 
 const LOCAL_PROFILE: &str = "synthetic-local-profile";
 const TOKEN: &str = "synthetic-relay-credential";
+const ARCA_A: &str = "http://localhost:4010/";
+const ARCA_B: &str = "http://localhost:4020/";
 
 #[derive(Clone, Default)]
 struct InspectableSecrets(Arc<Mutex<HashMap<String, String>>>);
@@ -34,11 +45,37 @@ impl SecretStore for InspectableSecrets {
     }
 }
 
-struct LocalTransport;
+struct LocalTransport(Arc<AtomicBool>);
+struct ArcaTransport(&'static str);
+
+#[async_trait::async_trait]
+impl HttpTransport for ArcaTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        assert_eq!(request.url.host_str(), Some("localhost"));
+        let body = match (request.method, request.url.path()) {
+            (Method::POST, "/api/arca/device") => {
+                json!({ "deviceId": "synthetic-id", "token": "d1.synthetic-id.synthetic-signature" })
+            }
+            (Method::GET, "/api/arca/me") => {
+                json!({ "deviceId": "synthetic-id", "linked": true, "userId": self.0, "organizationId": "synthetic-org", "email": "synthetic@example.test" })
+            }
+            _ => panic!("Unexpected request to synthetic Arca"),
+        };
+        Ok(HttpResponse {
+            status: StatusCode::OK,
+            headers: Default::default(),
+            body: serde_json::to_vec(&body).unwrap(),
+        })
+    }
+}
 
 #[async_trait::async_trait]
 impl HttpTransport for LocalTransport {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        assert!(
+            !self.0.load(Ordering::SeqCst),
+            "Offline cleanup must not use GitHub"
+        );
         assert_eq!(request.url.host_str(), Some("127.0.0.1"));
         let body = match (request.method, request.url.path()) {
             (Method::POST, "/login/device/code") => json!({
@@ -81,9 +118,10 @@ fn linked(user: &str) -> SignInState {
 async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization() {
     let origin = Url::parse("http://127.0.0.1:4000").unwrap();
     let secrets = InspectableSecrets::default();
+    let relay_offline = Arc::new(AtomicBool::new(false));
     let relay = RelayStore::with_transport(
         Some("synthetic-client"),
-        LocalTransport,
+        LocalTransport(relay_offline.clone()),
         GitHubEndpoints {
             api: origin.clone(),
             web: origin,
@@ -93,7 +131,7 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
     .with_persistence(secrets.clone(), MemoryAttachmentStore::default());
     let owner_a = linked("a");
     let owner_b = linked("b");
-    let generation_a = select_profile(&relay, LOCAL_PROFILE, &owner_a);
+    let generation_a = select_profile(&relay, LOCAL_PROFILE, ARCA_A, &owner_a);
     let device = relay.start_device_flow(generation_a).await.unwrap();
     tokio::time::advance(Duration::from_secs(1)).await;
     relay.poll_device_flow(device.generation).await.unwrap();
@@ -111,7 +149,7 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
     );
 
     // A different owner cannot restore A's attachment even before A explicitly disconnects.
-    let generation_b = select_profile(&relay, LOCAL_PROFILE, &owner_b);
+    let generation_b = select_profile(&relay, LOCAL_PROFILE, ARCA_A, &owner_b);
     assert!(
         relay
             .restore_connection(generation_b)
@@ -120,7 +158,7 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
             .value
             .is_none()
     );
-    let generation_a = select_profile(&relay, LOCAL_PROFILE, &owner_a);
+    let generation_a = select_profile(&relay, LOCAL_PROFILE, ARCA_A, &owner_a);
     assert!(
         relay
             .restore_connection(generation_a)
@@ -130,8 +168,55 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
             .is_some()
     );
 
-    disconnect_linked(&relay, &owner_a).unwrap();
-    select_profile(&relay, LOCAL_PROFILE, &SignInState::Cancelled);
+    let same_ids_other_deployment = select_profile(&relay, LOCAL_PROFILE, ARCA_B, &owner_a);
+    assert!(
+        relay
+            .restore_connection(same_ids_other_deployment)
+            .await
+            .unwrap()
+            .value
+            .is_none()
+    );
+    disconnect_owner(&relay, LOCAL_PROFILE, ARCA_B, "synthetic-org", "a").unwrap();
+    assert!(
+        secrets
+            .0
+            .lock()
+            .unwrap()
+            .values()
+            .any(|value| value == TOKEN)
+    );
+
+    let arca_secrets = Arc::new(InspectableSecrets::default());
+    let good_client = Arc::new(ArcaClient::with_transport(ARCA_A, ArcaTransport("a")).unwrap());
+    let previous = SignIn::new(LOCAL_PROFILE, good_client.clone(), arca_secrets.clone());
+    assert!(previous.start().await.unwrap().is_some());
+    assert_eq!(previous.check_again().await.unwrap(), owner_a);
+    let mismatched_client =
+        Arc::new(ArcaClient::with_transport(ARCA_A, ArcaTransport("b")).unwrap());
+    let restarted = SignIn::new(
+        LOCAL_PROFILE,
+        mismatched_client.clone(),
+        arca_secrets.clone(),
+    );
+    assert_eq!(
+        restarted.restore().await.unwrap_err(),
+        ArcaError::AccountChanged
+    );
+    select_profile(&relay, LOCAL_PROFILE, ARCA_A, &restarted.state());
+    relay_offline.store(true, Ordering::SeqCst);
+    cleanup_persisted_owner(
+        &relay,
+        &restarted,
+        LOCAL_PROFILE,
+        mismatched_client.credential_scope(),
+    )
+    .await
+    .unwrap();
+    restarted.sign_out().await.unwrap();
+    let relinked = SignIn::new(LOCAL_PROFILE, good_client, arca_secrets);
+    assert!(relinked.start().await.unwrap().is_some());
+    assert_eq!(relinked.check_again().await.unwrap(), owner_a);
     assert!(secrets.0.lock().unwrap().is_empty());
     assert_eq!(
         relay
@@ -142,7 +227,7 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
     );
 
     for owner in [&owner_b, &owner_a] {
-        let generation = select_profile(&relay, LOCAL_PROFILE, owner);
+        let generation = select_profile(&relay, LOCAL_PROFILE, ARCA_A, owner);
         assert!(
             relay
                 .restore_connection(generation)

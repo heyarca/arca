@@ -8,7 +8,7 @@ import {
 } from "../core/index.js";
 import type { CanonicalMapping, CanonicalSpan, MarkdownSourceSpan, TextRun } from "../core/index.js";
 import {
-  render, selectionToMarkdownSpan, selectionToRenderedSelection, selectionToSpan, spanToRanges, useMarkdownSelection,
+  captureMarkdownSelection, render, selectionToMarkdownSpan, selectionToSpan, spanToRanges, useMarkdownSelection,
 } from "./index.js";
 import { fixture, labels } from "./test-fixtures.js";
 
@@ -72,19 +72,26 @@ it("maps a backward DOM selection from a link to bold across emoji and inline co
     select(linkText, 1, boldText, 1);
     document.dispatchEvent(new Event("selectionchange"));
   });
-  expect(result.current).toEqual({ start: { runId: bold.id, offset: 1 }, end: { runId: link.id, offset: 1 } });
+  vi.mocked(renderedSelectionToSpan).mockReturnValue(null);
+  expect(result.current).not.toBeNull();
+  selectionToSpan(result.current, mapping);
+  expect(renderedSelectionToSpan).toHaveBeenLastCalledWith({
+    start: { runId: bold.id, offset: 1 }, end: { runId: link.id, offset: 1 },
+  }, mapping);
   expect(document.getSelection()?.toString()).toBe("록 😀 let목");
 
   const emojiText = runElement(root, emoji).firstChild!;
-  expect(selectionToRenderedSelection(select(emojiText, 1, emojiText, 3), mapping)).toEqual({
+  selectionToSpan(select(emojiText, 1, emojiText, 3), mapping);
+  expect(renderedSelectionToSpan).toHaveBeenLastCalledWith({
     start: { runId: emoji.id, offset: 1 }, end: { runId: emoji.id, offset: 3 },
-  });
+  }, mapping);
 
   const paragraph = root.querySelector("p")!;
   const selection = select(paragraph, 0, paragraph, paragraph.childNodes.length);
-  expect(selectionToRenderedSelection(selection, mapping)).toEqual({
+  selectionToSpan(selection, mapping);
+  expect(renderedSelectionToSpan).toHaveBeenLastCalledWith({
     start: { runId: bold.id, offset: 0 }, end: { runId: link.id, offset: link.text.length },
-  });
+  }, mapping);
 });
 
 it("maps the second duplicate quote to [14, 20), restores its selection across marking, and resolves it back", () => {
@@ -99,7 +106,7 @@ it("maps the second duplicate quote to [14, 20), restores its selection across m
   const mapping = mappingFor(firstBold, middle, secondBold, last);
   expect(mapping.projection.text).toBe("기억 / 😀 기억");
   const expectedSpan = { start: 14, end: 20 } as CanonicalSpan;
-  const expectedSourceSpan = { start: 18, end: 26 } as MarkdownSourceSpan;
+  const expectedSourceSpan = { start: 20, end: 28 } as MarkdownSourceSpan;
   vi.mocked(renderedSelectionToSpan).mockReturnValue(expectedSpan);
   vi.mocked(renderedSelectionToMarkdownSpan).mockReturnValue(expectedSourceSpan);
   vi.mocked(verifyCanonicalSpan).mockReturnValue(expectedSpan);
@@ -130,7 +137,8 @@ it("maps the second duplicate quote to [14, 20), restores its selection across m
   expect(runElement(root, firstBold).querySelector("mark")).toBeNull();
   expect(second.querySelector("mark")?.getAttribute("aria-label")).toBe("1 highlight");
   expect(selection.toString()).toBe("기억");
-  expect(selectionToRenderedSelection(selection, mapping)).toEqual(input);
+  expect(selectionToSpan(selection, mapping)).toBe(expectedSpan);
+  expect(renderedSelectionToSpan).toHaveBeenLastCalledWith(input, mapping);
   const ranges = spanToRanges(expectedSpan, mapping, root);
   expect(ranges?.map((range) => range.toString())).toEqual(["기", "억"]);
   expect(second.contains(ranges?.[0]?.startContainer ?? null)).toBe(true);
@@ -142,7 +150,8 @@ it("maps the second duplicate quote to [14, 20), restores its selection across m
   } }));
   expect(verifyCanonicalSpan).toHaveBeenCalledTimes(1);
   expect(root.querySelector("mark")).toBeNull();
-  expect(selectionToRenderedSelection(selection, mapping)).toEqual(input);
+  expect(selectionToSpan(selection, mapping)).toBe(expectedSpan);
+  expect(renderedSelectionToSpan).toHaveBeenLastCalledWith(input, mapping);
 });
 
 it("rejects cross-message, unbound, cloned-run, and decorative selections", () => {
@@ -163,10 +172,10 @@ it("rejects cross-message, unbound, cloned-run, and decorative selections", () =
   const secondText = runElement(second.current!, code).firstChild!;
   const thirdText = runElement(third.current!, code).firstChild!;
   const decoration = first.current!.querySelector("[data-markdown-decoration] span")!.firstChild!;
-  expect(selectionToRenderedSelection(select(firstText, 0, secondText, 2), mapping)).toBeNull();
-  expect(selectionToRenderedSelection(select(secondText, 0, secondText, 2), mapping)).toBeNull();
-  expect(selectionToRenderedSelection(select(thirdText, 0, thirdText, 2), mapping)).toBeNull();
-  expect(selectionToRenderedSelection(select(decoration, 0, firstText, 2), mapping)).toBeNull();
+  expect(captureMarkdownSelection(select(firstText, 0, secondText, 2), mapping)).toBeNull();
+  expect(captureMarkdownSelection(select(secondText, 0, secondText, 2), mapping)).toBeNull();
+  expect(captureMarkdownSelection(select(thirdText, 0, thirdText, 2), mapping)).toBeNull();
+  expect(captureMarkdownSelection(select(decoration, 0, firstText, 2), mapping)).toBeNull();
 });
 
 it("renders overlapping stored highlights as accessible slices without altering the text", () => {

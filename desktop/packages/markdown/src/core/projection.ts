@@ -76,7 +76,31 @@ export function projectVariant(document: MarkdownDocument, variant: MarkdownVari
   return { kind: variant, blocks: document.blocks, showCodeHeader: variant === "chat" };
 }
 
+const generatedProjections = new WeakSet<CanonicalProjection>();
+
+export function isGeneratedProjection(projection: CanonicalProjection): boolean {
+  return generatedProjections.has(projection);
+}
+
 export function projectCanonical(document: MarkdownDocument, key: ProjectionKey): CanonicalProjection {
+  const { text, runs } = renderedText(document);
+  for (const entry of runs) {
+    for (const segment of entry.run.sourceSegments) {
+      Object.freeze(segment.sourceSpan);
+      Object.freeze(segment.textUtf16);
+      Object.freeze(segment);
+    }
+    Object.freeze(entry.run.sourceSegments);
+    Object.freeze(entry.run);
+    Object.freeze(entry.canonicalUtf16);
+    Object.freeze(entry);
+  }
+  const projection = Object.freeze({ key: Object.freeze({ ...key }), text, runs: Object.freeze(runs) });
+  generatedProjections.add(projection);
+  return projection;
+}
+
+export function renderedText(document: MarkdownDocument): Pick<CanonicalProjection, "text" | "runs"> {
   let offset = 0;
   const runs: CanonicalRun[] = [];
   const pieces: string[] = [];
@@ -86,13 +110,5 @@ export function projectCanonical(document: MarkdownDocument, key: ProjectionKey)
     pieces.push(text);
     offset += text.length;
   }
-  return { key: { ...key }, text: pieces.join(""), runs };
-}
-
-export function visibleRuns(document: MarkdownDocument): readonly TextRun[] {
-  const runs: TextRun[] = [];
-  for (const piece of blockText(document.blocks, false)) {
-    if (typeof piece !== "string" && piece.text) runs.push(piece);
-  }
-  return runs;
+  return { text: pieces.join(""), runs };
 }

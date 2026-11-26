@@ -61,6 +61,22 @@ describe("revision-bound canonical UTF-8 mapping", () => {
     expect(verifyCanonicalSpan(0, 4, "Same", mapping)).toBeNull();
   });
 
+  test("rejects missing or shifted runs even when key, text and duplicate quote match", () => {
+    const { projection } = setup("**hi** hi");
+    const first = projection.runs[0]!;
+    expect(bindCanonical({ ...projection, runs: [first] }, projection)).toBeNull();
+    const shifted = { ...first, canonicalUtf16: { start: 3, end: 5 } };
+    expect(bindCanonical({ ...projection, runs: [shifted] }, projection)).toBeNull();
+    expect(Object.isFrozen(projection)).toBe(true);
+    expect(Object.isFrozen(projection.key)).toBe(true);
+    expect(Object.isFrozen(projection.runs)).toBe(true);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(Object.isFrozen(first.canonicalUtf16)).toBe(true);
+    expect(Object.isFrozen(first.run)).toBe(true);
+    expect(Object.isFrozen(first.run.sourceSegments)).toBe(true);
+    expect(Object.isFrozen(first.run.sourceSegments[0]!.sourceSpan)).toBe(true);
+  });
+
   test("snaps to full Jamo, NFD and ZWJ graphemes; rejects interior stored offsets", () => {
     const { mapping, runs: [run] } = setup("기 e\u0301 👩‍💻");
     expect(renderedSelectionToSpan(selection(run!, 1, run!, 2), mapping)).toEqual({ start: 0, end: 6 });

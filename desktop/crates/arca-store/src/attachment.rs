@@ -15,6 +15,7 @@ use crate::RelayError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentRecord {
+    pub version: u64,
     pub account_login: String,
     pub account_id: u64,
     pub repo_full_name: String,
@@ -23,6 +24,27 @@ pub struct AttachmentRecord {
     pub confirmation_id: String,
     pub credential_slot: CredentialSlot,
     pub credential_fingerprint: String,
+}
+
+/// The last confirmed attachment or a durable disconnected version for one profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AttachmentEntry {
+    Attached(AttachmentRecord),
+    Disconnected { version: u64, cleanup_pending: bool },
+}
+
+impl AttachmentEntry {
+    pub(crate) fn version(&self) -> u64 {
+        match self {
+            Self::Attached(record) => record.version,
+            Self::Disconnected { version, .. } => *version,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,13 +69,12 @@ pub trait AttachmentStore: Send + Sync {
 }
 
 pub trait AttachmentTransaction {
-    fn load(&self, profile: &str) -> Result<Option<AttachmentRecord>, RelayError>;
+    fn load(&self, profile: &str) -> Result<Option<AttachmentEntry>, RelayError>;
     /// Publish the record atomically. A successful return is durable.
-    fn save(&mut self, profile: &str, record: &AttachmentRecord) -> Result<(), RelayError>;
-    fn delete(&mut self, profile: &str) -> Result<(), RelayError>;
+    fn save(&mut self, profile: &str, entry: &AttachmentEntry) -> Result<(), RelayError>;
 }
 
-type Records = BTreeMap<String, AttachmentRecord>;
+type Records = BTreeMap<String, AttachmentEntry>;
 
 #[derive(Default)]
 pub struct MemoryAttachmentStore {
@@ -71,17 +92,12 @@ impl AttachmentStore for MemoryAttachmentStore {
 }
 
 impl AttachmentTransaction for MemoryTransaction<'_> {
-    fn load(&self, profile: &str) -> Result<Option<AttachmentRecord>, RelayError> {
+    fn load(&self, profile: &str) -> Result<Option<AttachmentEntry>, RelayError> {
         Ok(self.0.get(profile).cloned())
     }
 
-    fn save(&mut self, profile: &str, record: &AttachmentRecord) -> Result<(), RelayError> {
-        self.0.insert(profile.to_owned(), record.clone());
-        Ok(())
-    }
-
-    fn delete(&mut self, profile: &str) -> Result<(), RelayError> {
-        self.0.remove(profile);
+    fn save(&mut self, profile: &str, entry: &AttachmentEntry) -> Result<(), RelayError> {
+        self.0.insert(profile.to_owned(), entry.clone());
         Ok(())
     }
 }
@@ -152,21 +168,13 @@ impl JsonTransaction<'_> {
 }
 
 impl AttachmentTransaction for JsonTransaction<'_> {
-    fn load(&self, profile: &str) -> Result<Option<AttachmentRecord>, RelayError> {
+    fn load(&self, profile: &str) -> Result<Option<AttachmentEntry>, RelayError> {
         Ok(self.read()?.remove(profile))
     }
 
-    fn save(&mut self, profile: &str, record: &AttachmentRecord) -> Result<(), RelayError> {
+    fn save(&mut self, profile: &str, entry: &AttachmentEntry) -> Result<(), RelayError> {
         let mut records = self.read()?;
-        records.insert(profile.to_owned(), record.clone());
+        records.insert(profile.to_owned(), entry.clone());
         self.write(&records)
-    }
-
-    fn delete(&mut self, profile: &str) -> Result<(), RelayError> {
-        let mut records = self.read()?;
-        if records.remove(profile).is_some() {
-            self.write(&records)?;
-        }
-        Ok(())
     }
 }

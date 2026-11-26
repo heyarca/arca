@@ -12,8 +12,8 @@ use std::{
 
 use arca_core::secrets::{MemorySecretStore, SecretStore, SecretStoreError};
 use arca_store::{
-    AttachmentRecord, AttachmentStore, AttachmentTransaction, DevicePoll, JsonAttachmentStore,
-    MeetingList, MeetingNoteSection, MeetingRead, RelayError, RelayStore,
+    AttachmentEntry, AttachmentStore, AttachmentTransaction, DevicePoll, DisconnectOutcome,
+    JsonAttachmentStore, MeetingList, MeetingNoteSection, MeetingRead, RelayError, RelayStore,
 };
 use support::{
     ForbiddenResponse, GitHubFixture, LEGACY_UID, LOGIN, OTHER_REPO, PRIVATE_REPO, TOKEN,
@@ -638,11 +638,11 @@ impl AttachmentStore for FaultAttachments {
 }
 
 impl AttachmentTransaction for FaultTransaction<'_> {
-    fn load(&self, profile: &str) -> Result<Option<AttachmentRecord>, RelayError> {
+    fn load(&self, profile: &str) -> Result<Option<AttachmentEntry>, RelayError> {
         self.tx.load(profile)
     }
 
-    fn save(&mut self, profile: &str, record: &AttachmentRecord) -> Result<(), RelayError> {
+    fn save(&mut self, profile: &str, record: &AttachmentEntry) -> Result<(), RelayError> {
         let fault = self.faults.load(SeqCst);
         if fault == FAIL_BEFORE_RECORD_COMMIT {
             return Err(RelayError::Persistence);
@@ -652,10 +652,6 @@ impl AttachmentTransaction for FaultTransaction<'_> {
             return Err(RelayError::Persistence);
         }
         Ok(())
-    }
-
-    fn delete(&mut self, profile: &str) -> Result<(), RelayError> {
-        self.tx.delete(profile)
     }
 }
 
@@ -769,6 +765,210 @@ async fn delayed_mutations_cannot_modify_a_different_profiles_credentials() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn local_disconnect_of_the_active_owner_works_offline_and_fences_cached_meetings() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let vault = SharedVault::default();
+    let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+    attach(&store).await;
+    store.list_meetings().await.unwrap();
+    github.offline.store(true, SeqCst);
+    let requests = github.requests.load(SeqCst);
+    let generation = store.generation();
+    let owner = "fixture-profile";
+    let observed = store.inspect_local(owner).unwrap();
+    let display = observed.connection().unwrap();
+    assert_eq!(display.account.login, LOGIN);
+    assert_eq!(display.repository.full_name, PRIVATE_REPO);
+    assert!(!observed.cleanup_pending());
+    assert_eq!(
+        store.disconnect_local(owner, observed),
+        Ok(DisconnectOutcome::Disconnected)
+    );
+    assert_ne!(store.generation(), generation);
+    assert_eq!(store.list_meetings().await, Err(RelayError::NotAttached));
+    assert!(vault.entries().is_empty());
+    let disconnected = store.inspect_local(owner).unwrap();
+    assert!(disconnected.connection().is_none());
+    assert_eq!(
+        store.disconnect_local(owner, disconnected),
+        Ok(DisconnectOutcome::AlreadyDisconnected)
+    );
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_local_disconnect_noop_preserves_new_authorization() {
+    for previously_disconnected in [false, true] {
+        let github = Arc::new(GitHubFixture::default());
+        let dir = tempfile::tempdir().unwrap();
+        let vault = SharedVault::default();
+        let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+        let owner = "fixture-profile";
+        store.set_profile(Some(owner.into()));
+        if previously_disconnected {
+            attach(&store).await;
+            store.disconnect(store.generation()).unwrap();
+        }
+        let observed = store.inspect_local(owner).unwrap();
+        assert!(observed.connection().is_none());
+        authorize_current(&store).await;
+        let generation = store.generation();
+        let requests = github.requests.load(SeqCst);
+        assert_eq!(
+            store.disconnect_local(owner, observed),
+            Ok(DisconnectOutcome::AlreadyDisconnected)
+        );
+        assert_eq!(store.generation(), generation);
+        assert_eq!(github.requests.load(SeqCst), requests);
+        let confirmed = store
+            .confirm_repository(generation, LOGIN, PRIVATE_REPO)
+            .await
+            .unwrap();
+        assert_eq!(confirmed.value.repository.full_name, PRIVATE_REPO);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_after_account_change_only_touches_the_old_owner() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let vault = SharedVault::default();
+    let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+    attach(&store).await;
+    let old_owner = "fixture-profile";
+    let new_owner = "new-owner";
+    let observed = store.inspect_local(old_owner).unwrap();
+    store.set_profile(Some(new_owner.into()));
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&store).await;
+    store
+        .confirm_repository(store.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    let generation = store.generation();
+    let requests = github.requests.load(SeqCst);
+    github.offline.store(true, SeqCst);
+    assert_eq!(
+        store.disconnect_local(old_owner, observed),
+        Ok(DisconnectOutcome::Disconnected)
+    );
+    assert_eq!(store.generation(), generation);
+    assert_eq!(
+        vault
+            .entries()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [TOKEN_TWO]
+    );
+    assert!(
+        store
+            .inspect_local(old_owner)
+            .unwrap()
+            .connection()
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .inspect_local(new_owner)
+            .unwrap()
+            .connection()
+            .unwrap()
+            .repository
+            .full_name,
+        OTHER_REPO
+    );
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_refuses_a_stale_or_wrong_owner_observation() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let owner = "fixture-profile";
+    let first = persisted(&github, &path, &vault);
+    attach(&first).await;
+    let observed = first.inspect_local(owner).unwrap();
+    let second = persisted(&github, &path, &vault);
+    second.set_profile(Some(owner.into()));
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&second).await;
+    second
+        .confirm_repository(second.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    let requests = github.requests.load(SeqCst);
+    github.offline.store(true, SeqCst);
+    let generation = first.generation();
+    assert_eq!(
+        first.disconnect_local(owner, observed),
+        Err(RelayError::Stale)
+    );
+    let never_attached = first.inspect_local("one-owner").unwrap();
+    assert_eq!(
+        first.disconnect_local("another-owner", never_attached),
+        Err(RelayError::Stale)
+    );
+    assert_eq!(first.generation(), generation);
+    assert_eq!(
+        vault
+            .entries()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [TOKEN_TWO]
+    );
+    assert_eq!(
+        first
+            .inspect_local(owner)
+            .unwrap()
+            .connection()
+            .unwrap()
+            .repository
+            .full_name,
+        OTHER_REPO
+    );
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_reobservation_retries_vault_cleanup_offline() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let vault = SharedVault::default();
+    let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+    attach(&store).await;
+    let owner = "fixture-profile";
+    let requests = github.requests.load(SeqCst);
+    github.offline.store(true, SeqCst);
+    let observed = store.inspect_local(owner).unwrap();
+    vault.faults.store(FAIL_RETIRING_TOKEN, SeqCst);
+    assert_eq!(
+        store.disconnect_local(owner, observed.clone()),
+        Err(RelayError::Persistence)
+    );
+    assert!(!vault.entries().is_empty());
+    let pending = store.inspect_local(owner).unwrap();
+    assert!(pending.connection().is_none());
+    assert!(pending.cleanup_pending());
+    vault.faults.store(0, SeqCst);
+    assert_eq!(
+        store.disconnect_local(owner, observed),
+        Err(RelayError::Stale)
+    );
+    assert_eq!(
+        store.disconnect_local(owner, pending),
+        Ok(DisconnectOutcome::CleanupCompleted)
+    );
+    assert!(vault.entries().is_empty());
+    assert!(!store.inspect_local(owner).unwrap().cleanup_pending());
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stale_disconnect_cannot_delete_a_newer_confirmation_for_the_same_profile() {
     let github = Arc::new(GitHubFixture::default());
     let dir = tempfile::tempdir().unwrap();
@@ -845,6 +1045,168 @@ async fn assert_newer_pair_is_intact(store: &RelayStore, vault: &SharedVault) {
             .collect::<Vec<_>>(),
         [TOKEN_TWO]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_confirmation_cannot_undo_a_competing_attach_then_disconnect() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let first = Arc::new(persisted(&github, &path, &vault));
+    first.set_profile(Some("fixture-profile".into()));
+    authorize_current(&first).await;
+    let (at_branch, reached_branch) = oneshot::channel();
+    let (resume, paused) = oneshot::channel();
+    *github.pause_branch.lock().unwrap() = Some((at_branch, paused));
+    let late = tokio::spawn({
+        let first = first.clone();
+        async move {
+            first
+                .confirm_repository(first.generation(), LOGIN, PRIVATE_REPO)
+                .await
+        }
+    });
+    reached_branch.await.unwrap();
+    github.issue_second_token.store(true, SeqCst);
+    let second = persisted(&github, &path, &vault);
+    second.set_profile(Some("fixture-profile".into()));
+    authorize_current(&second).await;
+    second
+        .confirm_repository(second.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    second.disconnect(second.generation()).unwrap();
+    resume.send(()).unwrap();
+    assert_eq!(late.await.unwrap(), Err(RelayError::Stale));
+    assert!(vault.entries().is_empty());
+    assert_eq!(
+        second
+            .restore_connection(second.generation())
+            .await
+            .unwrap()
+            .value,
+        None
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn retrying_disconnect_retires_tokens_after_a_transient_vault_failure() {
+    for restart in [false, true] {
+        let github = Arc::new(GitHubFixture::default());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("attachments.json");
+        let vault = SharedVault::default();
+        let store = persisted(&github, &path, &vault);
+        attach(&store).await;
+        let load = || {
+            JsonAttachmentStore::new(&path)
+                .lock()
+                .unwrap()
+                .load("fixture-profile")
+                .unwrap()
+                .unwrap()
+        };
+        let AttachmentEntry::Attached(before) = load() else {
+            panic!("expected attached entry")
+        };
+        vault.faults.store(FAIL_RETIRING_TOKEN, SeqCst);
+        assert_eq!(
+            store.disconnect(store.generation()),
+            Err(RelayError::Persistence)
+        );
+        let version = before.version + 1;
+        assert_eq!(
+            load(),
+            AttachmentEntry::Disconnected {
+                version,
+                cleanup_pending: true
+            }
+        );
+        assert!(!vault.entries().is_empty());
+        assert_eq!(store.list_meetings().await, Err(RelayError::NotAttached));
+        vault.faults.store(0, SeqCst);
+        let store = if restart {
+            drop(store);
+            let reopened = persisted(&github, &path, &vault);
+            reopened.set_profile(Some("fixture-profile".into()));
+            reopened
+        } else {
+            store
+        };
+        store.disconnect(store.generation()).unwrap();
+        assert!(vault.entries().is_empty());
+        let clean = AttachmentEntry::Disconnected {
+            version,
+            cleanup_pending: false,
+        };
+        assert_eq!(load(), clean);
+        store.disconnect(store.generation()).unwrap();
+        assert_eq!(load(), clean);
+        assert_eq!(
+            store
+                .restore_connection(store.generation())
+                .await
+                .unwrap()
+                .value,
+            None
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disconnect_retry_never_deletes_a_newer_confirmation() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let first = persisted(&github, &path, &vault);
+    attach(&first).await;
+    vault.faults.store(FAIL_RETIRING_TOKEN, SeqCst);
+    assert_eq!(
+        first.disconnect(first.generation()),
+        Err(RelayError::Persistence)
+    );
+    vault.faults.store(0, SeqCst);
+    let second = persisted(&github, &path, &vault);
+    second.set_profile(Some("fixture-profile".into()));
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&second).await;
+    second
+        .confirm_repository(second.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    assert_eq!(first.disconnect(first.generation()), Err(RelayError::Stale));
+    assert_newer_pair_is_intact(&second, &vault).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn restoring_a_clean_disconnected_version_cleans_an_interrupted_reattach() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let store = persisted(&github, &path, &vault);
+    attach(&store).await;
+    store.disconnect(store.generation()).unwrap();
+    authorize_current(&store).await;
+    vault.faults.store(FAIL_BEFORE_RECORD_COMMIT, SeqCst);
+    assert_eq!(
+        store
+            .confirm_repository(store.generation(), LOGIN, OTHER_REPO)
+            .await,
+        Err(RelayError::Persistence)
+    );
+    assert!(!vault.entries().is_empty());
+    drop(store);
+    vault.faults.store(0, SeqCst);
+    let reopened = persisted(&github, &path, &vault);
+    let generation = reopened.set_profile(Some("fixture-profile".into()));
+    assert_eq!(
+        reopened.restore_connection(generation).await.unwrap().value,
+        None
+    );
+    assert!(vault.entries().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1043,8 +1405,18 @@ async fn independent_json_handles_serialize_updates_and_preserve_other_profiles(
     ));
     let record = snapshot.load("fixture-profile").unwrap().unwrap();
     drop(snapshot);
+    let disconnected = AttachmentEntry::Disconnected {
+        version: 2,
+        cleanup_pending: false,
+    };
     std::thread::scope(|threads| {
-        threads.spawn(|| first.lock().unwrap().delete("fixture-profile").unwrap());
+        threads.spawn(|| {
+            first
+                .lock()
+                .unwrap()
+                .save("fixture-profile", &disconnected)
+                .unwrap()
+        });
         threads.spawn(|| {
             second
                 .lock()
@@ -1054,6 +1426,9 @@ async fn independent_json_handles_serialize_updates_and_preserve_other_profiles(
         });
     });
     let final_snapshot = first.lock().unwrap();
-    assert_eq!(final_snapshot.load("fixture-profile").unwrap(), None);
+    assert_eq!(
+        final_snapshot.load("fixture-profile").unwrap(),
+        Some(disconnected)
+    );
     assert_eq!(final_snapshot.load("second-profile").unwrap(), Some(record));
 }

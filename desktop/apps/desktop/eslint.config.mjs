@@ -39,7 +39,7 @@ export default [
   ...tseslint.configs.recommended,
   {
     files: ["e2e/**/*.mjs"],
-    languageOptions: { globals: { it: "readonly", window: "readonly" } },
+    languageOptions: { globals: { document: "readonly", it: "readonly", MouseEvent: "readonly", window: "readonly" } },
   },
   {
     files: ["src/**/*.tsx"],

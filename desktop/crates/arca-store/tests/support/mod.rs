@@ -57,6 +57,7 @@ pub struct GitHubFixture {
     pub alternate_polls: AtomicBool,
     pub paged_installations: AtomicBool,
     pub off_origin_page: AtomicBool,
+    pub requests: AtomicUsize,
     pub file_reads: AtomicUsize,
     pub content_reads: AtomicUsize,
     pub branch_reads: AtomicUsize,
@@ -130,6 +131,7 @@ struct MockTransport(Arc<GitHubFixture>);
 impl HttpTransport for MockTransport {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let github = &self.0;
+        github.requests.fetch_add(1, SeqCst);
         let url = request.url.as_str();
         let device_code_url = format!("{WEB}/login/device/code");
         let token_url = format!("{WEB}/login/oauth/access_token");

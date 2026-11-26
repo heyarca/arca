@@ -203,6 +203,7 @@ export type SignInState = SignInState_Serialize | SignInState_Deserialize;
 export type SignInStateChanged = SignInStateChanged_Serialize | SignInStateChanged_Deserialize;
 
 export type SignInStateChanged_Deserialize = {
+	revision: number,
 	state: SignInState_Deserialize,
 	error?: DesktopError_Deserialize | null,
 	relayGeneration: number,
@@ -210,6 +211,7 @@ export type SignInStateChanged_Deserialize = {
 };
 
 export type SignInStateChanged_Serialize = {
+	revision: number,
 	state: SignInState_Serialize,
 	error: DesktopError_Serialize | null,
 	relayGeneration: number,

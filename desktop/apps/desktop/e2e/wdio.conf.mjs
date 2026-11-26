@@ -14,7 +14,7 @@ if (identifier !== "com.thezone.arca.desktop.e2e") {
 export const config = {
   runner: "local",
   framework: "mocha",
-  specs: [fileURLToPath(new URL("./launch.spec.mjs", import.meta.url))],
+  specs: [["launch", "markdown-security"].map((name) => fileURLToPath(new URL(`./${name}.spec.mjs`, import.meta.url)))],
   maxInstances: 1,
   connectionRetryCount: 0,
   logLevel: "warn",

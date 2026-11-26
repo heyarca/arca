@@ -1,6 +1,7 @@
 import { attention, list } from "micromark-core-commonmark";
 import { gfm } from "micromark-extension-gfm";
 import type { Code, Construct, Extension, State, TokenizeContext } from "micromark-util-types";
+import { arcaContent } from "./content.js";
 import { arcaTables } from "./tables.js";
 
 declare module "micromark-util-types" {
@@ -27,9 +28,9 @@ export function grammar(source: string): readonly Extension[] {
   const inline = math(source, false);
   const ordered = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [48 + i, arcaList]));
   return [
-    { ...base, flow: { ...base.flow, null: arcaTables(source, table) } },
+    { ...base, flow: { ...base.flow, null: [arcaTables(source, table), noLazyList, arcaContent] } },
     {
-      flow: { 36: display, 92: display, 42: legacyHeading(source), null: noLazyList },
+      flow: { 36: display, 92: display, 42: legacyHeading(source) },
       text: { 36: inline, 92: inline, 42: koreanStrong(source) },
       document: { ...ordered, 42: arcaList, 43: arcaList, 45: arcaList },
     },
