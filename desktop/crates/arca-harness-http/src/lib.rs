@@ -11,7 +11,7 @@ use crate::error::HttpError;
 use crate::extract::{AuthUser, Json};
 use arca_harness_api::{
     ApprovalRespondRequest, ApprovalSummary, Authenticator, CreateRunRequest, HarnessService,
-    PostMessageRequest, RunId, RunSummary, StopRunRequest,
+    PostMessageRequest, RunId, RunList, RunSummary, StopRunRequest,
 };
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
@@ -35,7 +35,7 @@ struct Ctx {
 pub fn router(service: Arc<dyn HarnessService>, auth: Arc<dyn Authenticator>) -> Router {
     let ctx = Arc::new(Ctx { service, auth });
     Router::new()
-        .route("/v3/runs", post(create_run))
+        .route("/v3/runs", post(create_run).get(list_runs))
         .route("/v3/runs/{run_id}", get(get_run))
         .route("/v3/runs/{run_id}/events", get(run_events))
         .route("/v3/runs/{run_id}/messages", post(post_message))
@@ -59,6 +59,14 @@ async fn create_run(
     } else {
         Ok(Json(summary).into_response())
     }
+}
+
+async fn list_runs(
+    State(ctx): State<Arc<Ctx>>,
+    AuthUser(user): AuthUser,
+) -> Result<Json<RunList>, HttpError> {
+    let list = ctx.service.list_runs(&user).await?;
+    Ok(Json(list))
 }
 
 async fn get_run(
