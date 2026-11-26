@@ -1,9 +1,8 @@
 # Agent notes for this repository
 
-**Read this before classifying the project.** This repo contains TWO separate
+**Read this before classifying the project.** This repo contains three
 products. Do not assume the whole repo is a web app because `package.json`
-sits at the root, and do not call anything here Electron — nothing in this
-repo uses Electron.
+sits at the root. Nothing in this repo uses Electron.
 
 ## 1. `apps/arca/` — ARCA companion (native Apple apps)
 
@@ -31,6 +30,14 @@ repo uses Electron.
 - Next.js + TypeScript. `npm run dev` (port 4174), `npm run build`,
   `npm run lint`.
 - Deployed on Vercel. Demo mode works with zero API keys.
+
+## 3. `desktop/`: Arca desktop (Rust, Tauri v2, React)
+
+- From `desktop/`, run `pnpm install --frozen-lockfile`,
+  `pnpm --filter @arca/desktop tauri dev`, or `pnpm gate`.
+- Build the macOS app from `desktop/` with
+  `pnpm --filter @arca/desktop tauri build --bundles app`.
+- Follow [desktop/AGENTS.md](desktop/AGENTS.md) for verification and ownership.
 
 ## Cross-cutting
 
