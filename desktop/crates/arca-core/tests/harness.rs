@@ -423,7 +423,10 @@ async fn snapshot_stream_ignores_keepalives_and_ends_on_end() {
         assert!(request_header(&head, "last-event-id").is_none());
         stream.write_all(SSE_HEADERS).await.unwrap();
         stream.write_all(b": keepalive\n\n").await.unwrap();
-        stream.write_all(b"event: keepalive\ndata: {}\n\n").await.unwrap();
+        stream
+            .write_all(b"event: keepalive\ndata: {}\n\n")
+            .await
+            .unwrap();
         let run = run_summary(RunState::Running, 2);
         stream
             .write_all(&sse_frame(
@@ -452,7 +455,12 @@ async fn snapshot_stream_ignores_keepalives_and_ends_on_end() {
         stream
             .write_all(&sse_frame(
                 "run-event",
-                &run_event_value(3, RunEventKind::UserMessage { text: "again".into() }),
+                &run_event_value(
+                    3,
+                    RunEventKind::UserMessage {
+                        text: "again".into(),
+                    },
+                ),
                 3,
             ))
             .await
@@ -513,7 +521,11 @@ async fn diagnostics_after_the_terminal_event_are_delivered_before_end() {
             ),
         ] {
             stream
-                .write_all(&sse_frame("run-event", &run_event_value(sequence, kind), sequence))
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, kind),
+                    sequence,
+                ))
                 .await
                 .unwrap();
         }
@@ -749,7 +761,12 @@ async fn missing_middle_reconnects_from_the_last_contiguous_event() {
         stream
             .write_all(&sse_frame(
                 "run-event",
-                &run_event_value(4, RunEventKind::UserMessage { text: "skipped".into() }),
+                &run_event_value(
+                    4,
+                    RunEventKind::UserMessage {
+                        text: "skipped".into(),
+                    },
+                ),
                 4,
             ))
             .await
@@ -764,7 +781,12 @@ async fn missing_middle_reconnects_from_the_last_contiguous_event() {
         stream
             .write_all(&sse_frame(
                 "run-event",
-                &run_event_value(3, RunEventKind::UserMessage { text: "again".into() }),
+                &run_event_value(
+                    3,
+                    RunEventKind::UserMessage {
+                        text: "again".into(),
+                    },
+                ),
                 3,
             ))
             .await
@@ -846,7 +868,9 @@ async fn missing_prefix_without_a_snapshot_is_never_accepted() {
                         .map(|sequence| {
                             run_event(
                                 sequence,
-                                RunEventKind::UserMessage { text: format!("event {sequence}") },
+                                RunEventKind::UserMessage {
+                                    text: format!("event {sequence}"),
+                                },
                             )
                         })
                         .collect(),
@@ -923,11 +947,19 @@ async fn snapshot_frame_is_the_tagged_shared_variant_with_an_id() {
             ],
         );
         assert_eq!(payload["type"], json!("snapshot"));
-        stream.write_all(&sse_frame("snapshot", &payload, 2)).await.unwrap();
+        stream
+            .write_all(&sse_frame("snapshot", &payload, 2))
+            .await
+            .unwrap();
         stream
             .write_all(&sse_frame(
                 "run-event",
-                &run_event_value(3, RunEventKind::UserMessage { text: "again".into() }),
+                &run_event_value(
+                    3,
+                    RunEventKind::UserMessage {
+                        text: "again".into(),
+                    },
+                ),
                 3,
             ))
             .await
