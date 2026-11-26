@@ -34,6 +34,10 @@ pub enum Error {
     Socket(String),
     #[error("the database is already in use: {0}")]
     Lock(String),
+    #[error(
+        "the shutdown deadline passed while delivery was still in flight; the process must exit without releasing the database lock and the claim recovers by lease on the next start"
+    )]
+    ShutdownDeadlineExceeded,
     #[error("the t3 section is missing; the harness serves nothing without an orchestrator")]
     T3NotConfigured,
     #[error("the t3 adapter failed: {0}")]

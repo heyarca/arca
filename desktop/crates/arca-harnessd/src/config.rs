@@ -17,6 +17,12 @@ fn default_socket_path() -> PathBuf {
     Path::new(&home).join(DEFAULT_SOCKET_PATH)
 }
 
+/// How long shutdown waits for an in-flight delivery before the process exits without
+/// releasing the database lock.
+fn default_worker_deadline_ms() -> u64 {
+    10_000
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DaemonConfig {
@@ -26,6 +32,11 @@ pub struct DaemonConfig {
     pub issuer: String,
     #[serde(default = "default_socket_path")]
     pub socket_path: PathBuf,
+    /// Shutdown budget for an in-flight delivery in milliseconds. Past the deadline the
+    /// process exits without releasing the database lock and the claim recovers by lease
+    /// on the next start.
+    #[serde(default = "default_worker_deadline_ms")]
+    pub worker_deadline_ms: u64,
     pub user_id: String,
     #[serde(default)]
     pub t3: Option<T3Config>,
@@ -103,6 +114,11 @@ impl DaemonConfig {
     fn validate(&self) -> Result<(), Error> {
         if self.issuer.trim().is_empty() {
             return Err(Error::Config("issuer must not be empty".to_owned()));
+        }
+        if self.worker_deadline_ms == 0 {
+            return Err(Error::Config(
+                "workerDeadlineMs must be greater than zero".to_owned(),
+            ));
         }
         if !self.socket_path.is_absolute() {
             return Err(Error::Config(format!(
