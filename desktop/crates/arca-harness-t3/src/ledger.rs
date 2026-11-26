@@ -16,7 +16,6 @@ use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -49,6 +48,14 @@ pub struct PendingResponse {
 pub struct FollowEntry {
     pub thread_id: String,
     pub project_id: String,
+    /// The T3 project the launch was staged for, persisted at staging time
+    /// so identity validation never depends on mutable configuration.
+    #[serde(default)]
+    pub t3_project_id: String,
+    /// Follow-up messages delivered on this thread whose run has not yet
+    /// turned terminal: an observer stays until this is zero.
+    #[serde(default)]
+    pub outstanding_followups: u32,
     /// The backend instance that performed the launch. A ledger entry only
     /// authorizes work against this instance; a changed instance quarantines
     /// the entry instead of reusing it.
@@ -253,6 +260,20 @@ impl Ledger {
         })
     }
 
+    /// Runs with outstanding follow-ups, regardless of their terminal
+    /// state: their observer must survive until the follow-up's own run
+    /// settles.
+    pub fn with_outstanding_followups(&self) -> Vec<String> {
+        self.read(|state| {
+            state
+                .runs
+                .iter()
+                .filter(|(_, entry)| entry.outstanding_followups > 0 && !entry.quarantined)
+                .map(|(run_id, _)| run_id.clone())
+                .collect()
+        })
+    }
+
     /// Every entry this adapter instance may follow: dispatched here, not
     /// finished, not quarantined and not awaiting a launch result.
     pub fn followable(&self, backend_instance: &str) -> Vec<(String, FollowEntry)> {
@@ -350,6 +371,25 @@ impl Ledger {
         })
     }
 
+    /// Records a delivered follow-up whose run has not turned terminal.
+    pub fn record_outstanding_followup(&self, run_id: &str) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            if let Some(entry) = state.runs.get_mut(run_id) {
+                entry.outstanding_followups += 1;
+            }
+        })
+    }
+
+    /// Clears outstanding follow-ups once a run on the thread turned
+    /// terminal (the follow-up's own run reached its outcome).
+    pub fn clear_outstanding_followups(&self, run_id: &str) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            if let Some(entry) = state.runs.get_mut(run_id) {
+                entry.outstanding_followups = 0;
+            }
+        })
+    }
+
     pub fn mark_needs_reconciliation(&self, run_id: &str) -> Result<(), T3AdapterError> {
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
@@ -396,7 +436,9 @@ impl Ledger {
 
     /// Records that a response is about to be sent. The intent stays until
     /// its request settles on the source; settled intents are never
-    /// replayed. A duplicate record is a no-op.
+    /// replayed. A duplicate record is reconciled: the stored decision and
+    /// session are replaced with the freshly derived ones, so a stale
+    /// persisted verdict can never race a re-derived one.
     pub fn record_response(
         &self,
         run_id: &str,
@@ -406,8 +448,17 @@ impl Ledger {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return false;
             };
-            if entry.response_recorded(&pending.request_id) {
-                return false;
+            let request_id = pending.request_id.clone();
+            if let Some(existing) = entry
+                .pending_responses
+                .iter_mut()
+                .find(|record| record.request_id == request_id)
+            {
+                if existing.settled {
+                    return false;
+                }
+                *existing = pending;
+                return true;
             }
             entry.pending_responses.push(pending);
             true
@@ -439,104 +490,24 @@ impl Ledger {
     }
 }
 
-/// Creates the exclusive lock file or refuses when a live owner holds it.
-/// The lock records the owner's pid and process start time; a lock whose
-/// owner is provably dead (no such process, or the start time no longer
-/// matches a recycled pid) is stolen. A live owner's lock is never removed.
+/// Opens the stable lock file and takes the kernel's exclusive advisory
+/// lock on it before anything is read. The file is never unlinked: the
+/// kernel releases the lock when the owning process dies, so a crashed
+/// adapter never blocks a restart and two simultaneous openers can never
+/// both hold it.
 fn acquire_lock(lock_path: &Path) -> Result<File, T3AdapterError> {
-    loop {
-        match File::create_new(lock_path) {
-            Ok(mut lock) => {
-                let _ = write!(
-                    lock,
-                    "{}\n{}",
-                    std::process::id(),
-                    process_start_time(std::process::id() as i32)
-                );
-                let _ = lock.sync_all();
-                return Ok(lock);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                match lock_owner_state(lock_path) {
-                    OwnerState::Alive => {
-                        return Err(T3AdapterError::State(format!(
-                            "{}: the ledger is already open by another adapter",
-                            lock_path.display()
-                        )));
-                    }
-                    OwnerState::Dead => {
-                        let _ = std::fs::remove_file(lock_path);
-                    }
-                    OwnerState::Unknown => {
-                        return Err(T3AdapterError::State(format!(
-                            "{}: a lock exists and its owner cannot be verified; remove it by hand",
-                            lock_path.display()
-                        )));
-                    }
-                }
-            }
-            Err(error) => {
-                return Err(T3AdapterError::State(format!(
-                    "{}: {error}",
-                    lock_path.display()
-                )));
-            }
-        }
+    let file = File::create(lock_path)
+        .map_err(|error| T3AdapterError::State(format!("{}: {error}", lock_path.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
     }
-}
-
-enum OwnerState {
-    Alive,
-    Dead,
-    Unknown,
-}
-
-fn lock_owner_state(lock_path: &Path) -> OwnerState {
-    let Ok(mut file) = File::open(lock_path) else {
-        return OwnerState::Unknown;
-    };
-    let mut text = String::new();
-    if file.read_to_string(&mut text).is_err() {
-        return OwnerState::Unknown;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(error) => Err(T3AdapterError::State(format!(
+            "{}: the ledger is already open by another adapter ({error})",
+            lock_path.display()
+        ))),
     }
-    let mut lines = text.lines();
-    let Some(pid_text) = lines.next().map(|line| line.trim().to_owned()) else {
-        return OwnerState::Unknown;
-    };
-    let Ok(pid) = pid_text.parse::<i32>() else {
-        return OwnerState::Unknown;
-    };
-    let recorded_start = lines.next().unwrap_or_default().trim().to_owned();
-    let current_start = process_start_time(pid);
-    if current_start.is_empty() {
-        // No such process: the owner died.
-        return OwnerState::Dead;
-    }
-    if recorded_start.is_empty() {
-        // A pid is alive but the lock predates start-time recording: refuse
-        // rather than guess.
-        return OwnerState::Unknown;
-    }
-    if current_start == recorded_start {
-        OwnerState::Alive
-    } else {
-        // The pid was recycled by a different process; the owner is dead.
-        OwnerState::Dead
-    }
-}
-
-/// The process start time as the host renders it, or an empty string when
-/// the process does not exist or the host cannot answer.
-fn process_start_time(pid: i32) -> String {
-    Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
-        .output()
-        .map(|output| {
-            if output.status.success() {
-                String::from_utf8_lossy(&output.stdout).trim().to_owned()
-            } else {
-                String::new()
-            }
-        })
-        .unwrap_or_default()
 }
