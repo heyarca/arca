@@ -1,15 +1,22 @@
 //! The adapter's dispatch ledger: which harness run maps to which T3 thread
 //! under which backend instance, the learned worktree, the per-T3-run
 //! statuses, durable runtime-response intents, and whether the mapping is
-//! finished or quarantined. It persists as one atomically replaced JSON file
-//! with exclusive ownership. Event watermarks do NOT live here: they are
-//! committed by `HarnessCore` and read with `source_watermark`.
+//! finished, quarantined or held for reconciliation. Mutations are staged on
+//! a copy, persisted (private temp file, fsync, rename, directory fsync) and
+//! only then published, so a failed write never leaves in-memory state that
+//! disagrees with disk. The state directory is held under an exclusive lock
+//! file carrying the owner's pid and process start time; a lock whose owner
+//! is provably dead is stolen, a live owner's lock is never removed. Event
+//! watermarks do NOT live here: they are committed by `HarnessCore` and read
+//! with `source_watermark`.
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,12 +28,20 @@ use crate::error::T3AdapterError;
 const LEDGER_FILE: &str = "registry.json";
 const LOCK_FILE: &str = "registry.lock";
 
+/// One runtime response that was sent. An intent stays until its request is
+/// known settled on the source; a settled intent is never replayed but keeps
+/// proving the answer happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingResponse {
     pub request_id: String,
     /// `accept` or `decline`, the wire spelling of `ApprovalDecision`.
     pub decision: String,
+    /// The live provider session the answer was bound to.
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub settled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,43 +53,49 @@ pub struct FollowEntry {
     /// authorizes work against this instance; a changed instance quarantines
     /// the entry instead of reusing it.
     pub backend_instance: String,
-    /// The repository root, recorded for reconciliation diagnostics. It is
-    /// never used as an approval sandbox.
+    /// The authorized project root, recorded for diff display-path
+    /// normalization. It is never used as an approval sandbox.
     pub repo_root: PathBuf,
     /// The run worktree path, learned from the launch projection or thread
-    /// events; `None` until T3 names one.
+    /// events; `None` until T3 names one distinct from the repository root.
     pub worktree: Option<PathBuf>,
-    /// T3 run id to status, for every run seen on the thread.
+    /// T3 run id to status, for every run seen on the thread, in event
+    /// order: the last entry for an id is its current status.
     #[serde(default)]
-    pub runs: HashMap<String, String>,
+    pub runs: Vec<(String, String)>,
     pub terminal: bool,
     #[serde(default)]
     pub quarantined: bool,
-    /// Runtime responses sent but not yet confirmed by a receipt. Replayed
-    /// after every reconnect; T3 deduplicates them by command id.
+    /// The thread mapping has been launched but not yet confirmed by a
+    /// launch result; dispatch resumes the launch instead of reusing it.
+    #[serde(default)]
+    pub launching: bool,
+    /// Terminal source evidence could not be applied to the core (for
+    /// example a terminal snapshot over a queued run); the run needs a
+    /// reconciliation pass.
+    #[serde(default)]
+    pub needs_reconciliation: bool,
+    /// Runtime responses recorded before they are sent. `settled` intents
+    /// are never replayed; unsettled ones replay after authoritative
+    /// reconciliation with a matching live request.
     #[serde(default)]
     pub pending_responses: Vec<PendingResponse>,
 }
 
 impl FollowEntry {
-    /// The T3 run the thread's stop should target: an active run first, then
-    /// a queued one. `None` when no stoppable run is known.
+    /// The T3 run the thread's stop should target: the most recently active
+    /// run, then the most recently queued one, both judged in event order.
+    /// `None` when no stoppable run is known.
     pub fn stop_target(&self) -> Option<(String, String)> {
-        for wanted in ["running", "waiting"] {
-            if let Some((id, _)) = self
+        for wanted in ["running", "waiting", "queued"] {
+            if let Some((id, status)) = self
                 .runs
                 .iter()
+                .rev()
                 .find(|(_, status)| status.as_str() == wanted)
             {
-                return Some((id.clone(), wanted.to_owned()));
+                return Some((id.clone(), status.clone()));
             }
-        }
-        if let Some((id, _)) = self
-            .runs
-            .iter()
-            .find(|(_, status)| status.as_str() == "queued")
-        {
-            return Some((id.clone(), "queued".to_owned()));
         }
         None
     }
@@ -86,7 +107,7 @@ impl FollowEntry {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LedgerFile {
     runs: HashMap<String, FollowEntry>,
@@ -113,39 +134,38 @@ impl Drop for Ledger {
 }
 
 impl Ledger {
-    /// Opens the ledger with exclusive ownership of the state directory. Any
-    /// read error other than a missing file refuses the open: a corrupt
-    /// ledger is never treated as an empty one.
+    /// Opens the ledger with exclusive ownership of the state directory: the
+    /// lock is acquired before anything is read, and any read error other
+    /// than a missing file refuses the open.
     pub fn open(state_dir: &Path) -> Result<Self, T3AdapterError> {
         std::fs::create_dir_all(state_dir)
             .map_err(|error| T3AdapterError::State(format!("{}: {error}", state_dir.display())))?;
-        let path = state_dir.join(LEDGER_FILE);
-        let state = match File::open(&path) {
-            Ok(mut file) => {
-                let mut text = String::new();
-                file.read_to_string(&mut text).map_err(|error| {
-                    T3AdapterError::State(format!("{}: {error}", path.display()))
-                })?;
-                serde_json::from_str(&text).map_err(|error| {
-                    T3AdapterError::State(format!("{}: {error}", path.display()))
-                })?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => LedgerFile::default(),
-            Err(error) => {
-                return Err(T3AdapterError::State(format!(
-                    "{}: {error}",
-                    path.display()
-                )));
-            }
-        };
-        // The lock is taken only after the ledger parsed cleanly, so a
-        // failed open never strands the lock file.
         let lock_path = state_dir.join(LOCK_FILE);
         let lock = acquire_lock(&lock_path)?;
+        let path = state_dir.join(LEDGER_FILE);
+        let read = File::open(&path).and_then(|mut file| {
+            let mut text = String::new();
+            file.read_to_string(&mut text)?;
+            Ok(text)
+        });
+        let parsed = match read {
+            Ok(text) => serde_json::from_str::<LedgerFile>(&text)
+                .map_err(|error| T3AdapterError::State(format!("{}: {error}", path.display()))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(LedgerFile::default()),
+            Err(error) => Err(T3AdapterError::State(format!(
+                "{}: {error}",
+                path.display()
+            ))),
+        };
+        if let Err(error) = parsed {
+            // Never strand the lock over a failed open.
+            let _ = std::fs::remove_file(&lock_path);
+            return Err(error);
+        }
         Ok(Self {
             path,
             lock_path,
-            state: Mutex::new(state),
+            state: Mutex::new(parsed.unwrap_or_default()),
             _lock: Mutex::new(Some(lock)),
         })
     }
@@ -169,6 +189,11 @@ impl Ledger {
         {
             let mut file = File::create(&temp)
                 .map_err(|error| T3AdapterError::State(format!("{}: {error}", temp.display())))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+            }
             file.write_all(text.as_bytes())
                 .map_err(|error| T3AdapterError::State(format!("{}: {error}", temp.display())))?;
             file.sync_all()
@@ -176,22 +201,29 @@ impl Ledger {
         }
         std::fs::rename(&temp, &self.path)
             .map_err(|error| T3AdapterError::State(format!("{}: {error}", self.path.display())))?;
-        if let Ok(directory) = File::open(self.path.parent().unwrap_or(Path::new("."))) {
-            let _ = directory.sync_all();
-        }
+        let directory = File::open(self.path.parent().unwrap_or(Path::new(".")))
+            .map_err(|error| T3AdapterError::State(format!("ledger directory: {error}")))?;
+        directory
+            .sync_all()
+            .map_err(|error| T3AdapterError::State(format!("ledger directory fsync: {error}")))?;
         Ok(())
     }
 
-    /// Applies one mutation under the ledger lock and persists the file.
-    /// Persistence failures are returned; the caller decides whether the
-    /// mutation is still usable.
+    /// Stages the mutation on a copy, persists the copy and only then
+    /// publishes it. A persist failure leaves the in-memory state untouched
+    /// and is returned to the caller.
     fn update<T>(&self, mutate: impl FnOnce(&mut LedgerFile) -> T) -> Result<T, T3AdapterError> {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = mutate(&mut guard);
-        self.persist(&guard)?;
+        let result = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut staged = guard.clone();
+            let result = mutate(&mut staged);
+            self.persist(&staged)?;
+            *guard = staged;
+            result
+        };
         Ok(result)
     }
 
@@ -222,7 +254,7 @@ impl Ledger {
     }
 
     /// Every entry this adapter instance may follow: dispatched here, not
-    /// finished and not quarantined.
+    /// finished, not quarantined and not awaiting a launch result.
     pub fn followable(&self, backend_instance: &str) -> Vec<(String, FollowEntry)> {
         self.read(|state| {
             state
@@ -231,6 +263,7 @@ impl Ledger {
                 .filter(|(_, entry)| {
                     !entry.terminal
                         && !entry.quarantined
+                        && !entry.launching
                         && entry.backend_instance == backend_instance
                 })
                 .map(|(run_id, entry)| (run_id.clone(), entry.clone()))
@@ -238,9 +271,28 @@ impl Ledger {
         })
     }
 
-    pub fn insert(&self, run_id: &str, entry: FollowEntry) -> Result<(), T3AdapterError> {
+    /// Stages a launch binding before the launch RPC is sent so a lost
+    /// receipt can never re-launch against a different backend unnoticed.
+    pub fn stage_launch(&self, run_id: &str, entry: FollowEntry) -> Result<(), T3AdapterError> {
         self.update(|state| {
             state.runs.insert(run_id.to_owned(), entry);
+        })
+    }
+
+    /// Publishes the confirmed launch result of a staged entry.
+    pub fn complete_launch(
+        &self,
+        run_id: &str,
+        thread_id: &str,
+        worktree: Option<PathBuf>,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            entry.thread_id = thread_id.to_owned();
+            entry.worktree = worktree;
+            entry.launching = false;
         })
     }
 
@@ -267,8 +319,26 @@ impl Ledger {
                 return;
             };
             if let (Some(t3_run_id), Some(status)) = (t3_run_id, status) {
-                entry.runs.insert(t3_run_id, status);
+                if let Some(seen) = entry.runs.iter_mut().find(|(id, _)| id == &t3_run_id) {
+                    seen.1 = status;
+                } else {
+                    entry.runs.push((t3_run_id, status));
+                }
             }
+        })
+    }
+
+    /// Replaces the tracked per-run statuses with the snapshot's run set.
+    pub fn record_run_statuses(
+        &self,
+        run_id: &str,
+        runs: Vec<(String, String)>,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            entry.runs = runs;
         })
     }
 
@@ -280,10 +350,26 @@ impl Ledger {
         })
     }
 
-    /// Quarantines every entry launched by a different backend instance:
-    /// a rebuilt T3 state directory may reuse thread ids, so old mappings
-    /// are reconciled by hand instead of reused. Returns how many entries
-    /// were newly quarantined.
+    pub fn mark_needs_reconciliation(&self, run_id: &str) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            if let Some(entry) = state.runs.get_mut(run_id) {
+                entry.needs_reconciliation = true;
+            }
+        })
+    }
+
+    /// Quarantines a mapping: the thread identity or backend is no longer
+    /// trustworthy, so nothing may be sent to or read from it until a human
+    /// reconciles. Quarantine is never lifted automatically.
+    pub fn quarantine(&self, run_id: &str) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            if let Some(entry) = state.runs.get_mut(run_id) {
+                entry.quarantined = true;
+            }
+        })
+    }
+
+    /// Quarantines every entry launched by a different backend instance.
     pub fn quarantine_foreign(&self, backend_instance: &str) -> usize {
         let count = self.read(|state| {
             state
@@ -308,46 +394,36 @@ impl Ledger {
         count
     }
 
-    /// Quarantines a mapping: the thread identity or backend is no longer
-    /// trustworthy, so nothing may be sent to or read from it until a human
-    /// reconciles. Quarantine is never lifted automatically.
-    pub fn quarantine(&self, run_id: &str) -> Result<(), T3AdapterError> {
-        self.update(|state| {
-            if let Some(entry) = state.runs.get_mut(run_id) {
-                entry.quarantined = true;
-            }
-        })
-    }
-
-    /// Records that a response was sent and not yet confirmed. A duplicate
-    /// record for the same request is a no-op.
+    /// Records that a response is about to be sent. The intent stays until
+    /// its request settles on the source; settled intents are never
+    /// replayed. A duplicate record is a no-op.
     pub fn record_response(
         &self,
         run_id: &str,
-        request_id: &str,
-        decision: &str,
+        pending: PendingResponse,
     ) -> Result<bool, T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return false;
             };
-            if entry.response_recorded(request_id) {
+            if entry.response_recorded(&pending.request_id) {
                 return false;
             }
-            entry.pending_responses.push(PendingResponse {
-                request_id: request_id.to_owned(),
-                decision: decision.to_owned(),
-            });
+            entry.pending_responses.push(pending);
             true
         })
     }
 
-    pub fn confirm_response(&self, run_id: &str, request_id: &str) -> Result<(), T3AdapterError> {
+    /// Marks a recorded response settled once the request is known resolved
+    /// on the source. Settled intents are never sent again.
+    pub fn settle_response(&self, run_id: &str, request_id: &str) -> Result<(), T3AdapterError> {
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
-                entry
-                    .pending_responses
-                    .retain(|pending| pending.request_id != request_id);
+                for pending in &mut entry.pending_responses {
+                    if pending.request_id == request_id {
+                        pending.settled = true;
+                    }
+                }
             }
         })
     }
@@ -363,28 +439,104 @@ impl Ledger {
     }
 }
 
-use std::io::Read;
-
-/// Creates the exclusive lock file or refuses when any owner holds it. The
-/// lock is removed when the ledger drops; a lock left behind by a killed
-/// process must be removed by hand, which is the price of refusing a second
-/// live open without a portable process-liveness check.
+/// Creates the exclusive lock file or refuses when a live owner holds it.
+/// The lock records the owner's pid and process start time; a lock whose
+/// owner is provably dead (no such process, or the start time no longer
+/// matches a recycled pid) is stolen. A live owner's lock is never removed.
 fn acquire_lock(lock_path: &Path) -> Result<File, T3AdapterError> {
-    match File::create_new(lock_path) {
-        Ok(mut lock) => {
-            let _ = write!(lock, "{}", std::process::id());
-            let _ = lock.sync_all();
-            Ok(lock)
+    loop {
+        match File::create_new(lock_path) {
+            Ok(mut lock) => {
+                let _ = write!(
+                    lock,
+                    "{}\n{}",
+                    std::process::id(),
+                    process_start_time(std::process::id() as i32)
+                );
+                let _ = lock.sync_all();
+                return Ok(lock);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                match lock_owner_state(lock_path) {
+                    OwnerState::Alive => {
+                        return Err(T3AdapterError::State(format!(
+                            "{}: the ledger is already open by another adapter",
+                            lock_path.display()
+                        )));
+                    }
+                    OwnerState::Dead => {
+                        let _ = std::fs::remove_file(lock_path);
+                    }
+                    OwnerState::Unknown => {
+                        return Err(T3AdapterError::State(format!(
+                            "{}: a lock exists and its owner cannot be verified; remove it by hand",
+                            lock_path.display()
+                        )));
+                    }
+                }
+            }
+            Err(error) => {
+                return Err(T3AdapterError::State(format!(
+                    "{}: {error}",
+                    lock_path.display()
+                )));
+            }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(T3AdapterError::State(format!(
-                "{}: the ledger is already open by another adapter",
-                lock_path.display()
-            )))
-        }
-        Err(error) => Err(T3AdapterError::State(format!(
-            "{}: {error}",
-            lock_path.display()
-        ))),
     }
+}
+
+enum OwnerState {
+    Alive,
+    Dead,
+    Unknown,
+}
+
+fn lock_owner_state(lock_path: &Path) -> OwnerState {
+    let Ok(mut file) = File::open(lock_path) else {
+        return OwnerState::Unknown;
+    };
+    let mut text = String::new();
+    if file.read_to_string(&mut text).is_err() {
+        return OwnerState::Unknown;
+    }
+    let mut lines = text.lines();
+    let Some(pid_text) = lines.next().map(|line| line.trim().to_owned()) else {
+        return OwnerState::Unknown;
+    };
+    let Ok(pid) = pid_text.parse::<i32>() else {
+        return OwnerState::Unknown;
+    };
+    let recorded_start = lines.next().unwrap_or_default().trim().to_owned();
+    let current_start = process_start_time(pid);
+    if current_start.is_empty() {
+        // No such process: the owner died.
+        return OwnerState::Dead;
+    }
+    if recorded_start.is_empty() {
+        // A pid is alive but the lock predates start-time recording: refuse
+        // rather than guess.
+        return OwnerState::Unknown;
+    }
+    if current_start == recorded_start {
+        OwnerState::Alive
+    } else {
+        // The pid was recycled by a different process; the owner is dead.
+        OwnerState::Dead
+    }
+}
+
+/// The process start time as the host renders it, or an empty string when
+/// the process does not exist or the host cannot answer.
+fn process_start_time(pid: i32) -> String {
+    Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .output()
+        .map(|output| {
+            if output.status.success() {
+                String::from_utf8_lossy(&output.stdout).trim().to_owned()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default()
 }
