@@ -9,7 +9,7 @@ use std::{
 use arca_core::{
     arca::{AccountIdentity, AccountStats, ArcaClient, ArcaEndpoint, ArcaError, ArcaServerClient},
     secrets::MemorySecretStore,
-    sign_in::{SignIn, SignInState},
+    sign_in::{SignIn, SignInState, StoredOwner},
     transport::{
         HeaderValue, HttpError, HttpRequest, HttpResponse, HttpTransport, ReqwestTransport,
     },
@@ -103,6 +103,13 @@ fn expected_linked() -> SignInState {
                 audio_hours: 1.5,
             }),
         },
+    }
+}
+
+fn expected_stored_owner() -> StoredOwner {
+    StoredOwner {
+        user_id: "fixture-user".into(),
+        organization_id: "fixture-org".into(),
     }
 }
 
@@ -542,6 +549,10 @@ async fn same_runtime_restore_clears_relinked_unlinked_unauthorized_and_unavaila
 
     assert_eq!(flow.restore().await.unwrap_err(), ArcaError::AccountChanged);
     assert_eq!(flow.state(), SignInState::Idle);
+    assert_eq!(
+        flow.stored_owner().await.unwrap(),
+        Some(expected_stored_owner())
+    );
     assert_eq!(flow.restore().await.unwrap(), expected_linked());
     assert_eq!(flow.restore().await.unwrap(), SignInState::Idle);
     assert_eq!(flow.restore().await.unwrap(), expected_linked());
@@ -943,6 +954,7 @@ async fn sign_out_refuses_an_in_progress_verified_save() {
     write.send(true).unwrap();
     assert_eq!(save.await.unwrap().unwrap(), expected_linked());
     flow.sign_out().await.unwrap();
+    assert_eq!(flow.stored_owner().await.unwrap(), None);
     assert_eq!(
         SignIn::new(PROFILE, client, store).restore().await.unwrap(),
         SignInState::Idle
@@ -1067,6 +1079,7 @@ async fn check_replacement_survives_old_sign_out_retry(failed_first: bool) {
         matches!(&linked, SignInState::Linked { identity } if identity.user_id == "other-user")
     );
     old.sign_out().await.unwrap();
+    assert_eq!(old.stored_owner().await.unwrap(), None);
     assert_eq!(replacement.restore().await.unwrap(), linked);
     server.verify().await;
 }
@@ -1136,5 +1149,37 @@ async fn replacement_read_waits_for_a_registered_deletion() {
     delete.send(true).unwrap();
     signing_out.await.unwrap().unwrap();
     assert_eq!(restore.await.unwrap(), SignInState::Idle);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn stored_owner_waits_for_the_registered_save() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Arc::new(BlockingStore::default());
+    let flow = Arc::new(SignIn::new(PROFILE, with_client(&server), store.clone()));
+    flow.start().await.unwrap().unwrap();
+    assert_eq!(flow.stored_owner().await.unwrap(), None);
+
+    let write = store.gate(true);
+    let pending = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.poll().await }
+    });
+    store.reach().await;
+    let mut owner = std::pin::pin!(flow.stored_owner());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), owner.as_mut())
+            .await
+            .is_err()
+    );
+    write.send(true).unwrap();
+    assert_eq!(pending.await.unwrap().unwrap(), expected_linked());
+    assert_eq!(owner.await.unwrap(), Some(expected_stored_owner()));
     server.verify().await;
 }
