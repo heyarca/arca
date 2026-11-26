@@ -7,6 +7,7 @@ mod pcm;
 mod recording;
 mod session_fs;
 mod source;
+pub mod transcribe;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
