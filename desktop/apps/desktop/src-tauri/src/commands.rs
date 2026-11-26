@@ -14,12 +14,20 @@ use crate::{links::is_external_link, relay, sign_in};
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum DesktopError {
-    Arca { error: ArcaError },
-    SignOut { error: ArcaError },
-    SignOutRelay { error: RelayError },
+    Arca {
+        error: ArcaError,
+    },
+    SignOut {
+        error: ArcaError,
+    },
+    SignOutRelay {
+        error: RelayError,
+    },
     OpenBrowser,
     InvalidLink,
+    #[cfg_attr(feature = "e2e", allow(dead_code))]
     OpenExternalLink,
+    #[cfg_attr(feature = "e2e", allow(dead_code))]
     ClipboardUnavailable,
 }
 

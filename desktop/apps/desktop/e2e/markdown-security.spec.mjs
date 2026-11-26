@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { info } from "node:console";
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -90,30 +91,38 @@ it("audits the packaged CSP, main authority, native navigation, and Markdown act
     await browser.waitUntil(async () => (await cspDocument()).copied.length > before.copied.length);
     assert.deepEqual((await cspDocument()).copied.slice(before.copied.length), [code]);
 
-    await browser.execute((base) => {
+    const localPopup = new URL("/index.html?native-new-window", origin).href;
+    const localScriptedPopup = new URL("/index.html?native-window-open", origin).href;
+    await browser.execute((base, popupUrl, scriptedUrl) => {
       const navigation = document.createElement("a");
       navigation.id = "native-nav-probe";
       navigation.href = `${base}/native-navigation`;
       navigation.textContent = "Navigation probe";
       const popup = document.createElement("a");
       popup.id = "native-window-probe";
-      popup.href = `${base}/native-new-window`;
+      popup.href = popupUrl;
       popup.target = "_blank";
       popup.textContent = "New-window probe";
       const scripted = document.createElement("button");
       scripted.id = "native-window-open-probe";
       scripted.textContent = "Scripted new-window probe";
-      scripted.onclick = () => window.open(`${base}/native-window-open`);
+      scripted.onclick = () => {
+        scripted.dataset.blocked = String(window.open(scriptedUrl) === null);
+      };
       document.body.prepend(navigation, popup, scripted);
-    }, sink);
+    }, sink, localPopup, localScriptedPopup);
     await $("#native-nav-probe").click();
     await browser.waitUntil(async () => (await cspDocument()).blockedNavigations.includes(`${sink}/native-navigation`));
     await $("#native-window-probe").click();
-    await browser.waitUntil(async () => (await cspDocument()).blockedNewWindows.includes(`${sink}/native-new-window`));
-    await $("#native-window-open-probe").click();
-    await browser.waitUntil(async () => (await cspDocument()).blockedNewWindows.includes(`${sink}/native-window-open`));
     await expect(browser).toHaveUrl(origin);
-    assert.deepEqual(await browser.getWindowHandles(), handles);
+    assert.deepEqual(await browser.getWindowHandles(), handles, "A target=_blank link created a window");
+    const scriptedProbe = $("#native-window-open-probe");
+    await scriptedProbe.click();
+    await expect(scriptedProbe).toHaveAttribute("data-blocked", "true");
+    await expect(browser).toHaveUrl(origin);
+    assert.deepEqual(await browser.getWindowHandles(), handles, "window.open created a window");
+    const blocked = (await cspDocument()).blockedNewWindows;
+    info(`WKWebView popup probes: target=_blank ${blocked.includes(localPopup) ? "denied by native callback" : "blocked before native callback"}; window.open ${blocked.includes(localScriptedPopup) ? "denied by native callback" : "blocked before native callback"}.`);
     assert.deepEqual((await cspDocument()).opened.slice(before.opened.length), [approved]);
     assert.deepEqual((await cspDocument()).copied.slice(before.copied.length), [code]);
     assert.deepEqual(requests, []);

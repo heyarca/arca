@@ -1,4 +1,6 @@
-use tauri::{AppHandle, Manager, WebviewWindowBuilder, webview::NewWindowResponse};
+#[cfg(feature = "e2e")]
+use tauri::Manager;
+use tauri::{AppHandle, WebviewWindowBuilder, webview::NewWindowResponse};
 use url::Url;
 
 const MAIN: &str = "main";
