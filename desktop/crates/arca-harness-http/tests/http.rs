@@ -9,6 +9,7 @@ use arca_harness_http::router;
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
+use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -199,6 +200,10 @@ impl MockService {
             run_id: RunId(run_id.to_string()),
             sequence,
         });
+    }
+
+    fn receiver_count(&self) -> usize {
+        self.tx.receiver_count()
     }
 
     fn after_calls(&self) -> Vec<Option<u64>> {
@@ -944,6 +949,40 @@ async fn sse_ends_once_the_run_is_terminal() {
     assert_eq!(last["kind"]["to"], "succeeded");
     let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
     assert_eq!(payload["lastEventSequence"], 3);
+}
+
+#[tokio::test]
+async fn sse_releases_the_stream_task_when_the_consumer_disconnects() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    assert_eq!(service.receiver_count(), 1);
+
+    let mut stream = response.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("no first frame within 5s")
+        .expect("stream ended before the first frame")
+        .expect("stream errored before the first frame");
+    assert!(String::from_utf8_lossy(&first).contains("run-event"));
+
+    // The client consumed the initial frame and disconnects while the run is idle and
+    // nonterminal; no new event may be needed to release the stream task.
+    drop(stream);
+    let released = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if service.receiver_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    released.expect("stream task did not release within 5s");
 }
 
 // ---------- loopback policy ----------
