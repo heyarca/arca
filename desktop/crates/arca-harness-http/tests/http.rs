@@ -195,12 +195,10 @@ impl MockService {
         push_event(record, kind);
         let sequence = record.summary.last_event_sequence;
         drop(state);
-        self.tx
-            .send(EventCommitted {
-                run_id: RunId(run_id.to_string()),
-                sequence,
-            })
-            .unwrap();
+        let _ = self.tx.send(EventCommitted {
+            run_id: RunId(run_id.to_string()),
+            sequence,
+        });
     }
 
     fn after_calls(&self) -> Vec<Option<u64>> {
@@ -665,6 +663,21 @@ fn parse_sse(text: &str) -> Vec<SseItem> {
         .collect()
 }
 
+fn run_event_ids(items: &[SseItem]) -> Vec<Option<u64>> {
+    items
+        .iter()
+        .filter(|item| item.event.as_deref() == Some("run-event"))
+        .map(|item| item.id)
+        .collect()
+}
+
+fn end_item(items: &[SseItem]) -> &SseItem {
+    items
+        .iter()
+        .find(|item| item.event.as_deref() == Some("end"))
+        .expect("stream did not end with an end event")
+}
+
 fn events_request(uri: &str, last_event_id: Option<u64>) -> axum::http::Request<Body> {
     let mut builder = axum::http::Request::builder().method("GET").uri(uri);
     if let Some(sequence) = last_event_id {
@@ -688,16 +701,13 @@ async fn sse_initial_events_carry_ids_and_run_event_names() {
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "text/event-stream");
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
     assert!(
-        items
+        items[0..3]
             .iter()
             .all(|item| item.event.as_deref() == Some("run-event"))
     );
-    for (index, item) in items.iter().enumerate() {
+    for (index, item) in items[0..3].iter().enumerate() {
         let payload: Value = serde_json::from_str(&item.data).unwrap();
         assert_eq!(payload["sequence"], index as u64 + 1);
         assert_eq!(payload["runId"], "run-1");
@@ -708,6 +718,10 @@ async fn sse_initial_events_carry_ids_and_run_event_names() {
         };
         assert_eq!(payload["kind"]["type"], expected_kind);
     }
+    let end = end_item(&items);
+    assert_eq!(end.id, None);
+    let payload: Value = serde_json::from_str(&end.data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
 }
 
 #[tokio::test]
@@ -720,10 +734,9 @@ async fn sse_resumes_from_last_event_id_header() {
         .await
         .unwrap();
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(2), Some(3), Some(4)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(2), Some(3), Some(4)]);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 4);
 }
 
 #[tokio::test]
@@ -738,10 +751,7 @@ async fn sse_after_query_and_header_precedence() {
         .await
         .unwrap();
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(2), Some(3), Some(4)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(2), Some(3), Some(4)]);
 
     let response = app
         .clone()
@@ -750,7 +760,7 @@ async fn sse_after_query_and_header_precedence() {
         .unwrap();
     let items = parse_sse(&body_text(response).await);
     assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        run_event_ids(&items),
         vec![Some(1), Some(2), Some(3), Some(4)]
     );
 
@@ -759,10 +769,26 @@ async fn sse_after_query_and_header_precedence() {
         .await
         .unwrap();
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(2), Some(3), Some(4)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(2), Some(3), Some(4)]);
+}
+
+#[tokio::test]
+async fn sse_returns_end_immediately_at_the_tip_of_a_terminal_run() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 2);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", Some(3)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(run_event_ids(&items), Vec::<Option<u64>>::new());
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].event.as_deref(), Some("end"));
+    assert_eq!(items[0].id, None);
+    let payload: Value = serde_json::from_str(&items[0].data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
 }
 
 #[tokio::test]
@@ -802,7 +828,9 @@ async fn sse_snapshot_when_cursor_is_beyond_the_run() {
     assert_eq!(snapshot["events"].as_array().unwrap().len(), 2);
     assert_eq!(items[1].id, Some(3));
     assert_eq!(items[1].event.as_deref(), Some("run-event"));
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
     assert_eq!(service.after_calls(), vec![Some(999), Some(2)]);
 }
 
@@ -840,10 +868,9 @@ async fn sse_delivers_live_events_after_commit_notifications() {
         .unwrap()
         .unwrap();
     let items = parse_sse(&text);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
     let second: Value = serde_json::from_str(&items[1].data).unwrap();
     assert_eq!(second["kind"]["type"], "userMessage");
     assert_eq!(second["kind"]["text"], "second");
@@ -892,9 +919,11 @@ async fn sse_recovers_from_lagged_broadcast() {
         .unwrap();
     let items = parse_sse(&text);
     assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        run_event_ids(&items),
         vec![Some(1), Some(2), Some(3), Some(4), Some(5), Some(6)]
     );
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 6);
     assert_eq!(service.after_calls(), vec![None, Some(1)]);
 }
 
@@ -909,13 +938,12 @@ async fn sse_ends_once_the_run_is_terminal() {
         .unwrap();
     let text = body_text(response).await;
     let items = parse_sse(&text);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
     let last: Value = serde_json::from_str(&items[2].data).unwrap();
     assert_eq!(last["kind"]["type"], "stateChanged");
     assert_eq!(last["kind"]["to"], "succeeded");
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
 }
 
 // ---------- loopback policy ----------
@@ -1059,12 +1087,11 @@ async fn sse_delivers_event_committed_during_the_initial_read() {
     assert_eq!(response.status(), 200);
     let text = body_text(response).await;
     let items = parse_sse(&text);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2)]);
     let second: Value = serde_json::from_str(&items[1].data).unwrap();
     assert_eq!(second["kind"]["type"], "stateChanged");
     assert_eq!(second["kind"]["to"], "succeeded");
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 2);
     assert_eq!(service.after_calls(), vec![None, Some(1)]);
 }
