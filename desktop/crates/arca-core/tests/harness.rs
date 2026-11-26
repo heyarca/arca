@@ -894,6 +894,83 @@ async fn missing_prefix_without_a_snapshot_is_never_accepted() {
 }
 
 #[tokio::test]
+async fn end_ahead_of_the_delivered_events_is_a_gap() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert!(request_header(&head, "last-event-id").is_none());
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        for (sequence, text) in [(1, "first"), (2, "on it")] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, RunEventKind::UserMessage { text: text.into() }),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        // The flushed tail stops short of N: `end` ahead of the delivered events must
+        // reconnect, never jump the cursor.
+        stream.write_all(&end_frame(5)).await.unwrap();
+        await_client_close(&mut stream).await;
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert_eq!(request_header(&head, "last-event-id"), Some("2"));
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        for (sequence, text) in [(3, "again"), (4, "next")] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, RunEventKind::UserMessage { text: text.into() }),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        stream
+            .write_all(&sse_frame(
+                "run-event",
+                &run_event_value(
+                    5,
+                    RunEventKind::StateChanged {
+                        from: RunState::Running,
+                        to: RunState::Stopped,
+                    },
+                ),
+                5,
+            ))
+            .await
+            .unwrap();
+        stream.write_all(&end_frame(5)).await.unwrap();
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), None);
+    let mut delivered = Vec::new();
+    while let Some(item) = tokio::time::timeout(ITEM_TIMEOUT, stream.next())
+        .await
+        .expect("timed out waiting for a stream item")
+    {
+        delivered.push(item.unwrap());
+    }
+    let sequences: Vec<u64> = delivered
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => Some(event.sequence),
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
+    assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn resume_at_the_tip_of_a_terminal_run_finishes_on_end() {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
