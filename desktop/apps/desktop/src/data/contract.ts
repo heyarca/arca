@@ -140,7 +140,8 @@ export const desktopData: DesktopData = {
   readMeeting: (uid) => invoke("read_meeting", { uid }),
   listChatThreads: () => Promise.resolve([]),
   copyMarkdownCode: (code) => invoke("copy_markdown_code", { code }),
-  openMarkdownLink: (url) => invoke("open_markdown_link", { url }),
+  // The native wiring adds the validated opener. Never navigate from the WebView.
+  openMarkdownLink: () => Promise.resolve(),
 };
 
 export function attachRefusal(error: unknown): AttachRefusal | null {

@@ -40,8 +40,27 @@
 .thread-messages > li[data-role="user"] { width: fit-content; max-width: 100%; justify-self: end; background: var(--userBubble); color: var(--userInk); }
 .thread-messages > li[data-role="user"] time { color: var(--userInk); }
 .message-heading { margin-bottom: var(--space-sm); }
-.markdown { min-width: 0; overflow-wrap: anywhere; }
-.markdown-source { white-space: pre-wrap; }
+.arca-markdown {
+  --arca-markdown-ink: var(--ink);
+  --arca-markdown-dim: var(--dim);
+  --arca-markdown-link: var(--link);
+  --arca-markdown-line: var(--mute);
+  --arca-markdown-header: var(--surface3);
+  --arca-markdown-surface: var(--surface2);
+  --arca-markdown-highlight: var(--userBubble);
+  --arca-markdown-highlight-ink: var(--userInk);
+  --arca-markdown-mono: ui-monospace, monospace;
+}
+.arca-markdown-wiki, [data-role="user"] .arca-markdown {
+  --arca-markdown-ink: var(--pInk);
+  --arca-markdown-dim: var(--pDim);
+  --arca-markdown-link: var(--pLink);
+  --arca-markdown-line: var(--pMute);
+  --arca-markdown-header: var(--pTint);
+  --arca-markdown-surface: var(--paper);
+}
+[data-role="user"] .arca-markdown { --arca-markdown-link: var(--pInk); }
+[data-role="user"] .arca-markdown :focus-visible { outline-color: var(--pInk); }
 .composer {
   display: flex;
   align-items: end;

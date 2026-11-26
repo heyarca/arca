@@ -18,6 +18,7 @@
     "check:release:leak-test": "node ../../scripts/check-release-leak-test.mjs"
   },
   "dependencies": {
+    "@arca/markdown": "workspace:*",
     "@tauri-apps/api": "2.12.5",
     "react": "19.2.0",
     "react-dom": "19.2.0"

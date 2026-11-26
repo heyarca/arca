@@ -93,6 +93,7 @@
   "peopleError": "Couldn't load people",
   "openLink": "Open link",
   "copyCode": "Copy",
+  "code": "code",
   "copied": "Copied",
   "copyError": "Could not copy.",
   "linkError": "Could not open the link.",

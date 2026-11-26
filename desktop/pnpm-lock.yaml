@@ -10,6 +10,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@arca/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
       '@tauri-apps/api':
         specifier: 2.12.5
         version: 2.12.5
