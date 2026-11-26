@@ -22,7 +22,9 @@ use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
 use arca_harnessd::server::{spawn_delivery_worker, stop_delivery};
-use arca_harnessd::{DatabaseLock, prepare_socket_path, serve_core_on_socket, serve_t3_with};
+use arca_harnessd::{
+    DatabaseLock, WORKER_DEADLINE, prepare_socket_path, serve_core_on_socket, serve_t3_with,
+};
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
 mod support;
@@ -422,6 +424,7 @@ async fn daemon_serves_the_harness_api_end_to_end() {
         Box::pin(async move {
             shutdown_rx.await.ok();
         }),
+        Duration::from_secs(10),
     ));
 
     wait_for_socket(&socket_path).await;
@@ -691,6 +694,7 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         Box::pin(async move {
             shutdown_rx.await.ok();
         }),
+        Duration::from_secs(10),
     ));
 
     let worktree = repo.join(".worktrees").join("run-1");
@@ -933,6 +937,7 @@ async fn a_second_daemon_refuses_while_the_first_serves() {
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
         Box::pin(std::future::pending()),
+        WORKER_DEADLINE,
     ));
     wait_for_socket(&socket_path).await;
     let digest_before = database_digest(&db_path);
@@ -942,6 +947,7 @@ async fn a_second_daemon_refuses_while_the_first_serves() {
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
         Box::pin(std::future::pending()),
+        WORKER_DEADLINE,
     )
     .await;
     let error = second.unwrap_err();
@@ -1004,6 +1010,7 @@ async fn a_daemon_refuses_when_another_process_holds_the_database_lock() {
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
         Box::pin(std::future::pending()),
+        WORKER_DEADLINE,
     )
     .await;
     let error = refused.unwrap_err();
@@ -1025,6 +1032,7 @@ async fn a_daemon_refuses_when_another_process_holds_the_database_lock() {
             T3Auth::Bearer("fake-t3-token".into()),
             Arc::new(DisabledExecutor),
             Box::pin(std::future::pending()),
+            WORKER_DEADLINE,
         ));
         let mut bound = false;
         for _ in 0..40 {
@@ -1100,7 +1108,7 @@ async fn shutdown_drains_the_outbox_and_joins_the_worker() {
     assert_eq!(delivered.unwrap().state, RunState::Queued);
 
     // Shutdown while the lock is held: the worker is joined before the call returns.
-    stop_delivery(&core, None, worker).await;
+    stop_delivery(&core, None, worker, Duration::from_millis(500)).await;
 
     // The outbox is fully drained: another pass has nothing to deliver.
     assert_eq!(core.deliver_pending().await.unwrap(), 0);
@@ -1150,6 +1158,7 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
         Box::pin(async move {
             shutdown_rx.await.ok();
         }),
+        Duration::from_secs(10),
     ));
     wait_for_socket(&socket_path).await;
     let client = local_client(&socket_path);
@@ -1199,3 +1208,258 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
     }
     assert!(reacquired.is_some(), "the lock was never released");
 }
+
+// ---------- shutdown races an in-flight dispatch ----------
+
+/// Shared setup of the two shutdown-races-dispatch tests: the daemon runs against the
+/// fake T3 server, the launch RPC reaches the fake, and the test holds the reply back
+/// until it releases the gate.
+struct GatedDispatch {
+    server: tokio::task::JoinHandle<Result<(), arca_harnessd::Error>>,
+    shutdown_tx: tokio::sync::oneshot::Sender<()>,
+    created: RunSummary,
+    release_tx: tokio::sync::oneshot::Sender<()>,
+    responder: tokio::task::JoinHandle<()>,
+}
+
+async fn gated_dispatch(
+    dir: &tempfile::TempDir,
+    deadline: Duration,
+) -> (std::path::PathBuf, GatedDispatch) {
+    let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let worktree = repo.join(".worktrees").join("run-1");
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let (request_arrived_tx, request_arrived_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let responder = tokio::spawn(async move {
+        let connection = fake.next_connection().await;
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.launchThread");
+        request_arrived_tx.send(()).unwrap();
+        release_rx.await.ok();
+        connection
+            .send_exit(
+                request["id"].as_str().unwrap(),
+                support::launch_result("thread-t3-1", &worktree),
+            )
+            .await;
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.subscribeThread");
+        let request_id = request["id"].as_str().unwrap().to_owned();
+        connection
+            .send_chunk(
+                &request_id,
+                vec![
+                    support::stream_event(1, "run.updated", json!({"status": "running"})),
+                    support::stream_event(3, "run.updated", json!({"status": "completed"})),
+                ],
+            )
+            .await;
+    });
+    let server = tokio::spawn(serve_t3_with(
+        config,
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        deadline,
+    ));
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "shut down mid dispatch".into(),
+            idempotency_key: IdempotencyKey("gated-1".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.state, RunState::Accepted);
+    request_arrived_rx.await.unwrap();
+    (
+        db_path,
+        GatedDispatch {
+            server,
+            shutdown_tx,
+            created,
+            release_tx,
+            responder,
+        },
+    )
+}
+
+/// A clean shutdown while the dispatch RPC is in flight: releasing the gate lets the
+/// receipt transaction finish, and the run is `queued` before the lock is released.
+#[tokio::test]
+async fn shutdown_commits_an_in_flight_dispatch_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db_path, gated) = gated_dispatch(&dir, Duration::from_secs(10)).await;
+    gated.shutdown_tx.send(()).unwrap();
+    gated.release_tx.send(()).unwrap();
+
+    let result = gated.server.await.unwrap();
+    assert!(result.is_ok());
+
+    // The receipt committed before the lock was released: reopen the database (its lock
+    // is free) and read the run through the reopened core.
+    let reopened = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            DaemonConfig::from_json(&config_json(dir.path(), json!({})))
+                .unwrap()
+                .projects
+                .clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    let run = reopened
+        .get_run(&UserId("user-1".into()), &gated.created.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.thread_id, Some(ThreadId("thread-t3-1".into())));
+    assert!(matches!(
+        run.state,
+        RunState::Queued | RunState::Running | RunState::Succeeded
+    ));
+    DatabaseLock::acquire(&db_path.with_extension("db.lock")).ok();
+    gated.responder.abort();
+}
+
+/// A dispatch RPC stuck past the shutdown deadline: the daemon gives up within the
+/// deadline, releases the lock, and the claim stays recoverable - reopening the database
+/// re-dispatches the same stable command id and the receipt commits.
+#[tokio::test]
+async fn shutdown_past_the_deadline_leaves_a_recoverable_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let (request_arrived_tx, request_arrived_rx) = tokio::sync::oneshot::channel();
+    let responder = tokio::spawn(async move {
+        let connection = fake.next_connection().await;
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.launchThread");
+        request_arrived_tx.send(()).unwrap();
+        // Stuck: the launch reply never arrives.
+        std::future::pending::<()>().await;
+    });
+    let deadline = Duration::from_millis(300);
+    let server = tokio::spawn(serve_t3_with(
+        config,
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        deadline,
+    ));
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "stuck dispatch".into(),
+            idempotency_key: IdempotencyKey("stuck-1".into()),
+        })
+        .await
+        .unwrap();
+    request_arrived_rx.await.unwrap();
+    shutdown_tx.send(()).unwrap();
+
+    let started = std::time::Instant::now();
+    let result = server.await.unwrap();
+    assert!(result.is_ok());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "shutdown waited longer than the deadline: {:?}",
+        started.elapsed()
+    );
+
+    // The claim is recoverable: reopening the database (the lock is free) runs recovery.
+    // The abandoned claim's one minute lease is already past on a clock two minutes
+    // ahead, so recovery re-dispatches the accepted run with the same stable command id
+    // and the receipt commits.
+    let reopened = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(arca_harness::clock::TestClock::new(
+            time::OffsetDateTime::now_utc() + time::Duration::minutes(2),
+        )),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            DaemonConfig::from_json(&config_json(dir.path(), json!({})))
+                .unwrap()
+                .projects
+                .clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    // Recovery leaves accepted intents to the delivery worker; the pass with the lease
+    // lapsed claims and re-dispatches with the same stable command id.
+    let delivered = reopened.deliver_pending().await.unwrap();
+    assert_eq!(delivered, 1, "the claim was not recovered by re-dispatch");
+    let run = reopened
+        .get_run(&UserId("user-1".into()), &created.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.thread_id, Some(ThreadId("thread-1".into())));
+    responder.abort();
+}
+#[tokio::test]
+async fn probe_reopen_state_unused() {}
