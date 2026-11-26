@@ -6,16 +6,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use arca_core::harness::{HarnessClient, HarnessClientError, SecretToken, StreamItem};
+use arca_core::transport::Url;
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
 use arca_harness::policy::ProjectPolicy;
-use arca_harness_api::{Authenticator, HarnessError, ProjectId, RunId, ThreadId, UserId};
+use arca_harness_api::{
+    Authenticator, CreateRunRequest, HarnessError, IdempotencyKey, ProjectId, RunEventKind, RunId,
+    RunState, ThreadId, UserId,
+};
 use arca_harnessd::auth::LocalAuthenticator;
 use arca_harnessd::config::DaemonConfig;
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
 use arca_harnessd::{CallerSecret, bind_listener, serve_core};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 fn config_json(dir: &std::path::Path, overrides: Value) -> String {
@@ -128,26 +134,6 @@ fn debug_output_never_contains_the_secret() {
 
 // ---------- end to end over a loopback socket ----------
 
-fn parse_sse(text: &str) -> Vec<(Option<&str>, Value)> {
-    let mut items = Vec::new();
-    for block in text.split("\n\n") {
-        let mut id = None;
-        let mut data = None;
-        for line in block.lines() {
-            if let Some(value) = line.strip_prefix("id: ") {
-                id = Some(value);
-            }
-            if let Some(value) = line.strip_prefix("data: ") {
-                data = Some(value);
-            }
-        }
-        if let Some(data) = data {
-            items.push((id, serde_json::from_str(data).unwrap()));
-        }
-    }
-    items
-}
-
 #[tokio::test]
 async fn daemon_serves_the_harness_api_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
@@ -177,96 +163,79 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_core(listener, core.clone(), authenticator));
 
-    let client = reqwest::Client::new();
-    let bearer = format!("Bearer {secret}");
+    let client = HarnessClient::new(
+        Url::parse(&format!("http://{address}")).unwrap(),
+        SecretToken::new(secret),
+    )
+    .unwrap();
 
-    let response = client
-        .post(format!("http://{address}/v3/runs"))
-        .header("Authorization", &bearer)
-        .header("Content-Type", "application/json")
-        .body(
-            json!({
-                "projectId": "p1",
-                "text": "fix the daemon",
-                "idempotencyKey": "key-1"
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "fix the daemon".into(),
+            idempotency_key: IdempotencyKey("key-1".into()),
+        })
+        .await
+        .unwrap();
+    let run_id = created.run_id.clone();
+    assert_eq!(created.state, RunState::Queued);
+    assert_eq!(created.thread_id, Some(ThreadId("thread-1".into())));
+
+    let list = client.list_runs().await.unwrap();
+    assert_eq!(list.runs.len(), 1);
+    assert_eq!(list.runs[0].run.run_id, run_id);
+    assert_eq!(list.runs[0].run.state, RunState::Queued);
+    assert_eq!(list.runs[0].title.as_deref(), Some("fix the daemon"));
+
+    let rejected = HarnessClient::new(
+        Url::parse(&format!("http://{address}")).unwrap(),
+        SecretToken::new("wrong-token"),
+    )
+    .unwrap();
+    assert!(matches!(
+        rejected
+            .create_run(CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "x".into(),
+                idempotency_key: IdempotencyKey("key-2".into()),
             })
-            .to_string(),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 201);
-    let created: Value = response.json().await.unwrap();
-    let run_id = created["runId"].as_str().unwrap().to_owned();
-    assert_eq!(created["state"], "queued");
-    assert_eq!(created["threadId"], "thread-1");
+            .await,
+        Err(HarnessClientError::Unauthorized)
+    ));
 
-    let response = client
-        .get(format!("http://{address}/v3/runs"))
-        .header("Authorization", &bearer)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let list: Value = response.json().await.unwrap();
-    let runs = list["runs"].as_array().unwrap();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0]["run"]["runId"], run_id);
-    assert_eq!(runs[0]["run"]["state"], "queued");
-    assert_eq!(runs[0]["title"], "fix the daemon");
+    assert!(matches!(
+        client
+            .create_run(CreateRunRequest {
+                project_id: ProjectId("ghost".into()),
+                text: "x".into(),
+                idempotency_key: IdempotencyKey("key-3".into()),
+            })
+            .await,
+        Err(HarnessClientError::Forbidden)
+    ));
 
-    let response = client
-        .post(format!("http://{address}/v3/runs"))
-        .header("Authorization", "Bearer wrong-token")
-        .header("Content-Type", "application/json")
-        .body(json!({"projectId": "p1", "text": "x", "idempotencyKey": "key-2"}).to_string())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 401);
-    let error: Value = response.json().await.unwrap();
-    assert_eq!(error["code"], "unauthorized");
-
-    let response = client
-        .post(format!("http://{address}/v3/runs"))
-        .header("Authorization", &bearer)
-        .header("Content-Type", "application/json")
-        .body(json!({"projectId": "ghost", "text": "x", "idempotencyKey": "key-3"}).to_string())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 403);
-    let error: Value = response.json().await.unwrap();
-    assert_eq!(error["code"], "forbidden");
-
-    let thread_id = ThreadId(created["threadId"].as_str().unwrap().to_owned());
+    let stream_client = client.clone();
+    let stream_run_id = run_id.clone();
+    let thread_id = created.thread_id.unwrap();
     let position = |sequence: u64| SourcePosition {
         backend_instance: "fake".into(),
         thread_id: thread_id.clone(),
         sequence,
     };
-    let stream_run_id = run_id.clone();
-    let events_url = move |after: Option<u64>| match after {
-        Some(sequence) => {
-            format!("http://{address}/v3/runs/{stream_run_id}/events?after={sequence}")
+    let stream = tokio::spawn(async move {
+        let mut stream = stream_client.events(stream_run_id, None);
+        let mut items = Vec::new();
+        while let Some(item) = stream.next().await {
+            items.push(item.expect("event stream failed"));
         }
-        None => format!("http://{address}/v3/runs/{stream_run_id}/events"),
-    };
-    let stream = tokio::spawn(stream_events_to_succeeded(
-        client.clone(),
-        events_url,
-        bearer.clone(),
-    ));
+        items
+    });
 
+    core.apply_update(&run_id, position(1), OrchestratorUpdate::Started)
+        .await
+        .unwrap();
     core.apply_update(
-        &RunId(run_id.clone()),
-        position(1),
-        OrchestratorUpdate::Started,
-    )
-    .await
-    .unwrap();
-    core.apply_update(
-        &RunId(run_id.clone()),
+        &run_id,
         position(2),
         OrchestratorUpdate::AgentMessage {
             text: "working".into(),
@@ -274,71 +243,80 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     )
     .await
     .unwrap();
-    core.apply_update(
-        &RunId(run_id.clone()),
-        position(3),
-        OrchestratorUpdate::Completed,
-    )
-    .await
-    .unwrap();
-    let watermark = core.source_watermark(&RunId(run_id.clone())).await.unwrap();
+    core.apply_update(&run_id, position(3), OrchestratorUpdate::Completed)
+        .await
+        .unwrap();
+    let watermark = core.source_watermark(&run_id).await.unwrap();
     assert_eq!(watermark, Some(position(3)));
 
-    let (sequences, states) = tokio::time::timeout(Duration::from_secs(10), stream)
+    let items = tokio::time::timeout(Duration::from_secs(10), stream)
         .await
-        .expect("the event stream did not reach succeeded")
+        .expect("the event stream did not end")
         .unwrap();
+    let sequences: Vec<u64> = items
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => Some(event.sequence),
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
     assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
+    let states: Vec<(RunState, RunState)> = items
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => match event.kind {
+                RunEventKind::StateChanged { from, to } => Some((from, to)),
+                _ => None,
+            },
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
     assert_eq!(
         states,
         vec![
-            ("accepted".into(), "queued".into()),
-            ("queued".into(), "running".into()),
-            ("running".into(), "succeeded".into()),
+            (RunState::Accepted, RunState::Queued),
+            (RunState::Queued, RunState::Running),
+            (RunState::Running, RunState::Succeeded),
         ]
     );
+
+    let summary = client.get_run(&run_id).await.unwrap();
+    assert_eq!(summary.state, RunState::Succeeded);
+
+    // A cursor newer than the run is past the retained history: the stream recovers
+    // through one snapshot of the terminal run and then ends.
+    let snapshots = collect_stream_items(client.clone(), run_id.clone(), Some(999)).await;
+    assert_eq!(snapshots.len(), 1);
+    match &snapshots[0] {
+        StreamItem::Snapshot { run, events } => {
+            assert_eq!(run.state, RunState::Succeeded);
+            assert_eq!(run.last_event_sequence, 5);
+            assert_eq!(events.len(), 5);
+        }
+        StreamItem::Event(_) => panic!("expected a snapshot item"),
+    }
+
+    // Resuming at the terminal tip has nothing left to deliver: the stream ends on the
+    // final `end` event without replaying anything.
+    let tip = collect_stream_items(client, run_id, Some(5)).await;
+    assert!(tip.is_empty());
 
     server.abort();
 }
 
-/// Reads the event stream of the run until the run reached `succeeded`, following the
-/// client contract: a stream that closed before the terminal event resumes with
-/// `Last-Event-ID` (here the `after` query parameter).
-async fn stream_events_to_succeeded(
-    client: reqwest::Client,
-    events_url: impl Fn(Option<u64>) -> String,
-    bearer: String,
-) -> (Vec<u64>, Vec<(String, String)>) {
-    let mut sequences: Vec<u64> = Vec::new();
-    let mut states: Vec<(String, String)> = Vec::new();
-    let mut after: Option<u64> = None;
-    for _ in 0..5 {
-        let response = client
-            .get(events_url(after))
-            .header("Authorization", &bearer)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        let text = response.text().await.unwrap();
-        for (id, data) in parse_sse(&text) {
-            let sequence = id.unwrap().parse::<u64>().unwrap();
-            if sequence > sequences.last().copied().unwrap_or(0) {
-                sequences.push(sequence);
-            }
-            if data["kind"]["type"] == "stateChanged" {
-                states.push((
-                    data["kind"]["from"].as_str().unwrap().to_owned(),
-                    data["kind"]["to"].as_str().unwrap().to_owned(),
-                ));
-            }
-        }
-        if states.last().is_some_and(|(_, to)| to == "succeeded") {
-            return (sequences, states);
-        }
-        after = sequences.last().copied();
+/// Collects every item of one events stream; the stream ends only on the final `end`
+/// event of the server.
+async fn collect_stream_items(
+    client: HarnessClient,
+    run_id: RunId,
+    last_event_id: Option<u64>,
+) -> Vec<StreamItem> {
+    let mut stream = client.events(run_id, last_event_id);
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().await {
+        items.push(item.expect("event stream failed"));
     }
-    panic!("the run did not reach succeeded within the reconnect budget");
+    items
 }
 
 // ---------- project policy ----------

@@ -245,15 +245,16 @@ dependencies = [
 name = "arca-harnessd"
 version = "0.1.0"
 dependencies = [
+ "arca-core",
  "arca-harness",
  "arca-harness-api",
  "arca-harness-http",
  "async-trait",
  "axum",
  "base64 0.21.7",
+ "futures-util",
  "getrandom 0.2.17",
  "keyring",
- "reqwest",
  "serde",
  "serde_json",
  "subtle",
