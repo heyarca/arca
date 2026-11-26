@@ -245,6 +245,27 @@ pub struct RunSummary {
     pub updated_at: String,
 }
 
+/// One row of the run list: the run and the first user message as its title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RunListItem {
+    pub run: RunSummary,
+    pub title: Option<String>,
+}
+
+/// The newest runs of the caller, ordered by `updatedAt` descending, at most `RUN_LIST_LIMIT`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RunList {
+    pub runs: Vec<RunListItem>,
+}
+
+pub const RUN_LIST_LIMIT: usize = 200;
+/// Titles are the first user message cut to this many characters (Unicode scalar values).
+pub const RUN_TITLE_MAX_CHARS: usize = 120;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -374,6 +395,8 @@ pub trait HarnessService: Send + Sync + 'static {
         user: &UserId,
         request: CreateRunRequest,
     ) -> Result<(RunSummary, bool), HarnessError>;
+    /// `GET /v3/runs`: not drawn in PR #82; the desktop run list needs it.
+    async fn list_runs(&self, user: &UserId) -> Result<RunList, HarnessError>;
     async fn get_run(&self, user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError>;
     async fn events_after(
         &self,
