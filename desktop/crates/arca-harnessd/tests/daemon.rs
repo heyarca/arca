@@ -14,7 +14,7 @@ use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePos
 use arca_harness::policy::ProjectPolicy;
 use arca_harness_api::{
     Authenticator, CreateRunRequest, HarnessError, IdempotencyKey, ProjectId, RunEventKind, RunId,
-    RunState, ThreadId, UserId,
+    RunState, RunSummary, ThreadId, UserId,
 };
 use arca_harnessd::auth::LocalAuthenticator;
 use arca_harnessd::config::DaemonConfig;
@@ -159,6 +159,8 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     )
     .await
     .unwrap();
+    // The same delivery-worker startup serve_with performs for the daemon.
+    core.spawn_delivery_worker();
     let listener = bind_listener(&config).await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_core(listener, core.clone(), authenticator));
@@ -178,8 +180,13 @@ async fn daemon_serves_the_harness_api_end_to_end() {
         .await
         .unwrap();
     let run_id = created.run_id.clone();
-    assert_eq!(created.state, RunState::Queued);
-    assert_eq!(created.thread_id, Some(ThreadId("thread-1".into())));
+    assert_eq!(created.state, RunState::Accepted);
+    assert_eq!(created.thread_id, None);
+
+    // Intake only enqueues; the delivery worker spawned by serve_with dispatches to the
+    // orchestrator and moves the run to `queued`.
+    let queued = wait_for_state(&client, &run_id, RunState::Queued).await;
+    assert_eq!(queued.thread_id, Some(ThreadId("thread-1".into())));
 
     let list = client.list_runs().await.unwrap();
     assert_eq!(list.runs.len(), 1);
@@ -216,7 +223,7 @@ async fn daemon_serves_the_harness_api_end_to_end() {
 
     let stream_client = client.clone();
     let stream_run_id = run_id.clone();
-    let thread_id = created.thread_id.unwrap();
+    let thread_id = queued.thread_id.unwrap();
     let position = |sequence: u64| SourcePosition {
         backend_instance: "fake".into(),
         thread_id: thread_id.clone(),
@@ -302,6 +309,19 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     assert!(tip.is_empty());
 
     server.abort();
+}
+
+/// Polls the run until it reaches `target`; proves background delivery without any manual
+/// delivery call in the test.
+async fn wait_for_state(client: &HarnessClient, run_id: &RunId, target: RunState) -> RunSummary {
+    for _ in 0..100 {
+        let run = client.get_run(run_id).await.unwrap();
+        if run.state == target {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the run did not reach {target:?} through the delivery worker");
 }
 
 /// Collects every item of one events stream; the stream ends only on the final `end`
