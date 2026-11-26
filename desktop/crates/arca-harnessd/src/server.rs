@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
@@ -22,8 +23,8 @@ use crate::policy::ConfigProjectPolicy;
 use crate::socket::prepare_socket_path;
 
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
-/// attach the adapter to the core, spawn the delivery worker, prepare the per-user Unix
-/// socket location, and serve until shutdown.
+/// attach the adapter to the core, prepare the per-user Unix socket location, and serve
+/// until shutdown.
 pub async fn serve_t3_with(
     config: DaemonConfig,
     auth: T3Auth,
@@ -62,32 +63,72 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
-    serve_core_on_socket(config, core, database_lock).await
+    serve_core_on_socket(config, core, Some(orchestrator), database_lock).await
 }
 
-/// Spawns the delivery worker, prepares the per-user socket location, and serves the local
-/// router with the service identity until shutdown. The caller holds the database lock for
-/// the daemon's lifetime; exposed for hosts that hold the core handle (for an adapter that
+/// The daemon's own delivery worker, so shutdown can terminate and join it. The core's
+/// spawn_delivery_worker is detached and cannot be stopped. Polling covers the private
+/// delivery notification of the core worker.
+pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let delivered = core.deliver_pending().await.unwrap_or(0);
+            if delivered == 0 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            } else {
+                tokio::task::yield_now().await;
+            }
+        }
+    })
+}
+
+/// Drains the outbox, waits for the adapter followers to finish, and terminates the
+/// delivery worker. Runs while the caller still holds the database lock, so nothing
+/// touches the database after the lock guard drops.
+pub async fn stop_delivery(
+    core: &Arc<HarnessCore>,
+    adapter: Option<&Arc<T3Orchestrator>>,
+    worker: tokio::task::JoinHandle<()>,
+) {
+    let _ = core.wait_for_outbox().await;
+    if let Some(adapter) = adapter
+        && !adapter.wait_idle().await
+    {
+        eprintln!("arca-harnessd: adapter followers did not stop within the shutdown budget");
+    }
+    worker.abort();
+    let _ = worker.await;
+}
+
+/// Binds the per-user socket, starts the delivery worker, and serves the local router
+/// with the service identity until shutdown. The caller holds the database lock for the
+/// daemon's lifetime. When serving ends, the outbox is drained, the adapter followers are
+/// awaited, and the delivery worker is terminated before this function returns and the
+/// lock guard drops. Exposed for hosts that hold the core handle (for an adapter that
 /// attaches before serving, and for tests).
 pub async fn serve_core_on_socket(
     config: DaemonConfig,
     core: Arc<HarnessCore>,
-    // Held for the daemon's lifetime; the lock itself is never used again.
-    _database_lock: DatabaseLock,
+    adapter: Option<Arc<T3Orchestrator>>,
+    // Held for the daemon's lifetime; released when this function returns.
+    database_lock: DatabaseLock,
 ) -> Result<(), Error> {
-    core.spawn_delivery_worker();
+    // Bind before the delivery worker exists: a bind failure leaves no task behind.
     let listener = UnixListener::bind(&config.socket_path)?;
+    let worker = spawn_delivery_worker(core.clone());
     eprintln!(
         "arca-harnessd listening on {}",
         config.socket_path.display()
     );
-    let service: Arc<dyn HarnessService> = core;
+    let service: Arc<dyn HarnessService> = core.clone();
     let identity = ServiceIdentity {
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
     };
     let served = serve_unix(listener, local_router(service, identity)).await;
     eprintln!("arca-harnessd shutting down");
+    stop_delivery(&core, adapter.as_ref(), worker).await;
+    drop(database_lock);
     Ok(served?)
 }
 

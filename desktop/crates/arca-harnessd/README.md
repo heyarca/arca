@@ -79,9 +79,12 @@ cargo run -p arca-harnessd -- --config /path/to/harnessd.json
 
 A second daemon started against the same config refuses before it opens or recovers the
 database: only one harness may serve a socket path. Independently of that socket check,
-the daemon takes an exclusive advisory lock on `<databasePath>.lock` before it opens the
-database and holds it for its lifetime, so two processes can never open the database for
-writing even if the socket check races.
+the daemon takes an exclusive advisory lock before it opens the database and holds it for
+its lifetime, so two processes can never open the database for writing even if the socket
+check races. The lock file is `<databasePath>.lock` named from the canonical database
+path: an aliased configured directory locks the same file as the real one, and a
+symlinked database file is refused. On shutdown the daemon drains the outbox, waits for
+the adapter followers, and terminates the delivery worker before the lock is released.
 
 Startup lines go to stderr. The daemon spawns the core's delivery worker after open:
 dispatch, messages, stops and approval resolutions are delivered from the outbox,

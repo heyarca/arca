@@ -21,6 +21,7 @@ use arca_harness_api::{
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
+use arca_harnessd::server::{spawn_delivery_worker, stop_delivery};
 use arca_harnessd::{DatabaseLock, prepare_socket_path, serve_core_on_socket, serve_t3_with};
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
@@ -411,7 +412,12 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     .await
     .unwrap();
     let socket_path = config.socket_path.clone();
-    let server = tokio::spawn(serve_core_on_socket(config, core.clone(), database_lock));
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+    ));
 
     wait_for_socket(&socket_path).await;
     let client = local_client(&socket_path);
@@ -1016,4 +1022,66 @@ async fn a_daemon_refuses_when_another_process_holds_the_database_lock() {
     }
     let server = server.expect("the daemon never started after the lock was released");
     server.abort();
+}
+
+// ---------- ordered shutdown ----------
+
+/// The daemon's shutdown drains the outbox and joins the delivery worker while the
+/// database lock is still held by the caller; nothing touches the database afterwards.
+#[tokio::test]
+async fn shutdown_drains_the_outbox_and_joins_the_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path: PathBuf = dir.path().join("harness.db");
+    let raw = config_json(dir.path(), json!({}));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let policy = Arc::new(ConfigProjectPolicy::new(
+        UserId("user-1".into()),
+        config.projects.clone(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        policy,
+    )
+    .await
+    .unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+
+    let (created, _) = core
+        .create_run(
+            &UserId("user-1".into()),
+            CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "pending dispatch".into(),
+                idempotency_key: IdempotencyKey("shutdown-1".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.state, RunState::Accepted);
+
+    let worker = spawn_delivery_worker(core.clone());
+    let mut delivered = None;
+    for _ in 0..100 {
+        let run = core
+            .get_run(&UserId("user-1".into()), &created.run_id)
+            .await
+            .unwrap();
+        if run.state == RunState::Queued {
+            delivered = Some(run);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(delivered.unwrap().state, RunState::Queued);
+
+    // Shutdown while the lock is held: the worker is joined before the call returns.
+    stop_delivery(&core, None, worker).await;
+
+    // The outbox is fully drained: another pass has nothing to deliver.
+    assert_eq!(core.deliver_pending().await.unwrap(), 0);
+    drop(database_lock);
 }
