@@ -17,6 +17,7 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Snapshot {
     pub phase: Phase,
+    /// Written PCM across all parts, without time spent waiting for devices or frames.
     pub elapsed: Duration,
 }
 
@@ -31,45 +32,23 @@ pub(crate) enum Event {
     Fail,
 }
 
-pub(crate) struct Lifecycle {
-    phase: Phase,
-    elapsed: Duration,
-    active_since: Option<Duration>,
-}
+pub(crate) struct Lifecycle(Phase);
 
 impl Default for Lifecycle {
     fn default() -> Self {
-        Self {
-            phase: Phase::Idle,
-            elapsed: Duration::ZERO,
-            active_since: None,
-        }
+        Self(Phase::Idle)
     }
 }
 
 impl Lifecycle {
     pub(crate) fn phase(&self) -> Phase {
-        self.phase
+        self.0
     }
 
-    pub(crate) fn snapshot(&self, now: Duration) -> Snapshot {
-        Snapshot {
-            phase: self.phase,
-            elapsed: self.elapsed
-                + self
-                    .active_since
-                    .map_or(Duration::ZERO, |at| now.saturating_sub(at)),
-        }
-    }
-
-    pub(crate) fn seed_elapsed(&mut self, elapsed: Duration) {
-        self.elapsed = elapsed;
-    }
-
-    pub(crate) fn apply(&mut self, event: Event, now: Duration) -> io::Result<()> {
+    pub(crate) fn apply(&mut self, event: Event) -> io::Result<()> {
         use Event::*;
         use Phase::*;
-        let next = match (self.phase, event) {
+        let next = match (self.0, event) {
             (Idle | Paused, Start) => Starting,
             (Starting | Recovering, Open) => Recording,
             (Starting | Recording | Recovering, Pause) => Paused,
@@ -83,9 +62,7 @@ impl Lifecycle {
                 )));
             }
         };
-        self.elapsed = self.snapshot(now).elapsed;
-        self.active_since = (next == Recording).then_some(now);
-        self.phase = next;
+        self.0 = next;
         Ok(())
     }
 }
@@ -97,30 +74,14 @@ mod tests {
     #[test]
     fn opening_and_stopping_are_explicit_transitions() {
         let mut lifecycle = Lifecycle::default();
-        assert!(lifecycle.apply(Event::Open, Duration::ZERO).is_err());
-        lifecycle.apply(Event::Start, Duration::ZERO).unwrap();
+        assert!(lifecycle.apply(Event::Open).is_err());
+        lifecycle.apply(Event::Start).unwrap();
         assert_eq!(lifecycle.phase(), Phase::Starting);
-        lifecycle
-            .apply(Event::Open, Duration::from_secs(2))
-            .unwrap();
-        lifecycle
-            .apply(Event::Stop, Duration::from_secs(5))
-            .unwrap();
+        lifecycle.apply(Event::Open).unwrap();
+        lifecycle.apply(Event::Stop).unwrap();
         assert_eq!(lifecycle.phase(), Phase::Stopping);
-        assert!(
-            lifecycle
-                .apply(Event::Start, Duration::from_secs(5))
-                .is_err()
-        );
-        lifecycle
-            .apply(Event::Finish, Duration::from_secs(6))
-            .unwrap();
-        assert_eq!(
-            lifecycle.snapshot(Duration::from_secs(7)),
-            Snapshot {
-                phase: Phase::Finished,
-                elapsed: Duration::from_secs(3),
-            }
-        );
+        assert!(lifecycle.apply(Event::Start).is_err());
+        lifecycle.apply(Event::Finish).unwrap();
+        assert_eq!(lifecycle.phase(), Phase::Finished);
     }
 }

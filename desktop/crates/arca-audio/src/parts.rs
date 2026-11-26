@@ -108,12 +108,14 @@ impl RecordingArtifacts {
 
     /// Parts are sequential, while the two tracks within each part are concurrent.
     pub fn elapsed(&self) -> Duration {
-        duration(
-            self.files
-                .chunk_by(|a, b| a.part == b.part)
-                .filter_map(|files| files.iter().map(|f| f.frames).max())
-                .sum(),
-        )
+        duration(self.elapsed_frames())
+    }
+
+    pub(crate) fn elapsed_frames(&self) -> u64 {
+        self.files
+            .chunk_by(|a, b| a.part == b.part)
+            .filter_map(|files| files.iter().map(|f| f.frames).max())
+            .sum()
     }
 
     fn require_audio(&self) -> io::Result<()> {
@@ -127,8 +129,9 @@ impl RecordingArtifacts {
     }
 }
 
-fn duration(frames: u64) -> Duration {
-    Duration::from_secs_f64(frames as f64 / f64::from(SAMPLE_RATE))
+pub(crate) fn duration(frames: u64) -> Duration {
+    let rate = u64::from(SAMPLE_RATE);
+    Duration::from_secs(frames / rate) + Duration::from_nanos(frames % rate * 1_000_000_000 / rate)
 }
 
 pub(crate) struct PartStore(SessionDir);
@@ -320,7 +323,16 @@ impl Part {
                 .as_mut()
                 .expect("No system source for this part"),
         };
-        caf::write(&mut track.file, &track.normalizer.convert(packet)?)
+        let samples = track.normalizer.convert(packet)?;
+        caf::write(&mut track.file, &samples)?;
+        track.frames += samples.len() as u64;
+        Ok(())
+    }
+
+    pub(crate) fn frames(&self) -> u64 {
+        self.microphone
+            .frames
+            .max(self.system_audio.as_ref().map_or(0, |track| track.frames))
     }
 
     pub(crate) fn close(self) -> io::Result<()> {
@@ -335,6 +347,7 @@ impl Part {
 struct Track {
     file: File,
     normalizer: Normalizer,
+    frames: u64,
 }
 
 impl Track {
@@ -342,6 +355,7 @@ impl Track {
         Ok(Self {
             file: caf::initialize(session_fs::create_file(directory, channel.filename())?)?,
             normalizer: Normalizer::default(),
+            frames: 0,
         })
     }
 }

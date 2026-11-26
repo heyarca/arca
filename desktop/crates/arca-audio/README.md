@@ -8,9 +8,11 @@ admits PCM only after both are armed. Only the worker writes files. `Snapshot`
 contains phase and elapsed time, not audio. Keep the source traits, PCM packets,
 and file access in Rust; publish only status through IPC.
 
-The timer starts only when each configured channel has sent frames. Silent
-samples count; empty packets do not. After two seconds without frames from a
-required source, `poll` reports a timeout and leaves prior audio recoverable.
+The phase becomes `Recording` only when each configured channel has sent frames.
+Silent samples count; empty packets do not. After two seconds without frames
+from a required source, `poll` reports a timeout and leaves prior audio
+recoverable. `Snapshot.elapsed` counts written PCM, not wall time, and does not
+rewind on a timeout.
 On callback overflow, admission stops for both tracks and the worker saves each
 queued prefix. An interrupted `poll` or `stop` can return a source error with
 phase `Recovering`; the caller can resume into a new part or call `stop` to save
@@ -39,9 +41,10 @@ then syncs the recording directory again. Reopening checks the marker and PCM.
 `RecordingArtifacts` lists playable files in numeric part order. The parts
 remain authoritative, so stop does not duplicate audio or risk replaying a partly
 completed merge. Recovery adds the longest channel in each sequential part;
-per-track durations remain independent. The live timer excludes pauses and
-rebinds. The caller supplies a trusted parent directory and enforces one writer
-per recording. Recovery does not follow session, part, or track symlinks and
+per-track durations remain independent. Live, stopped, and recovered snapshots
+use that same counting rule. Pauses and rebinds do not add time unless frames
+were written. The caller supplies a trusted parent directory and enforces one
+writer per recording. Recovery does not follow session, part, or track symlinks and
 refuses multiply linked files.
 
 Microphone maps to Me and system audio maps to Other. `label_utterance` accepts

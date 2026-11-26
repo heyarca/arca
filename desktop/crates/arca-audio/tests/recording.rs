@@ -62,7 +62,10 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     recording.pause().unwrap();
     assert_eq!(recording.snapshot().phase, Phase::Paused);
     clock.advance(Duration::from_secs(9));
-    assert_eq!(recording.poll().unwrap().elapsed, Duration::from_secs(2));
+    assert_eq!(
+        recording.poll().unwrap().elapsed,
+        Duration::from_micros(125)
+    );
 
     recording.resume().unwrap();
     assert_eq!(recording.poll().unwrap().phase, Phase::Recording);
@@ -72,7 +75,8 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     clock.advance(Duration::from_secs(4));
     let artifacts = recording.stop().unwrap();
     assert_eq!(recording.snapshot().phase, Phase::Finished);
-    assert_eq!(recording.snapshot().elapsed, Duration::from_secs(9));
+    assert_eq!(recording.snapshot().elapsed, Duration::from_micros(250));
+    assert_eq!(recording.snapshot().elapsed, artifacts.elapsed());
     assert_eq!(
         RecordingArtifacts::open_finished(&directory).unwrap(),
         artifacts

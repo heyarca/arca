@@ -1,5 +1,5 @@
 use crate::lifecycle::{Event, Lifecycle, Phase, Snapshot};
-use crate::parts::{Channel, Part, PartStore, RecordingArtifacts};
+use crate::parts::{Channel, Part, PartStore, RecordingArtifacts, duration};
 use crate::source::{
     AudioSource, CaptureGate, Clock, MicrophoneSource, SourceEvent, SystemAudioSource,
 };
@@ -18,6 +18,7 @@ pub struct Recording {
     system_audio: Option<Box<dyn SystemAudioSource>>,
     clock: Box<dyn Clock>,
     store: Option<PartStore>,
+    sealed_frames: u64,
     active: Option<ActivePart>,
 }
 
@@ -41,12 +42,20 @@ impl Recording {
             system_audio,
             clock,
             store: None,
+            sealed_frames: 0,
             active: None,
         }
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.lifecycle.snapshot(self.clock.now())
+        let active_frames = self
+            .active
+            .as_ref()
+            .map_or(0, |active| active.part.frames());
+        Snapshot {
+            phase: self.lifecycle.phase(),
+            elapsed: duration(self.sealed_frames + active_frames),
+        }
     }
 
     pub fn start(&mut self, directory: &Path) -> io::Result<()> {
@@ -65,7 +74,7 @@ impl Recording {
         let result = PartStore::recover(directory);
         let (store, artifacts) = self.fail_on_error(result)?;
         self.store = Some(store);
-        self.lifecycle.seed_elapsed(artifacts.elapsed());
+        self.sealed_frames = artifacts.elapsed_frames();
         Ok(artifacts)
     }
 
@@ -94,7 +103,7 @@ impl Recording {
                     .min()
                     .expect("No required microphone");
                 if now.saturating_sub(last_required) >= SOURCE_STALL_TIMEOUT {
-                    self.lifecycle.apply(Event::Recover, last_required)?;
+                    self.transition(Event::Recover)?;
                     self.seal_part(None)?;
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
@@ -143,6 +152,7 @@ impl Recording {
         self.seal_part(None)?;
         let result = self.store.as_ref().expect("No recording store").finish();
         let artifacts = self.fail_on_error(result)?;
+        self.sealed_frames = artifacts.elapsed_frames();
         self.transition(Event::Finish)?;
         Ok(artifacts)
     }
@@ -224,6 +234,7 @@ impl Recording {
                 issue = Some((channel, found));
             }
         }
+        self.sealed_frames += active.part.frames();
         let closed = active.part.close();
         self.fail_on_error(closed)?;
         match issue {
@@ -237,7 +248,7 @@ impl Recording {
     }
 
     fn transition(&mut self, event: Event) -> io::Result<()> {
-        self.lifecycle.apply(event, self.clock.now())
+        self.lifecycle.apply(event)
     }
 
     fn fail_on_error<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
