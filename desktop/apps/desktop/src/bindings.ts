@@ -23,10 +23,17 @@ export const commands = {
 	relayDisconnect: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<null>, RelayError_Serialize>(__TAURI_INVOKE("relay_disconnect", { expectedGeneration }, options)),
 	relayListMeetings: (options?: InvokeOptions) => typedError<Scoped<MeetingList_Serialize>, RelayError_Serialize>(__TAURI_INVOKE("relay_list_meetings", undefined, options)),
 	relayReadMeeting: (uid: string, options?: InvokeOptions) => typedError<Scoped<MeetingRead_Serialize>, RelayError_Serialize>(__TAURI_INVOKE("relay_read_meeting", { uid }, options)),
+	recordingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<RecordingStatus_Serialize>("recording_status", undefined, options),
+	recordingStart: (includeSystemAudio: boolean, options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_start", { includeSystemAudio }, options)),
+	recordingPause: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_pause", undefined, options)),
+	recordingResume: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_resume", undefined, options)),
+	recordingStop: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
+	recordingRecover: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_recover", undefined, options)),
 };
 
 /** Events */
 export const events = {
+	recordingStateChanged: makeEvent<RecordingStateChanged_Serialize, RecordingStateChanged_Deserialize>("recording-state-changed"),
 	signInStateChanged: makeEvent<SignInStateChanged_Serialize, SignInStateChanged_Deserialize>("sign-in-state-changed"),
 };
 
@@ -167,6 +174,38 @@ export type Meeting_Serialize = {
 	decisions: string[] | null,
 	actionItems: MeetingActionItem_Serialize[] | null,
 	omittedNoteSections: MeetingNoteSection[],
+};
+
+export type RecordingError = { kind: "notLinked" } | { kind: "alreadyRecording" } | { kind: "microphoneDenied" } | { kind: "systemAudioUnavailable" } | { kind: "noRecording" } | { kind: "nothingToRecover" } | { kind: "startFailed" } | { kind: "operationFailed" };
+
+export type RecordingPhase = "idle" | "starting" | "recording" | "paused" | "stopping" | "finished" | "failed" | "recovering";
+
+export type RecordingStateChanged = RecordingStateChanged_Serialize | RecordingStateChanged_Deserialize;
+
+export type RecordingStateChanged_Deserialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId?: string | null,
+};
+
+export type RecordingStateChanged_Serialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId: string | null,
+};
+
+export type RecordingStatus = RecordingStatus_Serialize | RecordingStatus_Deserialize;
+
+export type RecordingStatus_Deserialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId?: string | null,
+};
+
+export type RecordingStatus_Serialize = {
+	phase: RecordingPhase,
+	elapsedMs: number,
+	sessionId: string | null,
 };
 
 export type RelayConnection = {

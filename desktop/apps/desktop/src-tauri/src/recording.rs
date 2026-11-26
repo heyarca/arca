@@ -86,7 +86,7 @@ pub(crate) enum RecordingError {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingStatus {
     phase: RecordingPhase,
-    elapsed_ms: u64,
+    elapsed_ms: u32,
     session_id: Option<String>,
 }
 
@@ -94,7 +94,7 @@ pub(crate) struct RecordingStatus {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingStateChanged {
     phase: RecordingPhase,
-    elapsed_ms: u64,
+    elapsed_ms: u32,
     session_id: Option<String>,
 }
 
@@ -185,7 +185,7 @@ struct ActiveRecording {
 
 struct FinishedRecording {
     session_id: String,
-    elapsed_ms: u64,
+    elapsed_ms: u32,
 }
 
 pub(crate) struct RecordingService {
@@ -304,8 +304,9 @@ impl RecordingService {
     }
 }
 
-fn elapsed_ms(elapsed: Duration) -> u64 {
-    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+fn elapsed_ms(elapsed: Duration) -> u32 {
+    // Saturation only matters past 49 days of one recording.
+    u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX)
 }
 
 fn locked<T>(_: std::sync::PoisonError<T>) -> RecordingError {
