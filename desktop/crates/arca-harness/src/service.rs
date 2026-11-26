@@ -124,25 +124,55 @@ impl HarnessCore {
         });
     }
 
-    /// One delivery pass over the outbox: per run only the oldest pending intent is
-    /// eligible, intents are delivered one at a time, and failures keep them pending for
-    /// the next pass.
-    /// One delivery pass over the outbox: per run only the oldest due intent is eligible,
-    /// intents are claimed atomically so concurrent drainers never overlap, transient
-    /// failures go back with backoff, and permanent rejections are audited so their run's
-    /// queue advances.
+    /// One delivery pass over the outbox. The authoritative eligibility predicate decides
+    /// per intent: turns (messages, dispatches) park behind holds, stops and approval
+    /// resolutions always deliver, and per-run order is kept among deliverable turns.
+    /// Intents are claimed atomically with a fencing token so concurrent drainers never
+    /// overlap and a stale holder's outcome is discarded.
     pub async fn deliver_pending(&self) -> Result<usize, HarnessError> {
         let (_, now) = self.now_parts().await?;
         let lease_cutoff = clock::format_timestamp(self.clock.now() - time::Duration::minutes(1))
             .map_err(|error| {
             HarnessError::Internal(format!("timestamp formatting failed: {error}"))
         })?;
-        let candidates_now = now.clone();
         let candidates = self
-            .store_call(move |store| store.next_outbox_intents(&candidates_now))
+            .store_call({
+                let candidates_now = now.clone();
+                move |store| store.next_outbox_intents(&candidates_now)
+            })
             .await?;
+        // Authoritative eligibility per intent, evaluated with the run's current state.
+        let mut eligible: Vec<OutboxIntent> = Vec::new();
+        let mut run_states: std::collections::HashMap<String, Option<crate::store::RunRow>> =
+            std::collections::HashMap::new();
+        for intent in &candidates {
+            let row = match run_states.entry(intent.run_id.0.clone()) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let row = self.run_row(&intent.run_id).await?;
+                    entry.insert(row.clone());
+                    row
+                }
+            };
+            let admits = match &intent.payload {
+                crate::store::OutboxPayload::Message { .. } => row.as_ref().is_some_and(|run| {
+                    !run.reconciliation_hold
+                        && !run.stop_requested
+                        && run.state != RunState::NeedsReconciliation
+                        && !run.state.is_terminal()
+                }),
+                crate::store::OutboxPayload::Dispatch { .. } => row
+                    .as_ref()
+                    .is_some_and(|run| !run.reconciliation_hold && run.state == RunState::Accepted),
+                crate::store::OutboxPayload::Stop { .. } => row.as_ref().is_some(),
+                crate::store::OutboxPayload::ResolveApproval { .. } => true,
+            };
+            if admits {
+                eligible.push(intent.clone());
+            }
+        }
         let mut delivered = 0;
-        for intent in candidates {
+        for intent in eligible {
             let claim_now = now.clone();
             let cutoff = lease_cutoff.clone();
             let store_intent = intent.clone();
@@ -151,10 +181,10 @@ impl HarnessCore {
                     store.claim_outbox_intent(&store_intent.intent_id, &claim_now, &cutoff)
                 })
                 .await?;
-            if !claimed {
+            let Some(token) = claimed else {
                 continue;
-            }
-            match self.deliver_intent(&intent).await {
+            };
+            match self.deliver_intent(&intent, &token).await {
                 Ok(true) => delivered += 1,
                 Ok(false) => {
                     // Transient: retry immediately for the first attempts, then defer.
@@ -165,7 +195,7 @@ impl HarnessCore {
                     })?;
                     let store_intent = intent.clone();
                     self.store_call(move |store| {
-                        store.release_outbox_intent(&store_intent.intent_id, &deferred)
+                        store.release_outbox_intent(&store_intent.intent_id, &token, &deferred)
                     })
                     .await?;
                 }
@@ -174,7 +204,7 @@ impl HarnessCore {
                     // retries immediately.
                     let store_intent = intent.clone();
                     self.store_call(move |store| {
-                        store.release_outbox_intent(&store_intent.intent_id, "")
+                        store.release_outbox_intent(&store_intent.intent_id, &token, "")
                     })
                     .await?;
                 }
@@ -183,30 +213,16 @@ impl HarnessCore {
         Ok(delivered)
     }
 
-    /// Drives delivery passes until one pass makes no progress: the outbox is empty, or
-    /// everything left is parked (held runs) or in backoff. Used by tests and graceful
-    /// shutdown.
-    pub async fn wait_for_outbox(&self) -> Result<(), HarnessError> {
-        for _ in 0..250 {
-            if self.deliver_pending().await? == 0 {
-                return Ok(());
-            }
-        }
-        Err(HarnessError::Internal(
-            "outbox delivery did not settle".into(),
-        ))
-    }
-
-    async fn deliver_intent(&self, intent: &OutboxIntent) -> Result<bool, HarnessError> {
+    async fn deliver_intent(
+        &self,
+        intent: &OutboxIntent,
+        token: &str,
+    ) -> Result<bool, HarnessError> {
         match &intent.payload {
             crate::store::OutboxPayload::Dispatch { text } => {
                 let Some(run_row) = self.run_row(&intent.run_id).await? else {
                     return Ok(true);
                 };
-                // A held legacy run's backfilled intent stays parked until re-authorized.
-                if run_row.reconciliation_hold || run_row.state == RunState::NeedsReconciliation {
-                    return Ok(false);
-                }
                 let execution = ExecutionContext {
                     user: run_row.user_id.clone(),
                     project: AuthorizedProject {
@@ -224,6 +240,7 @@ impl HarnessCore {
                     Ok(receipt) => {
                         self.complete_outbox(
                             intent,
+                            token,
                             OutboxCompletion::DispatchReceipt {
                                 thread_id: receipt.thread_id,
                             },
@@ -234,6 +251,7 @@ impl HarnessCore {
                     Err(OrchestratorError::Rejected(message)) => {
                         self.complete_outbox(
                             intent,
+                            token,
                             OutboxCompletion::DispatchRejected { message },
                         )
                         .await?;
@@ -243,13 +261,14 @@ impl HarnessCore {
                 }
             }
             crate::store::OutboxPayload::Message { thread_id, text } => {
-                // The authoritative eligibility predicate also applies at delivery: a run
-                // that entered a hold or reconciliation after admission keeps its message
+                // The eligibility predicate is re-checked at delivery time: a run that
+                // entered a hold, reconciliation or stop after admission keeps the message
                 // parked.
                 let Some(run_row) = self.run_row(&intent.run_id).await? else {
                     return Ok(true);
                 };
                 if run_row.reconciliation_hold
+                    || run_row.stop_requested
                     || run_row.state == RunState::NeedsReconciliation
                     || run_row.state.is_terminal()
                 {
@@ -261,14 +280,12 @@ impl HarnessCore {
                     .await
                 {
                     Ok(()) => {
-                        self.complete_outbox(intent, OutboxCompletion::Receipt)
+                        self.complete_outbox(intent, token, OutboxCompletion::Receipt)
                             .await?;
                         Ok(true)
                     }
                     Err(OrchestratorError::Rejected(message)) => {
-                        // Permanent: audit and advance the queue so later intents, such as
-                        // a stop, are not starved behind it.
-                        self.complete_outbox(intent, OutboxCompletion::Rejected { message })
+                        self.complete_outbox(intent, token, OutboxCompletion::Rejected { message })
                             .await?;
                         Ok(true)
                     }
@@ -278,12 +295,12 @@ impl HarnessCore {
             crate::store::OutboxPayload::Stop { thread_id } => {
                 match self.orchestrator.stop(&intent.command_id, thread_id).await {
                     Ok(_) => {
-                        self.complete_outbox(intent, OutboxCompletion::Receipt)
+                        self.complete_outbox(intent, token, OutboxCompletion::Receipt)
                             .await?;
                         Ok(true)
                     }
                     Err(OrchestratorError::Rejected(message)) => {
-                        self.complete_outbox(intent, OutboxCompletion::Rejected { message })
+                        self.complete_outbox(intent, token, OutboxCompletion::Rejected { message })
                             .await?;
                         Ok(true)
                     }
@@ -297,12 +314,12 @@ impl HarnessCore {
                     .await
                 {
                     Ok(()) => {
-                        self.complete_outbox(intent, OutboxCompletion::Receipt)
+                        self.complete_outbox(intent, token, OutboxCompletion::Receipt)
                             .await?;
                         Ok(true)
                     }
                     Err(OrchestratorError::Rejected(message)) => {
-                        self.complete_outbox(intent, OutboxCompletion::Rejected { message })
+                        self.complete_outbox(intent, token, OutboxCompletion::Rejected { message })
                             .await?;
                         Ok(true)
                     }
@@ -315,12 +332,16 @@ impl HarnessCore {
     async fn complete_outbox(
         &self,
         intent: &OutboxIntent,
+        token: &str,
         completion: OutboxCompletion,
     ) -> Result<(), HarnessError> {
         let (_, now) = self.now_parts().await?;
         let store_intent = intent.clone();
+        let store_token = token.to_owned();
         let mutation = self
-            .store_call(move |store| store.complete_outbox(&store_intent, completion, &now))
+            .store_call(move |store| {
+                store.complete_outbox(&store_intent, &store_token, completion, &now)
+            })
             .await?;
         self.broadcast(&mutation);
         Ok(())
@@ -334,6 +355,20 @@ impl HarnessCore {
         let store_run_id = run_id.clone();
         self.store_call(move |store| store.run_state_of(&store_run_id))
             .await
+    }
+
+    /// Drives delivery passes until one pass makes no progress: the outbox is empty, or
+    /// everything left is parked (held runs) or in backoff. Used by tests and graceful
+    /// shutdown.
+    pub async fn wait_for_outbox(&self) -> Result<(), HarnessError> {
+        for _ in 0..250 {
+            if self.deliver_pending().await? == 0 {
+                return Ok(());
+            }
+        }
+        Err(HarnessError::Internal(
+            "outbox delivery did not settle".into(),
+        ))
     }
 
     /// The last applied orchestrator position for a run, if any. The adapter resumes its
@@ -360,18 +395,36 @@ impl HarnessCore {
                 "lifting a reconciliation hold requires an evidence note".into(),
             ));
         }
+        // The lift re-authorizes the target through the policy; an unresolvable target is
+        // never released with an empty repository binding.
+        let owned = self
+            .store_call({
+                let user = user.clone();
+                let run_id = run_id.clone();
+                move |store| store.get_run(&user, &run_id)
+            })
+            .await?;
+        let run = owned.ok_or(HarnessError::NotFound)?;
+        let authorized = self.policy.authorize(user, &run.project_id)?;
         let (_, now) = self.now_parts().await?;
         let store_user = user.clone();
         let store_run_id = run_id.clone();
         let store_evidence = evidence.to_owned();
         let outcome = self
             .store_call(move |store| {
-                store.lift_hold(&store_user, &store_run_id, &store_evidence, &now)
+                store.lift_hold(
+                    &store_user,
+                    &store_run_id,
+                    &authorized,
+                    &store_evidence,
+                    &now,
+                )
             })
             .await?;
         match outcome {
             RunOutcome::Applied(mutation) => {
                 self.broadcast(&mutation);
+                self.notify_delivery();
                 Ok(mutation.run)
             }
             RunOutcome::Missing => Err(HarnessError::NotFound),
@@ -871,10 +924,58 @@ impl HarnessService for HarnessCore {
                 request.idempotency_key.0.as_str(),
             ],
         );
+        // The whole flow — claim, executor outcome, finish — is owned by the service, not
+        // by the caller's future: cancelling the HTTP request can never strand an executing
+        // approval between the claim and the spawn.
+        let core = self
+            .self_arc
+            .lock()
+            .ok()
+            .and_then(|guard| guard.upgrade())
+            .ok_or_else(|| HarnessError::Internal("the core is not fully started".into()))?;
+        let task_user = user.clone();
+        let task_approval_id = approval_id.clone();
+        let task_key = request.idempotency_key.clone();
+        let task_decision = request.decision;
+        let task_hash = hash.clone();
+        let task_resolution = resolution_command_id.clone();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let outcome = core
+                .claim_and_apply(
+                    task_user,
+                    task_approval_id,
+                    task_key,
+                    task_hash,
+                    task_decision,
+                    task_resolution,
+                )
+                .await;
+            let _ = sender.send(outcome);
+        });
+        receiver
+            .await
+            .map_err(|error| HarnessError::Internal(format!("approval task lost: {error}")))?
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<EventCommitted> {
+        self.events_tx.subscribe()
+    }
+}
+
+impl HarnessCore {
+    async fn claim_and_apply(
+        self: Arc<Self>,
+        user: UserId,
+        approval_id: ApprovalId,
+        key: IdempotencyKey,
+        hash: String,
+        decision: ApprovalDecision,
+        resolution_command_id: String,
+    ) -> Result<ApprovalSummary, HarnessError> {
         let store_user = user.clone();
         let store_approval_id = approval_id.clone();
-        let store_key = request.idempotency_key.clone();
-        let store_decision = request.decision;
+        let store_key = key.clone();
         let clock = Arc::clone(&self.clock);
         let claim = self
             .store_call(move |store| {
@@ -883,7 +984,7 @@ impl HarnessService for HarnessCore {
                     approval_id: &store_approval_id,
                     key: &store_key,
                     body_hash: &hash,
-                    decision: store_decision,
+                    decision,
                     resolution_command_id: &resolution_command_id,
                     now_fn: Box::new(move || clock.now()),
                 })
@@ -914,41 +1015,15 @@ impl HarnessService for HarnessCore {
             }
             ApprovalClaimOutcome::Claimed(claimed) => {
                 self.broadcast(&claimed.mutation);
-                // The execution is owned by the service, not by the caller's future: a
-                // cancelled HTTP request cannot strand an executing approval.
-                let key = request.idempotency_key.clone();
-                let task_user = user.clone();
-                let task_approval_id = approval_id.clone();
-                let core = self
-                    .self_arc
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.upgrade())
-                    .ok_or_else(|| {
-                        HarnessError::Internal("the core is not fully started".into())
-                    })?;
-                let (sender, receiver) = tokio::sync::oneshot::channel();
-                tokio::spawn(async move {
-                    let outcome = core
-                        .approve(&task_user, &task_approval_id, &key, claimed)
-                        .await;
-                    let _ = sender.send(outcome);
-                });
-                receiver.await.map_err(|error| {
-                    HarnessError::Internal(format!("execution task lost: {error}"))
-                })?
+                self.approve(&user, &approval_id, &key, claimed).await
             }
         }
-    }
-
-    fn subscribe(&self) -> broadcast::Receiver<EventCommitted> {
-        self.events_tx.subscribe()
     }
 }
 
 impl HarnessCore {
     async fn approve(
-        &self,
+        self: Arc<Self>,
         user: &UserId,
         approval_id: &ApprovalId,
         key: &IdempotencyKey,

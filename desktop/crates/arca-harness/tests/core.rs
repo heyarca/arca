@@ -40,7 +40,8 @@ impl ProjectPolicy for AllowAllPolicy {
     }
 }
 
-/// Denies every project; used to prove a refused project leaves nothing behind.
+/// Denies every project; used to prove a refused project leaves nothing behind and that a
+/// hold lift cannot proceed without real re-authorization.
 struct DenyAllPolicy;
 
 impl ProjectPolicy for DenyAllPolicy {
@@ -1483,23 +1484,16 @@ async fn terminal_stays_last_event_when_a_stop_races_an_approval() {
     let run = core.get_run(&user_a(), &summary.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Stopped);
     let kinds = expect_events(&core, &user_a(), &summary.run_id).await;
-    // The terminal transition is the last state change; the approval outcome is audited
-    // after it so observers learn whether the external action happened.
+    // The terminal transition is the LAST event: the late outcome lives in the approval
+    // audit store, not in the run log, so the stream's end stays final.
     assert!(matches!(
-        kinds[kinds.len() - 2],
+        kinds[kinds.len() - 1],
         RunEventKind::StateChanged {
             from: RunState::AwaitingApproval,
             to: RunState::Stopped,
         }
     ));
-    assert!(matches!(
-        kinds[kinds.len() - 1],
-        RunEventKind::ApprovalResolved {
-            state: ApprovalState::Succeeded,
-            ..
-        }
-    ));
-    assert_eq!(kinds.len(), 9);
+    assert_eq!(kinds.len(), 8);
     // The decision itself is still durably recorded for the approver's key.
     let replayed = core
         .respond_approval(
@@ -2016,6 +2010,24 @@ fn insert_legacy_rows(conn: &rusqlite::Connection) {
     .unwrap();
     conn.execute(
         r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at)
+         VALUES ('legacy-stopped', 'user-a', 'project-1', 'legacy-stopped-thread', '"stopped"', 4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-stopped', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"legacy stopped work"}')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-stopped', 4, '2026-01-01T00:00:00Z', '{"type":"stateChanged","from":"running","to":"stopped"}')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at)
          VALUES ('legacy-running', 'user-a', 'project-1', 'legacy-thread', '"running"', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
         [],
     )
@@ -2117,7 +2129,7 @@ async fn expiry_is_checked_at_the_claim_write_lock() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("harness.db");
     let orchestrator = Arc::new(FakeOrchestrator::new());
-    let executor = Arc::new(GatedExecutor::new(1));
+    let executor = Arc::new(FakeExecutor::new());
     let clock = GatedClock::new(base, late);
     let core = HarnessCore::open(
         &db_path,
@@ -2177,7 +2189,7 @@ async fn expiry_is_checked_at_the_claim_write_lock() {
     clock.open();
     let responded = responder.await.unwrap();
     assert!(matches!(responded, Err(HarnessError::ApprovalExpired)));
-    assert_eq!(executor.calls(), 0);
+    assert!(executor.calls().is_empty());
 }
 
 /// Finding 8: a queued run restored as needs reconciliation refuses new messages.
@@ -2489,9 +2501,9 @@ async fn milestone_a_databases_open_and_backfill_accepted_dispatch() {
         .get_run(&user_a(), &RunId("legacy-accepted".into()))
         .await
         .unwrap();
-    // The lift resumed the run; the parked dispatch delivered its receipt without a second
-    // accepted-to-queued transition.
-    assert_eq!(accepted.state, RunState::Running);
+    // The lift resumed the run as accepted and the re-dispatch recorded a thread.
+    assert_eq!(accepted.state, RunState::Queued);
+    assert!(accepted.thread_id.is_some());
     let calls = orchestrator.dispatch_calls();
     assert_eq!(calls.len(), 1);
     let RecordedCall::Dispatch {
@@ -2686,16 +2698,17 @@ async fn stop_delivers_behind_a_rejected_message() {
     .unwrap();
     core.wait_for_outbox().await.unwrap();
     assert_eq!(orchestrator.stop_calls().len(), 1);
-    // The rejected message was recorded, not retried forever.
-    let posts = core.events_after(&user_a(), &run_id, None).await.unwrap();
-    let events = match posts {
+    // The parked message was never dispatched: no turn, no rejection, no retries.
+    let page = core.events_after(&user_a(), &run_id, None).await.unwrap();
+    let events = match page {
         EventsPage::Events { events } => events,
         EventsPage::Snapshot { events, .. } => events,
     };
-    assert!(events.iter().any(|event| matches!(
-        &event.kind,
-        RunEventKind::Error { code, .. } if code == "deliveryRejected"
-    )));
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.kind, RunEventKind::AgentMessage { .. }))
+    );
 }
 
 /// N3: two concurrent delivery passes never double-deliver the same intent.
@@ -2835,15 +2848,15 @@ async fn late_unknown_outcome_after_stop_is_audited() {
     let run = core.get_run(&user_a(), &approval.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Stopped);
     let kinds = expect_events(&core, &user_a(), &approval.run_id).await;
-    assert!(kinds.iter().any(|kind| matches!(
-        kind,
-        RunEventKind::ApprovalResolved {
-            state: ApprovalState::NeedsReconciliation,
-            ..
+    // The late outcome never appears after the terminal event.
+    assert!(matches!(
+        kinds[kinds.len() - 1],
+        RunEventKind::StateChanged {
+            from: RunState::AwaitingApproval,
+            to: RunState::Stopped,
         }
-    )));
-    // The approval audit receipt records the unknown outcome (the run is terminal, so the
-    // resolution is the visible audit; the hold is still set for the operator).
+    ));
+    // The outcome is durable in the approval audit store; the finalized key response carries it.
     let replayed = core
         .respond_approval(
             &user_a(),
@@ -2880,4 +2893,358 @@ async fn recovery_enqueues_resolution_notifications() {
         .count();
     assert_eq!(resolves, 1);
     let _ = approval;
+}
+
+// ---- Re-review 2 regression tests -------------------------------------------------
+
+/// Migration blocker: a v1 terminal row is never rewritten, the data migration runs exactly
+/// once, and reopening a migrated database changes nothing.
+#[tokio::test]
+async fn migration_is_once_and_preserves_terminal_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    build_v1_database(&db_path);
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let stopped_first = core
+        .get_run(&user_a(), &RunId("legacy-stopped".into()))
+        .await
+        .unwrap();
+    // Terminal rows keep their recorded outcome.
+    assert_eq!(stopped_first.state, RunState::Stopped);
+    core.deliver_pending().await.unwrap();
+    let held_events = {
+        let page = core
+            .events_after(&user_a(), &RunId("legacy-running".into()), None)
+            .await
+            .unwrap();
+        match page {
+            EventsPage::Events { events } => events,
+            EventsPage::Snapshot { events, .. } => events,
+        }
+    };
+    drop(core);
+    // Reopening must be a no-op for migrated data.
+    let reopened = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let stopped = reopened
+        .get_run(&user_a(), &RunId("legacy-stopped".into()))
+        .await
+        .unwrap();
+    assert_eq!(stopped.state, RunState::Stopped);
+    assert_eq!(stopped.last_event_sequence, 4);
+    let held_events_after = {
+        let page = reopened
+            .events_after(&user_a(), &RunId("legacy-running".into()), None)
+            .await
+            .unwrap();
+        match page {
+            EventsPage::Events { events } => events,
+            EventsPage::Snapshot { events, .. } => events,
+        }
+    };
+    assert_eq!(held_events.len(), held_events_after.len());
+    // The reconciliation of the queued legacy run happened exactly once.
+    let restarted_marks = held_events_after
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                RunEventKind::StateChanged {
+                    to: RunState::NeedsReconciliation,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(restarted_marks, 1);
+    let _ = orchestrator;
+}
+
+/// N1: the legacy hold lift re-authorizes through the policy, persists the resolved target,
+/// resumes a previously accepted dispatch as accepted, and the re-dispatch records a thread.
+#[tokio::test]
+async fn legacy_lift_reauthorizes_and_records_the_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    build_v1_database(&db_path);
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(DenyAllPolicy),
+    )
+    .await
+    .unwrap();
+    // Without real re-authorization the lift is refused.
+    let error = core
+        .lift_reconciliation_hold(
+            &user_a(),
+            &RunId("legacy-accepted".into()),
+            "re-authorized against the allowlist",
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
+    core.deliver_pending().await.unwrap();
+    assert_eq!(orchestrator.dispatch_calls().len(), 0);
+    drop(core);
+
+    // With an allowing policy the lift persists the authorized target, resumes the run as
+    // accepted, and the re-dispatch both uses the persisted command id and records a thread.
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    core.lift_reconciliation_hold(
+        &user_a(),
+        &RunId("legacy-accepted".into()),
+        "re-authorized against the allowlist",
+    )
+    .await
+    .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    let run = core
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert!(run.thread_id.is_some());
+    let calls = orchestrator.dispatch_calls();
+    assert_eq!(calls.len(), 1);
+    let RecordedCall::Dispatch { command_id, .. } = &calls[0] else {
+        panic!("a dispatch call was expected");
+    };
+    assert_eq!(command_id, "legacy-persisted-command-id");
+}
+
+/// Finding 2 and N2: a parked message on a held run must not block the stop behind it, and a
+/// message admitted before the stop is preempted rather than dispatched afterwards.
+#[tokio::test]
+async fn stop_is_not_blocked_by_a_parked_message() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    // Admitted before the stop: it must never dispatch once the stop intent exists.
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "pre-stop".into(),
+                idempotency_key: IdempotencyKey("message-pre-stop".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .stop_run(
+            &user_a(),
+            &run_id,
+            StopRunRequest {
+                idempotency_key: IdempotencyKey("stop-preempt".into()),
+            },
+        )
+        .await
+        .unwrap();
+    // Put the run on a reconciliation hold as well: the parked message stays parked.
+    let reopened = HarnessCore::open(
+        &ctx.db_path,
+        ctx.orchestrator.clone(),
+        ctx.executor.clone(),
+        ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    let posts = ctx
+        .orchestrator
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, RecordedCall::PostMessage { .. }))
+        .count();
+    assert_eq!(posts, 0);
+    assert_eq!(ctx.orchestrator.stop_calls().len(), 1);
+}
+
+/// N3: concurrent delivery passes do not duplicate RPCs (coverage for the claim path);
+/// the fencing token itself is proven in the store unit test.
+/// N4: cancelling the caller while the claim is parked does not strand an executing
+/// approval; the owned task claims, executes and finishes.
+#[tokio::test]
+async fn claim_survives_caller_cancellation() {
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = GatedClock::new(base, base);
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let (summary, created) = core
+        .create_run(&user_a(), run_request("claim cancel", "key-claim-cancel"))
+        .await
+        .unwrap();
+    assert!(created);
+    core.deliver_pending().await.unwrap();
+    apply(
+        &core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
+    apply(
+        &core,
+        &user_a(),
+        &summary.run_id,
+        2,
+        OrchestratorUpdate::ApprovalNeeded {
+            action: push_action(),
+        },
+    )
+    .await;
+    let events = expect_events(&core, &user_a(), &summary.run_id).await;
+    let approval = events
+        .iter()
+        .find_map(|kind| match kind {
+            RunEventKind::ApprovalRequested { approval } => Some(approval.clone()),
+            _ => None,
+        })
+        .expect("an approval was requested");
+
+    clock.arm();
+    let responder = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-cc"))
+                .await
+        })
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), clock.reached()).await;
+    // The caller disappears while the claim is parked inside its write lock.
+    responder.abort();
+    clock.open();
+    core.wait_for_outbox().await.unwrap();
+    // The owned task finishes the whole flow; wait for it, then the replay must carry the
+    // final state, not a stranded Executing reservation.
+    let mut replayed = core
+        .respond_approval(&user_a(), &approval.approval_id, approve_request("key-cc"))
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if replayed.state != ApprovalState::Executing {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        replayed = core
+            .respond_approval(&user_a(), &approval.approval_id, approve_request("key-cc"))
+            .await
+            .unwrap();
+    }
+    assert_eq!(replayed.state, ApprovalState::Succeeded);
+    assert_eq!(executor.calls().len(), 1);
+}
+
+/// N4: a late approval outcome on a stopped run never appends after the terminal event in
+/// the run log; the durable audit lives in the approval state and its finalized response.
+#[tokio::test]
+async fn late_outcomes_keep_the_terminal_event_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(GatedExecutor::new(1));
+    executor.set_outcome(ExecutorBehavior::Unknown);
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let approval = pending_approval_on(&core, "late2").await;
+    let responder = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-late2"))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    apply(
+        &core,
+        &user_a(),
+        &approval.run_id,
+        3,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    executor.release();
+    let _ = responder.await;
+    let run = core.get_run(&user_a(), &approval.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    // The terminal transition is the LAST event in the run log.
+    let kinds = expect_events(&core, &user_a(), &approval.run_id).await;
+    assert!(matches!(
+        kinds[kinds.len() - 1],
+        RunEventKind::StateChanged {
+            from: RunState::AwaitingApproval,
+            to: RunState::Stopped,
+        }
+    ));
+    // The outcome is still durable: the approval row and the finalized key response carry it.
+    let replayed = core
+        .respond_approval(
+            &user_a(),
+            &approval.approval_id,
+            approve_request("key-late2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed.state, ApprovalState::NeedsReconciliation);
 }
