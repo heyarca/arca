@@ -20,3 +20,7 @@ url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = "=4.2.0"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
+wiremock = "0.6.5"

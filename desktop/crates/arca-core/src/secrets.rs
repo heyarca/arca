@@ -25,6 +25,34 @@ pub struct MemorySecretStore {
     entries: Mutex<HashMap<String, String>>,
 }
 
+impl SecretStore for MemorySecretStore {
+    fn get(&self, account: &str) -> Result<Option<String>, SecretStoreError> {
+        let entries = self
+            .entries
+            .lock()
+            .map_err(|_| SecretStoreError::Unavailable)?;
+        Ok(entries.get(account).cloned())
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), SecretStoreError> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| SecretStoreError::Unavailable)?;
+        entries.insert(account.to_owned(), secret.to_owned());
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), SecretStoreError> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| SecretStoreError::Unavailable)?;
+        entries.remove(account);
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub struct KeychainSecretStore {
     service: &'static str,
@@ -41,5 +69,37 @@ impl KeychainSecretStore {
 impl Default for KeychainSecretStore {
     fn default() -> Self {
         Self::new(KEYCHAIN_SERVICE)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl KeychainSecretStore {
+    fn entry(&self, account: &str) -> Result<keyring::Entry, SecretStoreError> {
+        keyring::Entry::new(self.service, &format!("{}.{account}", self.service))
+            .map_err(|_| SecretStoreError::Unavailable)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl SecretStore for KeychainSecretStore {
+    fn get(&self, account: &str) -> Result<Option<String>, SecretStoreError> {
+        match self.entry(account)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(SecretStoreError::Unavailable),
+        }
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), SecretStoreError> {
+        self.entry(account)?
+            .set_password(secret)
+            .map_err(|_| SecretStoreError::Unavailable)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), SecretStoreError> {
+        match self.entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err(SecretStoreError::Unavailable),
+        }
     }
 }

@@ -117,6 +117,35 @@ impl ReqwestTransport {
     }
 }
 
+#[async_trait]
+impl HttpTransport for ReqwestTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        let mut outgoing = self
+            .client
+            .request(request.method, request.url)
+            .headers(request.headers);
+        if !request.body.is_empty() {
+            outgoing = outgoing.body(request.body);
+        }
+        let response = outgoing
+            .send()
+            .await
+            .map_err(|_| HttpError::RequestFailed)?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| HttpError::RequestFailed)?
+            .to_vec();
+        Ok(HttpResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
 pub struct InProcessTransport<F> {
     handler: F,
 }
@@ -127,5 +156,15 @@ where
 {
     pub fn new(handler: F) -> Self {
         Self { handler }
+    }
+}
+
+#[async_trait]
+impl<F> HttpTransport for InProcessTransport<F>
+where
+    F: Fn(HttpRequest) -> Result<HttpResponse, HttpError> + Send + Sync,
+{
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        (self.handler)(request)
     }
 }
