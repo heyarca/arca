@@ -20,11 +20,11 @@ use super::*;
 
 const LOCAL_PROFILE: &str = "synthetic-local-profile";
 const TOKEN: &str = "synthetic-relay-credential";
-const ARCA_A: &str = "http://localhost:4010/";
+pub(crate) const ARCA_A: &str = "http://localhost:4010/";
 const ARCA_B: &str = "http://localhost:4020/";
 
 #[derive(Clone, Default)]
-struct InspectableSecrets(Arc<Mutex<HashMap<String, String>>>);
+pub(crate) struct InspectableSecrets(pub(crate) Arc<Mutex<HashMap<String, String>>>);
 
 impl SecretStore for InspectableSecrets {
     fn get(&self, account: &str) -> Result<Option<String>, SecretStoreError> {
@@ -45,8 +45,8 @@ impl SecretStore for InspectableSecrets {
     }
 }
 
-struct LocalTransport(Arc<AtomicBool>);
-struct ArcaTransport(&'static str);
+pub(crate) struct LocalTransport(pub(crate) Arc<AtomicBool>);
+pub(crate) struct ArcaTransport(pub(crate) &'static str);
 
 #[async_trait::async_trait]
 impl HttpTransport for ArcaTransport {
@@ -102,7 +102,11 @@ impl HttpTransport for LocalTransport {
     }
 }
 
-fn linked(user: &str) -> SignInState {
+pub(crate) fn fixture_owner_key(profile: &str, user: &str) -> String {
+    owner_key(profile, ARCA_A, "synthetic-org", user)
+}
+
+pub(crate) fn linked(user: &str) -> SignInState {
     SignInState::Linked {
         identity: AccountIdentity {
             user_id: user.into(),
