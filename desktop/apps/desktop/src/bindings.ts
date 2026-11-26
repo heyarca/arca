@@ -83,7 +83,7 @@ export type GitHubAccount = {
 	login: string,
 };
 
-export type HttpError = { kind: "methodNotAllowed"; method: string } | { kind: "clientInitialization" } | { kind: "requestFailed" } | { kind: "responseTooLarge" };
+export type HttpError = { kind: "methodNotAllowed"; method: string } | { kind: "clientInitialization" } | { kind: "requestFailed" } | { kind: "timeout" } | { kind: "responseTooLarge" };
 
 export type Meeting = Meeting_Serialize | Meeting_Deserialize;
 
