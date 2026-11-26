@@ -9,12 +9,39 @@ use arca_core::{
 };
 
 use crate::{
-    AttachmentRecord, AttachmentStore, CredentialSlot, GitHubAccount, GitHubEndpoints,
-    MeetingSummary, RelayConnection, RelayError, RelayRepository, Scoped,
+    AttachmentEntry, AttachmentRecord, AttachmentStore, CredentialSlot, GitHubAccount,
+    GitHubEndpoints, MeetingSummary, RelayConnection, RelayError, RelayRepository, Scoped,
     credentials::{Confirmation, Persistence, fingerprint},
     device::DeviceFlow,
     github::{GitHub, Revision, User, valid_repo},
 };
+
+/// A native-only observation of one owner's saved relay state.
+/// Pass it back unchanged to acknowledge what is being disconnected.
+#[derive(Clone)]
+pub struct LocalAttachment {
+    owner_key: String,
+    confirmation: Confirmation,
+    connection: Option<RelayConnection>,
+    cleanup_pending: bool,
+}
+
+impl LocalAttachment {
+    pub fn connection(&self) -> Option<&RelayConnection> {
+        self.connection.as_ref()
+    }
+
+    pub fn cleanup_pending(&self) -> bool {
+        self.cleanup_pending
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisconnectOutcome {
+    Disconnected,
+    AlreadyDisconnected,
+    CleanupCompleted,
+}
 
 pub struct RelayStore {
     pub(crate) github: GitHub,
@@ -106,6 +133,47 @@ impl RelayStore {
             })?;
         }
         Ok(state.generation)
+    }
+
+    /// Read saved display metadata without contacting GitHub or opening the vault.
+    /// The native account owner supplies the trusted key, not an IPC caller.
+    pub fn inspect_local(&self, owner_key: &str) -> Result<LocalAttachment, RelayError> {
+        let persistence = self.persistence.as_ref().ok_or(RelayError::Persistence)?;
+        let entry = persistence.inspect(owner_key)?;
+        let confirmation = Confirmation::of(entry.as_ref());
+        let (connection, cleanup_pending) = match entry {
+            Some(AttachmentEntry::Attached(record)) => (Some(connection(&record)), false),
+            Some(AttachmentEntry::Disconnected {
+                cleanup_pending, ..
+            }) => (None, cleanup_pending),
+            None => (None, false),
+        };
+        Ok(LocalAttachment {
+            owner_key: owner_key.to_owned(),
+            confirmation,
+            connection,
+            cleanup_pending,
+        })
+    }
+
+    /// Disconnect the observed saved entry without relying on the active profile.
+    /// If vault cleanup fails, inspect again before retrying the saved tombstone.
+    pub fn disconnect_local(
+        &self,
+        owner_key: &str,
+        observed: LocalAttachment,
+    ) -> Result<DisconnectOutcome, RelayError> {
+        if observed.owner_key != owner_key {
+            return Err(RelayError::Stale);
+        }
+        let persistence = self.persistence.as_ref().ok_or(RelayError::Persistence)?;
+        let mut state = self.lock();
+        persistence.disconnect(owner_key, Some(&observed.confirmation), |published| {
+            if state.profile.as_deref() == Some(owner_key) {
+                state.reset();
+                state.confirmation = Some(published);
+            }
+        })
     }
 
     pub async fn restore_connection(

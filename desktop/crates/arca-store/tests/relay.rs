@@ -12,8 +12,8 @@ use std::{
 
 use arca_core::secrets::{MemorySecretStore, SecretStore, SecretStoreError};
 use arca_store::{
-    AttachmentEntry, AttachmentStore, AttachmentTransaction, DevicePoll, JsonAttachmentStore,
-    MeetingList, MeetingNoteSection, MeetingRead, RelayError, RelayStore,
+    AttachmentEntry, AttachmentStore, AttachmentTransaction, DevicePoll, DisconnectOutcome,
+    JsonAttachmentStore, MeetingList, MeetingNoteSection, MeetingRead, RelayError, RelayStore,
 };
 use support::{
     ForbiddenResponse, GitHubFixture, LEGACY_UID, LOGIN, OTHER_REPO, PRIVATE_REPO, TOKEN,
@@ -762,6 +762,178 @@ async fn delayed_mutations_cannot_modify_a_different_profiles_credentials() {
             .full_name,
         PRIVATE_REPO
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_of_the_active_owner_works_offline_and_fences_cached_meetings() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let vault = SharedVault::default();
+    let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+    attach(&store).await;
+    store.list_meetings().await.unwrap();
+    github.offline.store(true, SeqCst);
+    let requests = github.requests.load(SeqCst);
+    let generation = store.generation();
+    let owner = "fixture-profile";
+    let observed = store.inspect_local(owner).unwrap();
+    let display = observed.connection().unwrap();
+    assert_eq!(display.account.login, LOGIN);
+    assert_eq!(display.repository.full_name, PRIVATE_REPO);
+    assert!(!observed.cleanup_pending());
+    assert_eq!(
+        store.disconnect_local(owner, observed),
+        Ok(DisconnectOutcome::Disconnected)
+    );
+    assert_ne!(store.generation(), generation);
+    assert_eq!(store.list_meetings().await, Err(RelayError::NotAttached));
+    assert!(vault.entries().is_empty());
+    let disconnected = store.inspect_local(owner).unwrap();
+    assert!(disconnected.connection().is_none());
+    assert_eq!(
+        store.disconnect_local(owner, disconnected),
+        Ok(DisconnectOutcome::AlreadyDisconnected)
+    );
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_after_account_change_only_touches_the_old_owner() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let vault = SharedVault::default();
+    let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+    attach(&store).await;
+    let old_owner = "fixture-profile";
+    let new_owner = "new-owner";
+    let observed = store.inspect_local(old_owner).unwrap();
+    store.set_profile(Some(new_owner.into()));
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&store).await;
+    store
+        .confirm_repository(store.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    let generation = store.generation();
+    let requests = github.requests.load(SeqCst);
+    github.offline.store(true, SeqCst);
+    assert_eq!(
+        store.disconnect_local(old_owner, observed),
+        Ok(DisconnectOutcome::Disconnected)
+    );
+    assert_eq!(store.generation(), generation);
+    assert_eq!(
+        vault
+            .entries()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [TOKEN_TWO]
+    );
+    assert!(
+        store
+            .inspect_local(old_owner)
+            .unwrap()
+            .connection()
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .inspect_local(new_owner)
+            .unwrap()
+            .connection()
+            .unwrap()
+            .repository
+            .full_name,
+        OTHER_REPO
+    );
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_refuses_a_stale_or_wrong_owner_observation() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let owner = "fixture-profile";
+    let first = persisted(&github, &path, &vault);
+    attach(&first).await;
+    let observed = first.inspect_local(owner).unwrap();
+    let second = persisted(&github, &path, &vault);
+    second.set_profile(Some(owner.into()));
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&second).await;
+    second
+        .confirm_repository(second.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    let requests = github.requests.load(SeqCst);
+    github.offline.store(true, SeqCst);
+    let generation = first.generation();
+    assert_eq!(
+        first.disconnect_local(owner, observed),
+        Err(RelayError::Stale)
+    );
+    let never_attached = first.inspect_local("one-owner").unwrap();
+    assert_eq!(
+        first.disconnect_local("another-owner", never_attached),
+        Err(RelayError::Stale)
+    );
+    assert_eq!(first.generation(), generation);
+    assert_eq!(
+        vault
+            .entries()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [TOKEN_TWO]
+    );
+    assert_eq!(
+        first
+            .inspect_local(owner)
+            .unwrap()
+            .connection()
+            .unwrap()
+            .repository
+            .full_name,
+        OTHER_REPO
+    );
+    assert_eq!(github.requests.load(SeqCst), requests);
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_disconnect_reobservation_retries_vault_cleanup_offline() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let vault = SharedVault::default();
+    let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+    attach(&store).await;
+    let owner = "fixture-profile";
+    let requests = github.requests.load(SeqCst);
+    github.offline.store(true, SeqCst);
+    let observed = store.inspect_local(owner).unwrap();
+    vault.faults.store(FAIL_RETIRING_TOKEN, SeqCst);
+    assert_eq!(
+        store.disconnect_local(owner, observed.clone()),
+        Err(RelayError::Persistence)
+    );
+    assert!(!vault.entries().is_empty());
+    let pending = store.inspect_local(owner).unwrap();
+    assert!(pending.connection().is_none());
+    assert!(pending.cleanup_pending());
+    vault.faults.store(0, SeqCst);
+    assert_eq!(
+        store.disconnect_local(owner, observed),
+        Err(RelayError::Stale)
+    );
+    assert_eq!(
+        store.disconnect_local(owner, pending),
+        Ok(DisconnectOutcome::CleanupCompleted)
+    );
+    assert!(vault.entries().is_empty());
+    assert!(!store.inspect_local(owner).unwrap().cleanup_pending());
+    assert_eq!(github.requests.load(SeqCst), requests);
 }
 
 #[tokio::test(start_paused = true)]

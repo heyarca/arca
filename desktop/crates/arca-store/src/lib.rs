@@ -20,5 +20,5 @@ pub use attachment::{
     JsonAttachmentStore, MemoryAttachmentStore,
 };
 pub use github::GitHubEndpoints;
-pub use store::RelayStore;
+pub use store::{DisconnectOutcome, LocalAttachment, RelayStore};
 pub use types::*;
