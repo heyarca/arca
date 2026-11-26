@@ -1,0 +1,34 @@
+{
+  "blocks" : [
+    {
+      "kind" : "literal",
+      "text" : "\\[\n# unfinished"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "\\[\n# unfinished"
+      }
+    ],
+    "text" : "\\[\n# unfinished"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "\\[\n# unfinished"
+      }
+    ],
+    "text" : "\\[\n# unfinished"
+  },
+  "id" : "t028-display-math-bypasses-block-grammar",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "\\[\n# unfinished"
+      }
+    ],
+    "text" : "\\[\n# unfinished"
+  },
+  "searchText" : "\\[\n# unfinished"
+}

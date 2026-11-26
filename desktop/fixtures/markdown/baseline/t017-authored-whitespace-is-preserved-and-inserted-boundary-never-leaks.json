@@ -1,0 +1,86 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : " "
+          },
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : " ."
+          },
+          {
+            "text" : "은"
+          }
+        ],
+        "text" : "  .은"
+      },
+      "kind" : "paragraph",
+      "text" : "&#x2009;**&#x2009;.**은"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : " ."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "  .은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : " ."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "  .은"
+  },
+  "id" : "t017-authored-whitespace-is-preserved-and-inserted-boundary-never-leaks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : " ."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "  .은"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "&#x2009;**&#x2009;.**은",
+    "remainder" : ""
+  },
+  "searchText" : "  .은"
+}

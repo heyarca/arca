@@ -1,0 +1,92 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Outline"
+          }
+        ],
+        "text" : "Outline"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Outline"
+    },
+    {
+      "alignments" : [
+        "leading"
+      ],
+      "header" : [
+        "Option"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "Option"
+            }
+          ],
+          "text" : "Option"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "Draft"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "Draft"
+              }
+            ],
+            "text" : "Draft"
+          }
+        ]
+      ]
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Next"
+          }
+        ],
+        "text" : "Next"
+      },
+      "kind" : "heading",
+      "level" : 2,
+      "text" : "Next"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Outline Option Draft Next"
+      }
+    ],
+    "text" : "Outline Option Draft Next"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Outline Option Draft Next"
+      }
+    ],
+    "text" : "Outline Option Draft Next"
+  },
+  "id" : "t117-setext-and-one-column-pipe-table-stay-distinct",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Outline\n===\n| Option |\n| --- |\n| Draft |\n\nNext\n---"
+      }
+    ],
+    "text" : "Outline\n===\n| Option |\n| --- |\n| Draft |\n\nNext\n---"
+  },
+  "searchText" : "Outline Option Draft Next"
+}

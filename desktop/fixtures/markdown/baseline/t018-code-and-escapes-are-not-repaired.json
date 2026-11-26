@@ -1,0 +1,102 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "**예시.**은"
+          },
+          {
+            "text" : " 그리고 "
+          },
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "`**다른.**는`"
+          }
+        ],
+        "text" : "**예시.**은 그리고 `**다른.**는`"
+      },
+      "kind" : "paragraph",
+      "text" : "`**예시.**은` 그리고 `` `**다른.**는` ``"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**예시.**은"
+      },
+      {
+        "text" : " 그리고 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "`**다른.**는`"
+      }
+    ],
+    "text" : "**예시.**은 그리고 `**다른.**는`"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**예시.**은"
+      },
+      {
+        "text" : " 그리고 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "`**다른.**는`"
+      }
+    ],
+    "text" : "**예시.**은 그리고 `**다른.**는`"
+  },
+  "id" : "t018-code-and-escapes-are-not-repaired",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**예시.**은"
+      },
+      {
+        "text" : " 그리고 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "`**다른.**는`"
+      }
+    ],
+    "text" : "**예시.**은 그리고 `**다른.**는`"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "`**예시.**은` 그리고 `` `**다른.**는` ``",
+    "remainder" : ""
+  },
+  "searchText" : "**예시.**은 그리고 `**다른.**는`"
+}

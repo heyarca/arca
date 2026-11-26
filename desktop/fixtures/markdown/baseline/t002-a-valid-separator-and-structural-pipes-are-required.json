@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "| A | B |\n| : | --- |"
+          }
+        ],
+        "text" : "| A | B |\n| : | --- |"
+      },
+      "kind" : "paragraph",
+      "text" : "| A | B |\n| : | --- |"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "| A | B | | : | --- |"
+      }
+    ],
+    "text" : "| A | B | | : | --- |"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "| A | B | | : | --- |"
+      }
+    ],
+    "text" : "| A | B | | : | --- |"
+  },
+  "id" : "t002-a-valid-separator-and-structural-pipes-are-required",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| A | B |\n| : | --- |"
+      }
+    ],
+    "text" : "| A | B |\n| : | --- |"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "| A | B |\n| : | --- |",
+    "remainder" : ""
+  },
+  "searchText" : "| A | B | | : | --- |"
+}

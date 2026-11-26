@@ -1,0 +1,236 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "내용",
+        "예시"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "내용"
+            }
+          ],
+          "text" : "내용"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "예시"
+            }
+          ],
+          "text" : "예시"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "**솔숲.**은",
+          "``a`b|c``과 `오전|오후`"
+        ],
+        [
+          "연필\\|펜",
+          "[지도](https://example.test/map) [가짜](javascript:alert) ![장식](https://example.test/a.png)"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "intentRawValue" : 2,
+                "intents" : [
+                  "stronglyEmphasized"
+                ],
+                "text" : "솔숲."
+              },
+              {
+                "text" : "은"
+              }
+            ],
+            "text" : "솔숲.은"
+          },
+          {
+            "runs" : [
+              {
+                "intentRawValue" : 4,
+                "intents" : [
+                  "code"
+                ],
+                "text" : "a`b|c"
+              },
+              {
+                "text" : "과 "
+              },
+              {
+                "intentRawValue" : 4,
+                "intents" : [
+                  "code"
+                ],
+                "text" : "오전|오후"
+              }
+            ],
+            "text" : "a`b|c과 오전|오후"
+          }
+        ],
+        [
+          {
+            "runs" : [
+              {
+                "text" : "연필|펜"
+              }
+            ],
+            "text" : "연필|펜"
+          },
+          {
+            "runs" : [
+              {
+                "link" : "https://example.test/map",
+                "text" : "지도"
+              },
+              {
+                "text" : " 가짜 장식"
+              }
+            ],
+            "text" : "지도 가짜 장식"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "내용 예시 "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "솔숲."
+      },
+      {
+        "text" : "은 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a`b|c"
+      },
+      {
+        "text" : "과 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "오전|오후"
+      },
+      {
+        "text" : " 연필|펜 "
+      },
+      {
+        "link" : "https://example.test/map",
+        "text" : "지도"
+      },
+      {
+        "text" : " 가짜 장식"
+      }
+    ],
+    "text" : "내용 예시 솔숲.은 a`b|c과 오전|오후 연필|펜 지도 가짜 장식"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "내용 예시 "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "솔숲."
+      },
+      {
+        "text" : "은 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a`b|c"
+      },
+      {
+        "text" : "과 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "오전|오후"
+      },
+      {
+        "text" : " 연필|펜 지도 가짜 장식"
+      }
+    ],
+    "text" : "내용 예시 솔숲.은 a`b|c과 오전|오후 연필|펜 지도 가짜 장식"
+  },
+  "id" : "t173-table-cells-use-inline-formatting-and-only-safe-links",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| 내용 | 예시 |\n| --- | --- |\n| "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "솔숲."
+      },
+      {
+        "text" : "은 | "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a`b|c"
+      },
+      {
+        "text" : "과 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "오전\\|오후"
+      },
+      {
+        "text" : " |\n| 연필|펜 | "
+      },
+      {
+        "link" : "https://example.test/map",
+        "text" : "지도"
+      },
+      {
+        "text" : " 가짜 장식 |"
+      }
+    ],
+    "text" : "| 내용 | 예시 |\n| --- | --- |\n| 솔숲.은 | a`b|c과 오전\\|오후 |\n| 연필|펜 | 지도 가짜 장식 |"
+  },
+  "searchText" : "내용 예시 솔숲.은 a`b|c과 오전|오후 연필|펜 지도 가짜 장식"
+}

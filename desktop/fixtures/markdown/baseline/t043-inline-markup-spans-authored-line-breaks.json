@@ -1,0 +1,49 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "link" : "https://example.test",
+            "text" : "label\nwrapped"
+          }
+        ],
+        "text" : "label\nwrapped"
+      },
+      "kind" : "paragraph",
+      "text" : "[label\nwrapped](https://example.test)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "link" : "https://example.test",
+        "text" : "label wrapped"
+      }
+    ],
+    "text" : "label wrapped"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "label wrapped"
+      }
+    ],
+    "text" : "label wrapped"
+  },
+  "id" : "t043-inline-markup-spans-authored-line-breaks",
+  "inline" : {
+    "runs" : [
+      {
+        "link" : "https://example.test",
+        "text" : "label\nwrapped"
+      }
+    ],
+    "text" : "label\nwrapped"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[label\nwrapped](https://example.test)",
+    "remainder" : ""
+  },
+  "searchText" : "label wrapped"
+}

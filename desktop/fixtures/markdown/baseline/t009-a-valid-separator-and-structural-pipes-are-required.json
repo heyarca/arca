@@ -1,0 +1,140 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "A",
+        "B"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "A"
+            }
+          ],
+          "text" : "A"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "B"
+            }
+          ],
+          "text" : "B"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "x",
+          "y"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "x"
+              }
+            ],
+            "text" : "x"
+          },
+          {
+            "runs" : [
+              {
+                "text" : "y"
+              }
+            ],
+            "text" : "y"
+          }
+        ]
+      ]
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Keep | heading"
+          }
+        ],
+        "text" : "Keep | heading"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Keep | heading"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "keep | list"
+                  }
+                ],
+                "text" : "keep | list"
+              },
+              "kind" : "paragraph",
+              "text" : "keep | list"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "keep | list"
+              }
+            ],
+            "text" : "keep | list"
+          },
+          "text" : "keep | list"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "keep | quote"
+          }
+        ],
+        "text" : "keep | quote"
+      },
+      "kind" : "quote",
+      "text" : "keep | quote"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "A B x y Keep | heading • keep | list keep | quote"
+      }
+    ],
+    "text" : "A B x y Keep | heading • keep | list keep | quote"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "A B x y Keep | heading • keep | list keep | quote"
+      }
+    ],
+    "text" : "A B x y Keep | heading • keep | list keep | quote"
+  },
+  "id" : "t009-a-valid-separator-and-structural-pipes-are-required",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| A | B |\n| --- | --- |\n| x | y |\n# Keep | heading\n- keep | list\n> keep | quote"
+      }
+    ],
+    "text" : "| A | B |\n| --- | --- |\n| x | y |\n# Keep | heading\n- keep | list\n> keep | quote"
+  },
+  "searchText" : "A B x y Keep | heading • keep | list keep | quote"
+}

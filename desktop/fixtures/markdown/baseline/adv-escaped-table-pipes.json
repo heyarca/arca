@@ -1,0 +1,113 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "A",
+        "B"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "A"
+            }
+          ],
+          "text" : "A"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "B"
+            }
+          ],
+          "text" : "B"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "one \\| two",
+          "`foo|bar`"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "one | two"
+              }
+            ],
+            "text" : "one | two"
+          },
+          {
+            "runs" : [
+              {
+                "intentRawValue" : 4,
+                "intents" : [
+                  "code"
+                ],
+                "text" : "foo|bar"
+              }
+            ],
+            "text" : "foo|bar"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "A B one | two "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "foo|bar"
+      }
+    ],
+    "text" : "A B one | two foo|bar"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "A B one | two "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "foo|bar"
+      }
+    ],
+    "text" : "A B one | two foo|bar"
+  },
+  "id" : "adv-escaped-table-pipes",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| A | B |\n| --- | --- |\n| one | two | "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "foo\\|bar"
+      },
+      {
+        "text" : " |"
+      }
+    ],
+    "text" : "| A | B |\n| --- | --- |\n| one | two | foo\\|bar |"
+  },
+  "searchText" : "A B one | two foo|bar"
+}

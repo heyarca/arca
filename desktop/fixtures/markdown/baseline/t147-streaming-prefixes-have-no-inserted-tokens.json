@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "\"가상 기록\""
+          },
+          {
+            "text" : "는 `**코"
+          }
+        ],
+        "text" : "\"가상 기록\"는 `**코"
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상 기록\"**는 `**코"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 `**코"
+      }
+    ],
+    "text" : "\"가상 기록\"는 `**코"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 `**코"
+      }
+    ],
+    "text" : "\"가상 기록\"는 `**코"
+  },
+  "id" : "t147-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 `**코"
+      }
+    ],
+    "text" : "\"가상 기록\"는 `**코"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상 기록\"**는 `**코",
+    "remainder" : ""
+  },
+  "searchText" : "\"가상 기록\"는 `**코"
+}

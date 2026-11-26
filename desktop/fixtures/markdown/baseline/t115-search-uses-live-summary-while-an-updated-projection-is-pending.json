@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Old plan"
+          }
+        ],
+        "text" : "Old plan"
+      },
+      "kind" : "paragraph",
+      "text" : "Old plan"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Old plan"
+      }
+    ],
+    "text" : "Old plan"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Old plan"
+      }
+    ],
+    "text" : "Old plan"
+  },
+  "id" : "t115-search-uses-live-summary-while-an-updated-projection-is-pending",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Old plan"
+      }
+    ],
+    "text" : "Old plan"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Old plan",
+    "remainder" : ""
+  },
+  "searchText" : "Old plan"
+}

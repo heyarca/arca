@@ -1,0 +1,58 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Hi Rowan,\nThanks."
+          }
+        ],
+        "text" : "Hi Rowan,\nThanks."
+      },
+      "kind" : "paragraph",
+      "text" : "Hi Rowan,\nThanks."
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Best,\nAvery"
+          }
+        ],
+        "text" : "Best,\nAvery"
+      },
+      "kind" : "paragraph",
+      "text" : "Best,\nAvery"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Hi Rowan, Thanks. Best, Avery"
+      }
+    ],
+    "text" : "Hi Rowan, Thanks. Best, Avery"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Hi Rowan, Thanks. Best, Avery"
+      }
+    ],
+    "text" : "Hi Rowan, Thanks. Best, Avery"
+  },
+  "id" : "t099-other-blocks-and-compact-previews-are-unchanged",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Hi Rowan,\nThanks.\n\nBest,\nAvery"
+      }
+    ],
+    "text" : "Hi Rowan,\nThanks.\n\nBest,\nAvery"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Hi Rowan,\nThanks.",
+    "remainder" : "\nBest,\nAvery"
+  },
+  "searchText" : "Hi Rowan, Thanks. Best, Avery"
+}

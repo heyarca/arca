@@ -1,0 +1,231 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] "
+                  },
+                  {
+                    "intentRawValue" : 2,
+                    "intents" : [
+                      "stronglyEmphasized"
+                    ],
+                    "text" : "Reviewed"
+                  }
+                ],
+                "text" : "[x] Reviewed"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] **Reviewed**"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "intentRawValue" : 2,
+                "intents" : [
+                  "stronglyEmphasized"
+                ],
+                "text" : "Reviewed"
+              }
+            ],
+            "text" : "Reviewed"
+          },
+          "number" : 4,
+          "text" : "**Reviewed**"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[ ] "
+                  },
+                  {
+                    "link" : "https://example.test/draft",
+                    "text" : "Draft"
+                  }
+                ],
+                "text" : "[ ] Draft"
+              },
+              "kind" : "paragraph",
+              "text" : "[ ] [Draft](https://example.test/draft)"
+            }
+          ],
+          "checked" : false,
+          "inline" : {
+            "runs" : [
+              {
+                "link" : "https://example.test/draft",
+                "text" : "Draft"
+              }
+            ],
+            "text" : "Draft"
+          },
+          "number" : 5,
+          "text" : "[Draft](https://example.test/draft)"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Ordinary"
+                  }
+                ],
+                "text" : "Ordinary"
+              },
+              "kind" : "paragraph",
+              "text" : "Ordinary"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Ordinary"
+              }
+            ],
+            "text" : "Ordinary"
+          },
+          "number" : 6,
+          "text" : "Ordinary"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "intentRawValue" : 4,
+                    "intents" : [
+                      "code"
+                    ],
+                    "text" : "[x] code"
+                  }
+                ],
+                "text" : "[x] code"
+              },
+              "kind" : "paragraph",
+              "text" : "` [x] code `"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "intentRawValue" : 4,
+                "intents" : [
+                  "code"
+                ],
+                "text" : "[x] code"
+              }
+            ],
+            "text" : "[x] code"
+          },
+          "number" : 7,
+          "text" : "` [x] code `"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 4
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "4. ☑ "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Reviewed"
+      },
+      {
+        "text" : " 5. ☐ "
+      },
+      {
+        "link" : "https://example.test/draft",
+        "text" : "Draft"
+      },
+      {
+        "text" : " 6. Ordinary 7. "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "[x] code"
+      }
+    ],
+    "text" : "4. ☑ Reviewed 5. ☐ Draft 6. Ordinary 7. [x] code"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "4. ☑ "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Reviewed"
+      },
+      {
+        "text" : " 5. ☐ Draft 6. Ordinary 7. "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "[x] code"
+      }
+    ],
+    "text" : "4. ☑ Reviewed 5. ☐ Draft 6. Ordinary 7. [x] code"
+  },
+  "id" : "t088-ordered-task-list-keeps-numbers-state-and-formatting",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "4. [x] "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Reviewed"
+      },
+      {
+        "text" : "\n5. [ ] "
+      },
+      {
+        "link" : "https://example.test/draft",
+        "text" : "Draft"
+      },
+      {
+        "text" : "\n6. Ordinary\n7. "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "[x] code"
+      }
+    ],
+    "text" : "4. [x] Reviewed\n5. [ ] Draft\n6. Ordinary\n7. [x] code"
+  },
+  "searchText" : "4. ☑ Reviewed 5. ☐ Draft 6. Ordinary 7. [x] code"
+}

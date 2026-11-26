@@ -1,0 +1,97 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "지역",
+        "추천"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "지역"
+            }
+          ],
+          "text" : "지역"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "추천"
+            }
+          ],
+          "text" : "추천"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "풀밭",
+          "[산책길](https://example.test/internal-target)"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "풀밭"
+              }
+            ],
+            "text" : "풀밭"
+          },
+          {
+            "runs" : [
+              {
+                "link" : "https://example.test/internal-target",
+                "text" : "산책길"
+              }
+            ],
+            "text" : "산책길"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "지역 추천 풀밭 "
+      },
+      {
+        "link" : "https://example.test/internal-target",
+        "text" : "산책길"
+      }
+    ],
+    "text" : "지역 추천 풀밭 산책길"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "지역 추천 풀밭 산책길"
+      }
+    ],
+    "text" : "지역 추천 풀밭 산책길"
+  },
+  "id" : "t174-table-search-matches-cell-labels-but-not-markup-or-destinations",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| 지역 | 추천 |\n| --- | --- |\n| 풀밭 | "
+      },
+      {
+        "link" : "https://example.test/internal-target",
+        "text" : "산책길"
+      },
+      {
+        "text" : " |"
+      }
+    ],
+    "text" : "| 지역 | 추천 |\n| --- | --- |\n| 풀밭 | 산책길 |"
+  },
+  "searchText" : "지역 추천 풀밭 산책길"
+}

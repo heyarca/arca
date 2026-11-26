@@ -1,0 +1,114 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "\"가상 기록\""
+          },
+          {
+            "text" : "는 "
+          },
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "**코드.**은"
+          },
+          {
+            "text" : "과 \\(a_b * c\\)"
+          }
+        ],
+        "text" : "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)"
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상 기록\"**는 `**코드.**은`과 \\(a_b * c\\)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**코드.**은"
+      },
+      {
+        "text" : "과 \\(a_b * c\\)"
+      }
+    ],
+    "text" : "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**코드.**은"
+      },
+      {
+        "text" : "과 \\(a_b * c\\)"
+      }
+    ],
+    "text" : "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)"
+  },
+  "id" : "t166-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**코드.**은"
+      },
+      {
+        "text" : "과 \\(a_b * c\\)"
+      }
+    ],
+    "text" : "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상 기록\"**는 `**코드.**은`과 \\(a_b * c\\)",
+    "remainder" : ""
+  },
+  "searchText" : "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)"
+}

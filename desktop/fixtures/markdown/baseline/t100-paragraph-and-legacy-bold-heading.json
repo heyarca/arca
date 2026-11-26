@@ -1,0 +1,78 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "one\ntwo"
+          }
+        ],
+        "text" : "one\ntwo"
+      },
+      "kind" : "paragraph",
+      "text" : "one\ntwo"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "three"
+          }
+        ],
+        "text" : "three"
+      },
+      "kind" : "paragraph",
+      "text" : "three"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Label"
+          }
+        ],
+        "text" : "Label"
+      },
+      "kind" : "heading",
+      "level" : 3,
+      "text" : "Label"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "one two three Label"
+      }
+    ],
+    "text" : "one two three Label"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "one two three Label"
+      }
+    ],
+    "text" : "one two three Label"
+  },
+  "id" : "t100-paragraph-and-legacy-bold-heading",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "one\ntwo\n\nthree\n\n"
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Label"
+      }
+    ],
+    "text" : "one\ntwo\n\nthree\n\nLabel"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "one\ntwo",
+    "remainder" : "\nthree\n\n**Label**"
+  },
+  "searchText" : "one two three Label"
+}

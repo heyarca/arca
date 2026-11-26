@@ -1,0 +1,102 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "<span title=\"**예시.**은\">"
+          },
+          {
+            "text" : "literal"
+          },
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "</span>"
+          }
+        ],
+        "text" : "<span title=\"**예시.**은\">literal</span>"
+      },
+      "kind" : "paragraph",
+      "text" : "<span title=\"**예시.**은\">literal</span>"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<span title=\"**예시.**은\">"
+      },
+      {
+        "text" : "literal"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</span>"
+      }
+    ],
+    "text" : "<span title=\"**예시.**은\">literal</span>"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<span title=\"**예시.**은\">"
+      },
+      {
+        "text" : "literal"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</span>"
+      }
+    ],
+    "text" : "<span title=\"**예시.**은\">literal</span>"
+  },
+  "id" : "t086-normalization-does-not-mutate-link-destinations-or-html",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<span title=\"**예시.**은\">"
+      },
+      {
+        "text" : "literal"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</span>"
+      }
+    ],
+    "text" : "<span title=\"**예시.**은\">literal</span>"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "<span title=\"**예시.**은\">literal</span>",
+    "remainder" : ""
+  },
+  "searchText" : "<span title=\"**예시.**은\">literal</span>"
+}

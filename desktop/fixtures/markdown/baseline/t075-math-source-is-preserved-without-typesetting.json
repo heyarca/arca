@@ -1,0 +1,34 @@
+{
+  "blocks" : [
+    {
+      "kind" : "literal",
+      "text" : "$$a_b * unfinished"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "$$a_b * unfinished"
+      }
+    ],
+    "text" : "$$a_b * unfinished"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "$$a_b * unfinished"
+      }
+    ],
+    "text" : "$$a_b * unfinished"
+  },
+  "id" : "t075-math-source-is-preserved-without-typesetting",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "$$a_b * unfinished"
+      }
+    ],
+    "text" : "$$a_b * unfinished"
+  },
+  "searchText" : "$$a_b * unfinished"
+}

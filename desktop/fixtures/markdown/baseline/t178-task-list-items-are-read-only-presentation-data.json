@@ -1,0 +1,50 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "[ ] pending"
+          }
+        ],
+        "text" : "[ ] pending"
+      },
+      "kind" : "paragraph",
+      "text" : "[ ] pending"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "[ ] pending"
+      }
+    ],
+    "text" : "[ ] pending"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "[ ] pending"
+      }
+    ],
+    "text" : "[ ] pending"
+  },
+  "id" : "t178-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "[ ] pending"
+      }
+    ],
+    "text" : "[ ] pending"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[ ] pending",
+    "remainder" : ""
+  },
+  "searchText" : "[ ] pending",
+  "taskListItem" : {
+    "checked" : false,
+    "text" : "pending"
+  }
+}

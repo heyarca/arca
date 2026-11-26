@@ -1,0 +1,79 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "link" : "https://example.test",
+            "text" : "web"
+          },
+          {
+            "text" : " "
+          },
+          {
+            "link" : "mailto:hello@example.test",
+            "text" : "mail"
+          },
+          {
+            "text" : " bad local data image"
+          }
+        ],
+        "text" : "web mail bad local data image"
+      },
+      "kind" : "paragraph",
+      "text" : "[web](https://example.test) [mail](mailto:hello@example.test) [bad](javascript:alert) [local](file:///tmp/example) [data](data:text/plain,hello) ![image](https://example.test/image.png)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "link" : "https://example.test",
+        "text" : "web"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "link" : "mailto:hello@example.test",
+        "text" : "mail"
+      },
+      {
+        "text" : " bad local data image"
+      }
+    ],
+    "text" : "web mail bad local data image"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "web mail bad local data image"
+      }
+    ],
+    "text" : "web mail bad local data image"
+  },
+  "id" : "t087-only-safe-links-and-no-remote-image-attributes",
+  "inline" : {
+    "runs" : [
+      {
+        "link" : "https://example.test",
+        "text" : "web"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "link" : "mailto:hello@example.test",
+        "text" : "mail"
+      },
+      {
+        "text" : " bad local data image"
+      }
+    ],
+    "text" : "web mail bad local data image"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[web](https://example.test) [mail](mailto:hello@example.test) [bad](javascript:alert) [local](file:///tmp/example) [data](data:text/plain,hello) ![image](https://example.test/image.png)",
+    "remainder" : ""
+  },
+  "searchText" : "web mail bad local data image"
+}

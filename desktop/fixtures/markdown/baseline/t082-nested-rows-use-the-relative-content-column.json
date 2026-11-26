@@ -1,0 +1,85 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "   padded item"
+                  }
+                ],
+                "text" : "   padded item"
+              },
+              "kind" : "paragraph",
+              "text" : "   padded item"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "   padded item"
+              }
+            ],
+            "text" : "   padded item"
+          },
+          "text" : "   padded item"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "ordinary"
+                  }
+                ],
+                "text" : "ordinary"
+              },
+              "kind" : "paragraph",
+              "text" : "ordinary"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "ordinary"
+              }
+            ],
+            "text" : "ordinary"
+          },
+          "text" : "ordinary"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "•    padded item • ordinary"
+      }
+    ],
+    "text" : "•    padded item • ordinary"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "•    padded item • ordinary"
+      }
+    ],
+    "text" : "•    padded item • ordinary"
+  },
+  "id" : "t082-nested-rows-use-the-relative-content-column",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "-    padded item\n- ordinary"
+      }
+    ],
+    "text" : "-    padded item\n- ordinary"
+  },
+  "searchText" : "•    padded item • ordinary"
+}

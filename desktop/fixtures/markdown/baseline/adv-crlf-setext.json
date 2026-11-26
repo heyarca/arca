@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "One\nTwo\n---\n\nAfter"
+          }
+        ],
+        "text" : "One\nTwo\n---\n\nAfter"
+      },
+      "kind" : "paragraph",
+      "text" : "One\r\nTwo\r\n---\r\n\r\nAfter"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "One\n Two\n ---\n \n After"
+      }
+    ],
+    "text" : "One\n Two\n ---\n \n After"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "One\n Two\n ---\n \n After"
+      }
+    ],
+    "text" : "One\n Two\n ---\n \n After"
+  },
+  "id" : "adv-crlf-setext",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "One\nTwo\n---\n\nAfter"
+      }
+    ],
+    "text" : "One\nTwo\n---\n\nAfter"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "One\r\nTwo\r\n---\r\n\r\nAfter",
+    "remainder" : ""
+  },
+  "searchText" : "One\n Two\n ---\n \n After"
+}

@@ -1,0 +1,114 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "\\(code\\)"
+          },
+          {
+            "text" : " "
+          },
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "after."
+          },
+          {
+            "text" : "은"
+          }
+        ],
+        "text" : "\\(code\\) after.은"
+      },
+      "kind" : "paragraph",
+      "text" : "`\\(code\\)` **after.**은"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "\\(code\\)"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "after."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "\\(code\\) after.은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "\\(code\\)"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "after."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "\\(code\\) after.은"
+  },
+  "id" : "t077-math-source-is-preserved-without-typesetting",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "\\(code\\)"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "after."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "\\(code\\) after.은"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "`\\(code\\)` **after.**은",
+    "remainder" : ""
+  },
+  "searchText" : "\\(code\\) after.은"
+}

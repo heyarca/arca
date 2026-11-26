@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "**예시.**은"
+          }
+        ],
+        "text" : "**예시.**은"
+      },
+      "kind" : "paragraph",
+      "text" : "\\*\\*예시.\\*\\*은"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "**예시.**은"
+      }
+    ],
+    "text" : "**예시.**은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "**예시.**은"
+      }
+    ],
+    "text" : "**예시.**은"
+  },
+  "id" : "t019-code-and-escapes-are-not-repaired",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "**예시.**은"
+      }
+    ],
+    "text" : "**예시.**은"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "\\*\\*예시.\\*\\*은",
+    "remainder" : ""
+  },
+  "searchText" : "**예시.**은"
+}

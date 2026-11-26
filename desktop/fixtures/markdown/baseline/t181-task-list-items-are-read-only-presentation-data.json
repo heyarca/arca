@@ -1,0 +1,62 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "[x] code"
+          }
+        ],
+        "text" : "[x] code"
+      },
+      "kind" : "paragraph",
+      "text" : "`[x] code`"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "[x] code"
+      }
+    ],
+    "text" : "[x] code"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "[x] code"
+      }
+    ],
+    "text" : "[x] code"
+  },
+  "id" : "t181-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "[x] code"
+      }
+    ],
+    "text" : "[x] code"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "`[x] code`",
+    "remainder" : ""
+  },
+  "searchText" : "[x] code"
+}

@@ -1,0 +1,52 @@
+{
+  "blocks" : [
+    {
+      "code" : "    **예시.**은\n\tprint(1)",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    **예시.**은\n\tprint(1)"
+      }
+    ],
+    "text" : "    **예시.**은\n\tprint(1)"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    **예시.**은\n\tprint(1)"
+      }
+    ],
+    "text" : "    **예시.**은\n\tprint(1)"
+  },
+  "id" : "t040-indented-code-retains-source-whitespace",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "    "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은\n\tprint(1)"
+      }
+    ],
+    "text" : "    예시.은\n\tprint(1)"
+  },
+  "searchText" : "    **예시.**은\n\tprint(1)"
+}

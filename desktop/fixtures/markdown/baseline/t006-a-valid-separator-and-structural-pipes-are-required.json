@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "a|b"
+          },
+          {
+            "text" : "\n| --- |"
+          }
+        ],
+        "text" : "a|b\n| --- |"
+      },
+      "kind" : "paragraph",
+      "text" : "`a|b`\n| --- |"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a|b"
+      },
+      {
+        "text" : " | --- |"
+      }
+    ],
+    "text" : "a|b | --- |"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a|b"
+      },
+      {
+        "text" : " | --- |"
+      }
+    ],
+    "text" : "a|b | --- |"
+  },
+  "id" : "t006-a-valid-separator-and-structural-pipes-are-required",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a|b"
+      },
+      {
+        "text" : "\n| --- |"
+      }
+    ],
+    "text" : "a|b\n| --- |"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "`a|b`\n| --- |",
+    "remainder" : ""
+  },
+  "searchText" : "a|b | --- |"
+}

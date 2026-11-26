@@ -1,0 +1,55 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "One\nTwo"
+          }
+        ],
+        "text" : "One\nTwo"
+      },
+      "kind" : "heading",
+      "level" : 2,
+      "text" : "One\nTwo"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "After"
+          }
+        ],
+        "text" : "After"
+      },
+      "kind" : "paragraph",
+      "text" : "After"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "One\nTwo After"
+      }
+    ],
+    "text" : "One\nTwo After"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "One\nTwo After"
+      }
+    ],
+    "text" : "One\nTwo After"
+  },
+  "id" : "probe-adversarial-setext",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "One\nTwo\n---\n\nAfter"
+      }
+    ],
+    "text" : "One\nTwo\n---\n\nAfter"
+  },
+  "searchText" : "One\nTwo After"
+}

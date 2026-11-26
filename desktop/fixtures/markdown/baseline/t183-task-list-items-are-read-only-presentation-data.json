@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "code" : "- [x] code",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] code"
+      }
+    ],
+    "text" : "- [x] code"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] code"
+      }
+    ],
+    "text" : "- [x] code"
+  },
+  "id" : "t183-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] code"
+      }
+    ],
+    "text" : "- [x] code"
+  },
+  "searchText" : "- [x] code"
+}

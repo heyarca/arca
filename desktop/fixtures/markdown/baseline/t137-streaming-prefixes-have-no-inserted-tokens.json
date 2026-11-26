@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "**\"가상 기"
+          }
+        ],
+        "text" : "**\"가상 기"
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상 기"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "**\"가상 기"
+      }
+    ],
+    "text" : "**\"가상 기"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "**\"가상 기"
+      }
+    ],
+    "text" : "**\"가상 기"
+  },
+  "id" : "t137-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "**\"가상 기"
+      }
+    ],
+    "text" : "**\"가상 기"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상 기",
+    "remainder" : ""
+  },
+  "searchText" : "**\"가상 기"
+}

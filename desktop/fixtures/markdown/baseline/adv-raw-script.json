@@ -1,0 +1,243 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "<script>"
+          },
+          {
+            "text" : "void 0"
+          },
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "</script>"
+          }
+        ],
+        "text" : "<script>void 0</script>"
+      },
+      "kind" : "paragraph",
+      "text" : "<script>void 0</script>"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Inline "
+          },
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "<b>"
+          },
+          {
+            "text" : "mark"
+          },
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "</b>"
+          },
+          {
+            "text" : " and "
+          },
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "<img src=x onerror=\"void 0\">"
+          },
+          {
+            "text" : "."
+          }
+        ],
+        "text" : "Inline <b>mark</b> and <img src=x onerror=\"void 0\">."
+      },
+      "kind" : "paragraph",
+      "text" : "Inline <b>mark</b> and <img src=x onerror=\"void 0\">."
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<script>"
+      },
+      {
+        "text" : "void 0"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</script>"
+      },
+      {
+        "text" : " Inline "
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<b>"
+      },
+      {
+        "text" : "mark"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</b>"
+      },
+      {
+        "text" : " and "
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<img src=x onerror=\"void 0\">"
+      },
+      {
+        "text" : "."
+      }
+    ],
+    "text" : "<script>void 0</script> Inline <b>mark</b> and <img src=x onerror=\"void 0\">."
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<script>"
+      },
+      {
+        "text" : "void 0"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</script>"
+      },
+      {
+        "text" : " Inline "
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<b>"
+      },
+      {
+        "text" : "mark"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</b>"
+      },
+      {
+        "text" : " and "
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<img src=x onerror=\"void 0\">"
+      },
+      {
+        "text" : "."
+      }
+    ],
+    "text" : "<script>void 0</script> Inline <b>mark</b> and <img src=x onerror=\"void 0\">."
+  },
+  "id" : "adv-raw-script",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<script>"
+      },
+      {
+        "text" : "void 0"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</script>"
+      },
+      {
+        "text" : "\n\nInline "
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<b>"
+      },
+      {
+        "text" : "mark"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</b>"
+      },
+      {
+        "text" : " and "
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<img src=x onerror=\"void 0\">"
+      },
+      {
+        "text" : "."
+      }
+    ],
+    "text" : "<script>void 0</script>\n\nInline <b>mark</b> and <img src=x onerror=\"void 0\">."
+  },
+  "leadingParagraph" : {
+    "paragraph" : "<script>void 0</script>",
+    "remainder" : "\nInline <b>mark</b> and <img src=x onerror=\"void 0\">."
+  },
+  "searchText" : "<script>void 0</script> Inline <b>mark</b> and <img src=x onerror=\"void 0\">."
+}

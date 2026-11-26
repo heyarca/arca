@@ -1,0 +1,71 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Intro\nwrapped"
+          }
+        ],
+        "text" : "Intro\nwrapped"
+      },
+      "kind" : "paragraph",
+      "text" : "Intro\nwrapped"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Outline"
+          }
+        ],
+        "text" : "Outline"
+      },
+      "kind" : "heading",
+      "level" : 2,
+      "text" : "Outline"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "After"
+          }
+        ],
+        "text" : "After"
+      },
+      "kind" : "paragraph",
+      "text" : "After"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Intro wrapped Outline After"
+      }
+    ],
+    "text" : "Intro wrapped Outline After"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Intro wrapped Outline After"
+      }
+    ],
+    "text" : "Intro wrapped Outline After"
+  },
+  "id" : "t118-setext-heading-does-not-break-leading-paragraph-split",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Intro\nwrapped\n\nOutline\n---\n\nAfter"
+      }
+    ],
+    "text" : "Intro\nwrapped\n\nOutline\n---\n\nAfter"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Intro\nwrapped",
+    "remainder" : "\nOutline\n---\n\nAfter"
+  },
+  "searchText" : "Intro wrapped Outline After"
+}

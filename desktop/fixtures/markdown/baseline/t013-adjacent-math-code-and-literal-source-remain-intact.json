@@ -1,0 +1,70 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "link" : "https://example.test",
+                    "text" : "formula $x$"
+                  }
+                ],
+                "text" : "formula $x$"
+              },
+              "kind" : "paragraph",
+              "text" : "[formula $x$](https://example.test)"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "link" : "https://example.test",
+                "text" : "formula $x$"
+              }
+            ],
+            "text" : "formula $x$"
+          },
+          "text" : "[formula $x$](https://example.test)"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "• "
+      },
+      {
+        "link" : "https://example.test",
+        "text" : "formula $x$"
+      }
+    ],
+    "text" : "• formula $x$"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "• formula $x$"
+      }
+    ],
+    "text" : "• formula $x$"
+  },
+  "id" : "t013-adjacent-math-code-and-literal-source-remain-intact",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- "
+      },
+      {
+        "link" : "https://example.test",
+        "text" : "formula $x$"
+      }
+    ],
+    "text" : "- formula $x$"
+  },
+  "searchText" : "• formula $x$"
+}

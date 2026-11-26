@@ -1,0 +1,49 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "link" : "https://example.test",
+            "text" : "formula \\(a_b\\)"
+          }
+        ],
+        "text" : "formula \\(a_b\\)"
+      },
+      "kind" : "paragraph",
+      "text" : "[formula \\(a_b\\)](https://example.test)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "link" : "https://example.test",
+        "text" : "formula \\(a_b\\)"
+      }
+    ],
+    "text" : "formula \\(a_b\\)"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "formula \\(a_b\\)"
+      }
+    ],
+    "text" : "formula \\(a_b\\)"
+  },
+  "id" : "t068-math-preserves-surrounding-emphasis-and-link-context",
+  "inline" : {
+    "runs" : [
+      {
+        "link" : "https://example.test",
+        "text" : "formula \\(a_b\\)"
+      }
+    ],
+    "text" : "formula \\(a_b\\)"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[formula \\(a_b\\)](https://example.test)",
+    "remainder" : ""
+  },
+  "searchText" : "formula \\(a_b\\)"
+}

@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "relative tabs case doc"
+          }
+        ],
+        "text" : "relative tabs case doc"
+      },
+      "kind" : "paragraph",
+      "text" : "[relative](//example.test) [tabs](java&#x09;script:alert) [case](JaVaScRiPt:alert) [doc](arca://wiki/synthetic)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "relative tabs case doc"
+      }
+    ],
+    "text" : "relative tabs case doc"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "relative tabs case doc"
+      }
+    ],
+    "text" : "relative tabs case doc"
+  },
+  "id" : "adv-protocol-relative-and-control",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "relative tabs case doc"
+      }
+    ],
+    "text" : "relative tabs case doc"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[relative](//example.test) [tabs](java&#x09;script:alert) [case](JaVaScRiPt:alert) [doc](arca://wiki/synthetic)",
+    "remainder" : ""
+  },
+  "searchText" : "relative tabs case doc"
+}

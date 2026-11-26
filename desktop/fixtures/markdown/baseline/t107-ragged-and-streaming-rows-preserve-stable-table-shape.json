@@ -1,0 +1,76 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "항목",
+        "안내"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "항목"
+            }
+          ],
+          "text" : "항목"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "안내"
+            }
+          ],
+          "text" : "안내"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "산책"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "산책"
+              }
+            ],
+            "text" : "산책"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "항목 안내 산책"
+      }
+    ],
+    "text" : "항목 안내 산책"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "항목 안내 산책"
+      }
+    ],
+    "text" : "항목 안내 산책"
+  },
+  "id" : "t107-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : " | 항목 | 안내 |\n | --- | --- |\n| 산책"
+      }
+    ],
+    "text" : " | 항목 | 안내 |\n | --- | --- |\n| 산책"
+  },
+  "searchText" : "항목 안내 산책"
+}

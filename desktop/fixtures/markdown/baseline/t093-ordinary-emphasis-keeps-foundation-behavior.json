@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "plain text"
+          }
+        ],
+        "text" : "plain text"
+      },
+      "kind" : "paragraph",
+      "text" : "plain text"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "plain text"
+      }
+    ],
+    "text" : "plain text"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "plain text"
+      }
+    ],
+    "text" : "plain text"
+  },
+  "id" : "t093-ordinary-emphasis-keeps-foundation-behavior",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "plain text"
+      }
+    ],
+    "text" : "plain text"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "plain text",
+    "remainder" : ""
+  },
+  "searchText" : "plain text"
+}

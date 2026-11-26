@@ -1,0 +1,73 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "H"
+          }
+        ],
+        "text" : "H"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "H"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "a"
+                  }
+                ],
+                "text" : "a"
+              },
+              "kind" : "paragraph",
+              "text" : "a"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "a"
+              }
+            ],
+            "text" : "a"
+          },
+          "text" : "a"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "H • a"
+      }
+    ],
+    "text" : "H • a"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "H • a"
+      }
+    ],
+    "text" : "H • a"
+  },
+  "id" : "probe-heading-list",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "# H\n\n- a\n"
+      }
+    ],
+    "text" : "# H\n\n- a\n"
+  },
+  "searchText" : "H • a"
+}

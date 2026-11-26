@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "warmup"
+          }
+        ],
+        "text" : "warmup"
+      },
+      "kind" : "paragraph",
+      "text" : "warmup"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "warmup"
+      }
+    ],
+    "text" : "warmup"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "warmup"
+      }
+    ],
+    "text" : "warmup"
+  },
+  "id" : "t055-long-ordinary-tokens-do-not-rescan-every-suffix",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "warmup"
+      }
+    ],
+    "text" : "warmup"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "warmup",
+    "remainder" : ""
+  },
+  "searchText" : "warmup"
+}

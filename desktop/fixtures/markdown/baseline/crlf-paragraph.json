@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "line\nline"
+          }
+        ],
+        "text" : "line\nline"
+      },
+      "kind" : "paragraph",
+      "text" : "line\r\nline"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "line\n line"
+      }
+    ],
+    "text" : "line\n line"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "line\n line"
+      }
+    ],
+    "text" : "line\n line"
+  },
+  "id" : "crlf-paragraph",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "line\nline"
+      }
+    ],
+    "text" : "line\nline"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "line\r\nline",
+    "remainder" : ""
+  },
+  "searchText" : "line\n line"
+}
