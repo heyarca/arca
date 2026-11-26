@@ -1,0 +1,81 @@
+import { useEffect, useState } from "react";
+import type { DesktopData, CloudState } from "../data/contract";
+import type { useSignIn } from "../data/useSignIn";
+import { Icon } from "../components/Icon";
+import { useLanguage } from "../strings/language";
+import type { StringKey } from "../strings/catalog";
+
+const statusLabels = {
+  loading: "loading", starting: "opening", waiting: "signInWaiting", saving: "connecting",
+  cancelled: "signInCancelled", expired: "signInExpired", error: "signInError", linked: "linked",
+  accountChanged: "accountChanged",
+} satisfies Record<string, StringKey>;
+
+export function Account({ signIn, data }: { signIn: ReturnType<typeof useSignIn>; data: DesktopData }) {
+  const { t } = useLanguage();
+  const { state } = signIn;
+  const status = state.status === "idle" ? null : t(statusLabels[state.status]);
+  return (
+    <section className="card account-card">
+      <div className="card-heading"><Icon name="profile" /><h2>{t("account")}</h2></div>
+      {state.status === "linked" ? (
+        <div className="account-identity">
+          <p className="badge"><Icon name="check" />{t("linked")}</p>
+          <dl className="metadata">
+            <dt>{t("loggedInAs")}</dt><dd>{state.identity.email}</dd>
+          </dl>
+          <CloudEnrollment key={JSON.stringify([state.identity.userId, state.identity.organizationId])} data={data} />
+          <div className="actions"><button type="button" className="button" onClick={signIn.signOut}>{t("signOut")}</button></div>
+        </div>
+      ) : (
+        <>
+          {status && <p role={state.status === "error" || state.status === "accountChanged" ? "alert" : "status"}>{status}</p>}
+          <div className="actions">
+            {state.status === "waiting" ? (
+              <>
+                <button type="button" className="button primary" onClick={signIn.check}>{t("checkAgain")}</button>
+                <button type="button" className="button" onClick={signIn.cancel}>{t("cancel")}</button>
+              </>
+            ) : state.status === "accountChanged" ? (
+              <button type="button" className="button" onClick={signIn.signOut}>{t("signOut")}</button>
+            ) : (
+              <button type="button" className="button primary" onClick={signIn.start}
+                disabled={state.status === "loading" || state.status === "starting" || state.status === "saving"}>{t("signIn")}</button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CloudEnrollment({ data }: { data: DesktopData }) {
+  const { t } = useLanguage();
+  const [state, setState] = useState<CloudState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void data.getCloudState().then((next) => { if (current) setState(next); }, () => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [data]);
+
+  async function enroll() {
+    setBusy(true);
+    setFailed(false);
+    try { setState(await data.enrollCloud()); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div className="cloud-control">
+      {failed && <p role="alert">{t("cloudError")}</p>}
+      {state === "enrolled" ? <p role="status">{t("cloudEnrolled")}</p> : (
+        <button type="button" className="button" onClick={enroll} disabled={busy || (state === null && !failed)}>
+          {t("useCloud")}
+        </button>
+      )}
+    </div>
+  );
+}
