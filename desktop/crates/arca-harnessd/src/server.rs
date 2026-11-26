@@ -2,19 +2,20 @@
 //! serve until SIGTERM or SIGINT. axum's graceful shutdown lets in-flight requests finish
 //! before the process exits.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::executor::ActionExecutor;
 use arca_harness::orchestrator::OrchestratorPort;
-use arca_harness_api::{Authenticator, HarnessService};
+use arca_harness::policy::ProjectPolicy;
+use arca_harness_api::{Authenticator, HarnessService, UserId};
 use arca_harness_http::router;
 use tokio::net::TcpListener;
 
 use crate::Error;
 use crate::config::DaemonConfig;
+use crate::policy::ConfigProjectPolicy;
 
 /// Binds the config address and serves until shutdown.
 pub async fn run_with(
@@ -24,14 +25,7 @@ pub async fn run_with(
     authenticator: Arc<dyn Authenticator>,
 ) -> Result<(), Error> {
     let listener = bind_listener(&config).await?;
-    serve_with(
-        &config.database_path,
-        listener,
-        orchestrator,
-        executor,
-        authenticator,
-    )
-    .await
+    serve_with(&config, listener, orchestrator, executor, authenticator).await
 }
 
 pub async fn bind_listener(config: &DaemonConfig) -> Result<TcpListener, Error> {
@@ -39,17 +33,27 @@ pub async fn bind_listener(config: &DaemonConfig) -> Result<TcpListener, Error> 
     Ok(listener)
 }
 
-/// Opens the core on `database_path` and serves the bound listener. Exposed for callers
-/// that need to construct the orchestrator against the running core.
+/// Opens the core on the config database with the policy built from the configured user
+/// and projects, and serves the bound listener.
 pub async fn serve_with(
-    database_path: &Path,
+    config: &DaemonConfig,
     listener: TcpListener,
     orchestrator: Arc<dyn OrchestratorPort>,
     executor: Arc<dyn ActionExecutor>,
     authenticator: Arc<dyn Authenticator>,
 ) -> Result<(), Error> {
-    let core =
-        HarnessCore::open(database_path, orchestrator, executor, Arc::new(SystemClock)).await?;
+    let policy: Arc<dyn ProjectPolicy> = Arc::new(ConfigProjectPolicy::new(
+        UserId(config.user_id.clone()),
+        config.projects.clone(),
+    ));
+    let core = HarnessCore::open(
+        &config.database_path,
+        orchestrator,
+        executor,
+        Arc::new(SystemClock),
+        policy,
+    )
+    .await?;
     serve_core(listener, core, authenticator).await
 }
 
