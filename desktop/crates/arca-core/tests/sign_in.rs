@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use arca_core::{
     arca::{AccountIdentity, AccountStats, ArcaClient, ArcaEndpoint, ArcaError, ArcaServerClient},
@@ -14,8 +20,11 @@ use wiremock::{
     matchers::{header, method, path},
 };
 
+const PROFILE: &str = "fixture-profile";
 const DEVICE: &str = "fixture-device";
 const TOKEN: &str = "d1.fixture-device.fixture-signature";
+const NEXT_DEVICE: &str = "other-device";
+const NEXT_TOKEN: &str = "d1.other-device.other-signature";
 const MINT: &str = "/api/arca/device";
 const ME: &str = "/api/arca/me";
 
@@ -31,10 +40,43 @@ async fn mock_mint(server: &MockServer, count: u64) {
         .await;
 }
 
+async fn mock_two_devices(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path(MINT))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"deviceId": DEVICE, "token": TOKEN})),
+        )
+        .up_to_n_times(1)
+        .expect(1)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(MINT))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"deviceId": NEXT_DEVICE, "token": NEXT_TOKEN})),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
 fn whoami() -> MockBuilder {
+    whoami_with(TOKEN)
+}
+
+fn whoami_with(token: &str) -> MockBuilder {
     Mock::given(method("GET"))
         .and(path(ME))
-        .and(header("x-arca-device", TOKEN))
+        .and(header("x-arca-device", token))
+}
+
+fn next_owner() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "linked": true, "deviceId": NEXT_DEVICE, "userId": "other-user",
+        "organizationId": "other-org", "email": "other@example.test"
+    }))
 }
 
 fn linked_response() -> ResponseTemplate {
@@ -64,12 +106,20 @@ fn expected_linked() -> SignInState {
     }
 }
 
+fn origin(server: &MockServer) -> String {
+    format!("http://localhost:{}", server.address().port())
+}
+
 fn with_client(server: &MockServer) -> Arc<ArcaClient> {
-    Arc::new(ArcaClient::new(&server.uri()).unwrap())
+    Arc::new(ArcaClient::new(&origin(server)).unwrap())
 }
 
 fn sign_in(server: &MockServer) -> SignIn {
-    SignIn::new(with_client(server), Arc::new(MemorySecretStore::default()))
+    SignIn::new(
+        PROFILE,
+        with_client(server),
+        Arc::new(MemorySecretStore::default()),
+    )
 }
 
 #[tokio::test]
@@ -78,16 +128,17 @@ async fn browser_uses_device_flow_and_status_supplies_the_account() {
     mock_mint(&server, 1).await;
     whoami()
         .respond_with(linked_response())
-        .expect(2)
+        .expect(3)
         .mount(&server)
         .await;
     let client = with_client(&server);
     let secrets = Arc::new(MemorySecretStore::default());
-    let flow = SignIn::new(client.clone(), secrets.clone());
+    let flow = SignIn::new(PROFILE, client.clone(), secrets.clone());
 
     assert_eq!(flow.restore().await.unwrap(), SignInState::Idle);
     let url = flow.start().await.unwrap().unwrap();
-    assert_eq!(url.origin().ascii_serialization(), server.uri());
+    let url = url.as_url();
+    assert_eq!(url.origin().ascii_serialization(), origin(&server));
     assert_eq!(url.path(), "/api/arca/auth/google");
     let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
     assert_eq!(query.get("flow").unwrap(), "device");
@@ -95,7 +146,7 @@ async fn browser_uses_device_flow_and_status_supplies_the_account() {
     assert_eq!(flow.state(), SignInState::Waiting);
     assert_eq!(flow.poll().await.unwrap(), expected_linked());
     // A new runtime trusts only the server's current answer, not cached identity.
-    let reopened = SignIn::new(client, secrets);
+    let reopened = SignIn::new(PROFILE, client, secrets);
     assert_eq!(reopened.restore().await.unwrap(), expected_linked());
     assert_eq!(reopened.restore().await.unwrap(), expected_linked());
     server.verify().await;
@@ -140,13 +191,13 @@ async fn cancel_ends_polling_without_persisting_credentials() {
         .await;
     let client = with_client(&server);
     let secrets = Arc::new(MemorySecretStore::default());
-    let flow = SignIn::new(client.clone(), secrets.clone());
+    let flow = SignIn::new(PROFILE, client.clone(), secrets.clone());
 
     flow.start().await.unwrap().unwrap();
     assert_eq!(flow.cancel(), SignInState::Cancelled);
     assert_eq!(flow.poll().await.unwrap(), SignInState::Cancelled);
     assert_eq!(flow.check_again().await.unwrap(), SignInState::Cancelled);
-    let reopened = SignIn::new(client, secrets);
+    let reopened = SignIn::new(PROFILE, client, secrets);
     assert_eq!(reopened.restore().await.unwrap(), SignInState::Idle);
     server.verify().await;
 }
@@ -161,6 +212,7 @@ async fn expiry_stops_automatic_and_manual_checks() {
         .mount(&server)
         .await;
     let flow = SignIn::with_lifetime(
+        PROFILE,
         with_client(&server),
         Arc::new(MemorySecretStore::default()),
         Duration::ZERO,
@@ -243,11 +295,15 @@ async fn rejected_device_proof_cannot_link_the_account() {
 
     for header_value in [Some(HeaderValue::from_static("d1.bad.bad")), None] {
         let client = ArcaClient::with_transport(
-            &server.uri(),
+            &origin(&server),
             RewriteProof(header_value, ReqwestTransport::new().unwrap()),
         )
         .unwrap();
-        let flow = SignIn::new(Arc::new(client), Arc::new(MemorySecretStore::default()));
+        let flow = SignIn::new(
+            PROFILE,
+            Arc::new(client),
+            Arc::new(MemorySecretStore::default()),
+        );
         flow.start().await.unwrap().unwrap();
         assert_eq!(
             flow.poll().await.unwrap_err(),
@@ -284,18 +340,20 @@ async fn mint_rejects_a_token_for_a_different_device() {
     server.verify().await;
 }
 
-struct DelayedMe {
+struct DelayOnce {
     transport: ReqwestTransport,
+    path: &'static str,
+    enabled: Arc<AtomicBool>,
     received: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
 }
 
 #[async_trait::async_trait]
-impl HttpTransport for DelayedMe {
+impl HttpTransport for DelayOnce {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        let is_me = request.url.path() == ME;
+        let hold = request.url.path() == self.path && self.enabled.swap(false, Ordering::SeqCst);
         let response = self.transport.send(request).await?;
-        if is_me {
+        if hold {
             self.received.notify_one();
             self.release.notified().await;
         }
@@ -303,44 +361,509 @@ impl HttpTransport for DelayedMe {
     }
 }
 
+struct Delay {
+    enabled: Arc<AtomicBool>,
+    received: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl Delay {
+    fn client(server: &MockServer, path: &'static str, enabled: bool) -> (Self, Arc<ArcaClient>) {
+        let gate = Self {
+            enabled: Arc::new(AtomicBool::new(enabled)),
+            received: Arc::default(),
+            release: Arc::default(),
+        };
+        let client = ArcaClient::with_transport(
+            &origin(server),
+            DelayOnce {
+                transport: ReqwestTransport::new().unwrap(),
+                path,
+                enabled: gate.enabled.clone(),
+                received: gate.received.clone(),
+                release: gate.release.clone(),
+            },
+        )
+        .unwrap();
+        (gate, Arc::new(client))
+    }
+
+    async fn reach(&self) {
+        tokio::time::timeout(Duration::from_secs(5), self.received.notified())
+            .await
+            .unwrap();
+    }
+}
+
+fn browser_token(url: &arca_core::arca::BrowserSignInUrl) -> String {
+    url.as_url()
+        .query_pairs()
+        .find(|(key, _)| key == "device")
+        .unwrap()
+        .1
+        .into_owned()
+}
+
 #[tokio::test]
-async fn late_response_cannot_link_a_restarted_attempt() {
+async fn cancel_abandons_the_proof_even_if_the_old_browser_claims_it() {
     let server = MockServer::start().await;
-    mock_mint(&server, 2).await;
+    mock_two_devices(&server).await;
     whoami()
         .respond_with(linked_response())
         .expect(1)
         .mount(&server)
         .await;
-    let received = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let client = Arc::new(
-        ArcaClient::with_transport(
-            &server.uri(),
-            DelayedMe {
-                transport: ReqwestTransport::new().unwrap(),
-                received: received.clone(),
-                release: release.clone(),
-            },
+    whoami_with(NEXT_TOKEN)
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"linked": false, "deviceId": NEXT_DEVICE})),
         )
-        .unwrap(),
-    );
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (gate, client) = Delay::client(&server, ME, true);
     let secrets = Arc::new(MemorySecretStore::default());
-    let flow = Arc::new(SignIn::new(client.clone(), secrets.clone()));
+    let flow = Arc::new(SignIn::new(PROFILE, client.clone(), secrets.clone()));
 
-    flow.start().await.unwrap().unwrap();
-    let pending = tokio::spawn({
+    assert_eq!(browser_token(&flow.start().await.unwrap().unwrap()), TOKEN);
+    let stale = tokio::spawn({
         let flow = flow.clone();
         async move { flow.poll().await }
     });
-    received.notified().await;
+    gate.reach().await;
     assert_eq!(flow.cancel(), SignInState::Cancelled);
-    flow.start().await.unwrap().unwrap();
-    release.notify_one();
-    assert_eq!(pending.await.unwrap().unwrap(), SignInState::Waiting);
     assert_eq!(
-        SignIn::new(client, secrets).restore().await.unwrap(),
+        browser_token(&flow.start().await.unwrap().unwrap()),
+        NEXT_TOKEN
+    );
+    gate.release.notify_one();
+    assert_eq!(stale.await.unwrap().unwrap(), SignInState::Waiting);
+    assert_eq!(flow.poll().await.unwrap(), SignInState::Waiting);
+    assert_eq!(
+        SignIn::new(PROFILE, client, secrets)
+            .restore()
+            .await
+            .unwrap(),
         SignInState::Idle
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn profile_switch_discards_reordered_completion_and_never_overwrites_another_profile() {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    whoami_with(NEXT_TOKEN)
+        .respond_with(next_owner())
+        .expect(2)
+        .mount(&server)
+        .await;
+    let (gate, client) = Delay::client(&server, ME, true);
+    let secrets = Arc::new(MemorySecretStore::default());
+    let a = Arc::new(SignIn::new("local-a", client.clone(), secrets.clone()));
+    let b = SignIn::new("local-b", client.clone(), secrets.clone());
+    a.start().await.unwrap().unwrap();
+    let late = tokio::spawn({
+        let a = a.clone();
+        async move { a.poll().await }
+    });
+    gate.reach().await;
+    a.deactivate();
+    assert_eq!(
+        browser_token(&b.start().await.unwrap().unwrap()),
+        NEXT_TOKEN
+    );
+    let linked_b = b.poll().await.unwrap();
+    assert!(
+        matches!(&linked_b, SignInState::Linked { identity } if identity.user_id == "other-user")
+    );
+    gate.release.notify_one();
+    assert_eq!(late.await.unwrap().unwrap(), SignInState::Cancelled);
+    assert!(a.start().await.unwrap().is_none());
+    assert_eq!(
+        SignIn::new("local-a", client.clone(), secrets.clone())
+            .restore()
+            .await
+            .unwrap(),
+        SignInState::Idle
+    );
+    assert_eq!(
+        SignIn::new("local-b", client, secrets)
+            .restore()
+            .await
+            .unwrap(),
+        linked_b
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn same_runtime_restore_clears_relinked_unlinked_unauthorized_and_unavailable_identity() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    let answers = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+        linked_response(),
+        ResponseTemplate::new(200).set_body_json(json!({
+            "linked": true, "deviceId": DEVICE, "userId": "different-user",
+            "organizationId": "different-org", "email": "different@example.test"
+        })),
+        linked_response(),
+        ResponseTemplate::new(200).set_body_json(json!({"linked": false, "deviceId": DEVICE})),
+        linked_response(),
+        ResponseTemplate::new(401),
+        linked_response(),
+    ])));
+    whoami()
+        .respond_with(move |_: &wiremock::Request| answers.lock().unwrap().pop_front().unwrap())
+        .expect(7)
+        .mount(&server)
+        .await;
+    let offline = Arc::new(AtomicBool::new(false));
+    let client = ArcaClient::with_transport(
+        &origin(&server),
+        OfflineTransport {
+            offline: offline.clone(),
+            transport: ReqwestTransport::new().unwrap(),
+        },
+    )
+    .unwrap();
+    let flow = SignIn::new(
+        PROFILE,
+        Arc::new(client),
+        Arc::new(MemorySecretStore::default()),
+    );
+    flow.start().await.unwrap().unwrap();
+    assert_eq!(flow.poll().await.unwrap(), expected_linked());
+
+    assert_eq!(flow.restore().await.unwrap_err(), ArcaError::AccountChanged);
+    assert_eq!(flow.state(), SignInState::Idle);
+    assert_eq!(flow.restore().await.unwrap(), expected_linked());
+    assert_eq!(flow.restore().await.unwrap(), SignInState::Idle);
+    assert_eq!(flow.restore().await.unwrap(), expected_linked());
+    assert_eq!(
+        flow.restore().await.unwrap_err(),
+        ArcaError::Server {
+            endpoint: ArcaEndpoint::Me,
+            status: 401
+        }
+    );
+    assert_eq!(flow.state(), SignInState::Idle);
+    assert_eq!(flow.restore().await.unwrap(), expected_linked());
+    offline.store(true, Ordering::SeqCst);
+    assert_eq!(
+        flow.restore().await.unwrap_err(),
+        ArcaError::from(HttpError::RequestFailed)
+    );
+    assert_eq!(flow.state(), SignInState::Idle);
+    server.verify().await;
+}
+
+struct OfflineTransport {
+    offline: Arc<AtomicBool>,
+    transport: ReqwestTransport,
+}
+
+#[async_trait::async_trait]
+impl HttpTransport for OfflineTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        if self.offline.load(Ordering::SeqCst) {
+            return Err(HttpError::RequestFailed);
+        }
+        self.transport.send(request).await
+    }
+}
+
+#[tokio::test]
+async fn restarting_a_bound_profile_cannot_accept_a_new_account() {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(1)
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    whoami()
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    whoami_with(NEXT_TOKEN)
+        .respond_with(next_owner())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = with_client(&server);
+    let secrets = Arc::new(MemorySecretStore::default());
+    let a = SignIn::new(PROFILE, client.clone(), secrets.clone());
+    a.start().await.unwrap().unwrap();
+    assert_eq!(a.poll().await.unwrap(), expected_linked());
+    let reopened = SignIn::new(PROFILE, client, secrets);
+    assert!(reopened.restore().await.is_err());
+    reopened.start().await.unwrap().unwrap();
+    assert_eq!(
+        reopened.poll().await.unwrap_err(),
+        ArcaError::AccountChanged
+    );
+    assert_eq!(reopened.state(), SignInState::Idle);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn dropping_mint_allows_immediate_restart() {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    let (gate, client) = Delay::client(&server, MINT, true);
+    let flow = Arc::new(SignIn::new(
+        PROFILE,
+        client,
+        Arc::new(MemorySecretStore::default()),
+    ));
+    let mint = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.start().await }
+    });
+    gate.reach().await;
+    mint.abort();
+    assert!(mint.await.unwrap_err().is_cancelled());
+    assert_eq!(flow.state(), SignInState::Idle);
+    assert_eq!(
+        browser_token(&flow.start().await.unwrap().unwrap()),
+        NEXT_TOKEN
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn dropping_poll_and_restore_releases_each_operation() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(4)
+        .mount(&server)
+        .await;
+    let (gate, client) = Delay::client(&server, ME, true);
+    let flow = Arc::new(SignIn::new(
+        PROFILE,
+        client,
+        Arc::new(MemorySecretStore::default()),
+    ));
+    flow.start().await.unwrap().unwrap();
+    let poll = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.poll().await }
+    });
+    gate.reach().await;
+    poll.abort();
+    assert!(poll.await.unwrap_err().is_cancelled());
+    assert_eq!(flow.poll().await.unwrap(), expected_linked());
+
+    gate.enabled.store(true, Ordering::SeqCst);
+    let restore = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.restore().await }
+    });
+    gate.reach().await;
+    assert_eq!(flow.state(), SignInState::Starting);
+    restore.abort();
+    assert!(restore.await.unwrap_err().is_cancelled());
+    assert_eq!(flow.state(), SignInState::Idle);
+    assert_eq!(flow.restore().await.unwrap(), expected_linked());
+    server.verify().await;
+}
+
+#[derive(Default)]
+struct BlockingStore {
+    store: MemorySecretStore,
+    read_gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<bool>>>,
+    write_gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<bool>>>,
+    entered: tokio::sync::Notify,
+}
+
+impl BlockingStore {
+    fn gate(&self, writing: bool) -> std::sync::mpsc::Sender<bool> {
+        let (send, recv) = std::sync::mpsc::channel();
+        let slot = if writing {
+            &self.write_gate
+        } else {
+            &self.read_gate
+        };
+        *slot.lock().unwrap() = Some(recv);
+        send
+    }
+
+    fn wait_for_release(&self, writing: bool) -> Result<(), arca_core::secrets::SecretStoreError> {
+        let slot = if writing {
+            &self.write_gate
+        } else {
+            &self.read_gate
+        };
+        let gate = slot.lock().unwrap().take();
+        if let Some(gate) = gate {
+            self.entered.notify_one();
+            if gate.recv_timeout(Duration::from_secs(5)) != Ok(true) {
+                return Err(arca_core::secrets::SecretStoreError::Unavailable);
+            }
+        }
+        Ok(())
+    }
+
+    async fn reach(&self) {
+        tokio::time::timeout(Duration::from_secs(5), self.entered.notified())
+            .await
+            .unwrap();
+    }
+}
+
+impl arca_core::secrets::SecretStore for BlockingStore {
+    fn get(&self, account: &str) -> Result<Option<String>, arca_core::secrets::SecretStoreError> {
+        self.wait_for_release(false)?;
+        self.store.get(account)
+    }
+
+    fn set(&self, account: &str, value: &str) -> Result<(), arca_core::secrets::SecretStoreError> {
+        self.wait_for_release(true)?;
+        self.store.set(account, value)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), arca_core::secrets::SecretStoreError> {
+        self.store.delete(account)
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_blocked_secret_read_does_not_latch_restore() {
+    let server = MockServer::start().await;
+    let store = Arc::new(BlockingStore::default());
+    let read = store.gate(false);
+    let flow = Arc::new(SignIn::new(PROFILE, with_client(&server), store.clone()));
+    let pending = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.restore().await }
+    });
+    store.reach().await;
+    assert_eq!(flow.state(), SignInState::Starting);
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    assert_eq!(flow.restore().await.unwrap(), SignInState::Idle);
+    read.send(true).unwrap();
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn blocked_persistence_keeps_state_responsive_and_has_an_explicit_commit_point() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(3)
+        .mount(&server)
+        .await;
+    let store = Arc::new(BlockingStore::default());
+    let client = with_client(&server);
+    let flow = Arc::new(SignIn::new(PROFILE, client.clone(), store.clone()));
+    flow.start().await.unwrap().unwrap();
+
+    let write = store.gate(true);
+    let pending = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.check_again().await }
+    });
+    store.reach().await;
+    assert_eq!(flow.state(), SignInState::Saving);
+    assert_eq!(flow.cancel(), SignInState::Saving);
+    assert!(flow.start().await.unwrap().is_none());
+    write.send(false).unwrap();
+    assert_eq!(
+        pending.await.unwrap().unwrap_err(),
+        arca_core::secrets::SecretStoreError::Unavailable.into()
+    );
+    assert_eq!(flow.state(), SignInState::Waiting);
+    assert_eq!(
+        SignIn::new(PROFILE, client.clone(), store.clone())
+            .restore()
+            .await
+            .unwrap(),
+        SignInState::Idle
+    );
+
+    let write = store.gate(true);
+    let pending = tokio::spawn({
+        let flow = flow.clone();
+        async move { flow.check_again().await }
+    });
+    store.reach().await;
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    write.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while flow.state() == SignInState::Saving {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(flow.state(), expected_linked());
+    assert_eq!(
+        SignIn::new(PROFILE, client, store).restore().await.unwrap(),
+        expected_linked()
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn reordered_saves_preserve_both_profiles_and_do_not_publish_the_departing_identity() {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(2)
+        .mount(&server)
+        .await;
+    whoami_with(NEXT_TOKEN)
+        .respond_with(next_owner())
+        .expect(2)
+        .mount(&server)
+        .await;
+    let store = Arc::new(BlockingStore::default());
+    let client = with_client(&server);
+    let a = Arc::new(SignIn::new("local-a", client.clone(), store.clone()));
+    let b = SignIn::new("local-b", client.clone(), store.clone());
+    a.start().await.unwrap().unwrap();
+    let write_a = store.gate(true);
+    let pending_a = tokio::spawn({
+        let a = a.clone();
+        async move { a.check_again().await }
+    });
+    store.reach().await;
+    a.deactivate();
+    b.start().await.unwrap().unwrap();
+    let linked_b = b.poll().await.unwrap();
+    assert!(
+        matches!(&linked_b, SignInState::Linked { identity } if identity.user_id == "other-user")
+    );
+    write_a.send(true).unwrap();
+    assert_eq!(pending_a.await.unwrap().unwrap(), SignInState::Cancelled);
+    assert_eq!(
+        SignIn::new("local-a", client.clone(), store.clone())
+            .restore()
+            .await
+            .unwrap(),
+        expected_linked()
+    );
+    assert_eq!(
+        SignIn::new("local-b", client, store)
+            .restore()
+            .await
+            .unwrap(),
+        linked_b
     );
     server.verify().await;
 }

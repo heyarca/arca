@@ -1,14 +1,16 @@
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
-use url::Url;
 
 use crate::{
-    arca::{AccountIdentity, ArcaError, ArcaServerClient, DeviceCredential, DeviceStatus},
-    secrets::SecretStore,
+    arca::{
+        AccountIdentity, ArcaError, ArcaServerClient, BrowserSignInUrl, DeviceCredential,
+        DeviceStatus,
+    },
+    secrets::{SecretStore, SecretStoreError},
 };
 
 /// Matches the Google sign-in state cookie lifetime on the Arca server.
@@ -22,88 +24,140 @@ pub enum SignInState {
     Idle,
     Starting,
     Waiting,
+    Saving,
     Linked { identity: AccountIdentity },
     Cancelled,
     Expired,
 }
 
+/// One controller per native local profile. Use a stable profile ID, not an Arca user ID.
 pub struct SignIn {
     client: Arc<dyn ArcaServerClient>,
     secrets: Arc<dyn SecretStore>,
+    account: String,
     lifetime: Duration,
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
 }
 
 impl SignIn {
-    pub fn new(client: Arc<dyn ArcaServerClient>, secrets: Arc<dyn SecretStore>) -> Self {
-        Self::with_lifetime(client, secrets, SIGN_IN_LIFETIME)
+    pub fn new(
+        profile_id: &str,
+        client: Arc<dyn ArcaServerClient>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
+        Self::with_lifetime(profile_id, client, secrets, SIGN_IN_LIFETIME)
     }
 
     pub fn with_lifetime(
+        profile_id: &str,
         client: Arc<dyn ArcaServerClient>,
         secrets: Arc<dyn SecretStore>,
         lifetime: Duration,
     ) -> Self {
+        let account = format!(
+            "arca-device:{}:{profile_id}:{}",
+            profile_id.len(),
+            client.credential_scope()
+        );
         Self {
             client,
             secrets,
+            account,
             lifetime,
-            inner: Mutex::new(Inner::default()),
+            inner: Arc::default(),
         }
     }
 
     pub fn state(&self) -> SignInState {
-        self.inner().phase.view()
+        lock_current(&self.inner).phase.view()
     }
 
-    /// Restores a saved linked device by asking Arca who owns it. Never mints a token.
+    /// Revalidates the saved owner via /me, including when this runtime was already linked.
+    /// A different owner must use a different local profile; no attempt can silently rebind it.
     pub async fn restore(&self) -> Result<SignInState, ArcaError> {
-        let generation = self.inner().begin();
-        let Some(generation) = generation else {
+        let Some(operation) = self.begin(true) else {
             return Ok(self.state());
         };
-        let result = self.restore_device().await;
-        let mut inner = self.inner();
-        if !inner.is_starting(generation) {
+        let result = self.restore_device(&operation).await;
+        let mut inner = lock_current(&self.inner);
+        if !inner.is_starting(operation.generation) {
             return Ok(inner.phase.view());
         }
         inner.phase = Phase::Idle;
-        if let Some(DeviceStatus::Linked { identity }) = result? {
+        if let Some(identity) = result? {
             inner.phase = Phase::Linked(identity);
         }
         Ok(inner.phase.view())
     }
 
-    async fn restore_device(&self) -> Result<Option<DeviceStatus>, ArcaError> {
-        let Some(token) = self.secrets.get(&self.device_account())? else {
+    async fn restore_device(
+        &self,
+        operation: &InFlight<'_>,
+    ) -> Result<Option<AccountIdentity>, ArcaError> {
+        let Some(record) = self.load_device().await? else {
             return Ok(None);
         };
-        let credential = DeviceCredential::parse(token)?;
-        self.client.device_status(&credential).await.map(Some)
+        if !lock_current(&self.inner).is_starting(operation.generation) {
+            return Ok(None);
+        }
+        let credential = DeviceCredential::parse(record.token)?;
+        match self.client.device_status(&credential).await? {
+            DeviceStatus::Unlinked => Ok(None),
+            DeviceStatus::Linked { identity } if record.owner.matches(&identity) => {
+                Ok(Some(identity))
+            }
+            DeviceStatus::Linked { .. } => Err(ArcaError::AccountChanged),
+        }
     }
 
     /// Returns the native-only URL, or `None` if an attempt is active or was canceled.
-    pub async fn start(&self) -> Result<Option<Url>, ArcaError> {
-        let Some(generation) = self.inner().begin() else {
+    pub async fn start(&self) -> Result<Option<BrowserSignInUrl>, ArcaError> {
+        let Some(operation) = self.begin(false) else {
             return Ok(None);
         };
-        // Keep an unfinished browser attempt off disk; its callback can outlive this app.
-        let minted = self.client.mint_device().await;
-        let mut inner = self.inner();
-        if !inner.is_starting(generation) {
+        let result = self.mint_for_profile(&operation).await;
+        let mut inner = lock_current(&self.inner);
+        if !inner.is_starting(operation.generation) {
             return Ok(None);
         }
         inner.phase = Phase::Idle;
-        let credential = minted?;
-        let url = self.client.browser_sign_in_url(&credential);
+        let Some((credential, url, bound_owner)) = result? else {
+            return Ok(None);
+        };
         let now = Instant::now();
         inner.phase = Phase::Pending(Attempt {
             credential,
+            bound_owner,
             deadline: now + self.lifetime,
             next_poll: now,
             polling: false,
         });
         Ok(Some(url))
+    }
+
+    async fn mint_for_profile(
+        &self,
+        operation: &InFlight<'_>,
+    ) -> Result<Option<(DeviceCredential, BrowserSignInUrl, Option<BoundOwner>)>, ArcaError> {
+        self.client.check_browser_origin()?;
+        let bound_owner = self.load_device().await?.map(|record| record.owner);
+        if !lock_current(&self.inner).is_starting(operation.generation) {
+            return Ok(None);
+        }
+        // The browser callback may outlive the attempt. Never persist an unfinished token.
+        let credential = self.client.mint_device().await?;
+        let url = self.client.browser_sign_in_url(&credential)?;
+        Ok(Some((credential, url, bound_owner)))
+    }
+
+    async fn load_device(&self) -> Result<Option<StoredDevice>, ArcaError> {
+        let (secrets, account) = (Arc::clone(&self.secrets), self.account.clone());
+        let stored = tokio::task::spawn_blocking(move || secrets.get(&account))
+            .await
+            .map_err(|_| SecretStoreError::Unavailable)??;
+        stored
+            .map(|value| serde_json::from_str(&value).map_err(|_| ArcaError::InvalidCredential))
+            .transpose()
     }
 
     /// Runs at most one automatic status check. The shell schedules calls at `POLL_INTERVAL`.
@@ -116,17 +170,42 @@ impl SignIn {
         self.check(true).await
     }
 
+    /// Stops waiting in this app. There is no server API to revoke an abandoned device.
+    /// After verification enters `Saving`, the write is committed to this profile only.
     pub fn cancel(&self) -> SignInState {
-        let mut inner = self.inner();
+        let mut inner = lock_current(&self.inner);
         if matches!(inner.phase, Phase::Starting | Phase::Pending(_)) {
             inner.phase = Phase::Cancelled;
         }
         inner.phase.view()
     }
 
+    /// Retires an outgoing controller so no pending result can publish after a profile switch.
+    /// A write already in `Saving` can finish in its old profile and cannot target the new profile.
+    pub fn deactivate(&self) {
+        lock_current(&self.inner).phase = Phase::Inactive;
+    }
+
+    fn begin(&self, refreshing: bool) -> Option<InFlight<'_>> {
+        let mut inner = lock_current(&self.inner);
+        if matches!(inner.phase, Phase::Idle | Phase::Cancelled | Phase::Expired)
+            || (refreshing && matches!(inner.phase, Phase::Linked(_)))
+        {
+            inner.generation += 1;
+            inner.phase = Phase::Starting;
+            Some(InFlight::new(
+                &self.inner,
+                inner.generation,
+                Operation::Start,
+            ))
+        } else {
+            None
+        }
+    }
+
     async fn check(&self, manual: bool) -> Result<SignInState, ArcaError> {
-        let (generation, credential) = {
-            let mut inner = self.inner();
+        let (mut operation, credential) = {
+            let mut inner = lock_current(&self.inner);
             let generation = inner.generation;
             let Phase::Pending(attempt) = &mut inner.phase else {
                 return Ok(inner.phase.view());
@@ -137,35 +216,129 @@ impl SignIn {
             }
             attempt.polling = true;
             attempt.next_poll = now + POLL_INTERVAL;
-            (generation, attempt.credential.clone())
+            (
+                InFlight::new(&self.inner, generation, Operation::Poll),
+                attempt.credential.clone(),
+            )
         };
         let result = self.client.device_status(&credential).await;
-        let mut inner = self.inner();
-        if generation == inner.generation
-            && let Phase::Pending(attempt) = &mut inner.phase
-        {
-            attempt.polling = false;
-            if let DeviceStatus::Linked { identity } = result? {
-                self.secrets
-                    .set(&self.device_account(), credential.token())?;
-                inner.phase = Phase::Linked(identity);
+        let (attempt, identity) = {
+            let mut inner = lock_current(&self.inner);
+            operation.armed = false;
+            if operation.generation != inner.generation {
+                return Ok(inner.phase.view());
             }
-        }
-        Ok(inner.phase.view())
+            let Phase::Pending(attempt) = &mut inner.phase else {
+                return Ok(inner.phase.view());
+            };
+            attempt.polling = false;
+            let DeviceStatus::Linked { identity } = result? else {
+                return Ok(SignInState::Waiting);
+            };
+            if attempt
+                .bound_owner
+                .as_ref()
+                .is_some_and(|owner| !owner.matches(&identity))
+            {
+                inner.phase = Phase::Idle;
+                return Err(ArcaError::AccountChanged);
+            }
+            let Phase::Pending(attempt) = std::mem::replace(&mut inner.phase, Phase::Saving) else {
+                unreachable!("Pending attempt checked under the same lock");
+            };
+            (attempt, identity)
+        };
+        self.save_verified(operation.generation, attempt, identity)
+            .await
     }
 
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
-        let mut inner = self.inner.lock().expect("Sign-in state lock poisoned");
-        if let Phase::Pending(attempt) = &inner.phase
-            && Instant::now() >= attempt.deadline
-        {
-            inner.phase = Phase::Expired;
-        }
-        inner
+    async fn save_verified(
+        &self,
+        generation: u64,
+        attempt: Attempt,
+        identity: AccountIdentity,
+    ) -> Result<SignInState, ArcaError> {
+        let record = StoredDevice {
+            token: attempt.credential.token().to_owned(),
+            owner: BoundOwner::from(&identity),
+        };
+        let (inner, secrets, account) = (
+            Arc::clone(&self.inner),
+            Arc::clone(&self.secrets),
+            self.account.clone(),
+        );
+        // Once saving starts, finalization must happen even if the invoking task is dropped.
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let value =
+                    serde_json::to_string(&record).map_err(|_| SecretStoreError::Unavailable)?;
+                secrets.set(&account, &value)
+            })
+            .await
+            .unwrap_or(Err(SecretStoreError::Unavailable));
+            let mut inner = lock_current(&inner);
+            if inner.generation != generation || !matches!(inner.phase, Phase::Saving) {
+                return Ok(inner.phase.view());
+            }
+            if let Err(error) = result {
+                inner.phase = Phase::Pending(attempt);
+                inner.expire();
+                return Err(error.into());
+            }
+            inner.phase = Phase::Linked(identity);
+            Ok(inner.phase.view())
+        })
+        .await
+        .map_err(|_| SecretStoreError::Unavailable)?
     }
+}
 
-    fn device_account(&self) -> String {
-        format!("arca-device:{}", self.client.credential_scope())
+fn lock_current(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    let mut inner = inner.lock().expect("Sign-in state lock poisoned");
+    inner.expire();
+    inner
+}
+
+struct InFlight<'a> {
+    inner: &'a Mutex<Inner>,
+    generation: u64,
+    operation: Operation,
+    armed: bool,
+}
+
+enum Operation {
+    Start,
+    Poll,
+}
+
+impl<'a> InFlight<'a> {
+    fn new(inner: &'a Mutex<Inner>, generation: u64, operation: Operation) -> Self {
+        Self {
+            inner,
+            generation,
+            operation,
+            armed: true,
+        }
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut inner = lock_current(self.inner);
+        if inner.generation != self.generation {
+            return;
+        }
+        match (&self.operation, &mut inner.phase) {
+            (Operation::Start, Phase::Starting) => inner.phase = Phase::Idle,
+            (Operation::Poll, Phase::Pending(attempt)) => {
+                attempt.polling = false;
+                attempt.next_poll = Instant::now();
+            }
+            _ => {}
+        }
     }
 }
 
@@ -176,19 +349,16 @@ struct Inner {
 }
 
 impl Inner {
-    fn begin(&mut self) -> Option<u64> {
-        match self.phase {
-            Phase::Idle | Phase::Cancelled | Phase::Expired => {
-                self.generation += 1;
-                self.phase = Phase::Starting;
-                Some(self.generation)
-            }
-            _ => None,
-        }
-    }
-
     fn is_starting(&self, generation: u64) -> bool {
         self.generation == generation && matches!(self.phase, Phase::Starting)
+    }
+
+    fn expire(&mut self) {
+        if let Phase::Pending(attempt) = &self.phase
+            && Instant::now() >= attempt.deadline
+        {
+            self.phase = Phase::Expired;
+        }
     }
 }
 
@@ -198,9 +368,11 @@ enum Phase {
     Idle,
     Starting,
     Pending(Attempt),
+    Saving,
     Linked(AccountIdentity),
     Cancelled,
     Expired,
+    Inactive,
 }
 
 impl Phase {
@@ -209,10 +381,11 @@ impl Phase {
             Self::Idle => SignInState::Idle,
             Self::Starting => SignInState::Starting,
             Self::Pending(_) => SignInState::Waiting,
+            Self::Saving => SignInState::Saving,
             Self::Linked(identity) => SignInState::Linked {
                 identity: identity.clone(),
             },
-            Self::Cancelled => SignInState::Cancelled,
+            Self::Cancelled | Self::Inactive => SignInState::Cancelled,
             Self::Expired => SignInState::Expired,
         }
     }
@@ -220,7 +393,33 @@ impl Phase {
 
 struct Attempt {
     credential: DeviceCredential,
+    bound_owner: Option<BoundOwner>,
     deadline: Instant,
     next_poll: Instant,
     polling: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredDevice {
+    token: String,
+    owner: BoundOwner,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BoundOwner {
+    user_id: String,
+    organization_id: String,
+}
+
+impl BoundOwner {
+    fn from(identity: &AccountIdentity) -> Self {
+        Self {
+            user_id: identity.user_id.clone(),
+            organization_id: identity.organization_id.clone(),
+        }
+    }
+
+    fn matches(&self, identity: &AccountIdentity) -> bool {
+        self.user_id == identity.user_id && self.organization_id == identity.organization_id
+    }
 }

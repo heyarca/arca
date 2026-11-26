@@ -12,6 +12,7 @@ use crate::{
 
 pub const DEFAULT_ARCA_ORIGIN: &str = "https://arca-the-zone-bio.vercel.app";
 pub const ARCA_ORIGIN_ENV: &str = "ARCA_DESKTOP_CLOUD_ORIGIN";
+const AUTH_RESPONSE_BODY_LIMIT: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -42,6 +43,12 @@ impl std::fmt::Display for ArcaEndpoint {
 pub enum ArcaError {
     #[error("The Arca Cloud origin must be HTTPS or a local loopback HTTP origin.")]
     InvalidOrigin,
+    #[error("Browser sign-in requires the canonical Arca Cloud origin or localhost.")]
+    UnsupportedBrowserOrigin,
+    #[error(
+        "This device is linked to a different Arca account. Use a separate local profile for that account."
+    )]
+    AccountChanged,
     #[error("{error}")]
     Http {
         #[from]
@@ -120,12 +127,35 @@ pub enum DeviceStatus {
     Linked { identity: AccountIdentity },
 }
 
+/// Native-only browser handoff. Do not include the exposed URL in logs or IPC.
+pub struct BrowserSignInUrl(Url);
+
+impl BrowserSignInUrl {
+    pub fn new(url: Url) -> Self {
+        Self(url)
+    }
+
+    pub fn as_url(&self) -> &Url {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for BrowserSignInUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("BrowserSignInUrl([redacted])")
+    }
+}
+
 #[async_trait]
 pub trait ArcaServerClient: Send + Sync {
     /// Stable origin used to keep stored device credentials separate across deployments.
     fn credential_scope(&self) -> &str;
     async fn mint_device(&self) -> Result<DeviceCredential, ArcaError>;
-    fn browser_sign_in_url(&self, credential: &DeviceCredential) -> Url;
+    fn check_browser_origin(&self) -> Result<(), ArcaError>;
+    fn browser_sign_in_url(
+        &self,
+        credential: &DeviceCredential,
+    ) -> Result<BrowserSignInUrl, ArcaError>;
     async fn device_status(&self, credential: &DeviceCredential)
     -> Result<DeviceStatus, ArcaError>;
 }
@@ -169,8 +199,9 @@ impl ArcaClient {
     async fn read_json<T: serde::de::DeserializeOwned>(
         &self,
         endpoint: ArcaEndpoint,
-        request: HttpRequest,
+        mut request: HttpRequest,
     ) -> Result<T, ArcaError> {
+        request.response_body_limit = AUTH_RESPONSE_BODY_LIMIT;
         let response = self.http.send(request).await?;
         if response.status != StatusCode::OK {
             return Err(ArcaError::Server {
@@ -219,13 +250,29 @@ impl ArcaServerClient for ArcaClient {
         Ok(credential)
     }
 
-    fn browser_sign_in_url(&self, credential: &DeviceCredential) -> Url {
+    fn check_browser_origin(&self) -> Result<(), ArcaError> {
+        // The Google entry route preserves the query when redirecting aliases. Only
+        // the known canonical origin and the literal localhost bypass that redirect.
+        if self.origin.as_str().trim_end_matches('/') == DEFAULT_ARCA_ORIGIN
+            || self.origin.host_str() == Some("localhost")
+        {
+            Ok(())
+        } else {
+            Err(ArcaError::UnsupportedBrowserOrigin)
+        }
+    }
+
+    fn browser_sign_in_url(
+        &self,
+        credential: &DeviceCredential,
+    ) -> Result<BrowserSignInUrl, ArcaError> {
+        self.check_browser_origin()?;
         let mut url = self.origin.clone();
         url.set_path("/api/arca/auth/google");
         url.query_pairs_mut()
             .append_pair("flow", "device")
             .append_pair("device", credential.token());
-        url
+        Ok(BrowserSignInUrl::new(url))
     }
 
     async fn device_status(
