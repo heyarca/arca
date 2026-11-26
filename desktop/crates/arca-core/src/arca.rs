@@ -1,0 +1,157 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use url::Url;
+
+use crate::{
+    secrets::SecretStoreError,
+    transport::{HttpClient, HttpError, HttpTransport},
+};
+
+pub const DEFAULT_ARCA_ORIGIN: &str = "https://arca-the-zone-bio.vercel.app";
+pub const ARCA_ORIGIN_ENV: &str = "ARCA_DESKTOP_CLOUD_ORIGIN";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ArcaEndpoint {
+    MintDevice,
+    Me,
+}
+
+impl std::fmt::Display for ArcaEndpoint {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::MintDevice => "/api/arca/device",
+            Self::Me => "/api/arca/me",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ArcaError {
+    #[error("The Arca Cloud origin must be HTTPS or a local loopback HTTP origin.")]
+    InvalidOrigin,
+    #[error("{error}")]
+    Http {
+        #[from]
+        error: HttpError,
+    },
+    #[error("Arca returned HTTP {status} from {endpoint}.")]
+    Server { endpoint: ArcaEndpoint, status: u16 },
+    #[error("Arca returned an invalid response from {endpoint}.")]
+    InvalidResponse { endpoint: ArcaEndpoint },
+    #[error("The stored device credential is invalid.")]
+    InvalidCredential,
+    #[error("{error}")]
+    SecretStore {
+        #[from]
+        error: SecretStoreError,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountIdentity {
+    pub user_id: String,
+    pub organization_id: String,
+    pub email: String,
+    pub plan: Option<String>,
+    pub stats: Option<AccountStats>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountStats {
+    pub session_count: u32,
+    pub audio_hours: f64,
+}
+
+/// This credential and the browser URL that contains it must stay out of WebView IPC.
+/// The native shell opens the URL directly.
+#[derive(Clone)]
+pub struct DeviceCredential(String);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum DeviceStatus {
+    Unlinked,
+    Linked { identity: AccountIdentity },
+}
+
+#[async_trait]
+pub trait ArcaServerClient: Send + Sync {
+    /// Stable origin used to keep stored device credentials separate across deployments.
+    fn credential_scope(&self) -> &str;
+    async fn mint_device(&self) -> Result<DeviceCredential, ArcaError>;
+    fn browser_sign_in_url(&self, credential: &DeviceCredential) -> Url;
+    async fn device_status(&self, credential: &DeviceCredential)
+    -> Result<DeviceStatus, ArcaError>;
+}
+
+pub struct ArcaClient {
+    origin: Url,
+    http: HttpClient,
+}
+
+impl ArcaClient {
+    pub fn from_env() -> Result<Self, ArcaError> {
+        let origin = match std::env::var(ARCA_ORIGIN_ENV) {
+            Ok(origin) => origin,
+            Err(std::env::VarError::NotPresent) => DEFAULT_ARCA_ORIGIN.to_owned(),
+            Err(std::env::VarError::NotUnicode(_)) => return Err(ArcaError::InvalidOrigin),
+        };
+        Self::new(&origin)
+    }
+
+    pub fn new(origin: &str) -> Result<Self, ArcaError> {
+        Self::with_transport(origin, crate::transport::ReqwestTransport::new()?)
+    }
+
+    pub fn with_transport(
+        origin: &str,
+        transport: impl HttpTransport + 'static,
+    ) -> Result<Self, ArcaError> {
+        let origin = parse_origin(origin)?;
+        let policy = crate::transport::MethodPolicy::read_only().allow(
+            crate::transport::Method::POST,
+            endpoint_url(&origin, ArcaEndpoint::MintDevice),
+        );
+        Ok(Self {
+            origin,
+            http: HttpClient::new(transport, policy),
+        })
+    }
+}
+
+fn endpoint_url(origin: &Url, endpoint: ArcaEndpoint) -> Url {
+    let mut url = origin.clone();
+    url.set_path(&endpoint.to_string());
+    url
+}
+
+fn parse_origin(input: &str) -> Result<Url, ArcaError> {
+    let url = Url::parse(input.trim()).map_err(|_| ArcaError::InvalidOrigin)?;
+    let loopback = match url.host() {
+        Some(url::Host::Domain("localhost")) => true,
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    if url.host().is_none()
+        || !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(ArcaError::InvalidOrigin);
+    }
+    Ok(url)
+}
