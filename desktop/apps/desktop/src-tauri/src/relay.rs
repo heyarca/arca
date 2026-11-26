@@ -6,7 +6,7 @@ use std::{
     task::Poll,
 };
 
-use arca_core::{arca::AccountIdentity, sign_in::SignInState};
+use arca_core::sign_in::SignInState;
 use arca_store::{
     DeviceAuthorization, DevicePoll, JsonAttachmentStore, MeetingList, MeetingRead,
     RelayConnection, RelayError, RelayRepository, RelayStore, Scoped,
@@ -32,32 +32,71 @@ pub(crate) fn store(directory: &Path) -> Result<Arc<RelayStore>, RelayError> {
     ))
 }
 
-fn owner_key(local_id: &str, identity: &AccountIdentity) -> String {
-    let organization = &identity.organization_id;
+fn owner_key(local_id: &str, origin: &str, organization: &str, user: &str) -> String {
     format!(
-        "{local_id}:{}:{organization}:{}",
-        organization.len(),
-        identity.user_id
+        "{local_id}:{}:{origin}:{}:{organization}:{user}",
+        origin.len(),
+        organization.len()
     )
 }
 
-pub(crate) fn select_profile(relay: &RelayStore, local_id: &str, state: &SignInState) -> u32 {
+pub(crate) fn select_profile(
+    relay: &RelayStore,
+    local_id: &str,
+    origin: &str,
+    state: &SignInState,
+) -> u32 {
     relay.set_profile(match state {
-        SignInState::Linked { identity } => Some(owner_key(local_id, identity)),
+        SignInState::Linked { identity } => Some(owner_key(
+            local_id,
+            origin,
+            &identity.organization_id,
+            &identity.user_id,
+        )),
         _ => None,
     })
 }
 
-pub(crate) fn disconnect_linked(
+pub(crate) async fn cleanup_persisted_owner(
     relay: &RelayStore,
-    state: &SignInState,
+    controller: &arca_core::sign_in::SignIn,
+    local_id: &str,
+    origin: &str,
 ) -> Result<(), DesktopError> {
-    if matches!(state, SignInState::Linked { .. }) {
-        relay
-            .disconnect(relay.generation())
-            .map_err(|error| DesktopError::SignOutRelay { error })?;
+    let owner = controller
+        .stored_owner()
+        .await
+        .map_err(super::sign_in::sign_out_error)?;
+    if let Some(owner) = owner {
+        disconnect_owner(
+            relay,
+            local_id,
+            origin,
+            &owner.organization_id,
+            &owner.user_id,
+        )
+        .map_err(|error| DesktopError::SignOutRelay { error })?;
     }
     Ok(())
+}
+
+fn disconnect_owner(
+    relay: &RelayStore,
+    local_id: &str,
+    origin: &str,
+    organization: &str,
+    user: &str,
+) -> Result<(), RelayError> {
+    let key = owner_key(local_id, origin, organization, user);
+    let disconnect = || {
+        relay
+            .disconnect_local(&key, relay.inspect_local(&key)?)
+            .map(|_| ())
+    };
+    match disconnect() {
+        Err(RelayError::Stale) => disconnect(),
+        result => result,
+    }
 }
 
 #[derive(Serialize, specta::Type)]

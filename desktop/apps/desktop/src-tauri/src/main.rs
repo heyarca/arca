@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use tauri::Manager;
+
+mod browser;
 mod commands;
+mod instance;
 mod links;
 mod navigation;
 mod profile;
@@ -19,6 +23,11 @@ fn main() {
     #[cfg(feature = "e2e")]
     let invoke = security::wrap(invoke);
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.set_focus();
+            }
+        }))
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -27,6 +36,9 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(invoke)
         .setup(move |app| {
+            app.manage(instance::InstanceLock::acquire(
+                &app.path().app_data_dir()?,
+            )?);
             bindings.mount_events(app);
             sign_in::initialize(app.handle())?;
             navigation::create_main_window(app.handle())?;
