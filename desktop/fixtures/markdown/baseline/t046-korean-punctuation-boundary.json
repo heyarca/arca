@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "\"인용\""
+          },
+          {
+            "text" : "는"
+          }
+        ],
+        "text" : "\"인용\"는"
+      },
+      "kind" : "paragraph",
+      "text" : "**\"인용\"**는"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"인용\""
+      },
+      {
+        "text" : "는"
+      }
+    ],
+    "text" : "\"인용\"는"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"인용\""
+      },
+      {
+        "text" : "는"
+      }
+    ],
+    "text" : "\"인용\"는"
+  },
+  "id" : "t046-korean-punctuation-boundary",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"인용\""
+      },
+      {
+        "text" : "는"
+      }
+    ],
+    "text" : "\"인용\"는"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"인용\"**는",
+    "remainder" : ""
+  },
+  "searchText" : "\"인용\"는"
+}

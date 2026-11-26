@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Use A | B in prose."
+          }
+        ],
+        "text" : "Use A | B in prose."
+      },
+      "kind" : "paragraph",
+      "text" : "Use A | B in prose."
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Use A | B in prose."
+      }
+    ],
+    "text" : "Use A | B in prose."
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Use A | B in prose."
+      }
+    ],
+    "text" : "Use A | B in prose."
+  },
+  "id" : "t001-a-valid-separator-and-structural-pipes-are-required",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Use A | B in prose."
+      }
+    ],
+    "text" : "Use A | B in prose."
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Use A | B in prose.",
+    "remainder" : ""
+  },
+  "searchText" : "Use A | B in prose."
+}

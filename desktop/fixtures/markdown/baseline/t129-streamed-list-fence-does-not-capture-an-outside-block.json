@@ -1,0 +1,99 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[ ]\nCheck this"
+                  }
+                ],
+                "text" : "[ ]\nCheck this"
+              },
+              "kind" : "paragraph",
+              "text" : "[ ]\nCheck this"
+            },
+            {
+              "code" : "- [x] code",
+              "kind" : "code",
+              "language" : "text"
+            }
+          ],
+          "checked" : false,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Check this"
+              }
+            ],
+            "text" : "Check this"
+          },
+          "text" : "Check this"
+        }
+      ],
+      "kind" : "structuredList"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Outside"
+          }
+        ],
+        "text" : "Outside"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Outside"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "☐ Check this "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] code"
+      },
+      {
+        "text" : " Outside"
+      }
+    ],
+    "text" : "☐ Check this - [x] code Outside"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "☐ Check this "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] code"
+      },
+      {
+        "text" : " Outside"
+      }
+    ],
+    "text" : "☐ Check this - [x] code Outside"
+  },
+  "id" : "t129-streamed-list-fence-does-not-capture-an-outside-block",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- [ ]\n  Check this\n  ~~~text\n  - [x] code\n\n# Outside"
+      }
+    ],
+    "text" : "- [ ]\n  Check this\n  ~~~text\n  - [x] code\n\n# Outside"
+  },
+  "searchText" : "☐ Check this - [x] code Outside"
+}

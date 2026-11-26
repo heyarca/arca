@@ -1,0 +1,66 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading"
+      ],
+      "header" : [
+        "A"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "A"
+            }
+          ],
+          "text" : "A"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "B"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "B"
+              }
+            ],
+            "text" : "B"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "A B"
+      }
+    ],
+    "text" : "A B"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "A B"
+      }
+    ],
+    "text" : "A B"
+  },
+  "id" : "crlf-table",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| A |\n| --- |\n| B |\n"
+      }
+    ],
+    "text" : "| A |\n| --- |\n| B |\n"
+  },
+  "searchText" : "A B"
+}

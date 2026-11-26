@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "**\"가"
+          }
+        ],
+        "text" : "**\"가"
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "**\"가"
+      }
+    ],
+    "text" : "**\"가"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "**\"가"
+      }
+    ],
+    "text" : "**\"가"
+  },
+  "id" : "t134-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "**\"가"
+      }
+    ],
+    "text" : "**\"가"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가",
+    "remainder" : ""
+  },
+  "searchText" : "**\"가"
+}

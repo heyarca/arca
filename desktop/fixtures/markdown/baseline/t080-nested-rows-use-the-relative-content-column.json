@@ -1,0 +1,159 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Parent"
+                  }
+                ],
+                "text" : "Parent"
+              },
+              "kind" : "paragraph",
+              "text" : "Parent"
+            },
+            {
+              "items" : [
+                {
+                  "blocks" : [
+                    {
+                      "inline" : {
+                        "runs" : [
+                          {
+                            "text" : "Child"
+                          }
+                        ],
+                        "text" : "Child"
+                      },
+                      "kind" : "paragraph",
+                      "text" : "Child"
+                    },
+                    {
+                      "items" : [
+                        {
+                          "blocks" : [
+                            {
+                              "inline" : {
+                                "runs" : [
+                                  {
+                                    "text" : "Grandchild"
+                                  }
+                                ],
+                                "text" : "Grandchild"
+                              },
+                              "kind" : "paragraph",
+                              "text" : "Grandchild"
+                            }
+                          ],
+                          "inline" : {
+                            "runs" : [
+                              {
+                                "text" : "Grandchild"
+                              }
+                            ],
+                            "text" : "Grandchild"
+                          },
+                          "number" : 4,
+                          "text" : "Grandchild"
+                        }
+                      ],
+                      "kind" : "numbered",
+                      "start" : 4
+                    }
+                  ],
+                  "inline" : {
+                    "runs" : [
+                      {
+                        "text" : "Child"
+                      }
+                    ],
+                    "text" : "Child"
+                  },
+                  "text" : "Child"
+                }
+              ],
+              "kind" : "structuredList"
+            },
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Last line"
+                  }
+                ],
+                "text" : "Last line"
+              },
+              "kind" : "paragraph",
+              "text" : "Last line"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Parent"
+              }
+            ],
+            "text" : "Parent"
+          },
+          "text" : "Parent"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Sibling"
+                  }
+                ],
+                "text" : "Sibling"
+              },
+              "kind" : "paragraph",
+              "text" : "Sibling"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Sibling"
+              }
+            ],
+            "text" : "Sibling"
+          },
+          "text" : "Sibling"
+        }
+      ],
+      "kind" : "structuredList"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "• Parent • Child 4. Grandchild Last line • Sibling"
+      }
+    ],
+    "text" : "• Parent • Child 4. Grandchild Last line • Sibling"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "• Parent • Child 4. Grandchild Last line • Sibling"
+      }
+    ],
+    "text" : "• Parent • Child 4. Grandchild Last line • Sibling"
+  },
+  "id" : "t080-nested-rows-use-the-relative-content-column",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- Parent\n  \t- Child\n        4. Grandchild\n  Last line\n- Sibling"
+      }
+    ],
+    "text" : "- Parent\n  \t- Child\n        4. Grandchild\n  Last line\n- Sibling"
+  },
+  "searchText" : "• Parent • Child 4. Grandchild Last line • Sibling"
+}

@@ -1,0 +1,154 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "<b>"
+          },
+          {
+            "text" : "literal"
+          },
+          {
+            "intentRawValue" : 256,
+            "intents" : [
+              "inlineHTML"
+            ],
+            "text" : "</b><!--arca-markdown-boundary-->"
+          },
+          {
+            "text" : " "
+          },
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "예시."
+          },
+          {
+            "text" : "은"
+          }
+        ],
+        "text" : "<b>literal</b><!--arca-markdown-boundary--> 예시.은"
+      },
+      "kind" : "paragraph",
+      "text" : "<b>literal</b><!--arca-markdown-boundary--> **예시.**은"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<b>"
+      },
+      {
+        "text" : "literal"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</b><!--arca-markdown-boundary-->"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "<b>literal</b><!--arca-markdown-boundary--> 예시.은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<b>"
+      },
+      {
+        "text" : "literal"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</b><!--arca-markdown-boundary-->"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "<b>literal</b><!--arca-markdown-boundary--> 예시.은"
+  },
+  "id" : "t014-author-html-remains-inert-and-boundary-never-leaks",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "<b>"
+      },
+      {
+        "text" : "literal"
+      },
+      {
+        "intentRawValue" : 256,
+        "intents" : [
+          "inlineHTML"
+        ],
+        "text" : "</b><!--arca-markdown-boundary-->"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "<b>literal</b><!--arca-markdown-boundary--> 예시.은"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "<b>literal</b><!--arca-markdown-boundary--> **예시.**은",
+    "remainder" : ""
+  },
+  "searchText" : "<b>literal</b><!--arca-markdown-boundary--> 예시.은"
+}

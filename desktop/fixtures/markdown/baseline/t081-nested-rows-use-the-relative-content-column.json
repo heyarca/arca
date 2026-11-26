@@ -1,0 +1,92 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Parent"
+                  }
+                ],
+                "text" : "Parent"
+              },
+              "kind" : "paragraph",
+              "text" : "Parent"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Parent"
+              }
+            ],
+            "text" : "Parent"
+          },
+          "number" : 10,
+          "text" : "Parent"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 10
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Separate"
+                  }
+                ],
+                "text" : "Separate"
+              },
+              "kind" : "paragraph",
+              "text" : "Separate"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Separate"
+              }
+            ],
+            "text" : "Separate"
+          },
+          "text" : "Separate"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "10. Parent • Separate"
+      }
+    ],
+    "text" : "10. Parent • Separate"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "10. Parent • Separate"
+      }
+    ],
+    "text" : "10. Parent • Separate"
+  },
+  "id" : "t081-nested-rows-use-the-relative-content-column",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "10. Parent\n  - Separate"
+      }
+    ],
+    "text" : "10. Parent\n  - Separate"
+  },
+  "searchText" : "10. Parent • Separate"
+}

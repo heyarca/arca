@@ -1,0 +1,58 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Intro"
+          }
+        ],
+        "text" : "Intro"
+      },
+      "kind" : "paragraph",
+      "text" : "Intro"
+    },
+    {
+      "kind" : "divider"
+    },
+    {
+      "kind" : "divider"
+    },
+    {
+      "kind" : "divider"
+    },
+    {
+      "kind" : "divider"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Intro — — — —"
+      }
+    ],
+    "text" : "Intro — — — —"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Intro — — — —"
+      }
+    ],
+    "text" : "Intro — — — —"
+  },
+  "id" : "t123-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Intro\n\n---\n-----\n***\n___"
+      }
+    ],
+    "text" : "Intro\n\n---\n-----\n***\n___"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Intro",
+    "remainder" : "\n---\n-----\n***\n___"
+  },
+  "searchText" : "Intro — — — —"
+}

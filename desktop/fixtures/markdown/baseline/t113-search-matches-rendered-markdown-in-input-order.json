@@ -1,0 +1,118 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Intro"
+          }
+        ],
+        "text" : "Intro"
+      },
+      "kind" : "paragraph",
+      "text" : "Intro"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "link" : "https://example.test/hidden-target",
+                    "text" : "Café agenda"
+                  }
+                ],
+                "text" : "Café agenda"
+              },
+              "kind" : "paragraph",
+              "text" : "[Café **agenda**](https://example.test/hidden-target)"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "link" : "https://example.test/hidden-target",
+                "text" : "Café agenda"
+              }
+            ],
+            "text" : "Café agenda"
+          },
+          "text" : "[Café **agenda**](https://example.test/hidden-target)"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "code" : "let draft_v2 = 1",
+      "kind" : "code",
+      "language" : "swift"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Intro • "
+      },
+      {
+        "link" : "https://example.test/hidden-target",
+        "text" : "Café agenda"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "let draft_v2 = 1"
+      }
+    ],
+    "text" : "Intro • Café agenda let draft_v2 = 1"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Intro • Café agenda "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "let draft_v2 = 1"
+      }
+    ],
+    "text" : "Intro • Café agenda let draft_v2 = 1"
+  },
+  "id" : "t113-search-matches-rendered-markdown-in-input-order",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Intro\n\n- "
+      },
+      {
+        "link" : "https://example.test/hidden-target",
+        "text" : "Café agenda"
+      },
+      {
+        "text" : "\n\n"
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "swift let draft_v2 = 1 "
+      }
+    ],
+    "text" : "Intro\n\n- Café agenda\n\nswift let draft_v2 = 1 "
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Intro",
+    "remainder" : "\n- [Café **agenda**](https://example.test/hidden-target)\n\n```swift\nlet draft_v2 = 1\n```"
+  },
+  "searchText" : "Intro • Café agenda let draft_v2 = 1"
+}

@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "bold\ncontinued"
+          },
+          {
+            "text" : " after"
+          }
+        ],
+        "text" : "bold\ncontinued after"
+      },
+      "kind" : "paragraph",
+      "text" : "**bold\ncontinued** after"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "bold continued"
+      },
+      {
+        "text" : " after"
+      }
+    ],
+    "text" : "bold continued after"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "bold continued"
+      },
+      {
+        "text" : " after"
+      }
+    ],
+    "text" : "bold continued after"
+  },
+  "id" : "t041-inline-markup-spans-authored-line-breaks",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "bold\ncontinued"
+      },
+      {
+        "text" : " after"
+      }
+    ],
+    "text" : "bold\ncontinued after"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**bold\ncontinued** after",
+    "remainder" : ""
+  },
+  "searchText" : "bold continued after"
+}

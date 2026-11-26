@@ -1,0 +1,65 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "항목",
+        "안내"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "항목"
+            }
+          ],
+          "text" : "항목"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "안내"
+            }
+          ],
+          "text" : "안내"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+
+      ],
+      "rowsInline" : [
+
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "항목 안내"
+      }
+    ],
+    "text" : "항목 안내"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "항목 안내"
+      }
+    ],
+    "text" : "항목 안내"
+  },
+  "id" : "adv-unfinished-table-delimiter",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| 항목 | 안내 |\n| --- | --"
+      }
+    ],
+    "text" : "| 항목 | 안내 |\n| --- | --"
+  },
+  "searchText" : "항목 안내"
+}

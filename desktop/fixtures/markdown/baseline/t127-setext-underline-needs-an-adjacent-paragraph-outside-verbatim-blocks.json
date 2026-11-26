@@ -1,0 +1,59 @@
+{
+  "blocks" : [
+    {
+      "code" : "Title\n===",
+      "kind" : "code"
+    },
+    {
+      "kind" : "literal",
+      "text" : "$$\nFormula\n---\n$$"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "Title\n==="
+      },
+      {
+        "text" : " $$\nFormula\n---\n$$"
+      }
+    ],
+    "text" : "Title\n=== $$\nFormula\n---\n$$"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "Title\n==="
+      },
+      {
+        "text" : " $$\nFormula\n---\n$$"
+      }
+    ],
+    "text" : "Title\n=== $$\nFormula\n---\n$$"
+  },
+  "id" : "t127-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "Title ==="
+      },
+      {
+        "text" : "\n$$\nFormula\n---\n$$"
+      }
+    ],
+    "text" : "Title ===\n$$\nFormula\n---\n$$"
+  },
+  "searchText" : "Title\n=== $$\nFormula\n---\n$$"
+}

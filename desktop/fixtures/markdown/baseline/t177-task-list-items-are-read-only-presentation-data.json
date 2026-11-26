@@ -1,0 +1,78 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "[x] "
+          },
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "done"
+          }
+        ],
+        "text" : "[x] done"
+      },
+      "kind" : "paragraph",
+      "text" : "[x] **done**"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "[x] "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "done"
+      }
+    ],
+    "text" : "[x] done"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "[x] "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "done"
+      }
+    ],
+    "text" : "[x] done"
+  },
+  "id" : "t177-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "[x] "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "done"
+      }
+    ],
+    "text" : "[x] done"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[x] **done**",
+    "remainder" : ""
+  },
+  "searchText" : "[x] done",
+  "taskListItem" : {
+    "checked" : true,
+    "text" : "**done**"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "$5 and $10"
+          }
+        ],
+        "text" : "$5 and $10"
+      },
+      "kind" : "paragraph",
+      "text" : "$5 and $10"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "$5 and $10"
+      }
+    ],
+    "text" : "$5 and $10"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "$5 and $10"
+      }
+    ],
+    "text" : "$5 and $10"
+  },
+  "id" : "t076-math-source-is-preserved-without-typesetting",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "$5 and $10"
+      }
+    ],
+    "text" : "$5 and $10"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "$5 and $10",
+    "remainder" : ""
+  },
+  "searchText" : "$5 and $10"
+}

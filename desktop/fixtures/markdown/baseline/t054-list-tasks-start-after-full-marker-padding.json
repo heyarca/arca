@@ -1,0 +1,121 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] Parent"
+                  }
+                ],
+                "text" : "[x] Parent"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] Parent"
+            },
+            {
+              "items" : [
+                {
+                  "blocks" : [
+                    {
+                      "inline" : {
+                        "runs" : [
+                          {
+                            "text" : "[ ] Child"
+                          }
+                        ],
+                        "text" : "[ ] Child"
+                      },
+                      "kind" : "paragraph",
+                      "text" : "[ ] Child"
+                    }
+                  ],
+                  "checked" : false,
+                  "inline" : {
+                    "runs" : [
+                      {
+                        "text" : "Child"
+                      }
+                    ],
+                    "text" : "Child"
+                  },
+                  "text" : "Child"
+                }
+              ],
+              "kind" : "bullets"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Parent"
+              }
+            ],
+            "text" : "Parent"
+          },
+          "number" : 1,
+          "text" : "Parent"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] Next"
+                  }
+                ],
+                "text" : "[x] Next"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] Next"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Next"
+              }
+            ],
+            "text" : "Next"
+          },
+          "number" : 2,
+          "text" : "Next"
+        }
+      ],
+      "kind" : "structuredList",
+      "start" : 1
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "1. ☑ Parent ☐ Child 2. ☑ Next"
+      }
+    ],
+    "text" : "1. ☑ Parent ☐ Child 2. ☑ Next"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "1. ☑ Parent ☐ Child 2. ☑ Next"
+      }
+    ],
+    "text" : "1. ☑ Parent ☐ Child 2. ☑ Next"
+  },
+  "id" : "t054-list-tasks-start-after-full-marker-padding",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "1.  [x] Parent\n    -   [ ] Child\n2.   [x] Next"
+      }
+    ],
+    "text" : "1.  [x] Parent\n    -   [ ] Child\n2.   [x] Next"
+  },
+  "searchText" : "1. ☑ Parent ☐ Child 2. ☑ Next"
+}

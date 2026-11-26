@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "New plan"
+          }
+        ],
+        "text" : "New plan"
+      },
+      "kind" : "paragraph",
+      "text" : "New plan"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "New plan"
+      }
+    ],
+    "text" : "New plan"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "New plan"
+      }
+    ],
+    "text" : "New plan"
+  },
+  "id" : "t116-search-uses-live-summary-while-an-updated-projection-is-pending",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "New plan"
+      }
+    ],
+    "text" : "New plan"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "New plan",
+    "remainder" : ""
+  },
+  "searchText" : "New plan"
+}

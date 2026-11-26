@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "중요한 문장."
+          },
+          {
+            "text" : "은"
+          }
+        ],
+        "text" : "중요한 문장.은"
+      },
+      "kind" : "paragraph",
+      "text" : "**중요한 문장.**은"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "중요한 문장."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "중요한 문장.은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "중요한 문장."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "중요한 문장.은"
+  },
+  "id" : "t045-korean-punctuation-boundary",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "중요한 문장."
+      },
+      {
+        "text" : "은"
+      }
+    ],
+    "text" : "중요한 문장.은"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**중요한 문장.**은",
+    "remainder" : ""
+  },
+  "searchText" : "중요한 문장.은"
+}

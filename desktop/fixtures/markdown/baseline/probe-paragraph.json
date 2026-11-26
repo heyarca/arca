@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "line\nline"
+          }
+        ],
+        "text" : "line\nline"
+      },
+      "kind" : "paragraph",
+      "text" : "line\nline"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "line line"
+      }
+    ],
+    "text" : "line line"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "line line"
+      }
+    ],
+    "text" : "line line"
+  },
+  "id" : "probe-paragraph",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "line\nline"
+      }
+    ],
+    "text" : "line\nline"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "line\nline",
+    "remainder" : ""
+  },
+  "searchText" : "line line"
+}

@@ -1,0 +1,50 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "[X] done"
+          }
+        ],
+        "text" : "[X] done"
+      },
+      "kind" : "paragraph",
+      "text" : "[X] done"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "[X] done"
+      }
+    ],
+    "text" : "[X] done"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "[X] done"
+      }
+    ],
+    "text" : "[X] done"
+  },
+  "id" : "t179-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "[X] done"
+      }
+    ],
+    "text" : "[X] done"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[X] done",
+    "remainder" : ""
+  },
+  "searchText" : "[X] done",
+  "taskListItem" : {
+    "checked" : true,
+    "text" : "done"
+  }
+}

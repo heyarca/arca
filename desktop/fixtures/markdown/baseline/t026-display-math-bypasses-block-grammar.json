@@ -1,0 +1,34 @@
+{
+  "blocks" : [
+    {
+      "kind" : "literal",
+      "text" : "$$a\n- b\n$$"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "$$a\n- b\n$$"
+      }
+    ],
+    "text" : "$$a\n- b\n$$"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "$$a\n- b\n$$"
+      }
+    ],
+    "text" : "$$a\n- b\n$$"
+  },
+  "id" : "t026-display-math-bypasses-block-grammar",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "$$a\n- b\n$$"
+      }
+    ],
+    "text" : "$$a\n- b\n$$"
+  },
+  "searchText" : "$$a\n- b\n$$"
+}

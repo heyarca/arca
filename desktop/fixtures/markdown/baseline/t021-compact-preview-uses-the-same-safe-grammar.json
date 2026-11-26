@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "code" : "  **raw.**은",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "  **raw.**은"
+      }
+    ],
+    "text" : "  **raw.**은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "  **raw.**은"
+      }
+    ],
+    "text" : "  **raw.**은"
+  },
+  "id" : "t021-compact-preview-uses-the-same-safe-grammar",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "  **raw.**은"
+      }
+    ],
+    "text" : "  **raw.**은"
+  },
+  "searchText" : "  **raw.**은"
+}

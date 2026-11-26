@@ -1,0 +1,76 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Title"
+          }
+        ],
+        "text" : "Title"
+      },
+      "kind" : "paragraph",
+      "text" : "Title"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "item"
+                  }
+                ],
+                "text" : "item"
+              },
+              "kind" : "paragraph",
+              "text" : "item"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "item"
+              }
+            ],
+            "text" : "item"
+          },
+          "text" : "item"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Title • item"
+      }
+    ],
+    "text" : "Title • item"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Title • item"
+      }
+    ],
+    "text" : "Title • item"
+  },
+  "id" : "t051-leading-paragraph-split-is-lossless",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Title\n- item"
+      }
+    ],
+    "text" : "Title\n- item"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Title",
+    "remainder" : "- item"
+  },
+  "searchText" : "Title • item"
+}

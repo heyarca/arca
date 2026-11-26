@@ -1,0 +1,47 @@
+{
+  "blocks" : [
+    {
+      "code" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$",
+      "kind" : "code",
+      "language" : "tex"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$"
+      }
+    ],
+    "text" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$"
+      }
+    ],
+    "text" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$"
+  },
+  "id" : "t012-adjacent-math-code-and-literal-source-remain-intact",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "tex **before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$ "
+      }
+    ],
+    "text" : "tex **before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$ "
+  },
+  "searchText" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$"
+}

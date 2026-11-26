@@ -1,0 +1,53 @@
+{
+  "blocks" : [
+    {
+      "code" : "**literal.**은",
+      "kind" : "code",
+      "language" : "text"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**literal.**은"
+      }
+    ],
+    "text" : "**literal.**은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**literal.**은"
+      }
+    ],
+    "text" : "**literal.**은"
+  },
+  "id" : "t031-fence-length-and-code-payload",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "~~~text\n"
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "literal."
+      },
+      {
+        "text" : "은\n~~~"
+      }
+    ],
+    "text" : "~~~text\nliteral.은\n~~~"
+  },
+  "searchText" : "**literal.**은"
+}

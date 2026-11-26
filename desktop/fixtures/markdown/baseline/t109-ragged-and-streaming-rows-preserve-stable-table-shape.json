@@ -1,0 +1,110 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading",
+        "leading"
+      ],
+      "header" : [
+        "항목",
+        "안내"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "항목"
+            }
+          ],
+          "text" : "항목"
+        },
+        {
+          "runs" : [
+            {
+              "text" : "안내"
+            }
+          ],
+          "text" : "안내"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "산책",
+          "`준|비`"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "산책"
+              }
+            ],
+            "text" : "산책"
+          },
+          {
+            "runs" : [
+              {
+                "intentRawValue" : 4,
+                "intents" : [
+                  "code"
+                ],
+                "text" : "준|비"
+              }
+            ],
+            "text" : "준|비"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "항목 안내 산책 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "준|비"
+      }
+    ],
+    "text" : "항목 안내 산책 준|비"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "항목 안내 산책 "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "준|비"
+      }
+    ],
+    "text" : "항목 안내 산책 준|비"
+  },
+  "id" : "t109-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : " | 항목 | 안내 |\n | --- | --- |\n| 산책 | "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "준|비"
+      }
+    ],
+    "text" : " | 항목 | 안내 |\n | --- | --- |\n| 산책 | 준|비"
+  },
+  "searchText" : "항목 안내 산책 준|비"
+}

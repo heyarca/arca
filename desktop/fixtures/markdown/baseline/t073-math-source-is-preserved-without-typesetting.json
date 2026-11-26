@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "$2*x*$"
+          }
+        ],
+        "text" : "$2*x*$"
+      },
+      "kind" : "paragraph",
+      "text" : "$2*x*$"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "$2*x*$"
+      }
+    ],
+    "text" : "$2*x*$"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "$2*x*$"
+      }
+    ],
+    "text" : "$2*x*$"
+  },
+  "id" : "t073-math-source-is-preserved-without-typesetting",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "$2*x*$"
+      }
+    ],
+    "text" : "$2*x*$"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "$2*x*$",
+    "remainder" : ""
+  },
+  "searchText" : "$2*x*$"
+}

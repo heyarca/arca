@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Best,\nAvery"
+          }
+        ],
+        "text" : "Best,\nAvery"
+      },
+      "kind" : "paragraph",
+      "text" : "Best,\nAvery"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Best, Avery"
+      }
+    ],
+    "text" : "Best, Avery"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Best, Avery"
+      }
+    ],
+    "text" : "Best, Avery"
+  },
+  "id" : "t102-paragraphs-keep-authored-line-breaks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Best,\nAvery"
+      }
+    ],
+    "text" : "Best,\nAvery"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Best,\nAvery",
+    "remainder" : ""
+  },
+  "searchText" : "Best, Avery"
+}

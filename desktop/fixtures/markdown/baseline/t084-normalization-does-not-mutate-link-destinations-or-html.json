@@ -1,0 +1,49 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "link" : "https://example.test/**%EC%98%88%EC%8B%9C.**%EC%9D%80",
+            "text" : "source"
+          }
+        ],
+        "text" : "source"
+      },
+      "kind" : "paragraph",
+      "text" : "[source](https://example.test/**예시.**은)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "link" : "https://example.test/**%EC%98%88%EC%8B%9C.**%EC%9D%80",
+        "text" : "source"
+      }
+    ],
+    "text" : "source"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "source"
+      }
+    ],
+    "text" : "source"
+  },
+  "id" : "t084-normalization-does-not-mutate-link-destinations-or-html",
+  "inline" : {
+    "runs" : [
+      {
+        "link" : "https://example.test/**%EC%98%88%EC%8B%9C.**%EC%9D%80",
+        "text" : "source"
+      }
+    ],
+    "text" : "source"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[source](https://example.test/**예시.**은)",
+    "remainder" : ""
+  },
+  "searchText" : "source"
+}

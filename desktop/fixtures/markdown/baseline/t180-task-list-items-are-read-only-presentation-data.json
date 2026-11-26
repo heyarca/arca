@@ -1,0 +1,34 @@
+{
+  "blocks" : [
+    {
+      "kind" : "literal",
+      "text" : "\\[x] literal"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "\\[x] literal"
+      }
+    ],
+    "text" : "\\[x] literal"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "\\[x] literal"
+      }
+    ],
+    "text" : "\\[x] literal"
+  },
+  "id" : "t180-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "\\[x] literal"
+      }
+    ],
+    "text" : "\\[x] literal"
+  },
+  "searchText" : "\\[x] literal"
+}

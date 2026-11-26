@@ -1,0 +1,62 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "code more"
+          }
+        ],
+        "text" : "code more"
+      },
+      "kind" : "paragraph",
+      "text" : "`code\nmore`"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "code more"
+      }
+    ],
+    "text" : "code more"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "code more"
+      }
+    ],
+    "text" : "code more"
+  },
+  "id" : "t044-inline-markup-spans-authored-line-breaks",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "code more"
+      }
+    ],
+    "text" : "code more"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "`code\nmore`",
+    "remainder" : ""
+  },
+  "searchText" : "code more"
+}

@@ -1,0 +1,236 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Title"
+          }
+        ],
+        "text" : "Title"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Title"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "first"
+                  }
+                ],
+                "text" : "first"
+              },
+              "kind" : "paragraph",
+              "text" : "first"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "first"
+              }
+            ],
+            "text" : "first"
+          },
+          "text" : "first"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "intentRawValue" : 2,
+                    "intents" : [
+                      "stronglyEmphasized"
+                    ],
+                    "text" : "second"
+                  }
+                ],
+                "text" : "second"
+              },
+              "kind" : "paragraph",
+              "text" : "**second**"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "intentRawValue" : 2,
+                "intents" : [
+                  "stronglyEmphasized"
+                ],
+                "text" : "second"
+              }
+            ],
+            "text" : "second"
+          },
+          "text" : "**second**"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "quote"
+          }
+        ],
+        "text" : "quote"
+      },
+      "kind" : "quote",
+      "text" : "quote"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "fourth"
+                  }
+                ],
+                "text" : "fourth"
+              },
+              "kind" : "paragraph",
+              "text" : "fourth"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "fourth"
+              }
+            ],
+            "text" : "fourth"
+          },
+          "number" : 4,
+          "text" : "fourth"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "fifth"
+                  }
+                ],
+                "text" : "fifth"
+              },
+              "kind" : "paragraph",
+              "text" : "fifth"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "fifth"
+              }
+            ],
+            "text" : "fifth"
+          },
+          "number" : 5,
+          "text" : "fifth"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 4
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "last"
+                  }
+                ],
+                "text" : "last"
+              },
+              "kind" : "paragraph",
+              "text" : "last"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "last"
+              }
+            ],
+            "text" : "last"
+          },
+          "text" : "last"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Title • first • "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "second"
+      },
+      {
+        "text" : " quote 4. fourth 5. fifth • last"
+      }
+    ],
+    "text" : "Title • first • second quote 4. fourth 5. fifth • last"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Title • first • "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "second"
+      },
+      {
+        "text" : " quote 4. fourth 5. fifth • last"
+      }
+    ],
+    "text" : "Title • first • second quote 4. fourth 5. fifth • last"
+  },
+  "id" : "t036-headings-lists-quotes-and-order",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "# Title\n\n- first\n- "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "second"
+      },
+      {
+        "text" : "\n> quote\n4. fourth\n5. fifth\n+ last"
+      }
+    ],
+    "text" : "# Title\n\n- first\n- second\n> quote\n4. fourth\n5. fifth\n+ last"
+  },
+  "searchText" : "Title • first • second quote 4. fourth 5. fifth • last"
+}

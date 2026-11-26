@@ -1,0 +1,88 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "First line\nsecond line"
+          }
+        ],
+        "text" : "First line\nsecond line"
+      },
+      "kind" : "paragraph",
+      "text" : "First line\nsecond line"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "item"
+                  }
+                ],
+                "text" : "item"
+              },
+              "kind" : "paragraph",
+              "text" : "item"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "item"
+              }
+            ],
+            "text" : "item"
+          },
+          "text" : "item"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "After"
+          }
+        ],
+        "text" : "After"
+      },
+      "kind" : "paragraph",
+      "text" : "After"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "First line second line • item After"
+      }
+    ],
+    "text" : "First line second line • item After"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "First line second line • item After"
+      }
+    ],
+    "text" : "First line second line • item After"
+  },
+  "id" : "t047-leading-paragraph-split-is-lossless",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "First line\nsecond line\n\n- item\n\nAfter"
+      }
+    ],
+    "text" : "First line\nsecond line\n\n- item\n\nAfter"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "First line\nsecond line",
+    "remainder" : "\n- item\n\nAfter"
+  },
+  "searchText" : "First line second line • item After"
+}

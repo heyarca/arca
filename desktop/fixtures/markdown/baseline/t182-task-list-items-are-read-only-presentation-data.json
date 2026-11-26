@@ -1,0 +1,153 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] "
+                  },
+                  {
+                    "intentRawValue" : 2,
+                    "intents" : [
+                      "stronglyEmphasized"
+                    ],
+                    "text" : "done"
+                  }
+                ],
+                "text" : "[x] done"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] **done**"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "intentRawValue" : 2,
+                "intents" : [
+                  "stronglyEmphasized"
+                ],
+                "text" : "done"
+              }
+            ],
+            "text" : "done"
+          },
+          "text" : "**done**"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[ ] pending"
+                  }
+                ],
+                "text" : "[ ] pending"
+              },
+              "kind" : "paragraph",
+              "text" : "[ ] pending"
+            }
+          ],
+          "checked" : false,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "pending"
+              }
+            ],
+            "text" : "pending"
+          },
+          "text" : "pending"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "ordinary"
+                  }
+                ],
+                "text" : "ordinary"
+              },
+              "kind" : "paragraph",
+              "text" : "ordinary"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "ordinary"
+              }
+            ],
+            "text" : "ordinary"
+          },
+          "text" : "ordinary"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "☑ "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "done"
+      },
+      {
+        "text" : " ☐ pending • ordinary"
+      }
+    ],
+    "text" : "☑ done ☐ pending • ordinary"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "☑ "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "done"
+      },
+      {
+        "text" : " ☐ pending • ordinary"
+      }
+    ],
+    "text" : "☑ done ☐ pending • ordinary"
+  },
+  "id" : "t182-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- [x] "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "done"
+      },
+      {
+        "text" : "\n- [ ] pending\n- ordinary"
+      }
+    ],
+    "text" : "- [x] done\n- [ ] pending\n- ordinary"
+  },
+  "searchText" : "☑ done ☐ pending • ordinary"
+}

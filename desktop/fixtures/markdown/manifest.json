@@ -1,0 +1,2694 @@
+[
+  {
+    "id": "t001-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      550
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t002-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      550
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t003-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      550
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t004-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      550
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t005-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      550
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t006-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      550
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t007-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      553
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t008-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      554
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t009-a-valid-separator-and-structural-pipes-are-required",
+    "source-test-method": "testAValidSeparatorAndStructuralPipesAreRequired",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      555
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t010-adjacent-math-code-and-literal-source-remain-intact",
+    "source-test-method": "testAdjacentMathCodeAndLiteralSourceRemainIntact",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      415
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t011-adjacent-math-code-and-literal-source-remain-intact",
+    "source-test-method": "testAdjacentMathCodeAndLiteralSourceRemainIntact",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      419
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t012-adjacent-math-code-and-literal-source-remain-intact",
+    "source-test-method": "testAdjacentMathCodeAndLiteralSourceRemainIntact",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      420
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t013-adjacent-math-code-and-literal-source-remain-intact",
+    "source-test-method": "testAdjacentMathCodeAndLiteralSourceRemainIntact",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      421
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t014-author-html-remains-inert-and-boundary-never-leaks",
+    "source-test-method": "testAuthorHTMLRemainsInertAndBoundaryNeverLeaks",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      41
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t015-authored-whitespace-is-preserved-and-inserted-boundary-never-leaks",
+    "source-test-method": "testAuthoredWhitespaceIsPreservedAndInsertedBoundaryNeverLeaks",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      33
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t016-authored-whitespace-is-preserved-and-inserted-boundary-never-leaks",
+    "source-test-method": "testAuthoredWhitespaceIsPreservedAndInsertedBoundaryNeverLeaks",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      35
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t017-authored-whitespace-is-preserved-and-inserted-boundary-never-leaks",
+    "source-test-method": "testAuthoredWhitespaceIsPreservedAndInsertedBoundaryNeverLeaks",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      36
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t018-code-and-escapes-are-not-repaired",
+    "source-test-method": "testCodeAndEscapesAreNotRepaired",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      26
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t019-code-and-escapes-are-not-repaired",
+    "source-test-method": "testCodeAndEscapesAreNotRepaired",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      29
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t020-compact-preview-uses-the-same-safe-grammar",
+    "source-test-method": "testCompactPreviewUsesTheSameSafeGrammar",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      161
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t021-compact-preview-uses-the-same-safe-grammar",
+    "source-test-method": "testCompactPreviewUsesTheSameSafeGrammar",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      164
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t022-compact-tables-project-visible-cells-in-reading-order",
+    "source-test-method": "testCompactTablesProjectVisibleCellsInReadingOrder",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      577
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t023-deep-lists-keep-overflow-source-literal",
+    "source-test-method": "testDeepListsKeepOverflowSourceLiteral",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      359,
+      367
+    ],
+    "routes": [
+      "block",
+      "compact"
+    ]
+  },
+  {
+    "id": "t024-display-math-bypasses-block-grammar",
+    "source-test-method": "testDisplayMathBypassesBlockGrammar",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      156
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t025-display-math-bypasses-block-grammar",
+    "source-test-method": "testDisplayMathBypassesBlockGrammar",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      156
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t026-display-math-bypasses-block-grammar",
+    "source-test-method": "testDisplayMathBypassesBlockGrammar",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      156
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t027-display-math-bypasses-block-grammar",
+    "source-test-method": "testDisplayMathBypassesBlockGrammar",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      156
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t028-display-math-bypasses-block-grammar",
+    "source-test-method": "testDisplayMathBypassesBlockGrammar",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      156
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t029-empty-and-title-matched-search-do-not-read-summary",
+    "source-test-method": "testEmptyAndTitleMatchedSearchDoNotReadSummary",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      220
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t030-fence-length-and-code-payload",
+    "source-test-method": "testFenceLengthAndCodePayload",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      132
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t031-fence-length-and-code-payload",
+    "source-test-method": "testFenceLengthAndCodePayload",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      135
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t032-hard-break-markers-render-one-break",
+    "source-test-method": "testHardBreakMarkersRenderOneBreak",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      583,
+      588
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t033-hard-break-markers-render-one-break",
+    "source-test-method": "testHardBreakMarkersRenderOneBreak",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      584,
+      588
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t034-hard-break-markers-render-one-break",
+    "source-test-method": "testHardBreakMarkersRenderOneBreak",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      585,
+      586
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t035-hard-break-markers-render-one-break",
+    "source-test-method": "testHardBreakMarkersRenderOneBreak",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      590
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t036-headings-lists-quotes-and-order",
+    "source-test-method": "testHeadingsListsQuotesAndOrder",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      74
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t037-headings-lists-quotes-and-order",
+    "source-test-method": "testHeadingsListsQuotesAndOrder",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      78
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t038-incomplete-fence-retains-code",
+    "source-test-method": "testIncompleteFenceRetainsCode",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      146
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t039-incomplete-fence-retains-code",
+    "source-test-method": "testIncompleteFenceRetainsCode",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      149
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t040-indented-code-retains-source-whitespace",
+    "source-test-method": "testIndentedCodeRetainsSourceWhitespace",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      142
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t041-inline-markup-spans-authored-line-breaks",
+    "source-test-method": "testInlineMarkupSpansAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      462
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t042-inline-markup-spans-authored-line-breaks",
+    "source-test-method": "testInlineMarkupSpansAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      465
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t043-inline-markup-spans-authored-line-breaks",
+    "source-test-method": "testInlineMarkupSpansAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      468
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t044-inline-markup-spans-authored-line-breaks",
+    "source-test-method": "testInlineMarkupSpansAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      472
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t045-korean-punctuation-boundary",
+    "source-test-method": "testKoreanPunctuationBoundary",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      11
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t046-korean-punctuation-boundary",
+    "source-test-method": "testKoreanPunctuationBoundary",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      11
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t047-leading-paragraph-split-is-lossless",
+    "source-test-method": "testLeadingParagraphSplitIsLossless",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      604,
+      607
+    ],
+    "routes": [
+      "block",
+      "leading"
+    ]
+  },
+  {
+    "id": "t048-leading-paragraph-split-is-lossless",
+    "source-test-method": "testLeadingParagraphSplitIsLossless",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      607
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t049-leading-paragraph-split-is-lossless",
+    "source-test-method": "testLeadingParagraphSplitIsLossless",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      608
+    ],
+    "routes": [
+      "leading"
+    ]
+  },
+  {
+    "id": "t050-leading-paragraph-split-is-lossless",
+    "source-test-method": "testLeadingParagraphSplitIsLossless",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      609
+    ],
+    "routes": [
+      "leading"
+    ]
+  },
+  {
+    "id": "t051-leading-paragraph-split-is-lossless",
+    "source-test-method": "testLeadingParagraphSplitIsLossless",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      610
+    ],
+    "routes": [
+      "leading"
+    ]
+  },
+  {
+    "id": "t052-list-relative-indent-protects-code-and-literal-boundaries",
+    "source-test-method": "testListRelativeIndentProtectsCodeAndLiteralBoundaries",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      319,
+      323
+    ],
+    "routes": [
+      "block",
+      "compact"
+    ]
+  },
+  {
+    "id": "t053-list-tasks-start-after-full-marker-padding",
+    "source-test-method": "testListTasksStartAfterFullMarkerPadding",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      390,
+      391
+    ],
+    "routes": [
+      "block",
+      "compact"
+    ]
+  },
+  {
+    "id": "t054-list-tasks-start-after-full-marker-padding",
+    "source-test-method": "testListTasksStartAfterFullMarkerPadding",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      394
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t055-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      426
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t056-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      426
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t057-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      426
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t058-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      426
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t059-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      426
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t060-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      427
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t061-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      427
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t062-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      427
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t063-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      427
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t064-long-ordinary-tokens-do-not-rescan-every-suffix",
+    "source-test-method": "testLongOrdinaryTokensDoNotRescanEverySuffix",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      427
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t065-math-preserves-surrounding-emphasis-and-link-context",
+    "source-test-method": "testMathPreservesSurroundingEmphasisAndLinkContext",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      399
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t066-math-preserves-surrounding-emphasis-and-link-context",
+    "source-test-method": "testMathPreservesSurroundingEmphasisAndLinkContext",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      403,
+      406
+    ],
+    "routes": [
+      "compact",
+      "inline"
+    ]
+  },
+  {
+    "id": "t067-math-preserves-surrounding-emphasis-and-link-context",
+    "source-test-method": "testMathPreservesSurroundingEmphasisAndLinkContext",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      399
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t068-math-preserves-surrounding-emphasis-and-link-context",
+    "source-test-method": "testMathPreservesSurroundingEmphasisAndLinkContext",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      403,
+      406
+    ],
+    "routes": [
+      "compact",
+      "inline"
+    ]
+  },
+  {
+    "id": "t069-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t070-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t071-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t072-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t073-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t074-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t075-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t076-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      68
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t077-math-source-is-preserved-without-typesetting",
+    "source-test-method": "testMathSourceIsPreservedWithoutTypesetting",
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      70
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t078-nested-blocks-keep-table-and-outer-setext-boundaries",
+    "source-test-method": "testNestedBlocksKeepTableAndOuterSetextBoundaries",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      382
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t079-nested-lists-and-indented-continuation-keep-reading-order",
+    "source-test-method": "testNestedListsAndIndentedContinuationKeepReadingOrder",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      290,
+      293
+    ],
+    "routes": [
+      "block",
+      "compact"
+    ]
+  },
+  {
+    "id": "t080-nested-rows-use-the-relative-content-column",
+    "source-test-method": "testNestedRowsUseTheRelativeContentColumn",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      332
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t081-nested-rows-use-the-relative-content-column",
+    "source-test-method": "testNestedRowsUseTheRelativeContentColumn",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      341
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t082-nested-rows-use-the-relative-content-column",
+    "source-test-method": "testNestedRowsUseTheRelativeContentColumn",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      344
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t083-noninteractive-inline-content-keeps-formatting-without-links",
+    "source-test-method": "testNoninteractiveInlineContentKeepsFormattingWithoutLinks",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      245,
+      246
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t084-normalization-does-not-mutate-link-destinations-or-html",
+    "source-test-method": "testNormalizationDoesNotMutateLinkDestinationsOrHTML",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      56
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t085-normalization-does-not-mutate-link-destinations-or-html",
+    "source-test-method": "testNormalizationDoesNotMutateLinkDestinationsOrHTML",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      61
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t086-normalization-does-not-mutate-link-destinations-or-html",
+    "source-test-method": "testNormalizationDoesNotMutateLinkDestinationsOrHTML",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      62
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t087-only-safe-links-and-no-remote-image-attributes",
+    "source-test-method": "testOnlySafeLinksAndNoRemoteImageAttributes",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      48
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t088-ordered-task-list-keeps-numbers-state-and-formatting",
+    "source-test-method": "testOrderedTaskListKeepsNumbersStateAndFormatting",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      267
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t089-ordered-task-list-keeps-numbers-state-and-formatting",
+    "source-test-method": "testOrderedTaskListKeepsNumbersStateAndFormatting",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      273
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t090-ordered-task-list-keeps-numbers-state-and-formatting",
+    "source-test-method": "testOrderedTaskListKeepsNumbersStateAndFormatting",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      274
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t091-ordered-task-list-keeps-numbers-state-and-formatting",
+    "source-test-method": "testOrderedTaskListKeepsNumbersStateAndFormatting",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      275
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t092-ordinary-emphasis-keeps-foundation-behavior",
+    "source-test-method": "testOrdinaryEmphasisKeepsFoundationBehavior",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      21
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t093-ordinary-emphasis-keeps-foundation-behavior",
+    "source-test-method": "testOrdinaryEmphasisKeepsFoundationBehavior",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      21
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t094-ordinary-emphasis-keeps-foundation-behavior",
+    "source-test-method": "testOrdinaryEmphasisKeepsFoundationBehavior",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      21
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t095-ordinary-emphasis-keeps-foundation-behavior",
+    "source-test-method": "testOrdinaryEmphasisKeepsFoundationBehavior",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      21
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t096-ordinary-emphasis-keeps-foundation-behavior",
+    "source-test-method": "testOrdinaryEmphasisKeepsFoundationBehavior",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      21
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t097-ordinary-emphasis-keeps-foundation-behavior",
+    "source-test-method": "testOrdinaryEmphasisKeepsFoundationBehavior",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      21
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t098-other-blocks-and-compact-previews-are-unchanged",
+    "source-test-method": "testOtherBlocksAndCompactPreviewsAreUnchanged",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      595
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t099-other-blocks-and-compact-previews-are-unchanged",
+    "source-test-method": "testOtherBlocksAndCompactPreviewsAreUnchanged",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      599
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t100-paragraph-and-legacy-bold-heading",
+    "source-test-method": "testParagraphAndLegacyBoldHeading",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      82
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t101-paragraphs-keep-authored-line-breaks",
+    "source-test-method": "testParagraphsKeepAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      451
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t102-paragraphs-keep-authored-line-breaks",
+    "source-test-method": "testParagraphsKeepAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      455
+    ],
+    "routes": [
+      "inline"
+    ]
+  },
+  {
+    "id": "t103-paragraphs-keep-authored-line-breaks",
+    "source-test-method": "testParagraphsKeepAuthoredLineBreaks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      457,
+      458
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t104-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      522,
+      523
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t105-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      524
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t106-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      532
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t107-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      532
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t108-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      532
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t109-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      532
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t110-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      532
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t111-ragged-and-streaming-rows-preserve-stable-table-shape",
+    "source-test-method": "testRaggedAndStreamingRowsPreserveStableTableShape",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      536
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t112-search-drops-deleted-and-closed-search-projections",
+    "source-test-method": "testSearchDropsDeletedAndClosedSearchProjections",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      207,
+      240
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t113-search-matches-rendered-markdown-in-input-order",
+    "source-test-method": "testSearchMatchesRenderedMarkdownInInputOrder",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      170,
+      240
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t114-search-matches-rendered-markdown-in-input-order",
+    "source-test-method": "testSearchMatchesRenderedMarkdownInInputOrder",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      171,
+      240
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t115-search-uses-live-summary-while-an-updated-projection-is-pending",
+    "source-test-method": "testSearchUsesLiveSummaryWhileAnUpdatedProjectionIsPending",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      190,
+      191,
+      240
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t116-search-uses-live-summary-while-an-updated-projection-is-pending",
+    "source-test-method": "testSearchUsesLiveSummaryWhileAnUpdatedProjectionIsPending",
+    "category": "compact/search",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      240
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t117-setext-and-one-column-pipe-table-stay-distinct",
+    "source-test-method": "testSetextAndOneColumnPipeTableStayDistinct",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      111
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t118-setext-heading-does-not-break-leading-paragraph-split",
+    "source-test-method": "testSetextHeadingDoesNotBreakLeadingParagraphSplit",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      120,
+      125
+    ],
+    "routes": [
+      "block",
+      "leading"
+    ]
+  },
+  {
+    "id": "t119-setext-heading-does-not-break-leading-paragraph-split",
+    "source-test-method": "testSetextHeadingDoesNotBreakLeadingParagraphSplit",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      123
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t120-setext-heading-does-not-break-leading-paragraph-split",
+    "source-test-method": "testSetextHeadingDoesNotBreakLeadingParagraphSplit",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      127
+    ],
+    "routes": [
+      "leading"
+    ]
+  },
+  {
+    "id": "t121-setext-headings-keep-inline-and-multiline-text",
+    "source-test-method": "testSetextHeadingsKeepInlineAndMultilineText",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      87
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t122-setext-headings-keep-inline-and-multiline-text",
+    "source-test-method": "testSetextHeadingsKeepInlineAndMultilineText",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      90
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t123-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+    "source-test-method": "testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      96
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t124-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+    "source-test-method": "testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      98
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t125-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+    "source-test-method": "testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      100
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t126-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+    "source-test-method": "testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      102
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t127-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+    "source-test-method": "testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      104
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t128-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+    "source-test-method": "testSetextUnderlineNeedsAnAdjacentParagraphOutsideVerbatimBlocks",
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      106
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "t129-streamed-list-fence-does-not-capture-an-outside-block",
+    "source-test-method": "testStreamedListFenceDoesNotCaptureAnOutsideBlock",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      349,
+      354
+    ],
+    "routes": [
+      "block",
+      "compact"
+    ]
+  },
+  {
+    "id": "t130-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t131-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t132-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t133-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t134-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t135-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t136-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t137-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t138-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t139-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t140-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t141-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t142-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t143-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t144-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t145-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t146-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t147-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t148-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t149-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t150-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t151-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t152-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t153-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t154-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t155-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t156-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t157-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t158-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t159-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t160-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t161-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t162-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t163-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t164-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t165-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t166-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t167-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t168-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t169-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t170-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t171-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t172-streaming-prefixes-have-no-inserted-tokens",
+    "source-test-method": "testStreamingPrefixesHaveNoInsertedTokens",
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      617,
+      618,
+      619
+    ],
+    "routes": [
+      "block",
+      "inline"
+    ]
+  },
+  {
+    "id": "t173-table-cells-use-inline-formatting-and-only-safe-links",
+    "source-test-method": "testTableCellsUseInlineFormattingAndOnlySafeLinks",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      507,
+      510
+    ],
+    "routes": [
+      "block",
+      "compact"
+    ]
+  },
+  {
+    "id": "t174-table-search-matches-cell-labels-but-not-markup-or-destinations",
+    "source-test-method": "testTableSearchMatchesCellLabelsButNotMarkupOrDestinations",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      240,
+      561
+    ],
+    "routes": [
+      "search"
+    ]
+  },
+  {
+    "id": "t175-tables-keep-adjacent-headers-and-prose-in-order",
+    "source-test-method": "testTablesKeepAdjacentHeadersAndProseInOrder",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      491,
+      494
+    ],
+    "routes": [
+      "block",
+      "leading"
+    ]
+  },
+  {
+    "id": "t176-tables-keep-adjacent-headers-and-prose-in-order",
+    "source-test-method": "testTablesKeepAdjacentHeadersAndProseInOrder",
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      496,
+      497
+    ],
+    "routes": [
+      "block",
+      "leading"
+    ]
+  },
+  {
+    "id": "t177-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      255
+    ],
+    "routes": [
+      "task"
+    ]
+  },
+  {
+    "id": "t178-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      256
+    ],
+    "routes": [
+      "task"
+    ]
+  },
+  {
+    "id": "t179-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      257
+    ],
+    "routes": [
+      "task"
+    ]
+  },
+  {
+    "id": "t180-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": "t090-ordered-task-list-keeps-numbers-state-and-formatting",
+    "crlf-variant-of": null,
+    "lines": [
+      258
+    ],
+    "routes": [
+      "task"
+    ]
+  },
+  {
+    "id": "t181-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      259
+    ],
+    "routes": [
+      "task"
+    ]
+  },
+  {
+    "id": "t182-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      260
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t183-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      261
+    ],
+    "routes": [
+      "compact"
+    ]
+  },
+  {
+    "id": "t184-task-list-items-are-read-only-presentation-data",
+    "source-test-method": "testTaskListItemsAreReadOnlyPresentationData",
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null,
+    "lines": [
+      262
+    ],
+    "routes": [
+      "block"
+    ]
+  },
+  {
+    "id": "adv-raw-script",
+    "source-test-method": null,
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "adv-javascript-data",
+    "source-test-method": null,
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "adv-escaped-table-pipes",
+    "source-test-method": null,
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "adv-crlf-setext",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": "probe-adversarial-setext"
+  },
+  {
+    "id": "adv-nested-fences",
+    "source-test-method": null,
+    "category": "lists/tasks",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "adv-unfinished-table-delimiter",
+    "source-test-method": null,
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "adv-unfinished-table-row",
+    "source-test-method": null,
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "adv-protocol-relative-and-control",
+    "source-test-method": null,
+    "category": "inline/stream",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "probe-paragraph",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "crlf-paragraph",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": "probe-paragraph"
+  },
+  {
+    "id": "probe-heading-list",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "crlf-heading-list",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": "probe-heading-list"
+  },
+  {
+    "id": "probe-setext",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "crlf-setext",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": "probe-setext"
+  },
+  {
+    "id": "probe-fence",
+    "source-test-method": null,
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "crlf-fence",
+    "source-test-method": null,
+    "category": "code/math",
+    "duplicate-of": null,
+    "crlf-variant-of": "probe-fence"
+  },
+  {
+    "id": "probe-table",
+    "source-test-method": null,
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  },
+  {
+    "id": "crlf-table",
+    "source-test-method": null,
+    "category": "tables",
+    "duplicate-of": null,
+    "crlf-variant-of": "probe-table"
+  },
+  {
+    "id": "probe-adversarial-setext",
+    "source-test-method": null,
+    "category": "headings/breaks",
+    "duplicate-of": null,
+    "crlf-variant-of": null
+  }
+]

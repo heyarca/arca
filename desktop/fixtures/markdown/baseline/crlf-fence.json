@@ -1,0 +1,50 @@
+{
+  "blocks" : [
+    {
+      "code" : "a\r\n```\r\n",
+      "kind" : "code",
+      "language" : "swift\r"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a\r\n```\r\n"
+      }
+    ],
+    "text" : "a\r\n```\r\n"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a\r\n```\r\n"
+      }
+    ],
+    "text" : "a\r\n```\r\n"
+  },
+  "id" : "crlf-fence",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "swift a "
+      },
+      {
+        "text" : "\n"
+      }
+    ],
+    "text" : "swift a \n"
+  },
+  "searchText" : "a\r\n```\r\n"
+}

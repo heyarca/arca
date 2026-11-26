@@ -1,0 +1,102 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "\"가상 기록\""
+          },
+          {
+            "text" : "는 `"
+          },
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "코드."
+          }
+        ],
+        "text" : "\"가상 기록\"는 `코드."
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상 기록\"**는 `**코드.**"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 `"
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "코드."
+      }
+    ],
+    "text" : "\"가상 기록\"는 `코드."
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 `"
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "코드."
+      }
+    ],
+    "text" : "\"가상 기록\"는 `코드."
+  },
+  "id" : "t151-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "\"가상 기록\""
+      },
+      {
+        "text" : "는 `"
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "코드."
+      }
+    ],
+    "text" : "\"가상 기록\"는 `코드."
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상 기록\"**는 `**코드.**",
+    "remainder" : ""
+  },
+  "searchText" : "\"가상 기록\"는 `코드."
+}

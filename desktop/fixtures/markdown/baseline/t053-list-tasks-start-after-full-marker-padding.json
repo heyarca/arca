@@ -1,0 +1,90 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] 완료"
+                  }
+                ],
+                "text" : "[x] 완료"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] 완료"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "완료"
+              }
+            ],
+            "text" : "완료"
+          },
+          "number" : 1,
+          "text" : "완료"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[ ] Pending"
+                  }
+                ],
+                "text" : "[ ] Pending"
+              },
+              "kind" : "paragraph",
+              "text" : "[ ] Pending"
+            }
+          ],
+          "checked" : false,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Pending"
+              }
+            ],
+            "text" : "Pending"
+          },
+          "number" : 2,
+          "text" : "Pending"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 1
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "1. ☑ 완료 2. ☐ Pending"
+      }
+    ],
+    "text" : "1. ☑ 완료 2. ☐ Pending"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "1. ☑ 완료 2. ☐ Pending"
+      }
+    ],
+    "text" : "1. ☑ 완료 2. ☐ Pending"
+  },
+  "id" : "t053-list-tasks-start-after-full-marker-padding",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "1.  [x] 완료\n2.    [ ] Pending"
+      }
+    ],
+    "text" : "1.  [x] 완료\n2.    [ ] Pending"
+  },
+  "searchText" : "1. ☑ 완료 2. ☐ Pending"
+}

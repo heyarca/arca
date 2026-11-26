@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "**\"가상 기록\""
+          }
+        ],
+        "text" : "**\"가상 기록\""
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상 기록\""
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "**\"가상 기록\""
+      }
+    ],
+    "text" : "**\"가상 기록\""
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "**\"가상 기록\""
+      }
+    ],
+    "text" : "**\"가상 기록\""
+  },
+  "id" : "t139-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "**\"가상 기록\""
+      }
+    ],
+    "text" : "**\"가상 기록\""
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상 기록\"",
+    "remainder" : ""
+  },
+  "searchText" : "**\"가상 기록\""
+}

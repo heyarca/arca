@@ -1,0 +1,81 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "Outline"
+          }
+        ],
+        "text" : "Outline"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "**Outline**"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Details"
+          }
+        ],
+        "text" : "Details"
+      },
+      "kind" : "heading",
+      "level" : 2,
+      "text" : "Details"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Outline"
+      },
+      {
+        "text" : " Details"
+      }
+    ],
+    "text" : "Outline Details"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Outline"
+      },
+      {
+        "text" : " Details"
+      }
+    ],
+    "text" : "Outline Details"
+  },
+  "id" : "t122-setext-headings-keep-inline-and-multiline-text",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Outline"
+      },
+      {
+        "text" : "\n=\n\nDetails\n----"
+      }
+    ],
+    "text" : "Outline\n=\n\nDetails\n----"
+  },
+  "searchText" : "Outline Details"
+}

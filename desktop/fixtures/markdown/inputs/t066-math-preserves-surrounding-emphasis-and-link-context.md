@@ -1,0 +1,1 @@
+[formula $x$](https://example.test)

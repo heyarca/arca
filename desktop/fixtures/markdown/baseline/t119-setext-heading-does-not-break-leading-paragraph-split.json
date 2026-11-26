@@ -1,0 +1,55 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Outline"
+          }
+        ],
+        "text" : "Outline"
+      },
+      "kind" : "heading",
+      "level" : 2,
+      "text" : "Outline"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "After"
+          }
+        ],
+        "text" : "After"
+      },
+      "kind" : "paragraph",
+      "text" : "After"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Outline After"
+      }
+    ],
+    "text" : "Outline After"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Outline After"
+      }
+    ],
+    "text" : "Outline After"
+  },
+  "id" : "t119-setext-heading-does-not-break-leading-paragraph-split",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "\nOutline\n---\n\nAfter"
+      }
+    ],
+    "text" : "\nOutline\n---\n\nAfter"
+  },
+  "searchText" : "Outline After"
+}

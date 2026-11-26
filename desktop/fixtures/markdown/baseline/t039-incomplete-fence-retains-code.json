@@ -1,0 +1,42 @@
+{
+  "blocks" : [
+    {
+      "code" : "```\nend",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "```\nend"
+      }
+    ],
+    "text" : "```\nend"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "```\nend"
+      }
+    ],
+    "text" : "```\nend"
+  },
+  "id" : "t039-incomplete-fence-retains-code",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "````\n```\nend"
+      }
+    ],
+    "text" : "````\n```\nend"
+  },
+  "searchText" : "```\nend"
+}

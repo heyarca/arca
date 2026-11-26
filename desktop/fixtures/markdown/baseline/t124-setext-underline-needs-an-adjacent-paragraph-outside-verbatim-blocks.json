@@ -1,0 +1,110 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "==="
+          }
+        ],
+        "text" : "==="
+      },
+      "kind" : "paragraph",
+      "text" : "==="
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "ATX"
+          }
+        ],
+        "text" : "ATX"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "ATX"
+    },
+    {
+      "kind" : "divider"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Quote"
+          }
+        ],
+        "text" : "Quote"
+      },
+      "kind" : "quote",
+      "text" : "Quote"
+    },
+    {
+      "kind" : "divider"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Item"
+                  }
+                ],
+                "text" : "Item"
+              },
+              "kind" : "paragraph",
+              "text" : "Item"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Item"
+              }
+            ],
+            "text" : "Item"
+          },
+          "text" : "Item"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "kind" : "divider"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "=== ATX — Quote — • Item —"
+      }
+    ],
+    "text" : "=== ATX — Quote — • Item —"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "=== ATX — Quote — • Item —"
+      }
+    ],
+    "text" : "=== ATX — Quote — • Item —"
+  },
+  "id" : "t124-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "===\n\n# ATX\n---\n> Quote\n---\n- Item\n---"
+      }
+    ],
+    "text" : "===\n\n# ATX\n---\n> Quote\n---\n- Item\n---"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "===",
+    "remainder" : "\n# ATX\n---\n> Quote\n---\n- Item\n---"
+  },
+  "searchText" : "=== ATX — Quote — • Item —"
+}

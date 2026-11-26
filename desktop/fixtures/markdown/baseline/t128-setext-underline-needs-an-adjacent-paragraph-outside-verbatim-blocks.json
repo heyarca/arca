@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "| --- | :---: |"
+          }
+        ],
+        "text" : "| --- | :---: |"
+      },
+      "kind" : "paragraph",
+      "text" : "| --- | :---: |"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "| --- | :---: |"
+      }
+    ],
+    "text" : "| --- | :---: |"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "| --- | :---: |"
+      }
+    ],
+    "text" : "| --- | :---: |"
+  },
+  "id" : "t128-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| --- | :---: |"
+      }
+    ],
+    "text" : "| --- | :---: |"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "| --- | :---: |",
+    "remainder" : ""
+  },
+  "searchText" : "| --- | :---: |"
+}

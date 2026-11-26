@@ -1,0 +1,87 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] done"
+                  }
+                ],
+                "text" : "[x] done"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] done"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "done"
+              }
+            ],
+            "text" : "done"
+          },
+          "text" : "done"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[ ] pending"
+                  }
+                ],
+                "text" : "[ ] pending"
+              },
+              "kind" : "paragraph",
+              "text" : "[ ] pending"
+            }
+          ],
+          "checked" : false,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "pending"
+              }
+            ],
+            "text" : "pending"
+          },
+          "text" : "pending"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "☑ done ☐ pending"
+      }
+    ],
+    "text" : "☑ done ☐ pending"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "☑ done ☐ pending"
+      }
+    ],
+    "text" : "☑ done ☐ pending"
+  },
+  "id" : "t184-task-list-items-are-read-only-presentation-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- [x] done\n- [ ] pending"
+      }
+    ],
+    "text" : "- [x] done\n- [ ] pending"
+  },
+  "searchText" : "☑ done ☐ pending"
+}

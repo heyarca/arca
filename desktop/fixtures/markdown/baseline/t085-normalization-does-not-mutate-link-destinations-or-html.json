@@ -1,0 +1,70 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "[source][ref]"
+          }
+        ],
+        "text" : "[source][ref]"
+      },
+      "kind" : "paragraph",
+      "text" : "[source][ref]"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "[ref]: "
+          },
+          {
+            "link" : "https://example.test/**%EC%98%88%EC%8B%9C.**%EC%9D%80",
+            "text" : "https://example.test/**예시.**은"
+          }
+        ],
+        "text" : "[ref]: https://example.test/**예시.**은"
+      },
+      "kind" : "paragraph",
+      "text" : "[ref]: https://example.test/**예시.**은"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "[source][ref] [ref]: "
+      },
+      {
+        "link" : "https://example.test/**%EC%98%88%EC%8B%9C.**%EC%9D%80",
+        "text" : "https://example.test/**예시.**은"
+      }
+    ],
+    "text" : "[source][ref] [ref]: https://example.test/**예시.**은"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "[source][ref] [ref]: https://example.test/**예시.**은"
+      }
+    ],
+    "text" : "[source][ref] [ref]: https://example.test/**예시.**은"
+  },
+  "id" : "t085-normalization-does-not-mutate-link-destinations-or-html",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "[source][ref]\n\n[ref]: "
+      },
+      {
+        "link" : "https://example.test/**%EC%98%88%EC%8B%9C.**%EC%9D%80",
+        "text" : "https://example.test/**예시.**은"
+      }
+    ],
+    "text" : "[source][ref]\n\n[ref]: https://example.test/**예시.**은"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[source][ref]",
+    "remainder" : "\n[ref]: https://example.test/**예시.**은"
+  },
+  "searchText" : "[source][ref] [ref]: https://example.test/**예시.**은"
+}
