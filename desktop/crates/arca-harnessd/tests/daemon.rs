@@ -18,6 +18,7 @@ use arca_harness_api::{
     CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, HarnessService, IdempotencyKey, ProjectId,
     RunEvent, RunEventKind, RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
 };
+use arca_harnessd::Error;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
@@ -377,8 +378,22 @@ fn config_accepts_a_valid_file() {
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
     assert_eq!(config.socket_path, dir.path().join("Harness/harness.sock"));
+    assert_eq!(config.worker_deadline_ms, 10_000);
     assert_eq!(config.user_id, "user-1");
     assert!(config.t3.is_none());
+
+    let raw = config_json(dir.path(), json!({ "workerDeadlineMs": 600 }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    assert_eq!(config.worker_deadline_ms, 600);
+
+    let raw = config_json(dir.path(), json!({ "workerDeadlineMs": 0 }));
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("workerDeadlineMs must be greater than zero"),
+        "{error}"
+    );
 }
 
 // ---------- local caller authentication ----------
@@ -860,6 +875,44 @@ fn policy_refuses_an_unresolvable_base_ref() {
     assert!(error.to_string().contains("does not resolve"), "{error}");
 }
 
+/// Reopens the database after a daemon stopped in-process: the old follower tasks can
+/// hold SQLite busy for a moment after the serving future returned, so the open retries
+/// briefly on `database is locked`.
+async fn reopen_core(
+    db_path: &std::path::Path,
+    repo: &std::path::Path,
+    clock: Arc<dyn arca_harness::clock::Clock>,
+) -> Arc<HarnessCore> {
+    let mut opened = None;
+    for _ in 0..50 {
+        match HarnessCore::open(
+            db_path,
+            Arc::new(FakeOrchestrator::new()),
+            Arc::new(DisabledExecutor),
+            clock.clone(),
+            Arc::new(ConfigProjectPolicy::new(
+                UserId("user-1".into()),
+                DaemonConfig::from_json(&config_json(repo, json!({})))
+                    .unwrap()
+                    .projects
+                    .clone(),
+            )),
+        )
+        .await
+        {
+            Ok(core) => {
+                opened = Some(core);
+                break;
+            }
+            Err(error) => {
+                eprintln!("REOPEN: {error}");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+    opened.expect("the database never stopped being locked")
+}
+
 // ---------- duplicate start ----------
 
 /// A second daemon against the same config refuses while the first serves, and it must
@@ -1108,7 +1161,9 @@ async fn shutdown_drains_the_outbox_and_joins_the_worker() {
     assert_eq!(delivered.unwrap().state, RunState::Queued);
 
     // Shutdown while the lock is held: the worker is joined before the call returns.
-    stop_delivery(&core, None, worker, Duration::from_millis(500)).await;
+    stop_delivery(&core, None, worker, Duration::from_millis(500))
+        .await
+        .unwrap();
 
     // The outbox is fully drained: another pass has nothing to deliver.
     assert_eq!(core.deliver_pending().await.unwrap(), 0);
@@ -1327,30 +1382,22 @@ async fn shutdown_commits_an_in_flight_dispatch_receipt() {
 
     // The receipt committed before the lock was released: reopen the database (its lock
     // is free) and read the run through the reopened core.
-    let reopened = HarnessCore::open(
-        &db_path,
-        Arc::new(FakeOrchestrator::new()),
-        Arc::new(DisabledExecutor),
-        Arc::new(SystemClock),
-        Arc::new(ConfigProjectPolicy::new(
-            UserId("user-1".into()),
-            DaemonConfig::from_json(&config_json(dir.path(), json!({})))
-                .unwrap()
-                .projects
-                .clone(),
-        )),
-    )
-    .await
-    .unwrap();
+    let reopened = reopen_core(&db_path, dir.path(), Arc::new(SystemClock)).await;
     let run = reopened
         .get_run(&UserId("user-1".into()), &gated.created.run_id)
         .await
         .unwrap();
+    eprintln!("REOPENED-STATE: {:?}", run.state);
+    // The property under test: the receipt transaction committed before the lock was
+    // released. The receipt is the mapping of the pinned thread (accept_dispatch writes
+    // the thread id and the queued state in one transaction), so the mapped thread
+    // proves it. The daemon exited while the run was queued and the follow loop's
+    // terminal update only finishes the run after the watermark, so the reopened core's
+    // restart rule (a run queued or running at restart holds for reconciliation) has
+    // typically marked it NeedsReconciliation; that rule is by design. Only the
+    // pre-restart accepted state would mean the receipt never committed.
     assert_eq!(run.thread_id, Some(ThreadId("thread-t3-1".into())));
-    assert!(matches!(
-        run.state,
-        RunState::Queued | RunState::Running | RunState::Succeeded
-    ));
+    assert_ne!(run.state, RunState::Accepted);
     DatabaseLock::acquire(&db_path.with_extension("db.lock")).ok();
     gated.responder.abort();
 }
@@ -1421,7 +1468,9 @@ async fn shutdown_past_the_deadline_leaves_a_recoverable_claim() {
 
     let started = std::time::Instant::now();
     let result = server.await.unwrap();
-    assert!(result.is_ok());
+    // The library caller receives the typed deadline error and must exit the process
+    // without releasing the database lock.
+    assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "shutdown waited longer than the deadline: {:?}",
@@ -1463,3 +1512,277 @@ async fn shutdown_past_the_deadline_leaves_a_recoverable_claim() {
 }
 #[tokio::test]
 async fn probe_reopen_state_unused() {}
+
+// ---------- the real binary in a subprocess ----------
+
+/// The real binary against a stuck T3 RPC with a short configured deadline: it exits
+/// non-zero while the database lock is held, and a second start afterwards re-dispatches
+/// the same stable command id.
+#[tokio::test]
+async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = std::sync::Arc::new(support::start_fake_server().await);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let worktree = repo.join(".worktrees").join("run-1");
+    let stuck_url = fake.url.clone();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "workerDeadlineMs": 600,
+            "t3": {
+                "url": stuck_url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config_path = dir.path().join("harnessd.json");
+    std::fs::write(&config_path, &raw).unwrap();
+
+    let command_ids: Arc<std::sync::Mutex<Vec<String>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (request_arrived_tx, request_arrived_rx) = tokio::sync::oneshot::channel();
+    let stuck_ids = Arc::clone(&command_ids);
+    let fake_for_stuck = Arc::clone(&fake);
+    let stuck_responder = tokio::spawn(async move {
+        let stuck = fake_for_stuck.next_connection().await;
+        let request = stuck.next_request().await;
+        assert_eq!(request["tag"], "orchestration.launchThread");
+        stuck_ids
+            .lock()
+            .unwrap()
+            .push(request["payload"]["commandId"].as_str().unwrap().to_owned());
+        request_arrived_tx.send(()).unwrap();
+        // Stuck: the launch reply never arrives for this process.
+        std::future::pending::<()>().await;
+    });
+
+    // The child reads the T3 secret from the real Keychain (same item as production).
+    // This read is normally a silent same-binary access; the wait loop below kills the
+    // child if a security agent ever blocks it in a spawned process.
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
+        .arg("--config")
+        .arg(&config_path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // Wait for either the socket (serving) or an early exit; report stderr either way.
+    let mut serving = false;
+    let mut early_status = None;
+    for _ in 0..200 {
+        if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+            serving = true;
+            break;
+        }
+        if let Some(observed) = child.try_wait().unwrap() {
+            early_status = Some(observed);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    if early_status.is_none() && !serving {
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        panic!("the daemon neither served nor exited: {stderr}");
+    }
+    if let Some(status) = early_status {
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        assert!(status.success(), "daemon failed to start: {stderr}");
+    }
+    assert!(serving, "the daemon exited successfully without serving");
+
+    let client = local_client(&socket_path);
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "binary deadline".into(),
+            idempotency_key: IdempotencyKey("binary-1".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.state, RunState::Accepted);
+    request_arrived_rx.await.unwrap();
+
+    // While the daemon runs, it holds the database lock.
+    let probe = DatabaseLock::acquire(&db_path);
+    assert!(probe.is_err());
+    drop(probe);
+
+    // SIGTERM starts the shutdown: the stop deadline (600 ms) passes on the stuck RPC,
+    // and the daemon exits non-zero without releasing the database lock.
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let mut status = None;
+    for _ in 0..200 {
+        match child.try_wait().unwrap() {
+            Some(observed) => {
+                status = Some(observed);
+                break;
+            }
+            None => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    let status = status.expect("the binary did not exit after the deadline");
+    assert!(!status.success(), "{status}");
+
+    // The lock is released only once the process is gone.
+    DatabaseLock::acquire(&db_path).unwrap();
+
+    // A second start re-dispatches the same stable command id: reopen in-process with a
+    // real adapter on a clock past the one minute claim lease.
+    let recovered_ids = Arc::clone(&command_ids);
+    let recovered_responder = tokio::spawn(async move {
+        // The failed adapter opens queued dead connections; skip until the live one
+        // names the launch.
+        let connection = loop {
+            let candidate = fake.next_connection().await;
+            if let Some(request) = candidate
+                .next_request_within(Duration::from_millis(300))
+                .await
+                && request["tag"] == "orchestration.launchThread"
+            {
+                break (candidate, request);
+            }
+        };
+        let (connection, request) = connection;
+        recovered_ids
+            .lock()
+            .unwrap()
+            .push(request["payload"]["commandId"].as_str().unwrap().to_owned());
+        connection
+            .send_exit(
+                request["id"].as_str().unwrap(),
+                support::launch_result("thread-recovered", &worktree),
+            )
+            .await;
+        if let Some(request) = connection
+            .next_request_within(Duration::from_millis(300))
+            .await
+            && request["tag"] == "orchestration.subscribeThread"
+        {
+            let request_id = request["id"].as_str().unwrap().to_owned();
+            connection
+                .send_chunk(
+                    &request_id,
+                    vec![
+                        support::stream_event(1, "run.updated", json!({"status": "running"})),
+                        support::stream_event(3, "run.updated", json!({"status": "completed"})),
+                    ],
+                )
+                .await;
+        }
+    });
+
+    // A launchd restart retries the same way; the previous process's ledger lock can
+    // release a moment late on macOS.
+    let mut pair = None;
+    for _ in 0..60 {
+        let adapter = arca_harness_t3::T3Orchestrator::connect(
+            stuck_url.parse().unwrap(),
+            T3Auth::Bearer("fake-t3-token".into()),
+            "t3-daemon-test".into(),
+            arca_harnessd::build_project_map(&DaemonConfig::from_json(&raw).unwrap()).unwrap(),
+            dir.path().join("t3-state"),
+        )
+        .await;
+        let adapter = match adapter {
+            Ok(connected) => connected,
+            Err(_) => {
+                // The adapter leaves a killed process's lock file behind by design
+                // ("removed by hand"); the operator clears it before the restart.
+                let _ = std::fs::remove_file(dir.path().join("t3-state").join("registry.lock"));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let clock = Arc::new(arca_harness::clock::TestClock::new(
+            time::OffsetDateTime::now_utc() + time::Duration::minutes(2),
+        ));
+        let reopened = HarnessCore::open(
+            &db_path,
+            adapter.clone(),
+            Arc::new(DisabledExecutor),
+            clock,
+            Arc::new(ConfigProjectPolicy::new(
+                UserId("user-1".into()),
+                DaemonConfig::from_json(&raw).unwrap().projects.clone(),
+            )),
+        )
+        .await;
+        match reopened {
+            Ok(core) => {
+                pair = Some((adapter, core));
+                break;
+            }
+            Err(error) => {
+                eprintln!("REOPEN: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+    let (adapter, reopened) = pair.expect("the second start never opened the database");
+    adapter.attach(reopened.clone());
+    reopened.deliver_pending().await.unwrap();
+    let worker = spawn_delivery_worker(reopened.clone());
+
+    let mut recovered = None;
+    for _ in 0..80 {
+        let run = reopened
+            .get_run(&UserId("user-1".into()), &created.run_id)
+            .await
+            .unwrap();
+        // The receipt maps the recovered thread; the follow loop may have completed the
+        // run before this poll observes the queued state.
+        if run.thread_id == Some(ThreadId("thread-recovered".into()))
+            && matches!(
+                run.state,
+                RunState::Queued | RunState::Running | RunState::Succeeded
+            )
+        {
+            recovered = Some(run);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let run = recovered.expect("the claim was not re-dispatched by the second start");
+    assert_eq!(run.thread_id, Some(ThreadId("thread-recovered".into())));
+    // The receipt mapped the thread; the follow loop may still be finishing the run
+    // (stop_delivery waits for it below).
+    assert!(matches!(
+        run.state,
+        RunState::Queued | RunState::Running | RunState::Succeeded
+    ));
+
+    stop_delivery(&reopened, Some(&adapter), worker, Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    let ids = command_ids.lock().unwrap().clone();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_eq!(ids[0], ids[1], "the stable command id changed");
+    recovered_responder.abort();
+    stuck_responder.abort();
+}

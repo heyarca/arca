@@ -160,32 +160,42 @@ pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> DeliveryWorker {
 /// exceeds the deadline is left running with its claim for lease recovery (the same
 /// stable command id re-dispatches idempotently on the next start) instead of being
 /// aborted mid-RPC.
+/// Stops delivery after the current pass. One deadline bounds the whole shutdown: the
+/// outbox drain, the adapter follower wait, and the worker join. The worker is never
+/// aborted mid-RPC; if the deadline passes, the in-flight claim is left for lease
+/// recovery (the same stable command id re-dispatches idempotently on the next start)
+/// and [`Error::ShutdownDeadlineExceeded`] is returned: the caller must exit the process
+/// without releasing the database lock, so the kernel drops the flock only after every
+/// thread is gone.
 pub async fn stop_delivery(
     core: &Arc<HarnessCore>,
     adapter: Option<&Arc<T3Orchestrator>>,
     worker: DeliveryWorker,
     deadline: Duration,
-) {
+) -> Result<(), Error> {
     worker.signal_stop();
-    let _ = core.wait_for_outbox().await;
-    if let Some(adapter) = adapter
-        && !adapter.wait_idle().await
-    {
-        eprintln!("arca-harnessd: adapter followers did not stop within the shutdown budget");
-    }
-    if tokio::time::timeout(deadline, worker.handle).await.is_err() {
-        eprintln!(
-            "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
-        );
+    let DeliveryWorker { handle, stop } = worker;
+    drop(stop);
+    let shutdown = async {
+        let _ = core.wait_for_outbox().await;
+        if let Some(adapter) = adapter
+            && !adapter.wait_idle().await
+        {
+            eprintln!("arca-harnessd: adapter followers did not stop within the shutdown budget");
+        }
+        let _ = handle.await;
+    };
+    match tokio::time::timeout(deadline, shutdown).await {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            eprintln!(
+                "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
+            );
+            Err(Error::ShutdownDeadlineExceeded)
+        }
     }
 }
 
-/// Binds the per-user socket, starts the delivery worker, and serves the local router
-/// with the service identity until shutdown. The caller holds the database lock for the
-/// daemon's lifetime. When serving ends, the outbox is drained, the adapter followers are
-/// awaited, and the delivery worker is terminated before this function returns and the
-/// lock guard drops. Exposed for hosts that hold the core handle (for an adapter that
-/// attaches before serving, and for tests).
 /// Binds the per-user socket, starts the delivery worker, and serves the local router
 /// with the service identity until the shutdown signal resolves. The serving future owns
 /// the shutdown path and the database lock: it is awaited to completion, never dropped.
@@ -224,9 +234,25 @@ pub async fn serve_core_on_socket(
         }
     };
     eprintln!("arca-harnessd shutting down");
-    stop_delivery(&core, adapter.as_ref(), worker, deadline).await;
-    database_lock.release();
-    serve_result
+    match stop_delivery(&core, adapter.as_ref(), worker, deadline).await {
+        Ok(()) => {
+            database_lock.release();
+            serve_result
+        }
+        Err(error @ Error::ShutdownDeadlineExceeded) => {
+            // The database lock must stay held past this point: keep the lock file
+            // handle open (the kernel drops the flock only when the process and all of
+            // its threads are gone) and hand the typed error to the caller, which must
+            // exit the process immediately.
+            std::mem::forget(database_lock);
+            eprintln!("arca-harnessd: {error}");
+            Err(error)
+        }
+        Err(error) => {
+            database_lock.release();
+            Err(error)
+        }
+    }
 }
 
 pub fn build_project_map(config: &DaemonConfig) -> Result<ProjectMap, Error> {
