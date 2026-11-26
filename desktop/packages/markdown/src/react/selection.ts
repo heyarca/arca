@@ -3,6 +3,7 @@ import { renderedSelectionToMarkdownSpan, renderedSelectionToSpan, spanToRendere
 import type {
   CanonicalMapping, CanonicalSpan, MarkdownDocument, MarkdownSourceSpan, RenderedSelection, TextRun,
 } from "../core/index.js";
+import type { MarkdownSelection } from "./types.js";
 
 export const mountedRoots = new WeakMap<Element, {
   readonly document: MarkdownDocument;
@@ -81,7 +82,7 @@ function resolveSelection(selection: Selection | null) {
   if (start.element === end.element ? start.offset >= end.offset :
     !(start.element.compareDocumentPosition(end.element) & Node.DOCUMENT_POSITION_FOLLOWING)) return null;
   return {
-    mounted, start, end,
+    root, mounted, start, end,
     rendered: {
       start: { runId: start.run.id, offset: start.offset },
       end: { runId: end.run.id, offset: end.offset },
@@ -89,25 +90,46 @@ function resolveSelection(selection: Selection | null) {
   };
 }
 
-export function selectionToRenderedSelection(
-  selection: Selection | null, mapping: CanonicalMapping,
-): RenderedSelection | null {
-  const resolved = resolveSelection(selection);
+type ResolvedSelection = NonNullable<ReturnType<typeof resolveSelection>>;
+const captures = new WeakMap<MarkdownSelection, ResolvedSelection>();
+
+function resolveInput(selection: Selection | MarkdownSelection | null): ResolvedSelection | null {
+  if (!selection) return null;
+  if ("getRangeAt" in selection) return resolveSelection(selection);
+  const captured = captures.get(selection);
+  return captured && mountedRoots.get(captured.root) === captured.mounted ? captured : null;
+}
+
+function mappedSelection(resolved: ResolvedSelection | null, mapping: CanonicalMapping): RenderedSelection | null {
   if (resolved?.mounted.mapping !== mapping) return null;
   const { runs } = mapping.projection;
   if (!runs.some(({ run }) => run === resolved.start.run) || !runs.some(({ run }) => run === resolved.end.run)) return null;
   return resolved.rendered;
 }
 
-export function selectionToSpan(selection: Selection | null, mapping: CanonicalMapping): CanonicalSpan | null {
-  const rendered = selectionToRenderedSelection(selection, mapping);
+/** Capture now for delayed conversion; a live DOM Selection changes as the user selects. */
+export function captureMarkdownSelection(
+  selection: Selection | null, mapping: CanonicalMapping,
+): MarkdownSelection | null {
+  const resolved = resolveSelection(selection);
+  if (!resolved || !mappedSelection(resolved, mapping)) return null;
+  const capture = Object.freeze({}) as MarkdownSelection;
+  captures.set(capture, resolved);
+  return capture;
+}
+
+/** Convert a live selection immediately or a capture while its originating revision is mounted. */
+export function selectionToSpan(
+  selection: Selection | MarkdownSelection | null, mapping: CanonicalMapping,
+): CanonicalSpan | null {
+  const rendered = mappedSelection(resolveInput(selection), mapping);
   return rendered ? renderedSelectionToSpan(rendered, mapping) : null;
 }
 
 export function selectionToMarkdownSpan(
-  selection: Selection | null, document: MarkdownDocument,
+  selection: Selection | MarkdownSelection | null, document: MarkdownDocument,
 ): MarkdownSourceSpan | null {
-  const resolved = resolveSelection(selection);
+  const resolved = resolveInput(selection);
   return resolved?.mounted.document === document ? renderedSelectionToMarkdownSpan(resolved.rendered, document) : null;
 }
 
@@ -173,11 +195,11 @@ export function spanToRanges(span: CanonicalSpan, mapping: CanonicalMapping, roo
   return ranges;
 }
 
-export function useMarkdownSelection(mapping?: CanonicalMapping): RenderedSelection | null {
-  const [state, setState] = useState<{ mapping: CanonicalMapping; selection: RenderedSelection | null }>();
+export function useMarkdownSelection(mapping?: CanonicalMapping): MarkdownSelection | null {
+  const [state, setState] = useState<{ mapping: CanonicalMapping; selection: MarkdownSelection | null }>();
   useEffect(() => {
     if (!mapping) return;
-    const update = () => setState({ mapping, selection: selectionToRenderedSelection(document.getSelection(), mapping) });
+    const update = () => setState({ mapping, selection: captureMarkdownSelection(document.getSelection(), mapping) });
     document.addEventListener("selectionchange", update);
     update();
     return () => document.removeEventListener("selectionchange", update);

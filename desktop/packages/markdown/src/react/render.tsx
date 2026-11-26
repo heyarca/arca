@@ -2,7 +2,7 @@ import { Fragment, useCallback, useMemo, useRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { projectVariant } from "../core/index.js";
 import type {
-  BlockNode, InlineNode, MarkdownDocument, MarkdownVariant, SourceNode, TextRun,
+  BlockNode, InlineNode, MarkdownDocument, MarkdownVariant, ProjectionKey, SourceNode, TextRun,
 } from "../core/index.js";
 import { projectMarks, SelectableRun } from "./highlight.js";
 import { MarkdownLink } from "./link.js";
@@ -145,12 +145,17 @@ function Markdown({ document, variant, hooks }: {
   }
 
   return (
-    <PreserveSelection root={internalRoot} mapping={mapping} marks={marks}>
+    <PreserveSelection key={revisionKey(mapping?.projection.key)} root={internalRoot} mapping={mapping} marks={marks}>
       <div ref={ref} data-markdown-root="" className={`arca-markdown arca-markdown-${projection.kind}`} lang={hooks.lang}>
         {projection.kind === "compact" ? projection.text : blocks(projection.blocks)}
       </div>
     </PreserveSelection>
   );
+}
+
+// Replacing a committed revision must also replace its live DOM range endpoints.
+function revisionKey(key: ProjectionKey | undefined) {
+  return key && JSON.stringify([key.profile, key.collection, key.thread, key.message, key.sourceRevision, key.projectionVersion]);
 }
 
 function nodeKey(node: SourceNode & { readonly kind: string }) {
