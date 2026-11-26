@@ -1,5 +1,5 @@
 export { render } from "./render.js";
 export {
-  selectionToRenderedSelection, selectionToMarkdownSpan, selectionToSpan, spanToRanges, useMarkdownSelection,
+  captureMarkdownSelection, selectionToMarkdownSpan, selectionToSpan, spanToRanges, useMarkdownSelection,
 } from "./selection.js";
-export type { RenderHooks, RenderLabels, StoredHighlight } from "./types.js";
+export type { MarkdownSelection, RenderHooks, RenderLabels, StoredHighlight } from "./types.js";

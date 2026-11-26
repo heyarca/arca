@@ -1,6 +1,11 @@
 import type { RefObject } from "react";
 import type { CanonicalMapping, ExternalMarkdownLink, ProjectionKey } from "../core/index.js";
 
+declare const selectionOwner: unique symbol;
+
+/** A captured selection from one mounted Markdown revision. */
+export type MarkdownSelection = { readonly [selectionOwner]: true };
+
 export interface RenderLabels {
   readonly copy: string;
   readonly table: string;
