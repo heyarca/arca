@@ -90,6 +90,9 @@ fn map_run_updated(payload: &Value) -> Vec<OrchestratorUpdate> {
         Some("running") => vec![OrchestratorUpdate::Started],
         Some("completed") => vec![OrchestratorUpdate::Completed],
         Some("failed") => vec![failed_run()],
+        // T3 itself cancelled or interrupted the thread: terminal stop
+        // evidence for the core (which maps it against any stop intent).
+        Some("interrupted") | Some("cancelled") => vec![OrchestratorUpdate::Stopped],
         _ => Vec::new(),
     }
 }
@@ -263,20 +266,27 @@ mod tests {
 
     #[test]
     fn non_terminal_run_statuses_map_to_nothing() {
-        for status in [
-            "preparing",
-            "queued",
-            "starting",
-            "waiting",
-            "interrupted",
-            "cancelled",
-            "rolled_back",
-        ] {
+        for status in ["preparing", "queued", "starting", "waiting", "rolled_back"] {
             let updates = map_event(
                 &event("run.updated", json!({"id": "run-1", "status": status})),
                 &[],
             );
             assert!(updates.is_empty(), "status {status} must not map");
+        }
+    }
+
+    #[test]
+    fn cancelled_and_interrupted_map_to_stopped() {
+        for status in ["interrupted", "cancelled"] {
+            let updates = map_event(
+                &event("run.updated", json!({"id": "run-1", "status": status})),
+                &[],
+            );
+            assert_eq!(
+                updates,
+                vec![OrchestratorUpdate::Stopped],
+                "status {status}"
+            );
         }
     }
 
