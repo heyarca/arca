@@ -5,6 +5,7 @@
 //! will serve local_router on the per-user Unix socket once arca-harness-http lands
 //! serve_unix, and the flows move to HarnessClient::local then.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -338,6 +339,62 @@ fn config_validates_the_t3_section() {
     );
     let error = DaemonConfig::from_json(&raw).unwrap_err();
     assert!(error.to_string().contains("unknown variant"), "{error}");
+}
+
+#[test]
+fn config_validates_the_t3_secret_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret_file = dir.path().canonicalize().unwrap().join("t3-token");
+
+    let write_secret = |mode: u32| {
+        std::fs::write(&secret_file, b"token").unwrap();
+        std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    // Missing file.
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({"auth": {"type": "bearer", "secretFile": secret_file}})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error.to_string().contains("cannot read the t3 secret file"),
+        "{error}"
+    );
+
+    // Wider mode.
+    write_secret(0o644);
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("must have mode 600"), "{error}");
+
+    // Valid file accepted, and a symlinked secret file refused.
+    write_secret(0o600);
+    DaemonConfig::from_json(&raw).unwrap();
+    std::fs::remove_file(&secret_file).unwrap();
+    let elsewhere = dir.path().join("elsewhere-token");
+    std::fs::write(&elsewhere, b"token").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &secret_file).unwrap();
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("is a symlink"), "{error}");
+
+    // Relative path refused.
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({"auth": {"type": "bearer", "secretFile": "relative/token"}})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error.to_string().contains("is a symlink")
+            || error.to_string().contains("not a regular file")
+            || error.to_string().contains("cannot read"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1532,6 +1589,9 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
     let repo = dir.path().canonicalize().unwrap().join("repo");
     init_repo(&repo);
     let worktree = repo.join(".worktrees").join("run-1");
+    let secret_file = dir.path().canonicalize().unwrap().join("t3-token");
+    std::fs::write(&secret_file, b"fake-t3-token").unwrap();
+    std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     let stuck_url = fake.url.clone();
     let raw = config_json(
         dir.path(),
@@ -1540,7 +1600,7 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
             "workerDeadlineMs": 600,
             "t3": {
                 "url": stuck_url.clone(),
-                "auth": {"type": "bearer"},
+                "auth": {"type": "bearer", "secretFile": secret_file},
                 "backendInstance": "t3-daemon-test",
                 "stateDir": dir.path().join("t3-state"),
             },

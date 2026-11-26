@@ -16,7 +16,10 @@ WAL database.
   "userId": "the-arca-user-id",
   "t3": {
     "url": "ws://127.0.0.1:4734",
-    "auth": { "type": "bearer" },
+    "auth": {
+      "type": "bearer",
+      "secretFile": "/Users/name/Library/Application Support/Arca/harnessd/t3-token"
+    },
     "backendInstance": "t3-hostname-or-installation-id",
     "stateDir": "/Users/name/Library/Application Support/Arca/harnessd/t3-state"
   },
@@ -55,8 +58,11 @@ WAL database.
   accepted run's base. `testCommands` defaults to empty. When `t3` is `null`, projects
   must not carry any t3 field, and the daemon refuses to start: there is no orchestrator
   without T3.
-- The T3 auth secret is not in the file: it is read from the macOS Keychain, service
-  `com.thezone.arca.harnessd.t3`, account = `userId` (created when missing), and sent as
+- The T3 auth token is not stored in this file. Without `t3.auth.secretFile` it is read
+  from the macOS Keychain, service `com.thezone.arca.harnessd.t3`, account = `userId`
+  (created when missing). With `t3.auth.secretFile` it is read from that file instead:
+  the path must be absolute, name no symlinks, exist, and be a regular file owned by the
+  running user with mode 0600 (checked at startup). The file's trimmed content is sent as
   the configured auth type.
 
 ## Local access

@@ -2,6 +2,7 @@
 //! auth secret is not part of the file; it is read from the macOS Keychain (see
 //! `crate::secret`).
 
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use arca_harness_api::DEFAULT_SOCKET_PATH;
@@ -10,6 +11,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::Error;
+use crate::socket::refuse_symlink_components;
 
 /// `$HOME` joined with the contract's per-user socket path.
 fn default_socket_path() -> PathBuf {
@@ -88,6 +90,10 @@ pub struct T3Config {
 pub struct T3AuthConfig {
     #[serde(rename = "type")]
     pub kind: T3AuthKind,
+    /// File holding the token as an alternative to the Keychain item: absolute, mode
+    /// 0600, owned by the running user, no symlinks on the path.
+    #[serde(default)]
+    pub secret_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -197,7 +203,46 @@ impl DaemonConfig {
             t3.url
                 .parse::<Url>()
                 .map_err(|error| Error::Config(format!("t3.url is not a valid URL: {error}")))?;
+            if let Some(secret_file) = &t3.auth.secret_file {
+                validate_secret_file(secret_file)?;
+            }
         }
         Ok(())
     }
+}
+
+/// The t3 secret file is deployment-provisioned: it must exist, belong to the running
+/// user, be owner-only, and name no symlinks, so a provisioned token cannot be swapped
+/// or widened through the path.
+fn validate_secret_file(path: &Path) -> Result<(), Error> {
+    refuse_symlink_components(path).map_err(|error| Error::Config(error.to_string()))?;
+    let meta = std::fs::symlink_metadata(path).map_err(|error| {
+        Error::Config(format!(
+            "cannot read the t3 secret file {}: {error}",
+            path.display()
+        ))
+    })?;
+    if !meta.is_file() {
+        return Err(Error::Config(format!(
+            "{} exists and is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(Error::Config(format!(
+            "{} is owned by uid {}, not by the running user {}",
+            path.display(),
+            meta.uid(),
+            unsafe { libc::geteuid() }
+        )));
+    }
+    let mode = meta.permissions().mode() & 0o777;
+    if mode != 0o600 {
+        return Err(Error::Config(format!(
+            "{} has mode {:o}; the t3 secret file must have mode 600",
+            path.display(),
+            mode
+        )));
+    }
+    Ok(())
 }
