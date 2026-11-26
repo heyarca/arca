@@ -1,0 +1,12 @@
+Minimal Tauri: tauri-sample-v2.log line 34 (sanitized)
+Settling time s: 60.121528125000005
+Candidates from new PIDs: 4; by resource coalition: 4; selected: 4.
+The new-PID set and resource-coalition set matched exactly. The selector used the resource-coalition set (not its fallback).
+Selected roles: Rust host, WebKit GPU, WebKit Networking, WebKit WebContent; RSS KiB: 178400.
+Line 97: Selected helpers still alive: []
+
+Fixture timing (UTC, rounded to whole seconds)
+2026-11-26 15:46:51: GPUI launch window, gpui-sample.log lines 12–13.
+2026-11-26 15:47:34: Tauri post-settle sample, tauri-sample-v2.log lines 22–34.
+2026-11-26 15:47:51: GPUI post-settle sample, gpui-sample.log lines 15–17.
+GPUI selected only the app executable; RSS KiB: 87872.

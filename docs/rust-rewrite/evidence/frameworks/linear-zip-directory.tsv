@@ -1,0 +1,7 @@
+manifest	https://releases.linear.app/latest-mac.yml	200	Linear-1.32.8-universal-mac.zip	225256427
+URL	https://releases.linear.app/Linear-1.32.8-universal-mac.zip
+GET	225256405	225256426	206	bytes 225256405-225256426/225256427
+CD bytes	107324	offset	225149081
+GET	225149081	225256404	206	bytes 225149081-225256404/225256427
+member	Linear.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework
+member	Linear.app/Contents/Resources/app.asar

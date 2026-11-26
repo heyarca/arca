@@ -1,0 +1,20 @@
+app	process_role	count	physical_bytes	physical_MiB
+Slack	renderer	1	295722112	282.02
+Slack	helper (generic)	4	161458688	153.98
+Slack	main	1	104323264	99.49
+Slack	crash reporter	1	2868544	2.74
+Slack	TOTAL	7	564372608	538.23
+Notion	renderer	3	607681792	579.53
+Notion	helper (generic)	3	216540928	206.51
+Notion	main	1	128161408	122.22
+Notion	updater	1	3212608	3.06
+Notion	TOTAL	8	955596736	911.33
+Claude (GUI not running)	native host only	1	2016256	1.92
+Claude (GUI not running)	TOTAL	1	2016256	1.92
+minimal Tauri	Rust host	1	32328256	30.83
+minimal Tauri	WebKit WebContent	1	17630848	16.81
+minimal Tauri	WebKit GPU	1	11519424	10.99
+minimal Tauri	WebKit Networking	1	5686656	5.42
+minimal Tauri	TOTAL	4	67165184	64.05
+minimal GPUI	GPUI executable	1	42813632	40.83
+minimal GPUI	TOTAL	1	42813632	40.83

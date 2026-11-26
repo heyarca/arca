@@ -1,0 +1,3 @@
+fixture	relative_lockfile	sha256
+tauri	tauri-min/src-tauri/Cargo.lock	73557060996f713b7a5059e88b8a9e36dff50afa74d64316e12d1f99cc1283f1
+gpui	gpui-min/Cargo.lock	a0aa925a52972d22d9e608edecd7f98ba7d0bda1c8d6e45e69b06bc2004cac95
