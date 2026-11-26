@@ -1,4 +1,4 @@
-import { canonicalProjectionVersion, visibleRuns } from "./projection.js";
+import { canonicalProjectionVersion, isGeneratedProjection, renderedText } from "./projection.js";
 import { utf8Boundaries } from "./source.js";
 import type {
   CanonicalMapping, CanonicalProjection, CanonicalRevision, CanonicalRun, CanonicalSpan,
@@ -21,26 +21,30 @@ interface Binding {
 const bindings = new WeakMap<CanonicalMapping, Binding>();
 const spanOwners = new WeakMap<CanonicalSpan, CanonicalProjection>();
 
+type RenderedText = Pick<CanonicalProjection, "text" | "runs">;
+
 export function bindCanonical(projection: CanonicalProjection, expected: CanonicalRevision): CanonicalMapping | null {
-  if (projection.key.projectionVersion !== canonicalProjectionVersion || projection.text !== expected.text ||
-      !keys.every((key) => projection.key[key] && projection.key[key] === expected.key[key])) return null;
+  if (!isGeneratedProjection(projection) || projection.key.projectionVersion !== canonicalProjectionVersion ||
+      projection.text !== expected.text || !keys.every((key) => projection.key[key] && projection.key[key] === expected.key[key])) return null;
+  const binding = indexRenderedText(projection);
+  if (!binding) return null;
+  const mapping = Object.freeze({ projection }) as CanonicalMapping;
+  bindings.set(mapping, binding);
+  return mapping;
+}
+
+function indexRenderedText(projection: RenderedText): Binding | null {
   const runs = new Map<string, CanonicalRun>();
   const bytes = utf8Boundaries(projection.text);
-  let previous = 0;
   for (const entry of projection.runs) {
     const { run, canonicalUtf16: { start, end } } = entry;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < previous || end <= start ||
-        end > projection.text.length || bytes[start] === -1 || bytes[end] === -1 ||
-        projection.text.slice(start, end) !== run.text || runs.has(run.id)) return null;
+    if (bytes[start] === -1 || bytes[end] === -1 || runs.has(run.id)) return null;
     runs.set(run.id, entry);
-    previous = end;
   }
   const graphemes = Array.from(segmenter.segment(projection.text), ({ index }) => index);
   graphemes.push(projection.text.length);
   const graphemeUtf16 = new Map(graphemes.map((index) => [bytes[index]!, index]));
-  const mapping = { projection } as CanonicalMapping;
-  bindings.set(mapping, { runs, bytes, graphemes, graphemeUtf16 });
-  return mapping;
+  return { runs, bytes, graphemes, graphemeUtf16 };
 }
 
 function locate(binding: Binding, point: RenderedPoint): number | undefined {
@@ -61,7 +65,7 @@ function graphemeBoundary(graphemes: readonly number[], index: number, ceil: boo
   return graphemes[ceil || graphemes[lo] === index ? lo : lo - 1]!;
 }
 
-function coveredRuns(projection: CanonicalProjection, start: number, end: number): readonly RenderedRange[] | null {
+function coveredRuns(projection: RenderedText, start: number, end: number): readonly RenderedRange[] | null {
   const ranges: RenderedRange[] = [];
   let beginsInRun = false;
   let endsInRun = false;
@@ -84,13 +88,19 @@ function makeSpan(start: number, end: number, projection: CanonicalProjection): 
 export function renderedSelectionToSpan(selection: RenderedSelection, mapping: CanonicalMapping): CanonicalSpan | null {
   const binding = bindings.get(mapping);
   if (!binding) return null;
+  const bounds = selectionBounds(selection, binding);
+  if (!bounds || !coveredRuns(mapping.projection, bounds.start, bounds.end)) return null;
+  return makeSpan(binding.bytes[bounds.start]!, binding.bytes[bounds.end]!, mapping.projection);
+}
+
+function selectionBounds(selection: RenderedSelection, binding: Binding) {
   const a = locate(binding, selection.start);
   const b = locate(binding, selection.end);
   if (a === undefined || b === undefined || a === b) return null;
-  const start = graphemeBoundary(binding.graphemes, Math.min(a, b), false);
-  const end = graphemeBoundary(binding.graphemes, Math.max(a, b), true);
-  if (!coveredRuns(mapping.projection, start, end)) return null;
-  return makeSpan(binding.bytes[start]!, binding.bytes[end]!, mapping.projection);
+  return {
+    start: graphemeBoundary(binding.graphemes, Math.min(a, b), false),
+    end: graphemeBoundary(binding.graphemes, Math.max(a, b), true),
+  };
 }
 
 export function verifyCanonicalSpan(start: number, end: number, quote: string, mapping: CanonicalMapping): CanonicalSpan | null {
@@ -112,22 +122,17 @@ export function spanToRenderedRanges(span: CanonicalSpan, mapping: CanonicalMapp
 }
 
 export function renderedSelectionToMarkdownSpan(selection: RenderedSelection, document: MarkdownDocument): MarkdownSourceSpan | null {
-  const runs = visibleRuns(document);
-  const a = runs.findIndex(({ id }) => id === selection.start.runId);
-  const b = runs.findIndex(({ id }) => id === selection.end.runId);
-  if (a < 0 || b < 0) return null;
-  const reverse = a > b || (a === b && selection.start.offset > selection.end.offset);
-  const [first, last] = reverse ? [b, a] : [a, b];
-  const firstOffset = reverse ? selection.end.offset : selection.start.offset;
-  const lastOffset = reverse ? selection.start.offset : selection.end.offset;
-  if (first === last && firstOffset === lastOffset) return null;
+  const projection = renderedText(document);
+  const binding = indexRenderedText(projection);
+  if (!binding) return null;
+  const bounds = selectionBounds(selection, binding);
+  const ranges = bounds && coveredRuns(projection, bounds.start, bounds.end);
+  if (!ranges) return null;
   let start: number | undefined;
   let end: number | undefined;
-  for (let i = first; i <= last; i++) {
-    const run = runs[i]!;
-    const a = i === first ? firstOffset : 0;
-    const b = i === last ? lastOffset : run.text.length;
-    const range = sourceRange(run, a, b);
+  for (const { runId, textUtf16 } of ranges) {
+    const run = binding.runs.get(runId)!.run;
+    const range = sourceRange(run, textUtf16.start, textUtf16.end);
     if (range === null || (range && end !== undefined && range.start < end)) return null;
     if (range) {
       start ??= range.start;
