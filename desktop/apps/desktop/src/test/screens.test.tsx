@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { DesktopData, MeetingList, Scoped, SignInState } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData, identity, meeting, relayConnection } from "./fixtures";
+import { fixtureData, identity, meeting, relayConnection, snapshot } from "./fixtures";
 
 const labels = catalogs.en;
 const linked = async () => ({ status: "linked", identity }) satisfies SignInState;
-const linkedSnapshot = async () => ({ state: await linked(), error: null });
+const linkedSnapshot = async () => snapshot(await linked());
 const attached: Partial<DesktopData> = {
   signInState: linkedSnapshot,
   restoreRelay: async () => ({ generation: 3, value: relayConnection }),
@@ -74,8 +74,8 @@ describe("Arca account", () => {
 
   it("offers logout after an identity change without restoring the relay", async () => {
     const restoreRelay = vi.fn();
-    render(<App data={fixtureData({ signInState: async () => ({
-      state: { status: "idle" }, error: { kind: "arca", error: { kind: "accountChanged" } },
+    render(<App data={fixtureData({ signInState: async () => snapshot({ status: "idle" }, {
+      error: { kind: "arca", error: { kind: "accountChanged" } },
     }), restoreRelay })} />);
     open("profile");
     expect(await screen.findByText(labels.accountChanged)).toBeTruthy();
@@ -97,17 +97,18 @@ describe("GitHub attach and library", () => {
     fireEvent.click(await button(labels.connectRepo));
   }
 
-  it("shows the GitHub code and opens the approval page only by a click", async () => {
-    const openRelayAuthorization = vi.fn(async () => {});
-    render(<App data={fixtureData({ signInState: linkedSnapshot, openRelayAuthorization, startRelayAuthorization: async () => ({
+  it("shows the GitHub code and can reopen only its public approval page", async () => {
+    const openMarkdownLink = vi.fn(async () => {});
+    render(<App data={fixtureData({ signInState: linkedSnapshot, openMarkdownLink, startRelayAuthorization: async () => ({
       generation: 2, value: { userCode: "TEST-ONLY", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 30, expiresInSeconds: 600 },
     }) })} />);
     open("profile");
     fireEvent.click(await button(labels.continueWithGithub));
     expect(await screen.findByText("TEST-ONLY")).toBeTruthy();
-    expect(openRelayAuthorization).not.toHaveBeenCalled();
+    expect(screen.getByText("https://fixture.invalid/authorize")).toBeTruthy();
+    expect(openMarkdownLink).not.toHaveBeenCalled();
     fireEvent.click(await button(labels.openGithub));
-    expect(openRelayAuthorization).toHaveBeenCalledTimes(1);
+    expect(openMarkdownLink).toHaveBeenCalledExactlyOnceWith("https://fixture.invalid/authorize");
     fireEvent.click(await button(labels.cancel));
     expect(await button(labels.continueWithGithub)).toBeTruthy();
   });
@@ -116,7 +117,7 @@ describe("GitHub attach and library", () => {
     const confirmRepository = vi.fn(fixtureData().confirmRepository);
     await confirmRepo({ confirmRepository });
     expect(await screen.findByText(labels.syncOn)).toBeTruthy();
-    expect(confirmRepository).toHaveBeenCalledWith(relayConnection.account.login, relayConnection.repository.fullName);
+    expect(confirmRepository).toHaveBeenCalledWith(2, relayConnection.account.login, relayConnection.repository.fullName);
     open("library");
     expect(await screen.findByRole("heading", { name: labels.emptyMeetings })).toBeTruthy();
   });
@@ -134,9 +135,12 @@ describe("GitHub attach and library", () => {
 
   it("discards meeting results after logout and relink", async () => {
     let finish!: (list: Scoped<MeetingList>) => void;
+    let current = await linked();
     const data = fixtureData({
       ...attached,
-      checkSignIn: async () => ({ status: "linked", identity: { ...identity, userId: "next-synthetic-user" } }),
+      restoreRelay: async (generation) => ({ generation: Math.max(3, generation), value: relayConnection }),
+      signInState: async () => snapshot(current, { relayGeneration: 3 }),
+      checkSignIn: async () => { current = { status: "linked", identity: { ...identity, userId: "next-synthetic-user" } }; return current; },
       listMeetings: vi.fn<DesktopData["listMeetings"]>()
         .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
         .mockResolvedValue({ generation: 3, value: { kind: "empty" } }),

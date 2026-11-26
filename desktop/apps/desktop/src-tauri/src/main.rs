@@ -3,6 +3,7 @@
 mod commands;
 mod links;
 mod profile;
+mod relay;
 mod sign_in;
 
 fn main() {

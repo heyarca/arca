@@ -155,6 +155,8 @@ name = "arca-desktop"
 version = "0.1.0"
 dependencies = [
  "arca-core",
+ "arca-store",
+ "async-trait",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -170,6 +172,25 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-general-category",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "arca-store"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "async-trait",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
  "url",
  "uuid",
 ]

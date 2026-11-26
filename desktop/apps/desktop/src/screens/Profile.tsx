@@ -22,7 +22,7 @@ export function Profile({ data, signIn, relay }: {
       <div className="profile-content">
         <div className="profile-grid">
           <div className="profile-column">
-            <Account data={data} signIn={signIn} />
+            <Account data={data} signIn={signIn} relay={relay} />
             {relay && <RelayAttach relay={relay} />}
           </div>
           <div className="profile-column">

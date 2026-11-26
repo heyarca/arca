@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, Weak},
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -38,6 +41,7 @@ pub struct SignIn {
     secrets: Arc<dyn SecretStore>,
     account: String,
     slot: Arc<DeviceSlot>,
+    slot_generation: u64,
     lifetime: Duration,
     inner: Arc<Mutex<Inner>>,
 }
@@ -62,10 +66,12 @@ impl SignIn {
             profile_id.len(),
             client.credential_scope()
         );
+        static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
         Self {
             client,
             secrets,
             slot: device_slot(&account),
+            slot_generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             account,
             lifetime,
             inner: Arc::default(),
@@ -161,9 +167,17 @@ impl SignIn {
         &self,
         operation: &InFlight<'_>,
     ) -> Result<Option<StoredDevice>, ArcaError> {
-        let _read = self.slot.lock().await;
-        if !lock_current(&self.inner).is_starting(operation.generation) {
-            return Ok(None);
+        let mut active = self.slot.lock().await;
+        {
+            let mut inner = lock_current(&self.inner);
+            if !inner.is_starting(operation.generation) {
+                return Ok(None);
+            }
+            if *active > self.slot_generation {
+                inner.phase = Phase::Inactive;
+                return Ok(None);
+            }
+            *active = self.slot_generation;
         }
         let (secrets, account) = (Arc::clone(&self.secrets), self.account.clone());
         let stored = tokio::task::spawn_blocking(move || secrets.get(&account))
@@ -206,26 +220,46 @@ impl SignIn {
     /// Retires this controller before deleting its local credential. A verified save
     /// already in progress wins; retry after it finishes. This does not revoke on the server.
     pub async fn sign_out(&self) -> Result<(), ArcaError> {
+        if !lock_current(&self.inner).phase.may_sign_out()? {
+            return Ok(());
+        }
+        let write = Arc::clone(&self.slot).lock_owned().await;
         {
             let mut inner = lock_current(&self.inner);
-            if inner.phase.is_saving() {
-                return Err(ArcaError::SignOutWhileSaving);
+            if !inner.phase.may_sign_out()? {
+                return Ok(());
             }
-            inner.phase = Phase::Inactive;
+            if *write != self.slot_generation {
+                inner.phase = Phase::Inactive;
+                return Ok(());
+            }
+            inner.phase = Phase::SigningOut;
         }
-        let (slot, secrets, account) = (
-            Arc::clone(&self.slot),
+        let (inner, secrets, account) = (
+            Arc::clone(&self.inner),
             Arc::clone(&self.secrets),
             self.account.clone(),
         );
+        // Reserve the slot before detaching so replacement reads cannot overtake deletion.
         tokio::spawn(async move {
-            let write = slot.lock_owned().await;
-            tokio::task::spawn_blocking(move || {
-                let _write = write;
-                secrets.delete(&account)
+            let result = tokio::task::spawn_blocking(move || {
+                let result = secrets.delete(&account);
+                (write, result)
             })
-            .await
-            .unwrap_or(Err(SecretStoreError::Unavailable))
+            .await;
+            let (_write, result) = match result {
+                Ok((write, result)) => (Some(write), result),
+                Err(_) => (None, Err(SecretStoreError::Unavailable)),
+            };
+            let mut inner = lock_current(&inner);
+            if matches!(inner.phase, Phase::SigningOut) {
+                inner.phase = if result.is_ok() {
+                    Phase::SignedOut
+                } else {
+                    Phase::SignOutFailed
+                };
+            }
+            result
         })
         .await
         .unwrap_or(Err(SecretStoreError::Unavailable))?;
@@ -286,6 +320,14 @@ impl SignIn {
             let DeviceStatus::Linked { identity } = result? else {
                 return Ok(SignInState::Waiting);
             };
+            if **write
+                .as_ref()
+                .expect("Linked status reserved the credential slot")
+                != self.slot_generation
+            {
+                inner.phase = Phase::Inactive;
+                return Ok(SignInState::Cancelled);
+            }
             if attempt
                 .bound_owner
                 .as_ref()
@@ -309,7 +351,7 @@ impl SignIn {
         generation: u64,
         attempt: Attempt,
         identity: AccountIdentity,
-        write: OwnedMutexGuard<()>,
+        write: OwnedMutexGuard<u64>,
     ) -> Result<SignInState, ArcaError> {
         let record = StoredDevice {
             token: attempt.credential.token().to_owned(),
@@ -365,7 +407,7 @@ impl SignIn {
 
 // Reserve the slot before entering Saving. The blocking task holds it until the
 // write finishes, even if the controller is retired or the caller is dropped.
-type DeviceSlot = tokio::sync::Mutex<()>;
+type DeviceSlot = tokio::sync::Mutex<u64>;
 
 fn device_slot(account: &str) -> Arc<DeviceSlot> {
     static SLOTS: LazyLock<Mutex<HashMap<String, Weak<DeviceSlot>>>> =
@@ -467,11 +509,21 @@ enum Phase {
     Expired,
     Inactive,
     InactiveSaving,
+    SigningOut,
+    SignOutFailed,
+    SignedOut,
 }
 
 impl Phase {
     fn is_saving(&self) -> bool {
         matches!(self, Self::Saving | Self::InactiveSaving)
+    }
+
+    fn may_sign_out(&self) -> Result<bool, ArcaError> {
+        if self.is_saving() {
+            return Err(ArcaError::SignOutWhileSaving);
+        }
+        Ok(!matches!(self, Self::Inactive | Self::SignedOut))
     }
 
     fn view(&self) -> SignInState {
@@ -483,7 +535,12 @@ impl Phase {
             Self::Linked(identity) => SignInState::Linked {
                 identity: identity.clone(),
             },
-            Self::Cancelled | Self::Inactive | Self::InactiveSaving => SignInState::Cancelled,
+            Self::Cancelled
+            | Self::Inactive
+            | Self::InactiveSaving
+            | Self::SigningOut
+            | Self::SignOutFailed
+            | Self::SignedOut => SignInState::Cancelled,
             Self::Expired => SignInState::Expired,
         }
     }

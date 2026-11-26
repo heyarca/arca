@@ -10,6 +10,7 @@ use arca_core::{
     secrets::KeychainSecretStore,
     sign_in::{POLL_INTERVAL, SignIn, SignInState},
 };
+use arca_store::RelayStore;
 use serde::Serialize;
 use tauri::{AppHandle, EventTarget, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -19,12 +20,41 @@ use tokio::{
     time::{MissedTickBehavior, interval},
 };
 
-use crate::{commands::DesktopError, profile::local_profile};
+use crate::{
+    commands::DesktopError,
+    profile::{keychain, local_profile},
+    relay,
+};
 
 #[derive(Clone, PartialEq, Serialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SignInStateChanged {
     state: SignInState,
     error: Option<DesktopError>,
+    relay_generation: u32,
+    relay_configured: bool,
+}
+
+impl SignInStateChanged {
+    fn error_after(
+        &self,
+        state: &SignInState,
+        result: Option<&Result<(), DesktopError>>,
+    ) -> Option<DesktopError> {
+        match result {
+            Some(Err(error)) => Some(error.clone()),
+            Some(Ok(())) => None,
+            None if *state == self.state => self.error.clone(),
+            None => None,
+        }
+    }
+}
+
+fn sign_out_error(error: ArcaError) -> DesktopError {
+    match error {
+        ArcaError::SecretStore { .. } => DesktopError::SignOut { error },
+        _ => error.into(),
+    }
 }
 
 pub(crate) struct ProfileSignIn {
@@ -32,6 +62,7 @@ pub(crate) struct ProfileSignIn {
     client: Arc<ArcaClient>,
     secrets: Arc<KeychainSecretStore>,
     live: Mutex<LiveSignIn>,
+    relay: Arc<RelayStore>,
     sign_out_gate: tokio::sync::Mutex<()>,
     events: mpsc::UnboundedSender<SignInStateChanged>,
 }
@@ -40,6 +71,7 @@ struct LiveSignIn {
     controller: Arc<SignIn>,
     snapshot: SignInStateChanged,
     restoring: bool,
+    relay_suspended: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -51,13 +83,26 @@ enum Operation {
     SignOut,
 }
 
+impl Operation {
+    fn report<'a>(
+        self,
+        prior: &SignInState,
+        result: &'a Result<(), DesktopError>,
+    ) -> Option<&'a Result<(), DesktopError>> {
+        (result.is_err()
+            || matches!(self, Self::SignOut)
+            || (matches!(self, Self::Poll | Self::CheckAgain) && *prior == SignInState::Waiting))
+            .then_some(result)
+    }
+}
+
 pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let profile_id = local_profile(&app.path().app_data_dir()?)?.to_string();
+    let directory = app.path().app_data_dir()?;
+    let profile_id = local_profile(&directory)?.to_string();
     let client = Arc::new(ArcaClient::from_env()?);
-    #[cfg(not(feature = "e2e"))]
-    let secrets = Arc::new(KeychainSecretStore::default());
-    #[cfg(feature = "e2e")]
-    let secrets = Arc::new(KeychainSecretStore::new("com.thezone.arca.desktop.e2e"));
+    let secrets = Arc::new(keychain());
+    let relay = relay::store(&directory)?;
+    app.manage(Arc::clone(&relay));
     let controller = Arc::new(SignIn::new(&profile_id, client.clone(), secrets.clone()));
     let (events, mut event_rx) = mpsc::unbounded_channel::<SignInStateChanged>();
     app.manage(ProfileSignIn {
@@ -65,14 +110,18 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
         client,
         secrets,
         events,
+        relay: Arc::clone(&relay),
         sign_out_gate: tokio::sync::Mutex::new(()),
         live: Mutex::new(LiveSignIn {
             controller,
             snapshot: SignInStateChanged {
                 state: SignInState::Starting,
                 error: None,
+                relay_generation: relay.generation(),
+                relay_configured: relay::configured(),
             },
             restoring: true,
+            relay_suspended: false,
         }),
     });
     let handle = app.clone();
@@ -107,18 +156,36 @@ impl ProfileSignIn {
         } else {
             live.controller.state()
         };
-        let error = match result {
-            Some(Err(error)) => Some(error.clone()),
-            Some(Ok(())) => None,
-            None if state == live.snapshot.state => live.snapshot.error.clone(),
-            None => None,
+        let error = live.snapshot.error_after(&state, result);
+        let relay_generation = if live.relay_suspended {
+            self.relay.set_profile(None)
+        } else {
+            relay::select_profile(&self.relay, &self.profile_id, &state)
         };
-        let next = SignInStateChanged { state, error };
+        let next = SignInStateChanged {
+            state,
+            error,
+            relay_generation,
+            relay_configured: relay::configured(),
+        };
         if next != live.snapshot {
             live.snapshot = next.clone();
             // Queue under the state lock to preserve order without evaluating JavaScript under it.
             let _ = self.events.send(next);
         }
+    }
+
+    pub(crate) fn relay_generation(&self) -> u32 {
+        self.snapshot().relay_generation
+    }
+
+    fn snapshot(&self) -> SignInStateChanged {
+        let mut live = self
+            .live
+            .lock()
+            .expect("The sign-in state lock is poisoned");
+        self.publish(&mut live, None);
+        live.snapshot.clone()
     }
 
     async fn drive(
@@ -148,6 +215,7 @@ impl ProfileSignIn {
                 Operation::SignOut => controller.sign_out().await.map(|_| None),
             }
         });
+        let mut disconnect_checked = false;
         poll_fn(|cx| {
             let mut live = self
                 .live
@@ -155,6 +223,17 @@ impl ProfileSignIn {
                 .expect("The sign-in state lock is poisoned");
             if !Arc::ptr_eq(&controller, &live.controller) {
                 return Poll::Ready(Ok(live.snapshot.state.clone()));
+            }
+            if matches!(operation, Operation::SignOut) && !disconnect_checked {
+                disconnect_checked = true;
+                let state = controller.state();
+                relay::select_profile(&self.relay, &self.profile_id, &state);
+                if let Err(error) = relay::disconnect_linked(&self.relay, &state) {
+                    self.publish(&mut live, Some(&Err(error.clone())));
+                    return Poll::Ready(Err(error));
+                }
+                live.relay_suspended = true;
+                self.relay.set_profile(None);
             }
             match work.as_mut().poll(cx) {
                 Poll::Pending => {
@@ -165,6 +244,9 @@ impl ProfileSignIn {
                     if matches!(operation, Operation::Restore) {
                         live.restoring = false;
                     }
+                    if matches!(operation, Operation::SignOut) {
+                        live.relay_suspended = false;
+                    }
                     if matches!(operation, Operation::SignOut) && result.is_ok() {
                         live.controller = Arc::new(SignIn::new(
                             &self.profile_id,
@@ -173,13 +255,12 @@ impl ProfileSignIn {
                         ));
                     }
                     let result = result
-                        .map_err(|error| match error {
-                            ArcaError::SecretStore { .. }
-                                if matches!(operation, Operation::SignOut) =>
-                            {
-                                DesktopError::SignOut { error }
+                        .map_err(|error| {
+                            if matches!(operation, Operation::SignOut) {
+                                sign_out_error(error)
+                            } else {
+                                error.into()
                             }
-                            _ => error.into(),
                         })
                         .and_then(|url| {
                             if let Some(url) = url
@@ -194,10 +275,7 @@ impl ProfileSignIn {
                             Ok(())
                         });
                     // Idempotent calls must not erase a stored startup or sign-out failure.
-                    let report = (result.is_err()
-                        || matches!(operation, Operation::Poll | Operation::CheckAgain)
-                            && live.snapshot.state == SignInState::Waiting)
-                        .then_some(&result);
+                    let report = operation.report(&live.snapshot.state, &result);
                     self.publish(&mut live, report);
                     Poll::Ready(result.map(|()| live.snapshot.state.clone()))
                 }
@@ -210,12 +288,7 @@ impl ProfileSignIn {
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn sign_in_state(state: State<'_, ProfileSignIn>) -> SignInStateChanged {
-    let mut live = state
-        .live
-        .lock()
-        .expect("The sign-in state lock is poisoned");
-    state.publish(&mut live, None);
-    live.snapshot.clone()
+    state.snapshot()
 }
 
 #[tauri::command]
@@ -267,3 +340,7 @@ pub(crate) async fn sign_out(
     };
     state.drive(&app, Operation::SignOut).await
 }
+
+#[cfg(test)]
+#[path = "sign_in_tests.rs"]
+mod tests;

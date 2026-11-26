@@ -735,6 +735,7 @@ impl arca_core::secrets::SecretStore for BlockingStore {
     }
 
     fn delete(&self, account: &str) -> Result<(), arca_core::secrets::SecretStoreError> {
+        self.wait_for_release(true)?;
         if self.delete_fails.load(Ordering::SeqCst) {
             return Err(arca_core::secrets::SecretStoreError::Unavailable);
         }
@@ -790,13 +791,6 @@ async fn blocked_persistence_keeps_state_responsive_and_has_an_explicit_commit_p
         arca_core::secrets::SecretStoreError::Unavailable.into()
     );
     assert_eq!(flow.state(), SignInState::Waiting);
-    assert_eq!(
-        SignIn::new(PROFILE, client.clone(), store.clone())
-            .restore()
-            .await
-            .unwrap(),
-        SignInState::Idle
-    );
 
     let write = store.gate(true);
     let pending = tokio::spawn({
@@ -1033,5 +1027,114 @@ async fn sign_out_surfaces_store_failure_and_remains_retired() {
         SignIn::new(PROFILE, client, store).restore().await.unwrap(),
         SignInState::Idle
     );
+    server.verify().await;
+}
+
+async fn check_replacement_survives_old_sign_out_retry(failed_first: bool) {
+    let server = MockServer::start().await;
+    mock_two_devices(&server).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(if failed_first { 2 } else { 1 })
+        .mount(&server)
+        .await;
+    whoami_with(NEXT_TOKEN)
+        .respond_with(next_owner())
+        .expect(2)
+        .mount(&server)
+        .await;
+    let client = with_client(&server);
+    let store = Arc::new(BlockingStore::default());
+    let old = SignIn::new(PROFILE, client.clone(), store.clone());
+    old.start().await.unwrap().unwrap();
+    assert_eq!(old.poll().await.unwrap(), expected_linked());
+
+    if failed_first {
+        store.delete_fails.store(true, Ordering::SeqCst);
+        assert!(old.sign_out().await.is_err());
+        store.delete_fails.store(false, Ordering::SeqCst);
+        let recovery = SignIn::new(PROFILE, client.clone(), store.clone());
+        assert_eq!(recovery.restore().await.unwrap(), expected_linked());
+        recovery.sign_out().await.unwrap();
+    } else {
+        old.sign_out().await.unwrap();
+    }
+
+    let replacement = SignIn::new(PROFILE, client, store);
+    replacement.start().await.unwrap().unwrap();
+    let linked = replacement.poll().await.unwrap();
+    assert!(
+        matches!(&linked, SignInState::Linked { identity } if identity.user_id == "other-user")
+    );
+    old.sign_out().await.unwrap();
+    assert_eq!(replacement.restore().await.unwrap(), linked);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn replacement_links_between_successful_sign_out_and_duplicate() {
+    check_replacement_survives_old_sign_out_retry(false).await;
+}
+
+#[tokio::test]
+async fn replacement_links_between_failed_sign_out_and_retry() {
+    check_replacement_survives_old_sign_out_retry(true).await;
+}
+
+#[tokio::test]
+async fn deactivated_controller_cannot_sign_out_the_profile() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(2)
+        .mount(&server)
+        .await;
+    let client = with_client(&server);
+    let store = Arc::new(MemorySecretStore::default());
+    let retired = SignIn::new(PROFILE, client.clone(), store.clone());
+    retired.start().await.unwrap().unwrap();
+    assert_eq!(retired.poll().await.unwrap(), expected_linked());
+    retired.deactivate();
+    retired.sign_out().await.unwrap();
+    assert_eq!(
+        SignIn::new(PROFILE, client, store).restore().await.unwrap(),
+        expected_linked()
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn replacement_read_waits_for_a_registered_deletion() {
+    let server = MockServer::start().await;
+    mock_mint(&server, 1).await;
+    whoami()
+        .respond_with(linked_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = with_client(&server);
+    let store = Arc::new(BlockingStore::default());
+    let old = Arc::new(SignIn::new(PROFILE, client.clone(), store.clone()));
+    old.start().await.unwrap().unwrap();
+    assert_eq!(old.poll().await.unwrap(), expected_linked());
+
+    let delete = store.gate(true);
+    let signing_out = tokio::spawn({
+        let old = old.clone();
+        async move { old.sign_out().await }
+    });
+    store.reach().await;
+    assert_eq!(old.state(), SignInState::Cancelled);
+    let replacement = SignIn::new(PROFILE, client, store);
+    let mut restore = std::pin::pin!(replacement.restore());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), restore.as_mut())
+            .await
+            .is_err()
+    );
+    delete.send(true).unwrap();
+    signing_out.await.unwrap().unwrap();
+    assert_eq!(restore.await.unwrap(), SignInState::Idle);
     server.verify().await;
 }

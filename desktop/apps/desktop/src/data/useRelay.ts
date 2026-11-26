@@ -1,104 +1,146 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { attachRefusal } from "./contract";
-import type { AttachState, DesktopData, Repository, Scoped } from "./contract";
+import { errorKind } from "./contract";
+import type { AccountIdentity, AttachState, DesktopData, DeviceAuthorization, Repository, Scoped } from "./contract";
+import type { useSignIn } from "./useSignIn";
 
-export type AttachViewState = AttachState | { status: "loading" };
+const needsAuthorization = { status: "needsAuthorization" } as const;
+const refreshKinds = new Set(["stale", "invalidToken", "wrongAccount", "publicRepository", "repositoryUnavailable", "notAttached", "noProfile"]);
 
-export function useRelay(data: DesktopData) {
-  const [state, setState] = useState<AttachViewState>({ status: "loading" });
+export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>, identity: AccountIdentity) {
+  const { relayScope, advanceRelay, relayGeneration } = signIn;
+  const [view, setView] = useState<Scoped<AttachState> | null>(null);
+  const [issue, setIssue] = useState<{ error: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [generation, setGeneration] = useState(-1);
-  const latest = useRef(-1);
   const request = useRef(0);
+  const restored = useRef(false);
+  const { userId, organizationId } = identity;
 
-  const accept = useCallback((result: Scoped<unknown>) => {
-    if (result.generation < latest.current) return false;
-    if (result.generation > latest.current) {
-      latest.current = result.generation;
-      setGeneration(result.generation);
+  const refreshScope = useCallback(async () => {
+    const snapshot = await data.signInState();
+    const account = snapshot.state.status === "linked" ? snapshot.state.identity : null;
+    if (!account || account.userId !== userId || account.organizationId !== organizationId ||
+        !advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured)) throw { kind: "stale" };
+    return snapshot.relayGeneration;
+  }, [data, userId, organizationId, advanceRelay]);
+
+  const fail = useCallback(async (error: unknown, current: () => boolean) => {
+    if (!current()) return;
+    const kind = errorKind(error);
+    if (typeof kind === "string" && refreshKinds.has(kind)) {
+      setView(null);
+      try { await refreshScope(); } catch { /* Keep the original refusal visible. */ }
     }
-    return true;
-  }, []);
-
-  const fail = useCallback((error: unknown) => {
-    const reason = attachRefusal(error);
-    setState(reason ? { status: "refused", reason } : { status: "error" });
-  }, []);
+    if (current()) setIssue({ error });
+  }, [refreshScope]);
 
   const execute = useCallback(async <T,>(
-    action: () => Promise<Scoped<T>>,
-    map: (value: T) => AttachViewState,
+    action: (generation: number) => Promise<Scoped<T>>,
+    map: (value: T) => AttachState,
+    reread = false,
+    showBusy = true,
   ) => {
     const id = ++request.current;
-    setBusy(true);
+    const current = () => id === request.current;
+    if (showBusy) setBusy(true);
+    setIssue(null);
     try {
-      const result = await action();
-      if (id === request.current && accept(result)) setState(map(result.value));
+      const generation = reread ? await refreshScope() : relayGeneration();
+      if (!current()) return false;
+      const result = await action(generation);
+      if (!current()) return false;
+      if (!advanceRelay(result.generation)) throw { kind: "stale" };
+      setView({ generation: result.generation, value: map(result.value) });
+      return true;
     } catch (error) {
-      if (id === request.current) fail(error);
+      await fail(error, current);
+      return false;
     } finally {
-      if (id === request.current) setBusy(false);
+      if (current() && showBusy) setBusy(false);
     }
-  }, [accept, fail]);
+  }, [advanceRelay, fail, refreshScope, relayGeneration]);
+
+  const restore = useCallback(() => execute(data.restoreRelay, (connection) =>
+    connection ? { status: "attached", connection } : needsAuthorization, true), [data, execute]);
+  const configured = relayScope.configured;
+  const restoreOnMount = configured && signIn.signOutRelayError === null;
 
   useEffect(() => {
-    void execute(() => data.restoreRelay(), (connection) =>
-      connection ? { status: "attached", connection } : { status: "needsAuthorization" },
-    );
-    return () => { request.current++; };
-  }, [data, execute]);
+    if (!restoreOnMount) return;
+    let current = true;
+    queueMicrotask(() => {
+      if (!current || restored.current) return;
+      restored.current = true;
+      void restore();
+    });
+    return () => { current = false; request.current++; };
+  }, [restoreOnMount, restore]);
+
+  const state = view?.generation === relayScope.generation ? view.value : null;
+  const authorizing = state?.status === "authorizing" ? state : null;
+  const poll = useCallback((authorization: DeviceAuthorization, expectedGeneration: number) => {
+    if (expectedGeneration !== relayGeneration()) return;
+    return execute<AttachState>(async (generation) => {
+      const result = await data.pollRelayAuthorization(generation);
+      if (result.generation !== relayGeneration()) throw { kind: "stale" };
+      if (result.value.kind === "pending") return { generation: result.generation, value: {
+        status: "authorizing", authorization: { ...authorization, intervalSeconds: result.value.intervalSeconds },
+      } };
+      const repositories = await data.listRepositories();
+      if (repositories.generation !== result.generation) throw { kind: "stale" };
+      return { generation: result.generation, value: { status: "choose", account: result.value.account, repositories: repositories.value } };
+    }, (next) => next, false, false);
+  }, [data, execute, relayGeneration]);
 
   useEffect(() => {
-    if (state.status !== "authorizing") return;
-    const timer = window.setTimeout(async () => {
-      const id = ++request.current;
-      try {
-        const result = await data.pollRelayAuthorization();
-        if (id !== request.current || !accept(result)) return;
-        if (result.value.kind === "pending") {
-          setState({ status: "authorizing", authorization: {
-            ...state.authorization, intervalSeconds: result.value.intervalSeconds,
-          } });
-        } else {
-          const { account } = result.value;
-          await execute(() => data.listRepositories(), (repositories) => ({ status: "choose", account, repositories }));
-        }
-      } catch (error) {
-        if (id === request.current) fail(error);
-      }
-    }, state.authorization.intervalSeconds * 1_000);
+    if (!authorizing || issue || busy) return;
+    const timer = window.setTimeout(() => { void poll(authorizing.authorization, relayScope.generation); }, authorizing.authorization.intervalSeconds * 1_000);
     return () => window.clearTimeout(timer);
-  }, [state, data, accept, execute, fail]);
+  }, [authorizing, issue, busy, poll, relayScope.generation]);
+
+  const readFailure = useCallback((error: unknown) => {
+    const kind = errorKind(error);
+    if (typeof kind !== "string" || !refreshKinds.has(kind)) return false;
+    const id = request.current;
+    void fail(error, () => id === request.current);
+    return true;
+  }, [fail]);
+  const accept = useCallback((generation: number) => generation === relayGeneration(), [relayGeneration]);
 
   return {
-    state, busy, generation, accept, fail,
-    start: () => execute(() => data.startRelayAuthorization(), (authorization) => ({ status: "authorizing", authorization })),
+    state, issue: issue?.error ?? null, busy, generation: relayScope.generation, configured, accept, readFailure,
+    stale: !state && !busy && (view !== null || signIn.signOutRelayError !== null),
+    start: () => execute(data.startRelayAuthorization, (authorization) => ({ status: "authorizing", authorization }), issue !== null || !state),
     open: async () => {
-      const id = request.current;
-      try {
-        await data.openRelayAuthorization();
-      } catch (error) {
-        if (id === request.current) fail(error);
-      }
+      if (!authorizing || !accept(relayScope.generation)) return;
+      try { await data.openMarkdownLink(authorizing.authorization.verificationUrl); }
+      catch (error) { setIssue({ error }); }
     },
-    cancel: () => execute(() => data.cancelRelayAuthorization(), () => ({ status: "needsAuthorization" })),
+    restore,
+    resumePoll: () => { if (authorizing) void poll(authorizing.authorization, relayScope.generation); },
+    cancel: () => {
+      if (!authorizing || !accept(relayScope.generation)) return;
+      return execute(data.cancelRelayAuthorization, () => needsAuthorization);
+    },
+    disconnect: () => {
+      if (state?.status !== "attached" || !accept(relayScope.generation)) return;
+      return execute(data.disconnectRelay, () => needsAuthorization);
+    },
     refresh: () => {
-      if (state.status !== "choose") return;
-      return execute(() => data.listRepositories(), (repositories) => ({ ...state, repositories }));
+      if (state?.status !== "choose" || !accept(relayScope.generation)) return;
+      return execute(data.listRepositories, (repositories) => ({ ...state, repositories }));
     },
     choose: (repository: Repository) => {
-      if (state.status !== "choose") return;
-      request.current++;
-      setBusy(false);
-      setState({ ...state, status: "confirm", repository });
+      if (state?.status !== "choose" || !accept(relayScope.generation)) return;
+      setView({ generation: relayScope.generation, value: { ...state, status: "confirm", repository } });
     },
     back: () => {
-      if (state.status !== "confirm") return;
-      setState({ status: "choose", account: state.account, repositories: state.repositories });
+      if (state?.status !== "confirm" || !accept(relayScope.generation)) return;
+      setView({ generation: relayScope.generation, value: { status: "choose", account: state.account, repositories: state.repositories } });
     },
     confirm: () => {
-      if (state.status !== "confirm") return;
-      return execute(() => data.confirmRepository(state.account.login, state.repository.fullName), (connection) => ({ status: "attached", connection }));
+      if (state?.status !== "confirm" || !accept(relayScope.generation)) return;
+      return execute((generation) => data.confirmRepository(generation, state.account.login, state.repository.fullName),
+        (connection) => ({ status: "attached", connection }));
     },
   };
 }

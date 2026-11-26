@@ -8,12 +8,21 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	signInState: (options?: InvokeOptions) => __TAURI_INVOKE<SignInStateChanged_Serialize>("sign_in_state", undefined, options),
-	startSignIn: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError>(__TAURI_INVOKE("start_sign_in", undefined, options)),
-	checkAgain: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError>(__TAURI_INVOKE("check_again", undefined, options)),
+	startSignIn: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError_Serialize>(__TAURI_INVOKE("start_sign_in", undefined, options)),
+	checkAgain: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError_Serialize>(__TAURI_INVOKE("check_again", undefined, options)),
 	cancelSignIn: (options?: InvokeOptions) => __TAURI_INVOKE<SignInState_Serialize>("cancel_sign_in", undefined, options),
-	signOut: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError>(__TAURI_INVOKE("sign_out", undefined, options)),
-	openExternalLink: (url: string, options?: InvokeOptions) => typedError<null, DesktopError>(__TAURI_INVOKE("open_external_link", { url }, options)),
-	copyText: (text: string, options?: InvokeOptions) => typedError<null, DesktopError>(__TAURI_INVOKE("copy_text", { text }, options)),
+	signOut: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError_Serialize>(__TAURI_INVOKE("sign_out", undefined, options)),
+	openExternalLink: (url: string, options?: InvokeOptions) => typedError<null, DesktopError_Serialize>(__TAURI_INVOKE("open_external_link", { url }, options)),
+	copyText: (text: string, options?: InvokeOptions) => typedError<null, DesktopError_Serialize>(__TAURI_INVOKE("copy_text", { text }, options)),
+	relayStartDeviceFlow: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<DeviceAuthorization>, RelayStartError_Serialize>(__TAURI_INVOKE("relay_start_device_flow", { expectedGeneration }, options)),
+	relayPollDeviceFlow: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<DevicePoll>, RelayError_Serialize>(__TAURI_INVOKE("relay_poll_device_flow", { expectedGeneration }, options)),
+	relayCancelDeviceFlow: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<null>, RelayError_Serialize>(__TAURI_INVOKE("relay_cancel_device_flow", { expectedGeneration }, options)),
+	relayRepositories: (options?: InvokeOptions) => typedError<Scoped<RelayRepository[]>, RelayError_Serialize>(__TAURI_INVOKE("relay_repositories", undefined, options)),
+	relayConfirmRepository: (expectedGeneration: number, expectedLogin: string, fullName: string, options?: InvokeOptions) => typedError<Scoped<RelayConnection>, RelayError_Serialize>(__TAURI_INVOKE("relay_confirm_repository", { expectedGeneration, expectedLogin, fullName }, options)),
+	relayRestoreConnection: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<RelayConnection | null>, RelayError_Serialize>(__TAURI_INVOKE("relay_restore_connection", { expectedGeneration }, options)),
+	relayDisconnect: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<null>, RelayError_Serialize>(__TAURI_INVOKE("relay_disconnect", { expectedGeneration }, options)),
+	relayListMeetings: (options?: InvokeOptions) => typedError<Scoped<MeetingList_Serialize>, RelayError_Serialize>(__TAURI_INVOKE("relay_list_meetings", undefined, options)),
+	relayReadMeeting: (uid: string, options?: InvokeOptions) => typedError<Scoped<MeetingRead_Serialize>, RelayError_Serialize>(__TAURI_INVOKE("relay_read_meeting", { uid }, options)),
 };
 
 /** Events */
@@ -55,9 +64,137 @@ export type ArcaEndpoint = "mintDevice" | "me";
 
 export type ArcaError = { kind: "invalidOrigin" } | { kind: "unsupportedBrowserOrigin" } | { kind: "accountChanged" } | { kind: "signOutWhileSaving" } | { kind: "http"; error: HttpError } | { kind: "server"; endpoint: ArcaEndpoint; status: number } | { kind: "invalidResponse"; endpoint: ArcaEndpoint } | { kind: "invalidCredential" } | { kind: "secretStore"; error: SecretStoreError };
 
-export type DesktopError = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" };
+export type DesktopError = DesktopError_Serialize | DesktopError_Deserialize;
+
+export type DesktopError_Deserialize = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "signOutRelay"; error: RelayError_Deserialize } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" };
+
+export type DesktopError_Serialize = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "signOutRelay"; error: RelayError_Serialize } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" };
+
+export type DeviceAuthorization = {
+	userCode: string,
+	verificationUrl: string,
+	intervalSeconds: number,
+	expiresInSeconds: number,
+};
+
+export type DevicePoll = { kind: "pending"; intervalSeconds: number } | { kind: "authorized"; account: GitHubAccount };
+
+export type GitHubAccount = {
+	login: string,
+};
 
 export type HttpError = { kind: "methodNotAllowed"; method: string } | { kind: "clientInitialization" } | { kind: "requestFailed" } | { kind: "responseTooLarge" };
+
+export type Meeting = Meeting_Serialize | Meeting_Deserialize;
+
+export type MeetingActionItem = MeetingActionItem_Serialize | MeetingActionItem_Deserialize;
+
+export type MeetingActionItem_Deserialize = {
+	id?: string | null,
+	text: string,
+	assigneeName?: string | null,
+	due?: number | null,
+	dueText?: string | null,
+	todoTaskUID?: string | null,
+	calendarEventID?: string | null,
+};
+
+export type MeetingActionItem_Serialize = {
+	id: string | null,
+	text: string,
+	assigneeName: string | null,
+	due: number | null,
+	dueText: string | null,
+	todoTaskUID: string | null,
+	calendarEventID: string | null,
+};
+
+export type MeetingList = MeetingList_Serialize | MeetingList_Deserialize;
+
+export type MeetingList_Deserialize = { kind: "ready"; meetings: MeetingSummary_Deserialize[] } | { kind: "empty" } | { kind: "offline"; meetings?: MeetingSummary_Deserialize[] | null };
+
+export type MeetingList_Serialize = { kind: "ready"; meetings: MeetingSummary_Serialize[] } | { kind: "empty" } | { kind: "offline"; meetings: MeetingSummary_Serialize[] | null };
+
+export type MeetingNoteSection = "decisions" | "actionItems";
+
+export type MeetingRead = MeetingRead_Serialize | MeetingRead_Deserialize;
+
+export type MeetingRead_Deserialize = { kind: "ready"; meeting: Meeting_Deserialize } | { kind: "missing" } | { kind: "offline" };
+
+export type MeetingRead_Serialize = { kind: "ready"; meeting: Meeting_Serialize } | { kind: "missing" } | { kind: "offline" };
+
+export type MeetingSummary = MeetingSummary_Serialize | MeetingSummary_Deserialize;
+
+export type MeetingSummary_Deserialize = {
+	uid: string,
+	title: string,
+	createdAt: string,
+	updatedAt: string,
+	stateRaw: string,
+	sourceRaw: string,
+	duration: number | null,
+	meetingApp?: string | null,
+};
+
+export type MeetingSummary_Serialize = {
+	uid: string,
+	title: string,
+	createdAt: string,
+	updatedAt: string,
+	stateRaw: string,
+	sourceRaw: string,
+	duration: number | null,
+	meetingApp: string | null,
+};
+
+export type Meeting_Deserialize = {
+	summary: MeetingSummary_Deserialize,
+	segments: TranscriptSegment_Deserialize[],
+	roughMarkdown?: string | null,
+	enhancedMarkdown?: string | null,
+	summaryMarkdown?: string | null,
+	decisions?: string[] | null,
+	actionItems?: MeetingActionItem_Deserialize[] | null,
+	omittedNoteSections: MeetingNoteSection[],
+};
+
+export type Meeting_Serialize = {
+	summary: MeetingSummary_Serialize,
+	segments: TranscriptSegment_Serialize[],
+	roughMarkdown: string | null,
+	enhancedMarkdown: string | null,
+	summaryMarkdown: string | null,
+	decisions: string[] | null,
+	actionItems: MeetingActionItem_Serialize[] | null,
+	omittedNoteSections: MeetingNoteSection[],
+};
+
+export type RelayConnection = {
+	account: GitHubAccount,
+	repository: RelayRepository,
+};
+
+export type RelayError = RelayError_Serialize | RelayError_Deserialize;
+
+export type RelayError_Deserialize = { kind: "initialization" } | { kind: "notConfigured" } | { kind: "noProfile" } | { kind: "noDeviceFlow" } | { kind: "deviceFlowExpired" } | { kind: "deviceFlowDenied" } | { kind: "invalidToken" } | { kind: "wrongAccount" } | { kind: "publicRepository" } | { kind: "repositoryUnavailable" } | { kind: "notAttached" } | { kind: "stale" } | { kind: "revisionChanged" } | { kind: "forbidden" } | { kind: "rateLimited"; retryAfterSeconds?: number | null } | { kind: "offline" } | { kind: "http"; status: number } | { kind: "responseTooLarge" } | { kind: "invalidResponse" } | { kind: "persistence" } | { kind: "invalidSessionsDirectory" } | { kind: "incompleteTree" } | { kind: "directoryLimit" } | { kind: "invalidMeeting" };
+
+export type RelayError_Serialize = { kind: "initialization" } | { kind: "notConfigured" } | { kind: "noProfile" } | { kind: "noDeviceFlow" } | { kind: "deviceFlowExpired" } | { kind: "deviceFlowDenied" } | { kind: "invalidToken" } | { kind: "wrongAccount" } | { kind: "publicRepository" } | { kind: "repositoryUnavailable" } | { kind: "notAttached" } | { kind: "stale" } | { kind: "revisionChanged" } | { kind: "forbidden" } | { kind: "rateLimited"; retryAfterSeconds: number | null } | { kind: "offline" } | { kind: "http"; status: number } | { kind: "responseTooLarge" } | { kind: "invalidResponse" } | { kind: "persistence" } | { kind: "invalidSessionsDirectory" } | { kind: "incompleteTree" } | { kind: "directoryLimit" } | { kind: "invalidMeeting" };
+
+export type RelayRepository = {
+	fullName: string,
+};
+
+export type RelayStartError = RelayStartError_Serialize | RelayStartError_Deserialize;
+
+export type RelayStartError_Deserialize = RelayError_Deserialize | DesktopError_Deserialize;
+
+export type RelayStartError_Serialize = RelayError_Serialize | DesktopError_Serialize;
+
+/**  Discard an IPC response if its generation no longer matches the active relay. */
+export type Scoped<T> = {
+	generation: number,
+	value: T,
+};
 
 export type SecretStoreError = { kind: "unavailable" };
 
@@ -67,17 +204,43 @@ export type SignInStateChanged = SignInStateChanged_Serialize | SignInStateChang
 
 export type SignInStateChanged_Deserialize = {
 	state: SignInState_Deserialize,
-	error?: DesktopError | null,
+	error?: DesktopError_Deserialize | null,
+	relayGeneration: number,
+	relayConfigured: boolean,
 };
 
 export type SignInStateChanged_Serialize = {
 	state: SignInState_Serialize,
-	error: DesktopError | null,
+	error: DesktopError_Serialize | null,
+	relayGeneration: number,
+	relayConfigured: boolean,
 };
 
 export type SignInState_Deserialize = { status: "idle" } | { status: "starting" } | { status: "waiting" } | { status: "saving" } | { status: "linked"; identity: AccountIdentity_Deserialize } | { status: "cancelled" } | { status: "expired" };
 
 export type SignInState_Serialize = { status: "idle" } | { status: "starting" } | { status: "waiting" } | { status: "saving" } | { status: "linked"; identity: AccountIdentity_Serialize } | { status: "cancelled" } | { status: "expired" };
+
+export type TranscriptSegment = TranscriptSegment_Serialize | TranscriptSegment_Deserialize;
+
+export type TranscriptSegment_Deserialize = {
+	text: string,
+	start: number | null,
+	end: number | null,
+	channelRaw: string,
+	speakerKey?: string | null,
+	speakerName?: string | null,
+	isFinal: boolean,
+};
+
+export type TranscriptSegment_Serialize = {
+	text: string,
+	start: number | null,
+	end: number | null,
+	channelRaw: string,
+	speakerKey: string | null,
+	speakerName: string | null,
+	isFinal: boolean,
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

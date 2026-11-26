@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArcaMark, Icon } from "./components/Icon";
 import { desktopData } from "./data/contract";
-import type { DesktopData } from "./data/contract";
+import type { AccountIdentity, DesktopData } from "./data/contract";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { Chat } from "./screens/Chat";
@@ -37,7 +37,7 @@ function Shell({ data }: { data: DesktopData }) {
       </aside>
       <main className="workspace">
         {identity ? <LinkedWorkspace key={JSON.stringify([identity.userId, identity.organizationId])}
-          data={data} signIn={signIn} place={place} openProfile={openProfile} />
+          data={data} signIn={signIn} place={place} openProfile={openProfile} identity={identity} />
           : <Workspace data={data} signIn={signIn} place={place} openProfile={openProfile} relay={null} />}
       </main>
     </div>
@@ -46,8 +46,8 @@ function Shell({ data }: { data: DesktopData }) {
 
 type WorkspaceProps = { data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; openProfile: () => void };
 
-function LinkedWorkspace(props: WorkspaceProps) {
-  const relay = useRelay(props.data);
+function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
+  const relay = useRelay(props.data, props.signIn, props.identity);
   return <Workspace {...props} relay={relay} />;
 }
 

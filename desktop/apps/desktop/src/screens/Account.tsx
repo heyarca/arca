@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { errorKind } from "../data/contract";
 import type { DesktopData, CloudState } from "../data/contract";
 import type { useSignIn } from "../data/useSignIn";
+import type { useRelay } from "../data/useRelay";
 import { Icon } from "../components/Icon";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -14,7 +16,9 @@ const statusLabels = {
 
 const alertStates = new Set(["error", "accountChanged", "openBrowser", "retrySignOut", "signOutWhileSaving"]);
 
-export function Account({ signIn, data }: { signIn: ReturnType<typeof useSignIn>; data: DesktopData }) {
+export function Account({ signIn, data, relay }: {
+  signIn: ReturnType<typeof useSignIn>; data: DesktopData; relay: ReturnType<typeof useRelay> | null;
+}) {
   const { t } = useLanguage();
   const { state } = signIn;
   const status = state.status === "idle" ? null : t(statusLabels[state.status]);
@@ -28,7 +32,13 @@ export function Account({ signIn, data }: { signIn: ReturnType<typeof useSignIn>
             <dt>{t("loggedInAs")}</dt><dd>{state.identity.email}</dd>
           </dl>
           <CloudEnrollment key={JSON.stringify([state.identity.userId, state.identity.organizationId])} data={data} />
-          <div className="actions"><button type="button" className="button" onClick={signIn.signOut}>{t("signOut")}</button></div>
+          {signIn.signOutRelayError && <p role="alert">{t("signOutRelayError")}</p>}
+          <div className="actions">
+            <button type="button" className="button" disabled={relay?.busy} onClick={async () => {
+              if (errorKind(signIn.signOutRelayError?.error) === "stale" && (!relay || !(await relay.restore()))) return;
+              await signIn.signOut();
+            }}>{t(signIn.signOutRelayError ? "retrySignOut" : "signOut")}</button>
+          </div>
         </div>
       ) : (
         <>
