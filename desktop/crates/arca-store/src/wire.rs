@@ -1,8 +1,11 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{Meeting, MeetingActionItem, MeetingSummary, RelayError, TranscriptSegment};
+use crate::{
+    Meeting, MeetingActionItem, MeetingNoteSection, MeetingSummary, RelayError, TranscriptSegment,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,10 +16,10 @@ struct SessionWire {
     rough_markdown: Option<String>,
     enhanced_markdown: Option<String>,
     summary_markdown: Option<String>,
-    #[serde(rename = "decisionsJSON", default, deserialize_with = "data_json")]
-    decisions: Option<Vec<String>>,
-    #[serde(rename = "actionItemsJSON", default, deserialize_with = "data_json")]
-    action_items: Option<Vec<MeetingActionItem>>,
+    #[serde(rename = "decisionsJSON")]
+    decisions: Option<Value>,
+    #[serde(rename = "actionItemsJSON")]
+    action_items: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -48,39 +51,63 @@ impl From<SegmentWire> for TranscriptSegment {
 
 pub(crate) fn decode_session(body: &[u8], uid: &str) -> Result<Meeting, RelayError> {
     let wire: SessionWire = serde_json::from_slice(body).map_err(|_| RelayError::InvalidMeeting)?;
-    if wire.summary.uid != uid
-        || parse_date(&wire.summary.created_at).is_err()
-        || parse_date(&wire.summary.updated_at).is_err()
-    {
-        return Err(RelayError::InvalidMeeting);
-    }
+    let summary = validate_summary(wire.summary, uid)?;
+    let mut omitted_note_sections = Vec::new();
+    let decisions = decode_note::<Vec<String>>(
+        wire.decisions,
+        MeetingNoteSection::Decisions,
+        &mut omitted_note_sections,
+    );
+    let action_items = decode_note::<Vec<MeetingActionItem>>(
+        wire.action_items,
+        MeetingNoteSection::ActionItems,
+        &mut omitted_note_sections,
+    );
     Ok(Meeting {
-        summary: wire.summary,
+        summary,
         segments: wire.segments.into_iter().map(Into::into).collect(),
         rough_markdown: wire.rough_markdown,
         enhanced_markdown: wire.enhanced_markdown,
         summary_markdown: wire.summary_markdown,
-        decisions: wire.decisions,
-        action_items: wire.action_items,
+        decisions,
+        action_items,
+        omitted_note_sections,
     })
+}
+
+pub(crate) fn decode_summary(body: &[u8], uid: &str) -> Result<MeetingSummary, RelayError> {
+    let summary = serde_json::from_slice(body).map_err(|_| RelayError::InvalidMeeting)?;
+    validate_summary(summary, uid)
+}
+
+fn validate_summary(summary: MeetingSummary, uid: &str) -> Result<MeetingSummary, RelayError> {
+    if summary.uid != uid
+        || parse_date(&summary.created_at).is_err()
+        || parse_date(&summary.updated_at).is_err()
+    {
+        return Err(RelayError::InvalidMeeting);
+    }
+    Ok(summary)
 }
 
 pub(crate) fn parse_date(text: &str) -> Result<OffsetDateTime, time::error::Parse> {
     OffsetDateTime::parse(text, &Rfc3339)
 }
 
-fn data_json<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    let Some(encoded) = Option::<String>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    let data = STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
-    serde_json::from_slice(&data)
-        .map(Some)
-        .map_err(serde::de::Error::custom)
+fn decode_note<T: DeserializeOwned>(
+    value: Option<Value>,
+    section: MeetingNoteSection,
+    omitted: &mut Vec<MeetingNoteSection>,
+) -> Option<T> {
+    let value = value?;
+    let note = value
+        .as_str()
+        .and_then(|encoded| STANDARD.decode(encoded).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if note.is_none() {
+        omitted.push(section);
+    }
+    note
 }
 
 pub(crate) fn valid_uid(uid: &str) -> bool {

@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod attachment;
+mod credentials;
 mod device;
 mod github;
 mod meetings;
@@ -15,7 +16,8 @@ mod types;
 mod wire;
 
 pub use attachment::{
-    AttachmentRecord, AttachmentStore, JsonAttachmentStore, MemoryAttachmentStore,
+    AttachmentRecord, AttachmentStore, AttachmentTransaction, CredentialSlot, JsonAttachmentStore,
+    MemoryAttachmentStore,
 };
 pub use github::GitHubEndpoints;
 pub use store::RelayStore;

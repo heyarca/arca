@@ -48,13 +48,16 @@ impl Drop for PollGuard<'_> {
 }
 
 impl RelayStore {
-    pub async fn start_device_flow(&self) -> Result<Scoped<DeviceAuthorization>, RelayError> {
+    pub async fn start_device_flow(
+        &self,
+        expected_generation: u32,
+    ) -> Result<Scoped<DeviceAuthorization>, RelayError> {
         let github = &self.github;
         let client_id = github
             .client_id
             .as_deref()
             .ok_or(RelayError::NotConfigured)?;
-        let scope = self.reset_flow()?;
+        let scope = self.reset_flow(expected_generation)?;
         let response: CodeResponse = github
             .form(scope, &github.device_code, &[("client_id", client_id)])
             .await?;
@@ -86,18 +89,20 @@ impl RelayStore {
         })
     }
 
-    pub fn cancel_device_flow(&self) -> u32 {
-        let _ = self.reset_flow();
-        self.generation()
+    pub fn cancel_device_flow(&self, expected_generation: u32) -> Result<u32, RelayError> {
+        Ok(self.reset_flow(expected_generation)?.generation())
     }
 
-    pub async fn poll_device_flow(&self) -> Result<Scoped<DevicePoll>, RelayError> {
+    pub async fn poll_device_flow(
+        &self,
+        expected_generation: u32,
+    ) -> Result<Scoped<DevicePoll>, RelayError> {
         let github = &self.github;
         let client_id = github
             .client_id
             .as_deref()
             .ok_or(RelayError::NotConfigured)?;
-        let scope = self.scope()?;
+        let scope = self.expected_scope(expected_generation)?;
         let (code, interval, expires_at) = scope.access(|state| {
             let flow = state.device.as_mut().ok_or(RelayError::NoDeviceFlow)?;
             let now = Instant::now();
@@ -176,6 +181,7 @@ impl GitHub {
         fields: &[(&str, &str)],
     ) -> Result<T, RelayError> {
         let mut request = HttpRequest::new(Method::POST, url.clone());
+        request.response_body_limit = 64 * 1024;
         request
             .headers
             .insert("accept", HeaderValue::from_static("application/json"));

@@ -4,10 +4,12 @@ use serde::Deserialize;
 use crate::{
     AttachmentRecord, Meeting, MeetingList, MeetingRead, MeetingSummary, RelayError, RelayStore,
     Scoped,
-    github::{GitHub, JSON, RAW, repo_parts, require_success, response_json},
+    github::{GitHub, JSON, RAW, Revision, repo_parts, require_success, response_json, valid_sha},
     store::{MeetingCache, Scope},
-    wire::{decode_session, parse_date, valid_uid},
+    wire::{decode_session, decode_summary, parse_date, valid_uid},
 };
+
+const SESSION_DIRECTORY_LIMIT: usize = 1000;
 
 struct Attached {
     record: AttachmentRecord,
@@ -15,11 +17,19 @@ struct Attached {
 }
 
 #[derive(Deserialize)]
-struct ContentEntry {
-    name: String,
+struct Tree {
+    sha: String,
+    truncated: bool,
+    tree: Vec<TreeEntry>,
+}
+
+#[derive(Deserialize)]
+struct TreeEntry {
     path: String,
+    mode: String,
     #[serde(rename = "type")]
     kind: String,
+    sha: String,
 }
 
 impl RelayStore {
@@ -37,7 +47,7 @@ impl RelayStore {
                     meetings: state.cache.as_ref().map(|cache| cache.meetings.clone()),
                 })
             }),
-            Err(error) => invalidate_cache(scope, error),
+            Err(error) => Err(error),
         }
     }
 
@@ -53,7 +63,7 @@ impl RelayStore {
             }),
             Ok(None) => scope.scoped(MeetingRead::Missing),
             Err(RelayError::Offline) => scope.scoped(MeetingRead::Offline),
-            Err(error) => invalidate_cache(scope, error),
+            Err(error) => Err(error),
         }
     }
 
@@ -61,7 +71,7 @@ impl RelayStore {
         &self,
         scope: Scope<'_>,
         attached: &Attached,
-    ) -> Result<(Option<String>, Vec<MeetingSummary>), RelayError> {
+    ) -> Result<(Option<Revision>, Vec<MeetingSummary>), RelayError> {
         let revision = self.github.verified_revision(scope, attached).await?;
         let cached = scope.access(|state| {
             Ok(state
@@ -79,8 +89,11 @@ impl RelayStore {
         let ids = self.github.session_ids(scope, attached, sha).await?;
         let mut meetings = Vec::with_capacity(ids.len());
         for uid in ids {
-            let meeting = self.github.session(scope, attached, sha, &uid).await?;
-            meetings.push(meeting.summary);
+            let body = self
+                .github
+                .session_bytes(scope, attached, sha, &uid)
+                .await?;
+            meetings.push(decode_summary(&body, &uid)?);
         }
         meetings
             .sort_by_cached_key(|meeting| std::cmp::Reverse(parse_date(&meeting.created_at).ok()));
@@ -103,10 +116,11 @@ impl RelayStore {
         {
             return Ok(None);
         }
-        self.github
-            .session(scope, attached, &sha, uid)
-            .await
-            .map(Some)
+        let body = self
+            .github
+            .session_bytes(scope, attached, &sha, uid)
+            .await?;
+        decode_session(&body, uid).map(Some)
     }
 }
 
@@ -115,37 +129,37 @@ impl GitHub {
         &self,
         scope: Scope<'_>,
         attached: &Attached,
-    ) -> Result<Option<String>, RelayError> {
+    ) -> Result<Option<Revision>, RelayError> {
         self.verify_attachment(scope, &attached.record, &attached.token)
             .await
-            .map(|(_, sha)| sha)
+            .map(|(_, revision)| revision)
     }
 
     async fn session_ids(
         &self,
         scope: Scope<'_>,
         attached: &Attached,
-        sha: &str,
+        revision: &Revision,
     ) -> Result<Vec<String>, RelayError> {
-        let (owner, repo) = repo_parts(&attached.record.repo_full_name)?;
-        let mut url = self.api_path(&["repos", owner, repo, "contents", "sessions"]);
-        url.query_pairs_mut().append_pair("ref", sha);
-        let response = self.get(scope, url, &attached.token, JSON).await?;
-        if response.status == StatusCode::NOT_FOUND {
+        // Locate sessions in the commit's root metadata before reading file bytes.
+        let root = self.tree(scope, attached, &revision.tree).await?;
+        let mut sessions = root.into_iter().filter(|entry| entry.path == "sessions");
+        let Some(directory) = sessions.next() else {
             return Ok(Vec::new());
+        };
+        if directory.kind != "tree" || directory.mode != "040000" || sessions.next().is_some() {
+            return Err(RelayError::InvalidSessionsDirectory);
         }
-        let entries: Vec<ContentEntry> = response_json(response)?;
-        // GitHub's Contents API does not paginate past 1,000 directory entries.
-        // Do not present a partial list as complete.
-        if entries.len() >= 1000 {
+        let entries = self.tree(scope, attached, &directory.sha).await?;
+        if entries.len() >= SESSION_DIRECTORY_LIMIT {
             return Err(RelayError::DirectoryLimit);
         }
         let mut ids = Vec::new();
         for entry in entries {
-            if entry.kind == "file"
-                && entry.path == format!("sessions/{}", entry.name)
+            if entry.kind == "blob"
+                && matches!(entry.mode.as_str(), "100644" | "100755")
                 && let Some(uid) = entry
-                    .name
+                    .path
                     .strip_suffix(".json")
                     .filter(|uid| valid_uid(uid))
             {
@@ -153,19 +167,46 @@ impl GitHub {
             }
         }
         ids.sort_unstable();
-        ids.dedup();
+        if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(RelayError::InvalidResponse);
+        }
         Ok(ids)
     }
 
-    async fn session(
+    async fn tree(
         &self,
         scope: Scope<'_>,
         attached: &Attached,
         sha: &str,
+    ) -> Result<Vec<TreeEntry>, RelayError> {
+        if !valid_sha(sha) {
+            return Err(RelayError::InvalidResponse);
+        }
+        let (owner, repo) = repo_parts(&attached.record.repo_full_name)?;
+        let url = self.api_path(&["repos", owner, repo, "git", "trees", sha]);
+        let response = self.get(scope, url, &attached.token, JSON).await?;
+        if response.status == StatusCode::NOT_FOUND {
+            return scope.refuse(RelayError::RepositoryUnavailable);
+        }
+        let tree: Tree = response_json(response)?;
+        if tree.sha != sha {
+            return Err(RelayError::InvalidResponse);
+        }
+        if tree.truncated {
+            return Err(RelayError::IncompleteTree);
+        }
+        Ok(tree.tree)
+    }
+
+    async fn session_bytes(
+        &self,
+        scope: Scope<'_>,
+        attached: &Attached,
+        revision: &Revision,
         uid: &str,
-    ) -> Result<Meeting, RelayError> {
+    ) -> Result<Vec<u8>, RelayError> {
         let current = self.verified_revision(scope, attached).await?;
-        if current.as_deref() != Some(sha) {
+        if current.as_ref() != Some(revision) {
             return Err(RelayError::RevisionChanged);
         }
         let (owner, repo) = repo_parts(&attached.record.repo_full_name)?;
@@ -177,10 +218,13 @@ impl GitHub {
             "sessions",
             &format!("{uid}.json"),
         ]);
-        url.query_pairs_mut().append_pair("ref", sha);
+        url.query_pairs_mut().append_pair("ref", &revision.commit);
         let response = self.get(scope, url, &attached.token, RAW).await?;
+        if response.status == StatusCode::NOT_FOUND {
+            return scope.refuse(RelayError::RepositoryUnavailable);
+        }
         require_success(response.status)?;
-        decode_session(&response.body, uid)
+        Ok(response.body)
     }
 }
 
@@ -205,11 +249,4 @@ fn as_list(meetings: &[MeetingSummary]) -> MeetingList {
             meetings: meetings.to_vec(),
         }
     }
-}
-
-fn invalidate_cache<T>(scope: Scope<'_>, error: RelayError) -> Result<Scoped<T>, RelayError> {
-    scope.access(|state| {
-        state.cache = None;
-        Err(error)
-    })
 }

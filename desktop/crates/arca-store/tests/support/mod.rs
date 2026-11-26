@@ -20,6 +20,11 @@ pub const LEGACY_UID: &str = "watch-fixture_1";
 pub const PRIVATE_REPO: &str = "fixture/relay";
 pub const LOGIN: &str = "fixture-user";
 pub const TOKEN: &str = "opaque-test-token";
+pub const TOKEN_TWO: &str = "opaque-second-token";
+pub const OTHER_REPO: &str = "fixture/relay-next";
+const ROOT_TREE: &str = "2123456789abcdef0123456789abcdef01234567";
+const SESSIONS_TREE: &str = "3123456789abcdef0123456789abcdef01234567";
+const BLOB: &str = "4123456789abcdef0123456789abcdef01234567";
 pub const CURRENT_REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_REVISION: &str = "1123456789abcdef0123456789abcdef01234567";
 const API: &str = "https://api.github.test";
@@ -29,7 +34,18 @@ const WEB: &str = "https://github.test";
 pub struct GitHubFixture {
     pub other_account: AtomicBool,
     pub repo_now_public: AtomicBool,
+    pub unknown_repo_visibility: AtomicBool,
     pub token_revoked: AtomicBool,
+    pub discovery_revoked: AtomicBool,
+    pub issue_second_token: AtomicBool,
+    pub non_tree_sessions: AtomicBool,
+    pub truncate_tree: AtomicBool,
+    pub malformed_note: AtomicBool,
+    pub branch_missing: AtomicBool,
+    pub branch_renamed: AtomicBool,
+    pub empty_repository: AtomicBool,
+    pub directory_entry_count: AtomicUsize,
+    pub tree_reads: AtomicUsize,
     pub offline: AtomicBool,
     pub no_sessions: AtomicBool,
     pub move_branch_after_listing: AtomicBool,
@@ -40,7 +56,18 @@ pub struct GitHubFixture {
     pub content_reads: AtomicUsize,
     pub branch_reads: AtomicUsize,
     pub token_polls: AtomicUsize,
-    pub pause_file: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    pub pause_file: Mutex<Option<Pause>>,
+    pub pause_branch: Mutex<Option<Pause>>,
+}
+
+type Pause = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+async fn pause(barrier: &Mutex<Option<Pause>>) {
+    let wait = barrier.lock().unwrap().take();
+    if let Some((started, resume)) = wait {
+        started.send(()).unwrap();
+        resume.await.unwrap();
+    }
 }
 
 impl GitHubFixture {
@@ -59,9 +86,13 @@ impl GitHubFixture {
 
 pub async fn authorize(store: &RelayStore) {
     store.set_profile(Some("fixture-profile".into()));
-    let start = store.start_device_flow().await.unwrap();
+    authorize_current(store).await;
+}
+
+pub async fn authorize_current(store: &RelayStore) {
+    let start = store.start_device_flow(store.generation()).await.unwrap();
     advance(Duration::from_secs(start.value.interval_seconds.into())).await;
-    let result = store.poll_device_flow().await.unwrap();
+    let result = store.poll_device_flow(start.generation).await.unwrap();
     assert_eq!(result.generation, start.generation);
     let DevicePoll::Authorized { account } = result.value else {
         panic!("expected authorized")
@@ -71,7 +102,10 @@ pub async fn authorize(store: &RelayStore) {
 
 pub async fn attach(store: &RelayStore) {
     authorize(store).await;
-    let connection = store.confirm_repository(LOGIN, PRIVATE_REPO).await.unwrap();
+    let connection = store
+        .confirm_repository(store.generation(), LOGIN, PRIVATE_REPO)
+        .await
+        .unwrap();
     assert_eq!(connection.value.account.login, LOGIN);
     assert_eq!(connection.value.repository.full_name, PRIVATE_REPO);
 }
@@ -135,16 +169,32 @@ impl HttpTransport for MockTransport {
             }
             return Ok(json_response(
                 StatusCode::OK,
-                json!({"access_token": TOKEN}),
+                json!({"access_token": if github.issue_second_token.load(SeqCst) { TOKEN_TWO } else { TOKEN }}),
             ));
         }
 
         assert_eq!(request.method, Method::GET);
         assert_eq!(request.url.origin().ascii_serialization(), API);
-        assert_eq!(request.headers["authorization"], format!("Bearer {TOKEN}"));
+        let token = request.headers["authorization"]
+            .to_str()
+            .unwrap()
+            .strip_prefix("Bearer ")
+            .unwrap();
+        assert!([TOKEN, TOKEN_TWO].contains(&token));
         assert_eq!(request.headers["cache-control"], "no-cache");
-        let path = request.url.path();
-        if path.starts_with("/repos/fixture/relay/contents/") {
+        let real_path = request.url.path();
+        let (name, id, suffix) =
+            if let Some(suffix) = real_path.strip_prefix("/repos/fixture/relay-next") {
+                (OTHER_REPO, 2000, Some(suffix))
+            } else {
+                (
+                    PRIVATE_REPO,
+                    1000,
+                    real_path.strip_prefix("/repos/fixture/relay"),
+                )
+            };
+        let path = suffix.unwrap_or(real_path);
+        if path.starts_with("/contents/") || path.starts_with("/git/blobs/") {
             github.content_reads.fetch_add(1, SeqCst);
             assert!(
                 request
@@ -165,6 +215,9 @@ impl HttpTransport for MockTransport {
                 StatusCode::OK,
                 json!({"id": 100, "login": LOGIN}),
             )),
+            "/user/installations" if github.discovery_revoked.load(SeqCst) => {
+                Ok(empty(StatusCode::UNAUTHORIZED))
+            }
             "/user/installations" => {
                 let mut response =
                     json_response(StatusCode::OK, json!({"installations": [{"id": 10}]}));
@@ -188,16 +241,44 @@ impl HttpTransport for MockTransport {
             }
             "/user/installations/10/repositories" => Ok(json_response(
                 StatusCode::OK,
-                json!({"repositories": [repo(false), repo(true)]}),
+                json!({"repositories": [
+                    repo(PRIVATE_REPO, 1000, false, "main"), repo("fixture/public", 1001, true, "main"),
+                    {"full_name": "fixture/unverified", "private": true}, {"private": true, "visibility": "private"},
+                {"full_name": "fixture/invalid", "private": true, "visibility": 1}
+                ]}),
             )),
-            "/repos/fixture/relay" => Ok(json_response(
-                StatusCode::OK,
-                repo(github.repo_now_public.load(SeqCst)),
-            )),
-            "/repos/fixture/relay/branches/main" => {
+            "" => {
+                let mut details = repo(
+                    name,
+                    id,
+                    github.repo_now_public.load(SeqCst),
+                    if github.branch_renamed.load(SeqCst) {
+                        "renamed"
+                    } else {
+                        "main"
+                    },
+                );
+                if github.unknown_repo_visibility.load(SeqCst) {
+                    details.as_object_mut().unwrap().remove("visibility");
+                }
+                Ok(json_response(StatusCode::OK, details))
+            }
+            "/branches/main" | "/branches/renamed" => {
                 github.branch_reads.fetch_add(1, SeqCst);
+                pause(&github.pause_branch).await;
+                if github.empty_repository.load(SeqCst) {
+                    return Ok(json_response(
+                        StatusCode::CONFLICT,
+                        json!({"message": "Git Repository is empty."}),
+                    ));
+                }
+                if (path.ends_with("/main") && github.branch_renamed.load(SeqCst))
+                    || github.branch_missing.load(SeqCst)
+                {
+                    return Ok(empty(StatusCode::NOT_FOUND));
+                }
                 let revision = if github.move_branch_after_listing.load(SeqCst)
-                    && github.content_reads.load(SeqCst) > 0
+                    && github.tree_reads.load(SeqCst) > 0
                 {
                     OTHER_REVISION
                 } else {
@@ -205,33 +286,61 @@ impl HttpTransport for MockTransport {
                 };
                 Ok(json_response(
                     StatusCode::OK,
-                    json!({"commit": {"sha": revision}}),
+                    json!({"commit": {"sha": revision, "commit": {"tree": {"sha": ROOT_TREE}}}}),
                 ))
             }
-            "/repos/fixture/relay/contents/sessions" if github.no_sessions.load(SeqCst) => {
-                Ok(empty(StatusCode::NOT_FOUND))
+            tree if tree == format!("/git/trees/{ROOT_TREE}") => {
+                github.tree_reads.fetch_add(1, SeqCst);
+                assert!(request.url.query().is_none());
+                let mut entries = vec![entry("tasks.json", "100644", "blob", BLOB)];
+                if !github.no_sessions.load(SeqCst) {
+                    if github.non_tree_sessions.load(SeqCst) {
+                        entries.push(entry("sessions", "120000", "blob", BLOB));
+                    } else {
+                        entries.push(entry("sessions", "040000", "tree", SESSIONS_TREE));
+                    }
+                }
+                Ok(tree_response(
+                    ROOT_TREE,
+                    github.truncate_tree.load(SeqCst),
+                    entries,
+                ))
             }
-            "/repos/fixture/relay/contents/sessions" => Ok(json_response(
-                StatusCode::OK,
-                json!([
-                    {"name": format!("{UID}.json"), "path": format!("sessions/{UID}.json"), "type": "file"},
-                    {"name": format!("{LEGACY_UID}.json"), "path": format!("sessions/{LEGACY_UID}.json"), "type": "file"},
-                    {"name": "linked.json", "path": "sessions/linked.json", "type": "symlink"},
-                    {"name": "outside.json", "path": "tasks.json", "type": "file"},
-                    {"name": "../nested.json", "path": "sessions/../nested.json", "type": "file"}
-                ]),
-            )),
-            file if file == format!("/repos/fixture/relay/contents/sessions/{UID}.json") => {
+            tree if tree == format!("/git/trees/{SESSIONS_TREE}") => {
+                github.tree_reads.fetch_add(1, SeqCst);
+                assert!(request.url.query().is_none());
+                let mut entries = vec![
+                    entry(&format!("{UID}.json"), "100644", "blob", BLOB),
+                    entry(&format!("{LEGACY_UID}.json"), "100755", "blob", BLOB),
+                    entry("linked.json", "120000", "blob", BLOB),
+                    entry("outside.json", "160000", "commit", BLOB),
+                    entry("../nested.json", "100644", "blob", BLOB),
+                ];
+                let count = github.directory_entry_count.load(SeqCst);
+                for i in entries.len()..count {
+                    entries.push(entry(
+                        &format!("directory-{i}"),
+                        "040000",
+                        "tree",
+                        SESSIONS_TREE,
+                    ));
+                }
+                Ok(tree_response(SESSIONS_TREE, false, entries))
+            }
+            file if file == format!("/contents/sessions/{UID}.json") => {
                 github.file_reads.fetch_add(1, SeqCst);
                 assert_eq!(request.headers["accept"], "application/vnd.github.raw+json");
-                let pause = github.pause_file.lock().unwrap().take();
-                if let Some((started, resume)) = pause {
-                    started.send(()).unwrap();
-                    resume.await.unwrap();
+                pause(&github.pause_file).await;
+                let fixture = include_bytes!("../fixtures/session.json");
+                if github.malformed_note.load(SeqCst) {
+                    let mut body: Value = serde_json::from_slice(fixture).unwrap();
+                    body["actionItemsJSON"] = json!("e30="); // An encoded object instead of an array.
+                    Ok(json_response(StatusCode::OK, body))
+                } else {
+                    Ok(raw(fixture))
                 }
-                Ok(raw(include_bytes!("../fixtures/session.json")))
             }
-            file if file == format!("/repos/fixture/relay/contents/sessions/{LEGACY_UID}.json") => {
+            file if file == format!("/contents/sessions/{LEGACY_UID}.json") => {
                 github.file_reads.fetch_add(1, SeqCst);
                 Ok(raw(include_bytes!(
                     "../fixtures/session_without_optional_fields.json"
@@ -242,12 +351,23 @@ impl HttpTransport for MockTransport {
     }
 }
 
-fn repo(public: bool) -> Value {
+fn repo(full_name: &str, id: u64, public: bool, branch: &str) -> Value {
     json!({
-        "id": 1000, "full_name": PRIVATE_REPO,
+        "id": id, "full_name": full_name,
         "private": !public, "visibility": if public { "public" } else { "private" },
-        "default_branch": "main"
+        "default_branch": branch
     })
+}
+
+fn entry(path: &str, mode: &str, kind: &str, sha: &str) -> Value {
+    json!({"path": path, "mode": mode, "type": kind, "sha": sha})
+}
+
+fn tree_response(sha: &str, truncated: bool, entries: Vec<Value>) -> HttpResponse {
+    json_response(
+        StatusCode::OK,
+        json!({"sha": sha, "truncated": truncated, "tree": entries}),
+    )
 }
 
 fn json_response(status: StatusCode, value: Value) -> HttpResponse {

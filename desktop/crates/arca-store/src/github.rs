@@ -45,14 +45,14 @@ pub(crate) struct User {
 pub(crate) struct Repository {
     pub(crate) id: u64,
     pub(crate) full_name: String,
-    private: bool,
-    visibility: String,
+    private: Option<bool>,
+    visibility: Option<String>,
     default_branch: String,
 }
 
 impl Repository {
     fn is_private(&self) -> bool {
-        self.private && self.visibility == "private"
+        self.private == Some(true) && self.visibility.as_deref() == Some("private")
     }
 }
 
@@ -98,10 +98,16 @@ impl GitHub {
         scope.check()?;
         let response = self.http.send(request).await;
         scope.check()?;
-        response.map_err(|error| match error {
+        let response = response.map_err(|error| match error {
             HttpError::RequestFailed => RelayError::Offline,
+            HttpError::ResponseTooLarge => RelayError::ResponseTooLarge,
             _ => RelayError::Initialization,
-        })
+        })?;
+        match response.status {
+            StatusCode::UNAUTHORIZED => scope.refuse(RelayError::InvalidToken),
+            StatusCode::FORBIDDEN => scope.refuse(RelayError::Forbidden),
+            _ => Ok(response),
+        }
     }
 
     pub(crate) async fn get(
@@ -152,7 +158,7 @@ impl GitHub {
     ) -> Result<User, RelayError> {
         let user = self.user(scope, token).await?;
         if user.id != id || !user.login.eq_ignore_ascii_case(login) {
-            return Err(RelayError::WrongAccount);
+            return scope.refuse(RelayError::WrongAccount);
         }
         Ok(user)
     }
@@ -162,7 +168,7 @@ impl GitHub {
         scope: Scope<'_>,
         record: &AttachmentRecord,
         token: &str,
-    ) -> Result<(User, Option<String>), RelayError> {
+    ) -> Result<(User, Option<Revision>), RelayError> {
         let user = self
             .verify_user(scope, token, record.account_id, &record.account_login)
             .await?;
@@ -170,7 +176,7 @@ impl GitHub {
             .private_repository(scope, token, &record.repo_full_name)
             .await?;
         if repo.id != record.repo_id {
-            return Err(RelayError::RepositoryUnavailable);
+            return scope.refuse(RelayError::RepositoryUnavailable);
         }
         let revision = self.revision(scope, token, &repo).await?;
         scope.check()?;
@@ -188,14 +194,14 @@ impl GitHub {
             .get(scope, self.api_path(&["repos", owner, name]), token, JSON)
             .await?;
         if response.status == StatusCode::NOT_FOUND {
-            return Err(RelayError::RepositoryUnavailable);
+            return scope.refuse(RelayError::RepositoryUnavailable);
         }
         let repository: Repository = response_json(response)?;
         if repository.id == 0 || !repository.full_name.eq_ignore_ascii_case(full_name) {
-            return Err(RelayError::RepositoryUnavailable);
+            return scope.refuse(RelayError::RepositoryUnavailable);
         }
         if !repository.is_private() {
-            return Err(RelayError::PublicRepository);
+            return scope.refuse(RelayError::PublicRepository);
         }
         Ok(repository)
     }
@@ -205,37 +211,36 @@ impl GitHub {
         scope: Scope<'_>,
         token: &str,
         repo: &Repository,
-    ) -> Result<Option<String>, RelayError> {
-        #[derive(Deserialize)]
-        struct Branch {
-            commit: Commit,
+    ) -> Result<Option<Revision>, RelayError> {
+        let first = self.branch(scope, token, repo).await?;
+        if first.status != StatusCode::NOT_FOUND {
+            return branch_revision(first);
         }
-        #[derive(Deserialize)]
-        struct Commit {
-            sha: String,
+        let current = self
+            .private_repository(scope, token, &repo.full_name)
+            .await?;
+        if current.id != repo.id {
+            return scope.refuse(RelayError::RepositoryUnavailable);
         }
+        if current.default_branch == repo.default_branch {
+            return Err(RelayError::RevisionChanged);
+        }
+        branch_revision(self.branch(scope, token, &current).await?)
+    }
 
+    async fn branch(
+        &self,
+        scope: Scope<'_>,
+        token: &str,
+        repo: &Repository,
+    ) -> Result<HttpResponse, RelayError> {
         let (owner, name) = repo_parts(&repo.full_name)?;
         let branch = &repo.default_branch;
         if branch.is_empty() || branch == "." || branch == ".." {
             return Err(RelayError::InvalidResponse);
         }
         let url = self.api_path(&["repos", owner, name, "branches", branch]);
-        let response = self.get(scope, url, token, JSON).await?;
-        // A new repository may have a configured default branch but no commits.
-        if matches!(
-            response.status,
-            StatusCode::NOT_FOUND | StatusCode::CONFLICT
-        ) {
-            return Ok(None);
-        }
-        let Branch {
-            commit: Commit { sha },
-        } = response_json(response)?;
-        if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(RelayError::InvalidResponse);
-        }
-        Ok(Some(sha))
+        self.get(scope, url, token, JSON).await
     }
 
     pub(crate) async fn repositories(
@@ -253,7 +258,13 @@ impl GitHub {
         }
         #[derive(Deserialize)]
         struct Repositories {
-            repositories: Vec<Repository>,
+            repositories: Vec<serde_json::Value>,
+        }
+        #[derive(Deserialize)]
+        struct RepositoryListRow {
+            full_name: Option<String>,
+            private: Option<bool>,
+            visibility: Option<String>,
         }
 
         let mut ids = self
@@ -281,14 +292,17 @@ impl GitHub {
                 .await?;
             for repo in repos
                 .into_iter()
-                .filter(|repo| repo.is_private() && valid_repo(&repo.full_name))
+                .filter_map(|row| serde_json::from_value::<RepositoryListRow>(row).ok())
             {
-                result.insert(
-                    repo.full_name.to_ascii_lowercase(),
-                    RelayRepository {
-                        full_name: repo.full_name,
-                    },
-                );
+                if repo.private == Some(true)
+                    && repo.visibility.as_deref() == Some("private")
+                    && let Some(full_name) = repo.full_name.filter(|name| valid_repo(name))
+                {
+                    result.insert(
+                        full_name.to_ascii_lowercase(),
+                        RelayRepository { full_name },
+                    );
+                }
             }
         }
         scope.check()?;
@@ -318,6 +332,64 @@ impl GitHub {
             current = next;
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Revision {
+    pub(crate) commit: String,
+    pub(crate) tree: String,
+}
+
+fn branch_revision(response: HttpResponse) -> Result<Option<Revision>, RelayError> {
+    #[derive(Deserialize)]
+    struct Branch {
+        commit: BranchCommit,
+    }
+    #[derive(Deserialize)]
+    struct BranchCommit {
+        sha: String,
+        commit: Commit,
+    }
+    #[derive(Deserialize)]
+    struct Commit {
+        tree: Tree,
+    }
+    #[derive(Deserialize)]
+    struct Tree {
+        sha: String,
+    }
+    #[derive(Deserialize)]
+    struct ErrorResponse {
+        message: String,
+    }
+
+    if response.status == StatusCode::NOT_FOUND {
+        return Err(RelayError::RevisionChanged);
+    }
+    if response.status == StatusCode::CONFLICT
+        && serde_json::from_slice::<ErrorResponse>(&response.body).is_ok_and(|error| {
+            error
+                .message
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case("Git Repository is empty")
+        })
+    {
+        return Ok(None);
+    }
+    let Branch {
+        commit: BranchCommit { sha, commit },
+    } = response_json(response)?;
+    if !valid_sha(&sha) || !valid_sha(&commit.tree.sha) {
+        return Err(RelayError::InvalidResponse);
+    }
+    Ok(Some(Revision {
+        commit: sha,
+        tree: commit.tree.sha,
+    }))
+}
+
+pub(crate) fn valid_sha(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn next_page(response: &HttpResponse, current: &Url) -> Result<Option<Url>, RelayError> {

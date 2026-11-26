@@ -101,6 +101,15 @@ pub struct Meeting {
     pub summary_markdown: Option<String>,
     pub decisions: Option<Vec<String>>,
     pub action_items: Option<Vec<MeetingActionItem>>,
+    pub omitted_note_sections: Vec<MeetingNoteSection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum MeetingNoteSection {
+    Decisions,
+    ActionItems,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,11 +176,17 @@ pub enum RelayError {
     Offline,
     #[error("GitHub returned HTTP {status}.")]
     Http { status: u16 },
+    #[error("GitHub returned more data than Arca can read in one response.")]
+    ResponseTooLarge,
     #[error("GitHub returned an unexpected response.")]
     InvalidResponse,
     #[error("Could not access the saved GitHub connection.")]
     Persistence,
-    #[error("The sessions directory exceeds the GitHub listing limit.")]
+    #[error("The sessions entry is not a directory.")]
+    InvalidSessionsDirectory,
+    #[error("GitHub did not return a complete repository tree.")]
+    IncompleteTree,
+    #[error("The sessions directory exceeds the Arca listing limit.")]
     DirectoryLimit,
     #[error("The meeting data could not be read.")]
     InvalidMeeting,
