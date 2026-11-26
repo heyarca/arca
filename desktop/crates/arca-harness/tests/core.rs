@@ -1,6 +1,7 @@
 //! State machine and recovery tests for the Harness core, using the fake orchestrator,
 //! the fake executor and an advancing test clock against temporary SQLite databases.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,15 +11,15 @@ use arca_harness::executor::{
     ActionExecutor, ApprovedExecution, ExecuteError, ExecutorBehavior, FakeExecutor,
 };
 use arca_harness::orchestrator::{
-    DispatchBehavior, FakeOrchestrator, OrchestratorUpdate, RecordedCall, SourcePosition,
-    command_id,
+    DispatchBehavior, ExecutionContext, FakeOrchestrator, OrchestratorPort, OrchestratorUpdate,
+    RecordedCall, SourcePosition, command_id,
 };
 use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalRespondRequest, ApprovalState, ApprovalSummary,
     CreateRunRequest, EventsPage, HarnessError, HarnessService, IdempotencyKey, PostMessageRequest,
-    ProjectId, RUN_TITLE_MAX_CHARS, RunEventKind, RunId, RunState, StopRunRequest, ThreadId,
-    UserId,
+    ProjectId, RUN_TITLE_MAX_CHARS, RunEventKind, RunId, RunState, RunSummary, StopRunRequest,
+    ThreadId, UserId,
 };
 use time::Duration;
 use time::OffsetDateTime;
@@ -57,6 +58,7 @@ impl ProjectPolicy for DenyAllPolicy {
 struct GatedExecutor {
     senders: std::sync::Mutex<Vec<tokio::sync::watch::Sender<bool>>>,
     receivers: tokio::sync::Mutex<Vec<tokio::sync::watch::Receiver<bool>>>,
+    outcome: std::sync::Mutex<ExecutorBehavior>,
     calls: std::sync::atomic::AtomicUsize,
 }
 
@@ -72,8 +74,13 @@ impl GatedExecutor {
         Self {
             senders: std::sync::Mutex::new(senders),
             receivers: tokio::sync::Mutex::new(receivers),
+            outcome: std::sync::Mutex::new(ExecutorBehavior::Succeed),
             calls: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    fn set_outcome(&self, outcome: ExecutorBehavior) {
+        *self.outcome.lock().unwrap() = outcome;
     }
 
     fn release(&self) {
@@ -103,6 +110,231 @@ impl ActionExecutor for GatedExecutor {
                 .await
                 .expect("the test harness keeps the gate sender alive");
         }
+        match *self.outcome.lock().unwrap() {
+            ExecutorBehavior::Succeed => Ok(()),
+            ExecutorBehavior::Fail => Err(ExecuteError::Failed("gated failure".into())),
+            ExecutorBehavior::Unknown => Err(ExecuteError::Unknown("gated unknown".into())),
+        }
+    }
+}
+
+/// Clock whose armed read blocks on a storage worker thread until the test opens the gate,
+/// so the deadline moves forward while the claim is parked inside its write lock.
+struct GatedClock {
+    base: OffsetDateTime,
+    late: OffsetDateTime,
+    next_read_blocks: std::sync::atomic::AtomicBool,
+    reached: tokio::sync::Notify,
+    gate: Arc<GateState>,
+}
+
+struct GateState {
+    open: std::sync::Mutex<bool>,
+    signal: std::sync::Condvar,
+}
+
+impl GatedClock {
+    fn new(base: OffsetDateTime, late: OffsetDateTime) -> Arc<Self> {
+        Arc::new(Self {
+            base,
+            late,
+            next_read_blocks: std::sync::atomic::AtomicBool::new(false),
+            reached: tokio::sync::Notify::new(),
+            gate: Arc::new(GateState {
+                open: std::sync::Mutex::new(false),
+                signal: std::sync::Condvar::new(),
+            }),
+        })
+    }
+
+    fn arm(&self) {
+        self.next_read_blocks
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn open(&self) {
+        *self.gate.open.lock().unwrap() = true;
+        self.gate.signal.notify_all();
+    }
+
+    async fn reached(&self) {
+        self.reached.notified().await;
+    }
+}
+
+impl arca_harness::clock::Clock for GatedClock {
+    fn now(&self) -> OffsetDateTime {
+        if self
+            .next_read_blocks
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.reached.notify_one();
+            let mut open = self.gate.open.lock().unwrap();
+            while !*open {
+                open = self.gate.signal.wait(open).unwrap();
+            }
+            return self.late;
+        }
+        self.base
+    }
+}
+
+/// Orchestrator double with per-run dispatch failures, per-text message rejections and an
+/// optional dispatch delay, so starvation, ordering and duplicate-RPC behavior are visible.
+struct ScriptedOrchestrator {
+    calls: std::sync::Mutex<Vec<RecordedCall>>,
+    threads: std::sync::Mutex<std::collections::HashMap<String, ThreadId>>,
+    next_thread: std::sync::atomic::AtomicU64,
+    fail_dispatch_runs: std::sync::Mutex<HashSet<String>>,
+    reject_message_texts: std::sync::Mutex<HashSet<String>>,
+    dispatch_delay_ms: std::sync::atomic::AtomicU64,
+}
+
+impl ScriptedOrchestrator {
+    fn new() -> Self {
+        Self {
+            calls: std::sync::Mutex::new(Vec::new()),
+            threads: std::sync::Mutex::new(std::collections::HashMap::new()),
+            next_thread: std::sync::atomic::AtomicU64::new(0),
+            fail_dispatch_runs: std::sync::Mutex::new(HashSet::new()),
+            reject_message_texts: std::sync::Mutex::new(HashSet::new()),
+            dispatch_delay_ms: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn fail_dispatch_for(&self, run_id: &RunId) {
+        self.fail_dispatch_runs
+            .lock()
+            .unwrap()
+            .insert(run_id.0.clone());
+    }
+
+    fn reject_messages_with_text(&self, text: &str) {
+        self.reject_message_texts
+            .lock()
+            .unwrap()
+            .insert(text.to_owned());
+    }
+
+    fn set_dispatch_delay_ms(&self, ms: u64) {
+        self.dispatch_delay_ms
+            .store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn dispatch_calls(&self) -> Vec<RecordedCall> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| matches!(call, RecordedCall::Dispatch { .. }))
+            .cloned()
+            .collect()
+    }
+
+    fn stop_calls(&self) -> Vec<RecordedCall> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| matches!(call, RecordedCall::Stop { .. }))
+            .cloned()
+            .collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl OrchestratorPort for ScriptedOrchestrator {
+    async fn dispatch(
+        &self,
+        command_id: &str,
+        _execution: &ExecutionContext,
+        run: &RunSummary,
+        text: &str,
+    ) -> Result<
+        arca_harness::orchestrator::DispatchReceipt,
+        arca_harness::orchestrator::OrchestratorError,
+    > {
+        let delay = self
+            .dispatch_delay_ms
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
+        self.calls.lock().unwrap().push(RecordedCall::Dispatch {
+            command_id: command_id.to_owned(),
+            user: String::new(),
+            project_id: String::new(),
+            run_id: run.run_id.0.clone(),
+            text: text.to_owned(),
+        });
+        if self
+            .fail_dispatch_runs
+            .lock()
+            .unwrap()
+            .contains(&run.run_id.0)
+        {
+            return Err(arca_harness::orchestrator::OrchestratorError::Unavailable(
+                "scripted outage".into(),
+            ));
+        }
+        let mut threads = self.threads.lock().unwrap();
+        let next = self
+            .next_thread
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let thread_id = threads
+            .entry(command_id.to_owned())
+            .or_insert_with(|| ThreadId(format!("scripted-thread-{next}")));
+        Ok(arca_harness::orchestrator::DispatchReceipt {
+            thread_id: thread_id.clone(),
+        })
+    }
+
+    async fn post_message(
+        &self,
+        command_id: &str,
+        thread_id: &ThreadId,
+        text: &str,
+    ) -> Result<(), arca_harness::orchestrator::OrchestratorError> {
+        self.calls.lock().unwrap().push(RecordedCall::PostMessage {
+            command_id: command_id.to_owned(),
+            thread_id: thread_id.0.clone(),
+            text: text.to_owned(),
+        });
+        if self.reject_message_texts.lock().unwrap().contains(text) {
+            return Err(arca_harness::orchestrator::OrchestratorError::Rejected(
+                "scripted message rejection".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn stop(
+        &self,
+        command_id: &str,
+        thread_id: &ThreadId,
+    ) -> Result<
+        arca_harness::orchestrator::StopReceipt,
+        arca_harness::orchestrator::OrchestratorError,
+    > {
+        self.calls.lock().unwrap().push(RecordedCall::Stop {
+            command_id: command_id.to_owned(),
+            thread_id: thread_id.0.clone(),
+        });
+        Ok(arca_harness::orchestrator::StopReceipt)
+    }
+
+    async fn resolve_approval(
+        &self,
+        command_id: &str,
+        approval: &ApprovalSummary,
+    ) -> Result<(), arca_harness::orchestrator::OrchestratorError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(RecordedCall::ResolveApproval {
+                command_id: command_id.to_owned(),
+                approval_id: approval.approval_id.0.clone(),
+            });
         Ok(())
     }
 }
@@ -225,10 +457,11 @@ async fn expect_events(
     run_id: &RunId,
 ) -> Vec<RunEventKind> {
     let page = core.events_after(user, run_id, None).await.unwrap();
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
-    };
-    events.into_iter().map(|event| event.kind).collect()
+    // A missing cursor resolves to a snapshot; both shapes carry the events.
+    match page {
+        EventsPage::Events { events } => events.into_iter().map(|event| event.kind).collect(),
+        EventsPage::Snapshot { events, .. } => events.into_iter().map(|event| event.kind).collect(),
+    }
 }
 
 /// Creates a run for user-a and drives it to `running`.
@@ -318,8 +551,8 @@ async fn create_run_reaches_queued_with_two_events() {
         .events_after(&user_a(), &summary.run_id, None)
         .await
         .unwrap();
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    let EventsPage::Snapshot { events, .. } = page else {
+        panic!("expected a snapshot for a missing cursor");
     };
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].sequence, 1);
@@ -482,8 +715,9 @@ async fn update_sequence_reaches_succeeded_with_contiguous_sequences() {
         .events_after(&user_a(), &run_id, None)
         .await
         .unwrap();
-    let EventsPage::Events { events } = page else {
-        panic!("expected an events page");
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
     };
     let sequences: Vec<u64> = events.iter().map(|event| event.sequence).collect();
     assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
@@ -1022,8 +1256,15 @@ async fn dispatch_intents_are_delivered_by_the_worker_after_outages() {
         dispatch_command_id(&calls[0]),
         dispatch_command_id(&calls[1])
     );
-    // A restart of the service finds the same pending intents; the second message of the
-    // same run is dispatched after the first one.
+    // A restart reconciles the queued run and still finds the fresh run's pending intent.
+    let (second, _) = ctx
+        .core
+        .create_run(
+            &user_a(),
+            run_request("fresh before restart", "key-outbox-2"),
+        )
+        .await
+        .unwrap();
     let reopened = HarnessCore::open(
         &ctx.db_path,
         ctx.orchestrator.clone(),
@@ -1033,12 +1274,17 @@ async fn dispatch_intents_are_delivered_by_the_worker_after_outages() {
     )
     .await
     .unwrap();
+    let reconciled = reopened.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(reconciled.state, RunState::NeedsReconciliation);
+    reopened.wait_for_outbox().await.unwrap();
+    let fresh = reopened.get_run(&user_a(), &second.run_id).await.unwrap();
+    assert_eq!(fresh.state, RunState::Queued);
     let message = PostMessageRequest {
         text: "follow up".into(),
         idempotency_key: IdempotencyKey("message-outbox-1".into()),
     };
     reopened
-        .post_message(&user_a(), &summary.run_id, message)
+        .post_message(&user_a(), &second.run_id, message)
         .await
         .unwrap();
     reopened.wait_for_outbox().await.unwrap();
@@ -1237,14 +1483,23 @@ async fn terminal_stays_last_event_when_a_stop_races_an_approval() {
     let run = core.get_run(&user_a(), &summary.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Stopped);
     let kinds = expect_events(&core, &user_a(), &summary.run_id).await;
+    // The terminal transition is the last state change; the approval outcome is audited
+    // after it so observers learn whether the external action happened.
     assert!(matches!(
-        kinds[kinds.len() - 1],
+        kinds[kinds.len() - 2],
         RunEventKind::StateChanged {
             from: RunState::AwaitingApproval,
             to: RunState::Stopped,
         }
     ));
-    assert_eq!(kinds.len(), 8);
+    assert!(matches!(
+        kinds[kinds.len() - 1],
+        RunEventKind::ApprovalResolved {
+            state: ApprovalState::Succeeded,
+            ..
+        }
+    ));
+    assert_eq!(kinds.len(), 9);
     // The decision itself is still durably recorded for the approver's key.
     let replayed = core
         .respond_approval(
@@ -1635,4 +1890,994 @@ key",
         command_id("dispatch", &["u", "k"]),
         command_id("dispatch", &["u", "k"])
     );
+}
+
+fn build_v1_database(path: &Path) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            thread_id TEXT,
+            state TEXT NOT NULL,
+            last_event_sequence INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE intake (
+            user_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            t3_command_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, idempotency_key)
+        );
+        CREATE TABLE requests (
+            user_id TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            response_json TEXT NOT NULL,
+            PRIMARY KEY (user_id, scope, idempotency_key)
+        );
+        CREATE TABLE events (
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            sequence INTEGER NOT NULL,
+            at TEXT NOT NULL,
+            kind_json TEXT NOT NULL,
+            PRIMARY KEY (run_id, sequence)
+        );
+        CREATE TABLE approvals (
+            approval_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            user_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            action_json TEXT NOT NULL,
+            action_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        PRAGMA user_version = 1;
+        "#,
+    )
+    .unwrap();
+    insert_legacy_rows(&conn);
+}
+
+fn build_v2_database(path: &Path) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            thread_id TEXT,
+            state TEXT NOT NULL,
+            last_event_sequence INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            repo_path TEXT NOT NULL DEFAULT '',
+            base_ref TEXT,
+            stop_requested INTEGER NOT NULL DEFAULT 0,
+            reconciliation_hold INTEGER NOT NULL DEFAULT 0,
+            backend_instance TEXT,
+            backend_thread_id TEXT,
+            backend_sequence INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE intake (
+            user_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            t3_command_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, idempotency_key)
+        );
+        CREATE TABLE requests (
+            user_id TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            response_json TEXT NOT NULL,
+            PRIMARY KEY (user_id, scope, idempotency_key)
+        );
+        CREATE TABLE events (
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            sequence INTEGER NOT NULL,
+            at TEXT NOT NULL,
+            kind_json TEXT NOT NULL,
+            PRIMARY KEY (run_id, sequence)
+        );
+        CREATE TABLE approvals (
+            approval_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            user_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            action_json TEXT NOT NULL,
+            action_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        PRAGMA user_version = 2;
+        "#,
+    )
+    .unwrap();
+    insert_legacy_rows(&conn);
+}
+
+fn insert_legacy_rows(conn: &rusqlite::Connection) {
+    conn.execute(
+        r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at)
+         VALUES ('legacy-accepted', 'user-a', 'project-1', NULL, '"accepted"', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at)
+         VALUES ('legacy-running', 'user-a', 'project-1', 'legacy-thread', '"running"', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-accepted', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"legacy accepted work"}')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-running', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"legacy running work"}')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO intake (user_id, idempotency_key, body_hash, run_id, t3_command_id, created_at)
+         VALUES ('user-a', 'legacy-key', 'legacy-hash', 'legacy-accepted', 'legacy-persisted-command-id', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO approvals (approval_id, run_id, user_id, state, action_json, action_hash, expires_at)
+         VALUES ('legacy-approval', 'legacy-running', 'user-a', '"pending"',
+                 '{"type":"gitPush","remote":"origin","branch":"legacy","commit":"abc"}',
+                 'legacy-hash', '2026-01-01T00:10:00Z')"#,
+        [],
+    )
+    .unwrap();
+}
+
+fn stamp_version(path: &Path, version: i64) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(&format!("PRAGMA user_version = {version};"))
+        .unwrap();
+}
+
+async fn running_run_on(core: &Arc<HarnessCore>, user: &UserId, key: &str) -> RunId {
+    let (summary, created) = core
+        .create_run(user, run_request("build the thing", key))
+        .await
+        .unwrap();
+    assert!(created);
+    core.deliver_pending().await.unwrap();
+    let source = source_for(core, user, &summary.run_id, 1).await;
+    core.apply_update(&summary.run_id, source, OrchestratorUpdate::Started)
+        .await
+        .unwrap();
+    summary.run_id
+}
+
+async fn pending_approval_on(core: &Arc<HarnessCore>, key: &str) -> ApprovalSummary {
+    let (summary, created) = core
+        .create_run(
+            &user_a(),
+            run_request("ship the change", format!("key-{key}").as_str()),
+        )
+        .await
+        .unwrap();
+    assert!(created);
+    core.deliver_pending().await.unwrap();
+    apply(
+        core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
+    apply(
+        core,
+        &user_a(),
+        &summary.run_id,
+        2,
+        OrchestratorUpdate::ApprovalNeeded {
+            action: push_action(),
+        },
+    )
+    .await;
+    let events = expect_events(core, &user_a(), &summary.run_id).await;
+    for kind in events {
+        let RunEventKind::ApprovalRequested { approval } = kind else {
+            continue;
+        };
+        return approval;
+    }
+    panic!("no approval was requested");
+}
+
+// ---- Re-review regression tests ---------------------------------------------------
+
+/// Finding 3: the claim reads the clock inside its write lock, so a deadline that passes
+/// while acquisition is parked still refuses execution.
+#[tokio::test]
+async fn expiry_is_checked_at_the_claim_write_lock() {
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let late = base + Duration::seconds(700);
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(GatedExecutor::new(1));
+    let clock = GatedClock::new(base, late);
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+
+    let (summary, created) = core
+        .create_run(&user_a(), run_request("expiry race", "key-expiry"))
+        .await
+        .unwrap();
+    assert!(created);
+    core.deliver_pending().await.unwrap();
+    apply(
+        &core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
+    apply(
+        &core,
+        &user_a(),
+        &summary.run_id,
+        2,
+        OrchestratorUpdate::ApprovalNeeded {
+            action: push_action(),
+        },
+    )
+    .await;
+    let events = expect_events(&core, &user_a(), &summary.run_id).await;
+    let approval = events
+        .iter()
+        .find_map(|kind| match kind {
+            RunEventKind::ApprovalRequested { approval } => Some(approval.clone()),
+            _ => None,
+        })
+        .expect("an approval was requested");
+
+    // The request starts before the deadline; the claim's in-lock read sees it pass.
+    clock.arm();
+    let responder = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-expiry"))
+                .await
+        })
+    };
+    // Only the in-lock read reaches the gate; wait for it, then move the deadline.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), clock.reached()).await;
+    clock.open();
+    let responded = responder.await.unwrap();
+    assert!(matches!(responded, Err(HarnessError::ApprovalExpired)));
+    assert_eq!(executor.calls(), 0);
+}
+
+/// Finding 8: a queued run restored as needs reconciliation refuses new messages.
+#[tokio::test]
+async fn reconciled_run_refuses_messages() {
+    let ctx = setup().await;
+    let (summary, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("queued before restart", "key-rr1"))
+        .await
+        .unwrap();
+    ctx.core.deliver_pending().await.unwrap();
+    let reopened = HarnessCore::open(
+        &ctx.db_path,
+        ctx.orchestrator.clone(),
+        ctx.executor.clone(),
+        ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let run = reopened.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    let message = PostMessageRequest {
+        text: "too late".into(),
+        idempotency_key: IdempotencyKey("message-rr1".into()),
+    };
+    let error = reopened
+        .post_message(&user_a(), &summary.run_id, message)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+}
+
+/// Finding 8: a message admitted before the restart is not delivered while the run is on a
+/// reconciliation hold; lifting the hold releases it.
+#[tokio::test]
+async fn held_run_parks_admitted_messages_until_lift() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let message = PostMessageRequest {
+        text: "in flight".into(),
+        idempotency_key: IdempotencyKey("message-hold-park".into()),
+    };
+    ctx.core
+        .post_message(&user_a(), &run_id, message)
+        .await
+        .unwrap();
+    // Restart puts the run on the reconciliation hold with the message still pending.
+    let reopened = HarnessCore::open(
+        &ctx.db_path,
+        ctx.orchestrator.clone(),
+        ctx.executor.clone(),
+        ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    let posts = ctx
+        .orchestrator
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, RecordedCall::PostMessage { .. }))
+        .count();
+    assert_eq!(posts, 0);
+    // The lift is authenticated, evidence-based, and audited; work resumes afterwards.
+    let error = reopened
+        .lift_reconciliation_hold(&user_b(), &run_id, "not the owner")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::NotFound));
+    reopened
+        .lift_reconciliation_hold(&user_a(), &run_id, "backend receipt re-checked")
+        .await
+        .unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    let posts = ctx
+        .orchestrator
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, RecordedCall::PostMessage { .. }))
+        .count();
+    assert_eq!(posts, 1);
+    let message = PostMessageRequest {
+        text: "after lift".into(),
+        idempotency_key: IdempotencyKey("message-hold-lifted".into()),
+    };
+    reopened
+        .post_message(&user_a(), &run_id, message)
+        .await
+        .unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    let posts = ctx
+        .orchestrator
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, RecordedCall::PostMessage { .. }))
+        .count();
+    assert_eq!(posts, 2);
+}
+
+/// Finding 8: a reconciled run can be stopped; the stop intent supersedes the hold.
+#[tokio::test]
+async fn stop_works_on_a_reconciled_run() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let reopened = HarnessCore::open(
+        &ctx.db_path,
+        ctx.orchestrator.clone(),
+        ctx.executor.clone(),
+        ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened.get_run(&user_a(), &run_id).await.unwrap().state,
+        RunState::NeedsReconciliation
+    );
+    let stop = StopRunRequest {
+        idempotency_key: IdempotencyKey("stop-reconciled".into()),
+    };
+    reopened.stop_run(&user_a(), &run_id, stop).await.unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    apply(
+        &reopened,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    let run = reopened.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+}
+
+/// Finding 2: an observed Completed outcome is not reclassified as Stopped even when a stop
+/// was requested.
+#[tokio::test]
+async fn completed_with_stop_intent_maps_to_succeeded() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let stop = StopRunRequest {
+        idempotency_key: IdempotencyKey("stop-late".into()),
+    };
+    ctx.core.stop_run(&user_a(), &run_id, stop).await.unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Completed,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+    let kinds = expect_events(&ctx.core, &user_a(), &run_id).await;
+    assert!(matches!(
+        kinds[kinds.len() - 1],
+        RunEventKind::StateChanged {
+            from: RunState::Running,
+            to: RunState::Succeeded,
+        }
+    ));
+}
+
+/// Finding 10: an update from a backend instance other than the pinned one is refused and
+/// the run is held for explicit resynchronization.
+#[tokio::test]
+async fn foreign_backend_instance_holds_the_run() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    let thread = run.thread_id.clone().unwrap();
+    let foreign = SourcePosition {
+        backend_instance: "rogue-backend".into(),
+        thread_id: thread.clone(),
+        sequence: 50,
+    };
+    let error = ctx
+        .core
+        .apply_update(
+            &run_id,
+            foreign,
+            OrchestratorUpdate::AgentMessage {
+                text: "from the wrong instance".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Internal(_)));
+    // The run is held: new messages are refused.
+    let message = PostMessageRequest {
+        text: "while pinned".into(),
+        idempotency_key: IdempotencyKey("message-pinned".into()),
+    };
+    let error = ctx
+        .core
+        .post_message(&user_a(), &run_id, message)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    // The pinned instance keeps working.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::AgentMessage {
+            text: "from the pinned instance".into(),
+        },
+    )
+    .await;
+}
+
+/// Finding 10: a replayed Stopped update is deduplicated instead of rejected.
+#[tokio::test]
+async fn replayed_stopped_update_is_deduplicated() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    let events_before = run.last_event_sequence;
+    // The orchestrator replays the same terminal update at a higher sequence.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    assert_eq!(run.last_event_sequence, events_before);
+}
+
+/// Finding 5: a u64::MAX cursor must not overflow and resolves to a snapshot.
+#[tokio::test]
+async fn max_cursor_returns_snapshot() {
+    let ctx = setup().await;
+    let (summary, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("cursor edge", "key-max"))
+        .await
+        .unwrap();
+    ctx.core.deliver_pending().await.unwrap();
+    let page = ctx
+        .core
+        .events_after(&user_a(), &summary.run_id, Some(u64::MAX))
+        .await
+        .unwrap();
+    let EventsPage::Snapshot { run, events } = page else {
+        panic!("expected a snapshot for a future cursor");
+    };
+    assert_eq!(run.run_id, summary.run_id);
+    assert_eq!(events.len(), 2);
+}
+
+/// N1: a populated Milestone-A (v2) database opens, and its accepted run's dispatch intent
+/// is backfilled from the persisted command id.
+#[tokio::test]
+async fn milestone_a_databases_open_and_backfill_accepted_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    build_v2_database(&db_path);
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    // The legacy accepted run has no authorized repository target, so it is held and its
+    // backfilled intent stays parked; lifting after re-authorization dispatches with the
+    // persisted command id.
+    core.deliver_pending().await.unwrap();
+    let accepted = core
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    assert_eq!(accepted.state, RunState::NeedsReconciliation);
+    assert_eq!(orchestrator.dispatch_calls().len(), 0);
+    core.lift_reconciliation_hold(
+        &user_a(),
+        &RunId("legacy-accepted".into()),
+        "project re-authorized against the allowlist",
+    )
+    .await
+    .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    let accepted = core
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    // The lift resumed the run; the parked dispatch delivered its receipt without a second
+    // accepted-to-queued transition.
+    assert_eq!(accepted.state, RunState::Running);
+    let calls = orchestrator.dispatch_calls();
+    assert_eq!(calls.len(), 1);
+    let RecordedCall::Dispatch {
+        command_id, run_id, ..
+    } = &calls[0]
+    else {
+        panic!("a dispatch call was expected");
+    };
+    assert_eq!(run_id, "legacy-accepted");
+    assert_eq!(command_id, "legacy-persisted-command-id");
+}
+
+/// N1: a populated v1 database opens, dispatches its accepted run with the persisted
+/// command id, and holds queued or running legacy runs for reconciliation.
+#[tokio::test]
+async fn v1_databases_open_dispatch_accepted_and_hold_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    build_v1_database(&db_path);
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let accepted = core
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    assert_eq!(accepted.state, RunState::NeedsReconciliation);
+    let running = core
+        .get_run(&user_a(), &RunId("legacy-running".into()))
+        .await
+        .unwrap();
+    assert_eq!(running.state, RunState::NeedsReconciliation);
+    let message = PostMessageRequest {
+        text: "legacy message".into(),
+        idempotency_key: IdempotencyKey("legacy-message".into()),
+    };
+    let error = core
+        .post_message(&user_a(), &RunId("legacy-running".into()), message)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    assert_eq!(orchestrator.dispatch_calls().len(), 0);
+    // Re-authorizing the accepted legacy run dispatches with the persisted command id.
+    core.lift_reconciliation_hold(
+        &user_a(),
+        &RunId("legacy-accepted".into()),
+        "project re-authorized",
+    )
+    .await
+    .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    let calls = orchestrator.dispatch_calls();
+    assert_eq!(calls.len(), 1);
+    let RecordedCall::Dispatch { command_id, .. } = &calls[0] else {
+        panic!("a dispatch call was expected");
+    };
+    assert_eq!(command_id, "legacy-persisted-command-id");
+}
+
+/// N1: a database left half-migrated (data at v1 shape, version stamp already advanced)
+/// still opens: the migration steps are idempotent.
+#[tokio::test]
+async fn interrupted_upgrade_completes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    build_v1_database(&db_path);
+    // Simulate a crash after the column ALTERs committed but before the version advanced:
+    // stamp v2 on a v1-shaped file.
+    stamp_version(&db_path, 2);
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    core.deliver_pending().await.unwrap();
+    let accepted = core
+        .get_run(&user_a(), &RunId("legacy-accepted".into()))
+        .await
+        .unwrap();
+    assert_eq!(accepted.state, RunState::NeedsReconciliation);
+}
+
+/// N2: a run whose dispatch is permanently unavailable must not starve a healthy run
+/// behind it.
+#[tokio::test]
+async fn failing_heads_do_not_starve_other_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let mut stuck = Vec::new();
+    for n in 0..16 {
+        let (summary, _) = core
+            .create_run(
+                &user_a(),
+                run_request("stuck work", &format!("key-stuck-{n}")),
+            )
+            .await
+            .unwrap();
+        stuck.push(summary.run_id.clone());
+        orchestrator.fail_dispatch_for(&summary.run_id);
+    }
+    let (healthy, _) = core
+        .create_run(&user_a(), run_request("healthy work", "key-healthy"))
+        .await
+        .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    let healthy_run = core.get_run(&user_a(), &healthy.run_id).await.unwrap();
+    assert_eq!(healthy_run.state, RunState::Queued);
+    // Every stuck run was attempted (no starvation) but the healthy one still delivered.
+    let calls = orchestrator.dispatch_calls();
+    assert!(calls.len() >= 17);
+    for run_id in &stuck {
+        assert_eq!(
+            core.get_run(&user_a(), run_id).await.unwrap().state,
+            RunState::Accepted
+        );
+    }
+}
+
+/// N2: a permanently rejected message does not keep its own stop from delivering.
+#[tokio::test]
+async fn stop_delivers_behind_a_rejected_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let run_id = running_run_on(&core, &user_a(), "key-behind").await;
+    orchestrator.reject_messages_with_text("doomed message");
+    core.post_message(
+        &user_a(),
+        &run_id,
+        PostMessageRequest {
+            text: "doomed message".into(),
+            idempotency_key: IdempotencyKey("message-doomed".into()),
+        },
+    )
+    .await
+    .unwrap();
+    core.stop_run(
+        &user_a(),
+        &run_id,
+        StopRunRequest {
+            idempotency_key: IdempotencyKey("stop-behind".into()),
+        },
+    )
+    .await
+    .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    assert_eq!(orchestrator.stop_calls().len(), 1);
+    // The rejected message was recorded, not retried forever.
+    let posts = core.events_after(&user_a(), &run_id, None).await.unwrap();
+    let events = match posts {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        RunEventKind::Error { code, .. } if code == "deliveryRejected"
+    )));
+}
+
+/// N3: two concurrent delivery passes never double-deliver the same intent.
+#[tokio::test]
+async fn concurrent_drainers_do_not_duplicate_rpcs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    orchestrator.set_dispatch_delay_ms(150);
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let (summary, _) = core
+        .create_run(&user_a(), run_request("slow dispatch", "key-drain"))
+        .await
+        .unwrap();
+    let first = {
+        let core = Arc::clone(&core);
+        tokio::spawn(async move { core.deliver_pending().await })
+    };
+    let second = {
+        let core = Arc::clone(&core);
+        tokio::spawn(async move { core.deliver_pending().await })
+    };
+    let (a, b) = tokio::join!(first, second);
+    a.unwrap().unwrap();
+    b.unwrap().unwrap();
+    core.wait_for_outbox().await.unwrap();
+    let calls = orchestrator.dispatch_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        core.get_run(&user_a(), &summary.run_id)
+            .await
+            .unwrap()
+            .state,
+        RunState::Queued
+    );
+}
+
+/// N4: cancelling the responding caller does not strand an executing approval; the
+/// service-owned execution completes it.
+#[tokio::test]
+async fn caller_cancellation_completes_the_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(GatedExecutor::new(1));
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let approval = pending_approval_on(&core, "cancel").await;
+    let responder = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-cancel"))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    responder.abort();
+    executor.release();
+    core.wait_for_outbox().await.unwrap();
+    let replayed = core
+        .respond_approval(
+            &user_a(),
+            &approval.approval_id,
+            approve_request("key-cancel"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed.state, ApprovalState::Succeeded);
+    assert_eq!(executor.calls(), 1);
+}
+
+/// N4: a late unknown executor outcome after a stop is still audited on the run and turns
+/// on the hold.
+#[tokio::test]
+async fn late_unknown_outcome_after_stop_is_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(GatedExecutor::new(1));
+    executor.set_outcome(ExecutorBehavior::Unknown);
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let approval = pending_approval_on(&core, "late").await;
+    let responder = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-late"))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    // The stop lands while the executor is parked; the outcome arrives afterwards.
+    apply(
+        &core,
+        &user_a(),
+        &approval.run_id,
+        3,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    executor.release();
+    let _ = responder.await;
+    let run = core.get_run(&user_a(), &approval.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    let kinds = expect_events(&core, &user_a(), &approval.run_id).await;
+    assert!(kinds.iter().any(|kind| matches!(
+        kind,
+        RunEventKind::ApprovalResolved {
+            state: ApprovalState::NeedsReconciliation,
+            ..
+        }
+    )));
+    // The approval audit receipt records the unknown outcome (the run is terminal, so the
+    // resolution is the visible audit; the hold is still set for the operator).
+    let replayed = core
+        .respond_approval(
+            &user_a(),
+            &approval.approval_id,
+            approve_request("key-late"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed.state, ApprovalState::NeedsReconciliation);
+}
+
+/// Finding 7: recovery of an expired or reconciled approval enqueues its resolution
+/// notification with a stable operation id.
+#[tokio::test]
+async fn recovery_enqueues_resolution_notifications() {
+    let ctx = setup().await;
+    let approval = pending_approval(&ctx, "recres").await;
+    ctx.clock.advance(Duration::seconds(601));
+    let reopened = HarnessCore::open(
+        &ctx.db_path,
+        ctx.orchestrator.clone(),
+        ctx.executor.clone(),
+        ctx.clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    reopened.wait_for_outbox().await.unwrap();
+    let resolves = ctx
+        .orchestrator
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, RecordedCall::ResolveApproval { .. }))
+        .count();
+    assert_eq!(resolves, 1);
+    let _ = approval;
 }
