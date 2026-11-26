@@ -14,4 +14,5 @@ Captured 2026-11-26 UTC (2026-11-27 KST). No app was built or launched. One smal
 | `registry-snapshot.tsv` | Version, publication time and licence of every pinned crate and npm package at the cutoff. |
 | `released-crate-sources.txt` | Lines from the released `keyring` 4.2.0 and `libsqlite3-sys` 0.40.0 crates (store selection, FTS5 flag), with archive hashes. |
 | `markdown-verifier-spike.swift`, `markdown-verifier-spike.log` | A small `@main` driver compiled with the unmodified Swift Markdown parser, and the log of that run. Rebuild from the repo root: `swiftc -swift-version 6 -O apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift docs/rust-rewrite/evidence/plan/markdown-verifier-spike.swift -o /tmp/markdown-golden-spike && /tmp/markdown-golden-spike`. The only thing compiled for the plan. |
+| `shared-ui-facts.txt` | String catalogs, the `L(ko, en)` resolver, accessibility labels, the pet's Reduce Motion branch and the status-glyph table at the baseline commit. |
 | `check-links.py` | Checks relative links, anchors and `path:line` ranges of the two documents. |

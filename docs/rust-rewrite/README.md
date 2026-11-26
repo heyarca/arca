@@ -36,7 +36,10 @@ Every number links to the section that holds the command, the method and the lim
 | `SpeechAnalyzer` cannot be called from Rust directly | Swift-only API, macOS 26.0+; the app floor is macOS 15.0 | [porting-plan.md](./porting-plan.md#24-native-bridges) |
 | Typed IPC generator for Tauri v2 is still a release candidate | tauri-specta 2.0.0-rc.29; latest stable 1.0.2 is for Tauri v1 | [porting-plan.md](./porting-plan.md#23-typed-ipc) |
 | WebDriver tests can run on macOS | Through an embedded server plugin, per Tauri docs updated 2026-11-25. Not run here | [porting-plan.md](./porting-plan.md#5-testing-strategy) |
-| Markdown rules to keep in parity | 777 lines of Swift parser; 48 test functions in total, including the cases from PR #79 and PR #80. The unmodified parser compiles alone with `swiftc` in 3.2 s | [porting-plan.md](./porting-plan.md#p1-read-only-shell-and-markdown-parity) |
+| Markdown rules in the Swift app | 777 lines of Swift parser; 48 test functions in total, including the cases from PR #79 and PR #80. The unmodified parser compiles alone with `swiftc` in 3.2 s | [porting-plan.md](./porting-plan.md#p1-read-only-shell-and-markdown-contract) |
+| No stock Markdown parser reproduces the Swift block structure | 156 of 184 XCTest (method, source) cases agree in each of three configurations (micromark/mdast, remark, markdown-rs; the first two share a parser family). Over all six candidates, 32 of 192 cases differ (30 of 184 XCTest and 2 of 8 adversarial), from 31 distinct source strings. Case labels: 25 intended Swift behaviour, 4 candidate difference, 3 Swift bug; these count cases, not distinct defects | [markdown.md](./markdown.md#measurements), [mismatch index](./evidence/markdown/spike-summary.md) |
+| Direct micromark + GFM is the smallest measured parser entry | 23,768 gzip bytes, against 50,539 for react-markdown + remark-gfm | [markdown.md](./markdown.md#measurements) |
+| Syntax highlighting is deferred | A two-grammar Shiki entry adds 87,773 gzip bytes, more than the parser itself | [markdown.md](./markdown.md#what-changes-the-decision) |
 
 No Tauri-based Arca desktop build exists yet. Its footprint, bundle size, start time and Korean input behaviour are **Unverified** until phases P0 and P1 produce them.
 
@@ -52,12 +55,13 @@ desktop/
 │   └── arca-audio/    # recording lifecycle, mic + system audio adapters, transcription adapters
 ├── apps/desktop/      # React UI (Vite)
 │   └── src-tauri/     # Tauri v2 app crate: commands, events, channels, capabilities
-├── tools/             # Markdown verifier that compiles the unmodified Swift parser
+├── packages/markdown/ # micromark + mdast + GFM -> Arca AST with source maps; React renderer as a separate entry point
+├── tools/             # dumps the Markdown baseline from the unmodified Swift parser
 ├── native/macos/      # Swift bridge for Apple Speech; added only if decision D5 picks it
-└── fixtures/          # Markdown golden files; synthetic Harness v3 fixtures
+└── fixtures/          # named Markdown contract fixtures; synthetic Harness v3 fixtures
 ```
 
-Four Rust crates to start. The full tree, the toolchain pins and the four root-file edits are in [porting-plan.md §3](./porting-plan.md#3-desktop-layout-toolchain-pins-root-edits-local-gates).
+Four Rust crates and one TypeScript package to start. The full tree, the toolchain pins and the four root-file edits are in [porting-plan.md §3](./porting-plan.md#3-desktop-layout-toolchain-pins-root-edits-local-gates).
 
 ## Phases
 
@@ -66,10 +70,10 @@ Phases are ordered by gates, not by calendar.
 | Phase | Goal | Exit gate (short) |
 | --- | --- | --- |
 | P0 | Scaffold `desktop/` and a composer test harness | Gates cover only what P0 builds (bindings or the contract-test fallback, app launch through WebDriver, release checks that fail on a deliberate leak, the unmodified Swift `MarkdownTests` scheme); Korean IME checklist passes or the owner approves button-only send; first footprint and start-time numbers recorded; root web build unchanged |
-| P1 | Read-only shell with Markdown parity | Browser sign-in with no server change works beside the Swift app; read-only repo attach reads meetings, sends no request other than `GET` or `HEAD` to GitHub outside device authorization, and makes zero content reads for a wrong account, public repo or revoked token; Markdown golden files match the unmodified Swift parser |
-| P2 | Chat send, Harness v3 client, tasks and workflow UI | Desktop contract tests on synthetic fixtures; chat success, 401 and 429; atomic stale-tag rejection for hashline; live isolation and fault checks run by the Harness host owner |
+| P1 | Read-only shell with inert, read-only Markdown | Browser sign-in with no server change works beside the Swift app; read-only repo attach reads meetings, sends no request other than `GET` or `HEAD` to GitHub outside device authorization, and makes zero content reads for a wrong account, public repo or revoked token; Markdown passes named contract fixtures (not block-tree equality with Swift) and fail-closed security gates on the packaged app: no raw HTML, URL allowlist behind the real Rust validator, no WebView navigation, effective CSP and per-window capabilities, clipboard untouched by rendering |
+| P2 | Chat send, Harness v3 client, tasks and workflow UI | Desktop contract tests on synthetic fixtures; chat success, 401 and 429; atomic stale-tag rejection for hashline; Markdown streaming snapshots; the streaming threshold from decision 9 met on the packaged app; highlight selection (duplicate-quote fixture) and receipt handling against a test double, with no annotation saved while a message streams; live isolation and fault checks run by the Harness host owner |
 | P3 | macOS recording (P3a), then cloud transcription and notes (P3b) | P3a: recording works with the network off; signed, notarized and stapled build; fresh permission prompts. P3b: no cloud upload before opt-in; on-device transcript offline without a grant (if on-device Speech is selected in D5); cloud transcription and cloud summary tested separately |
-| P4 | Device data, sync, import, brain replica, connectors | Full export manifest with field, relationship and checksum equality; a signed Swift build with a reverse importer before any handoff; mutually exclusive writer ownership tested across crashes; rollback rehearsed after new data; team data online only |
+| P4 | Device data, sync, import, brain replica, connectors | Full export manifest with field, relationship and checksum equality; a signed Swift build with a reverse importer before any handoff; mutually exclusive writer ownership tested across crashes; rollback rehearsed after new data; team data online only; live highlight integration through Harness v3, with one P2 case replayed live |
 | P5 | Windows | Clean-machine install, WASAPI loopback, WebView2 IME checklist, signed installer |
 | P6 | Cutover; retire the Swift macOS target | Every in-scope checklist line points to a passed gate; updater and rollback rehearsed on the release candidate; then the Swift Mac release is withdrawn |
 | P7 | Optional: iOS uses the Rust core through UniFFI | Decided after P4 |
@@ -88,20 +92,22 @@ The owner and Minsung decide these. Options and a recommendation for each are in
 6. The accent colour. PR #82 says `#FF6000`; the code and `DESIGN.md` say other values.
 7. The Korean UI font. The app ships Plus Jakarta Sans, which has no Hangul glyphs of its own.
 8. Distribution: Developer ID with the Tauri updater is recommended, with the Mac App Store as a non-goal. A reversal must come before the first signing gate (P3a).
-9. Provisional performance ceilings for the P1 gate.
+9. Provisional performance ceilings for the P1 gate, and the streaming metric and threshold that must be fixed from the P1 packaged baseline before P2 sign-off.
 10. T3 Orchestrator V2 packaging after P6. Through P6 it stays a separate process.
-11. The scope of the first cutover, confirmed at P0.
+11. The scope of the first cutover, confirmed at P0, including whether the pet stays in ordinary windows (recommendation: keep it).
 12. **For Minsung to accept, as one item:** three additions to the Swift Mac app in one signed build before any writer handoff: the export command, the importer for the reverse export, and the writer-handoff state. Without them there is no tested way back.
+13. Markdown contract choices: how far the Swift legacy bold-heading rule applies, syntax highlighting after P1, the wiki-link syntax, and the canonical plain-text projection that Minsung's Harness v3 stores for highlights.
 
 ## Reading order
 
 1. This file.
 2. [porting-plan.md](./porting-plan.md): target architecture, `desktop/` layout, phases, tests, risks, decisions.
-3. [current-app.md](./current-app.md): what exists today and where each Swift module goes.
-4. [t3.md](./t3.md): T3 Code at the pinned commit and the bridge options.
-5. [research.md](./research.md): Tauri v2, Electron, GPUI and SwiftUI facts, local measurements, Korean IME, claim check, Windows.
-6. [reference-apps.md](./reference-apps.md): Hark, Anarlog, Cap, Screenpipe, Spacedrive, T3 Code packaging.
-7. PR #82 documents, in Korean: [README](../architecture/v3/README.md), [ARCHITECTURE](../architecture/v3/ARCHITECTURE.md), [MEMORY-ENGINE](../architecture/v3/MEMORY-ENGINE.md).
+3. [markdown.md](./markdown.md): the Markdown package, parser candidates and measurements, security, streaming, highlights, gates by phase.
+4. [current-app.md](./current-app.md): what exists today and where each Swift module goes.
+5. [t3.md](./t3.md): T3 Code at the pinned commit and the bridge options.
+6. [research.md](./research.md): Tauri v2, Electron, GPUI and SwiftUI facts, local measurements, Korean IME, claim check, Windows.
+7. [reference-apps.md](./reference-apps.md): Hark, Anarlog, Cap, Screenpipe, Spacedrive, T3 Code packaging.
+8. PR #82 documents, in Korean: [README](../architecture/v3/README.md), [ARCHITECTURE](../architecture/v3/ARCHITECTURE.md), [MEMORY-ENGINE](../architecture/v3/MEMORY-ENGINE.md).
 
 ## Replication Appendix
 
@@ -111,6 +117,6 @@ This file adds no measurement of its own. Each number in the tables above is cop
 
 - **Signal definitions:** unchanged from the source documents. Memory means summed `phys_footprint`, not RSS. Bundle size means `du -sk` allocated blocks. **Outcome sensitivity:** quoting RSS instead of physical footprint would move the minimal Tauri figure from 64.05 MiB to 174.22 MiB.
 - **Verbatim queries:** none run for this file. To check a row, open the linked section and its appendix.
-- **Derivation:** claim-check counts are a tally of the bold verdict in each row of the research.md claim table; "Unverifiable as a production range" counts as unverifiable. Re-tally if that table changes.
+- **Derivation:** claim-check counts are a tally of the bold verdict in each row of the research.md claim table; "Unverifiable as a production range" counts as unverifiable. The Markdown case counts are tallies of the mismatch index: 32 rows of 192 cases (IDs up to 184 are XCTest cases, higher IDs adversarial) and its label column. The 31 distinct sources come from the review's recount of the raw comparison output. Re-tally if either table changes.
 - **Rebuild command:** none; this Markdown is the source of record. Check links with the anchor script described in the porting-plan appendix, and whitespace with `git diff --no-index --check /dev/null docs/rust-rewrite/README.md`.
 - **Drift and limits:** the table goes stale when a source document changes. No Tauri-based Arca desktop build exists, so every product-level number for it is Unverified.
