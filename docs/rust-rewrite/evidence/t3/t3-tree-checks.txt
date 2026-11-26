@@ -1,0 +1,5 @@
+$ git -C t3code ls-tree -r --name-only HEAD -- docs/orchestration-v2 packages/client-runtime/src/state/threadWorkflowGraph.ts
+[no output]
+
+$ git -C t3code status --porcelain=v1
+[no output]
