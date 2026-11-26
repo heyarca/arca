@@ -1,0 +1,877 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Arca 마스터 아키텍처</title>
+<style>
+:root{
+  --bg:#f2f4f6; --sf:#ffffff; --sf2:#f7f8fa; --seg:#e8ebee; --ln:#e5e8eb;
+  --tx:#191f28; --tx2:#4e5968; --tx3:#8b95a1;
+  --infra:#2f7cf0; --infra-bg:#e8f1fe;
+  --moat:#e8590c; --moat-bg:#fff0e5;
+  --own:#6b7684; --own-bg:#eef0f3;
+  --ok:#0a9f63; --ok-bg:#e3f6ee; --bad:#e5484d; --bad-bg:#fdecec;
+  --hl:rgba(47,124,240,.14);
+  --sh:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.06);
+  --spring:cubic-bezier(.34,1.4,.64,1); --ease:cubic-bezier(.2,.8,.2,1);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1012; --sf:#18191d; --sf2:#1f2025; --seg:#25262c; --ln:#2c2e35;
+    --tx:#f2f4f6; --tx2:#b0b8c1; --tx3:#7a8594;
+    --infra:#5fa0ff; --infra-bg:#16243a;
+    --moat:#ff8a4d; --moat-bg:#34210f;
+    --own:#9aa4b2; --own-bg:#262830;
+    --ok:#34d399; --ok-bg:#0f2a21; --bad:#ff6b70; --bad-bg:#341618;
+    --hl:rgba(95,160,255,.22);
+    --sh:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.3);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1012; --sf:#18191d; --sf2:#1f2025; --seg:#25262c; --ln:#2c2e35;
+  --tx:#f2f4f6; --tx2:#b0b8c1; --tx3:#7a8594;
+  --infra:#5fa0ff; --infra-bg:#16243a;
+  --moat:#ff8a4d; --moat-bg:#34210f;
+  --own:#9aa4b2; --own-bg:#262830;
+  --ok:#34d399; --ok-bg:#0f2a21; --bad:#ff6b70; --bad-bg:#341618;
+  --hl:rgba(95,160,255,.22);
+  --sh:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.3);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 var(--font);-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:break-word;transition:background .3s,color .3s}
+button{font:inherit;color:inherit}
+code,.mono{font-family:var(--mono);font-size:.88em;overflow-wrap:anywhere;word-break:normal}
+h1,h2,h3,h4,h5,p{margin:0}
+:focus-visible{outline:2px solid var(--infra);outline-offset:2px;border-radius:8px}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 90px}
+@media(min-width:760px){.wrap{padding:32px 24px 110px}}
+.num{font-variant-numeric:tabular-nums}
+
+/* header */
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.top h1{font-size:clamp(22px,4.2vw,34px);line-height:1.2;font-weight:700;letter-spacing:-.025em}
+.top .sub{color:var(--tx3);font-size:13px;margin-top:6px}
+.iconbtn{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid var(--ln);background:var(--sf);display:grid;place-items:center;cursor:pointer;transition:transform .3s var(--spring),background .2s}
+.iconbtn:active{transform:scale(.9)}
+.iconbtn svg{width:18px;height:18px;stroke:var(--tx);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.iconbtn .sun{display:none}
+:root[data-theme="dark"] .iconbtn .sun{display:block}
+:root[data-theme="dark"] .iconbtn .moon{display:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .iconbtn .sun{display:block}:root:not([data-theme="light"]) .iconbtn .moon{display:none}}
+
+/* summary */
+.summary{margin-top:24px}
+.split{display:flex;gap:3px;height:10px;border-radius:99px;overflow:hidden}
+.seg{height:100%;border-radius:99px;flex:0 0 0%;transition:flex-basis 1.1s var(--spring),opacity .3s}
+.seg.infra{background:var(--infra)} .seg.moat{background:var(--moat)}
+.split.in .seg.infra{flex-basis:80%} .split.in .seg.moat{flex-basis:20%}
+.cards{display:grid;gap:12px;margin-top:14px}
+@media(min-width:760px){.cards{grid-template-columns:1fr 1fr}}
+.scard{all:unset;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-start;cursor:pointer;background:var(--sf);border:1.5px solid var(--ln);border-radius:20px;padding:18px 20px 20px;box-shadow:var(--sh);transition:transform .4s var(--spring),border-color .25s,background .25s}
+.scard:hover{transform:translateY(-2px)}
+.scard:active{transform:scale(.985)}
+.scard:focus-visible{outline:2px solid var(--infra);outline-offset:2px}
+.scard[aria-pressed="true"].infra{border-color:var(--infra);background:var(--infra-bg)}
+.scard[aria-pressed="true"].moat{border-color:var(--moat);background:var(--moat-bg)}
+.scard .big{display:flex;align-items:baseline;gap:2px;font-size:46px;line-height:1;font-weight:720;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.scard.infra .big{color:var(--infra)} .scard.moat .big{color:var(--moat)}
+.scard .big em{font-style:normal;font-size:24px;font-weight:650}
+.scard h3{font-size:17px;font-weight:680;margin-top:10px;letter-spacing:-.01em}
+.scard .chips{margin-top:12px}
+.hint{color:var(--tx3);font-size:12.5px;margin-top:10px}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;font-size:12.5px;font-weight:560;line-height:1.4;background:var(--sf2);border:1px solid var(--ln);color:var(--tx);transition:opacity .3s}
+.chip i{width:6px;height:6px;border-radius:50%;flex:none;background:var(--own)}
+.chip.infra{background:var(--infra-bg);border-color:transparent}.chip.infra i{background:var(--infra)}
+.chip.moat{background:var(--moat-bg);border-color:transparent}.chip.moat i{background:var(--moat)}
+.chip.own{background:transparent}
+body[data-f="infra"] .chip:not(.infra),body[data-f="infra"] .seg.moat{opacity:.22}
+body[data-f="moat"] .chip:not(.moat),body[data-f="moat"] .seg.infra{opacity:.22}
+
+/* tabs */
+.tabbar{position:sticky;top:0;z-index:30;padding:10px 0 12px;margin-top:22px;background:linear-gradient(var(--bg) 78%,transparent)}
+.tabs{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:4px;border-radius:15px;background:var(--seg)}
+.tabs .ind{position:absolute;top:4px;bottom:4px;left:0;width:0;border-radius:11px;background:var(--sf);box-shadow:0 1px 3px rgba(0,0,0,.12);transition:transform .55s var(--spring),width .55s var(--spring)}
+.tabs button{position:relative;z-index:1;border:0;background:none;padding:10px 4px;font-size:13px;font-weight:620;color:var(--tx3);cursor:pointer;border-radius:11px;transition:color .25s;white-space:nowrap}
+.tabs button[aria-selected="true"]{color:var(--tx)}
+@media(min-width:760px){.tabs button{font-size:14.5px;padding:11px 8px}}
+
+/* views */
+.view{display:none}.view.active{display:block}
+.view.active .rise{animation:rise .65s var(--ease) both;animation-delay:calc(var(--i,0)*50ms)}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.vh{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;justify-content:space-between;margin:14px 0 14px}
+.vh h2{font-size:20px;font-weight:700;letter-spacing:-.02em}
+.vh p{color:var(--tx3);font-size:13px;margin-top:2px}
+.btn{border:1px solid var(--ln);background:var(--sf);color:var(--tx);padding:9px 14px;border-radius:12px;font-weight:620;font-size:13.5px;cursor:pointer;transition:transform .3s var(--spring),background .2s,border-color .2s}
+.btn:hover{border-color:var(--tx3)}.btn:active{transform:scale(.95)}
+.btn.pri{background:var(--infra);border-color:transparent;color:#fff}
+.btn.sm{padding:6px 11px;font-size:12.5px;border-radius:10px}
+.btn.ok{background:var(--ok);border-color:transparent;color:#fff}
+.btn.ghost{background:transparent}
+.btn[disabled]{opacity:.4;cursor:default;transform:none}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+@media(min-width:760px){.stats{grid-template-columns:repeat(4,1fr);gap:12px}}
+.stat{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:14px 16px}
+.stat b{display:flex;align-items:baseline;gap:3px;font-size:28px;line-height:1.1;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat b u{text-decoration:none;font-size:14px;font-weight:600;color:var(--tx3)}
+.stat>span{display:block;color:var(--tx3);font-size:12.5px;margin-top:4px}
+
+/* legend */
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12.5px;color:var(--tx2)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:8px;height:8px;border-radius:50%}
+.ph{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11.5px;font-weight:620;white-space:nowrap}
+.ph.in{background:var(--ok-bg);color:var(--ok)}
+.ph.half{background:var(--infra-bg);color:var(--infra)}
+.ph.next{background:var(--own-bg);color:var(--own)}
+
+/* layers */
+.stack{margin-top:14px}
+.layer{background:var(--sf);border:1px solid var(--ln);border-radius:20px;box-shadow:var(--sh);transition:border-color .35s,box-shadow .35s}
+.layer.now{border-color:var(--infra);box-shadow:0 0 0 3px var(--infra-bg),var(--sh)}
+.lhead{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:grid;grid-template-columns:34px 1fr 22px;grid-template-areas:"n t c" "x ch ch";gap:10px 12px;align-items:center;padding:16px 16px 16px 16px}
+.lhead:focus-visible{outline:2px solid var(--infra);outline-offset:-2px;border-radius:20px}
+.ln{grid-area:n;width:34px;height:34px;border-radius:11px;background:var(--seg);display:grid;place-items:center;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;transition:background .3s,color .3s}
+.layer.now .ln,.layer.open .ln{background:var(--infra);color:#fff}
+.lt{grid-area:t;min-width:0}
+.lt b{display:block;font-size:16.5px;font-weight:680;letter-spacing:-.015em}
+.lt .ph{margin:5px 8px 0 0}
+.lt small{display:inline;color:var(--tx3);font-size:12.5px}
+.lchips{grid-area:ch}
+.lchev{grid-area:c;width:18px;height:18px;stroke:var(--tx3);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .45s var(--spring)}
+.layer.open .lchev{transform:rotate(180deg)}
+@media(min-width:900px){
+  .lhead{grid-template-columns:34px 270px 1fr 22px;grid-template-areas:"n t ch c";padding:18px 20px}
+}
+.lbody,.lnote{display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--ease)}
+.layer.open .lbody,.layer.noted .lnote{grid-template-rows:1fr}
+.lbody>.inner,.lnote>.inner{overflow:hidden;min-height:0}
+.lnote .inner p{margin:0 16px;padding:10px 12px;border-radius:12px;background:var(--infra-bg);font-size:13.5px;color:var(--tx)}
+.lnote .inner p b{color:var(--infra);margin-right:6px;font-variant-numeric:tabular-nums}
+.layer.noted .lnote .inner p{margin-bottom:12px}
+@media(min-width:900px){.lnote .inner p{margin:0 20px}}
+.ldetail{display:grid;gap:16px;padding:4px 16px 18px;border-top:1px solid var(--ln);margin:0 16px;padding-top:16px}
+@media(min-width:900px){.ldetail{grid-template-columns:5fr 7fr;margin:0 20px;gap:28px}}
+.ldetail h5{font-size:12px;font-weight:650;color:var(--tx3);letter-spacing:.02em;margin-bottom:6px}
+.ldetail .what{font-size:14.5px;color:var(--tx2)}
+.parts{display:grid;gap:8px}
+.part{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;padding:10px 12px;border-radius:12px;background:var(--sf2)}
+.part .chip{margin-top:1px}
+.part p{font-size:13.5px;color:var(--tx2)}
+.part p b{color:var(--tx);font-weight:620}
+.golink{margin-top:12px}
+.link{position:relative;height:44px;display:flex;align-items:center;padding-left:33px}
+.link::before{content:"";position:absolute;left:16px;top:0;bottom:0;width:2px;background:var(--ln);border-radius:2px}
+.link::after{content:"";position:absolute;left:14.5px;top:0;width:5px;height:5px;border-radius:50%;background:var(--infra);animation:flow 2.6s linear infinite;animation-delay:calc(var(--i,0)*-.45s)}
+.link span{font-size:12px;color:var(--tx3);padding-left:20px}
+@keyframes flow{0%{transform:translateY(-4px);opacity:0}15%{opacity:1}85%{opacity:1}100%{transform:translateY(46px);opacity:0}}
+@media(min-width:900px){.link{padding-left:37px}.link::before{left:37px}.link::after{left:35.5px}.link span{padding-left:20px}}
+.ret{margin-top:10px;display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;border:1px dashed var(--ln);color:var(--tx2);font-size:13px}
+.ret svg{flex:none;width:18px;height:18px;stroke:var(--infra);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-top:2px}
+.mini{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.node{padding:5px 10px;border-radius:9px;background:var(--sf);border:1px solid var(--ln);font-size:12.5px;font-weight:600;animation:nodeOn 6s infinite;animation-delay:calc(var(--k)*1s)}
+.mini .ar{color:var(--tx3);font-size:12px}
+@keyframes nodeOn{0%,16%{background:var(--infra-bg);border-color:var(--infra)}20%,100%{background:var(--sf);border-color:var(--ln)}}
+
+/* flow view */
+.rail{position:relative;display:grid;grid-template-columns:repeat(5,1fr);padding:4px 0 6px;--p:0}
+.rail::before,.rail::after{content:"";position:absolute;top:24px;left:10%;height:3px;border-radius:3px}
+.rail::before{right:10%;background:var(--ln)}
+.rail::after{width:calc(80% * var(--p) / 4);background:var(--infra);transition:width .7s var(--ease)}
+.st{all:unset;box-sizing:border-box;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;padding:0 2px;text-align:center}
+.st:focus-visible{outline:2px solid var(--infra);outline-offset:2px;border-radius:12px}
+.st .c{width:42px;height:42px;border-radius:50%;background:var(--sf);border:2px solid var(--ln);display:grid;place-items:center;font-weight:700;font-variant-numeric:tabular-nums;transition:background .35s,border-color .35s,color .35s,transform .5s var(--spring)}
+.st.past .c{border-color:var(--infra);color:var(--infra)}
+.st.on .c{background:var(--infra);border-color:var(--infra);color:#fff;transform:scale(1.12)}
+.st .t{display:none;font-size:12.5px;font-weight:620;line-height:1.35;color:var(--tx2)}
+.st.on .t{color:var(--tx)}
+@media(min-width:760px){.st .t{display:block}.rail{padding-bottom:10px}}
+.flowgrid{display:grid;gap:14px;margin-top:16px}
+@media(min-width:960px){.flowgrid{grid-template-columns:5fr 7fr;align-items:start}}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:20px;box-shadow:var(--sh);padding:18px 18px 20px}
+.card h3{font-size:18px;font-weight:700;letter-spacing:-.02em;margin-top:6px}
+.eyebrow{font-size:12px;font-weight:650;color:var(--tx3)}
+.card .what{color:var(--tx2);margin-top:8px;font-size:14.5px}
+.io{display:grid;gap:8px;margin-top:14px}
+.io div{display:grid;grid-template-columns:64px 1fr;gap:8px;font-size:13.5px}
+.io span{color:var(--tx3);font-weight:600}
+.nav{display:flex;gap:8px;margin-top:16px}
+.badge{display:inline-block;font-size:11.5px;font-weight:620;padding:2px 8px;border-radius:99px;background:var(--seg);color:var(--tx2)}
+.scn{animation:none}.scn.go{animation:rise .55s var(--ease) both}
+.scn-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.rows{display:grid;gap:8px}
+.row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--sf2);font-size:13.5px}
+.row b{font-weight:620}
+.row small{display:block;color:var(--tx3);font-size:12px}
+.row .grow{flex:1;min-width:0}
+.go .row{animation:rise .55s var(--ease) both;animation-delay:calc(var(--d,0)*90ms)}
+.tag{flex:none;font-size:11.5px;font-weight:620;padding:2px 8px;border-radius:99px;background:var(--seg);color:var(--tx2);white-space:nowrap}
+.tag.ok{background:var(--ok-bg);color:var(--ok)} .tag.warn{background:var(--moat-bg);color:var(--moat)} .tag.bad{background:var(--bad-bg);color:var(--bad)} .tag.blue{background:var(--infra-bg);color:var(--infra)}
+.kvs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+.kv{padding:10px 12px;border-radius:12px;background:var(--sf2)}
+.kv span{display:block;font-size:12px;color:var(--tx3)}
+.kv b{font-size:15px;font-weight:650;font-variant-numeric:tabular-nums}
+.big0{display:flex;align-items:baseline;gap:8px;margin-top:14px;font-size:13.5px;color:var(--tx2)}
+.big0 b{font-size:34px;font-weight:720;color:var(--moat);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.ledcols{display:grid;gap:10px}
+@media(min-width:560px){.ledcols{grid-template-columns:1fr 1fr}}
+.led{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:10px;align-items:center;padding:12px;border-radius:12px;background:var(--sf2);border:1.5px solid transparent;transition:transform .3s var(--spring),border-color .25s,background .25s;width:100%}
+.led:active{transform:scale(.97)}
+.led:focus-visible{outline:2px solid var(--infra);outline-offset:2px}
+.led .ck{flex:none;width:20px;height:20px;border-radius:50%;border:2px solid var(--ln);display:grid;place-items:center;transition:background .25s,border-color .25s}
+.led[aria-pressed="true"]{background:var(--ok-bg);border-color:var(--ok)}
+.led[aria-pressed="true"] .ck{background:var(--ok);border-color:var(--ok)}
+.led .ck svg{width:12px;height:12px;stroke:#fff;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;opacity:0;transition:opacity .2s}
+.led[aria-pressed="true"] .ck svg{opacity:1}
+.led b{font-size:14px;font-weight:620;display:block}
+.led small{font-size:12px;color:var(--tx3)}
+.colh{font-size:12px;font-weight:650;color:var(--tx3);margin:0 0 6px}
+.doc{background:var(--sf2);border-radius:14px;padding:14px 16px;font:13.5px/1.9 var(--mono);color:var(--tx2)}
+.doc .h{font-weight:700;color:var(--tx);font-size:14.5px}
+.bl{all:unset;cursor:pointer;color:var(--infra);border-radius:5px;padding:0 3px;transition:background .2s}
+.bl:hover,.bl[aria-pressed="true"]{background:var(--infra-bg)}
+.bl:focus-visible{outline:2px solid var(--infra)}
+.bls{margin-top:10px;font-size:13px;color:var(--tx2);min-height:22px}
+.latency{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12.5px;color:var(--tx3)}
+.latency i{flex:1;height:6px;border-radius:6px;background:var(--seg);position:relative;overflow:hidden}
+.latency i::after{content:"";position:absolute;inset:0;width:100%;background:var(--ok);transform-origin:left;transform:scaleX(0);animation:fill .4s var(--ease) .2s forwards}
+@keyframes fill{to{transform:scaleX(.5)}}
+.brief{display:grid;gap:12px}
+.bsec h5{font-size:12px;font-weight:650;color:var(--tx3);margin:0 0 6px}
+.bsec p{font-size:13.5px;color:var(--tx2);padding:2px 0}
+.gv{border:1.5px solid var(--moat);border-radius:14px;padding:12px;background:var(--moat-bg)}
+.gv h5{color:var(--moat)}
+.task{display:grid;gap:8px;padding:12px;border-radius:12px;background:var(--sf2)}
+.task .top2{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.task b{font-size:14px;font-weight:620}
+.steps{display:flex;gap:4px;flex-wrap:wrap}
+.steps i{font-style:normal;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--seg);color:var(--tx3);transition:background .3s,color .3s}
+.steps i.done{background:var(--ok-bg);color:var(--ok)}
+.steps i.act{background:var(--infra);color:#fff}
+.steps i.act.wait{background:var(--moat);color:#fff}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.sumline{margin-top:12px;font-size:13px;color:var(--tx2);display:flex;flex-wrap:wrap;gap:6px 14px}
+.sumline b{color:var(--tx);font-variant-numeric:tabular-nums}
+
+/* ux view */
+.uxgrid{display:grid;gap:14px}
+@media(min-width:960px){.uxgrid{grid-template-columns:1.15fr 1fr;align-items:start}}
+.chat{display:flex;flex-direction:column;gap:14px}
+.mu{align-self:flex-end;max-width:88%;background:var(--infra);color:#fff;border-radius:18px 18px 6px 18px;padding:10px 14px;font-size:14.5px}
+.reacts{align-self:flex-end;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:-6px}
+.ar{display:inline-flex;align-items:center;gap:5px;padding:3px 10px 3px 7px;border-radius:99px;background:var(--sf2);border:1px solid var(--ln);font-size:12px;font-weight:600;color:var(--tx2)}
+.ar em{font-style:normal;font-size:14px}
+.ar.new{animation:pop .5s var(--spring)}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.capt{align-self:flex-end;font-size:12px;color:var(--tx3);margin-top:-8px}
+.answrap{position:relative}
+.ma{background:var(--sf2);border-radius:18px 18px 18px 6px;padding:16px 18px;font-size:15px;line-height:1.75;user-select:text;-webkit-user-select:text}
+.ma p+p{margin-top:12px}
+.s{border-radius:4px;cursor:pointer;transition:background .25s;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.s:hover{background:var(--hl)}
+.s.m-taste{background:var(--infra-bg)}
+.s.m-run{background:var(--moat-bg)}
+.s.m-pin{box-shadow:inset 0 -2px 0 var(--moat)}
+.s .bd{font-size:11px;margin:0 2px 0 3px;vertical-align:1px;white-space:nowrap}
+.ma ::selection,.ma::selection{background:var(--hl)}
+.abar{position:absolute;z-index:10;display:none;gap:2px;padding:4px;border-radius:14px;background:var(--tx);box-shadow:0 8px 24px rgba(0,0,0,.25);transform-origin:50% 100%}
+.abar.show{display:flex;animation:popbar .38s var(--spring)}
+@keyframes popbar{from{transform:scale(.7) translateY(6px);opacity:0}to{transform:none;opacity:1}}
+.abar button{border:0;background:none;color:var(--bg);font-size:13px;font-weight:640;padding:7px 11px;border-radius:10px;cursor:pointer;white-space:nowrap;transition:background .2s,transform .25s var(--spring)}
+.abar button:hover{background:rgba(127,127,127,.28)}
+.abar button:active{transform:scale(.92)}
+.rxrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rx{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:99px;border:1.5px solid var(--ln);background:var(--sf);font-size:13px;font-weight:620;cursor:pointer;transition:border-color .2s,background .2s,transform .3s var(--spring)}
+.rx:active{transform:scale(.93)}
+.rx .e{font-size:17px;display:inline-block}
+.rx.bump .e{animation:bump .5s var(--spring)}
+@keyframes bump{40%{transform:scale(1.6) rotate(-10deg)}}
+.rx[aria-pressed="true"]{background:var(--moat-bg);border-color:var(--moat)}
+.rx.neg[aria-pressed="true"]{background:var(--bad-bg);border-color:var(--bad)}
+.rx.pos[aria-pressed="true"]{background:var(--infra-bg);border-color:var(--infra)}
+.tip{font-size:12.5px;color:var(--tx3)}
+.sidecol{display:grid;gap:12px}
+.pn{background:var(--sf);border:1px solid var(--ln);border-radius:18px;box-shadow:var(--sh);padding:14px 16px 16px}
+.pn h4{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:680;margin-bottom:10px}
+.pn h4 .n{min-width:22px;text-align:center;padding:1px 7px;border-radius:99px;background:var(--seg);font-size:12px;font-variant-numeric:tabular-nums}
+.empty{font-size:13px;color:var(--tx3);padding:8px 2px}
+.it{padding:10px 12px;border-radius:12px;background:var(--sf2);font-size:13.5px;margin-top:6px}
+.it.new{animation:rise .5s var(--spring) both}
+.it small{display:block;color:var(--tx3);font-size:12px;margin-top:3px}
+.it .k{display:inline-block;font-size:11px;font-weight:650;padding:1px 7px;border-radius:99px;margin-right:6px;background:var(--moat-bg);color:var(--moat)}
+.it .k.b{background:var(--infra-bg);color:var(--infra)}
+.taste{font:12.5px/1.7 var(--mono);color:var(--tx2);background:var(--sf2);border-radius:12px;padding:8px 12px;margin-top:6px;overflow-wrap:anywhere}
+.taste .p{color:var(--ok)}.taste .m{color:var(--bad)}
+.taste div.new{animation:rise .5s var(--spring) both}
+.maprow{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px;color:var(--tx2)}
+.maprow b{font-weight:620;color:var(--tx);white-space:nowrap}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,24px);opacity:0;background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:13.5px;font-weight:620;pointer-events:none;transition:transform .45s var(--spring),opacity .25s;z-index:60;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{transform:translate(-50%,0);opacity:1}
+.foot{margin-top:36px;color:var(--tx3);font-size:12.5px;line-height:1.7}
+.pill-note{display:inline-block;margin-left:6px;font-size:11.5px;color:var(--tx3);font-weight:600}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .split .seg.infra{flex-basis:80%}.split .seg.moat{flex-basis:20%}
+  .latency i::after{transform:scaleX(.5)}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div>
+    <h1>Arca Harness × Arca 완성형 아키텍처</h1>
+    <p class="sub">12/1 내부 사용에서 완성형까지 · 민성님·준호님 논의용 · 2026-11-26</p>
+  </div>
+  <button class="iconbtn" id="theme" aria-label="라이트·다크 전환" title="라이트·다크 전환">
+    <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+</header>
+
+<section class="summary" aria-label="구성 비율">
+  <div class="split" id="split" aria-hidden="true"><i class="seg infra"></i><i class="seg moat"></i></div>
+  <div class="cards">
+    <button class="scard infra" data-f="infra" aria-pressed="false">
+      <span class="big"><span class="cnt" data-to="80">80</span><em>%</em></span>
+      <h3>인프라 · 오픈소스 Best-Practice 조합</h3>
+      <span class="chips">
+        <span class="chip infra"><i></i>T3 Orchestrator V2</span>
+        <span class="chip infra"><i></i>Codex App Server</span>
+        <span class="chip infra"><i></i>Graphiti</span>
+        <span class="chip infra"><i></i>Supermemory</span>
+        <span class="chip infra"><i></i>Letta MemFS</span>
+        <span class="chip infra"><i></i>Hermes·OpenClaw 패턴</span>
+      </span>
+    </button>
+    <button class="scard moat" data-f="moat" aria-pressed="false">
+      <span class="big"><span class="cnt" data-to="20">20</span><em>%</em></span>
+      <h3>코어 해자 · Arca만의 것</h3>
+      <span class="chips">
+        <span class="chip moat"><i></i>Relationship OS</span>
+        <span class="chip moat"><i></i>Highlight · Emoji UX</span>
+        <span class="chip moat"><i></i>Zero-Entry</span>
+      </span>
+    </button>
+  </div>
+  <p class="hint">카드를 누르면 아래 모든 뷰에서 해당 칩만 강조됩니다. 한 번 더 누르면 해제됩니다.</p>
+</section>
+
+<div class="tabbar">
+  <nav class="tabs" id="tabs" role="tablist" aria-label="뷰 전환">
+    <span class="ind" id="ind"></span>
+    <button role="tab" id="t-stack" data-v="stack" aria-selected="true" aria-controls="v-stack">전체 스택</button>
+    <button role="tab" id="t-flow" data-v="flow" aria-selected="false" aria-controls="v-flow">관계 OS 플로우</button>
+    <button role="tab" id="t-ux" data-v="ux" aria-selected="false" aria-controls="v-ux">긁고 반응하기</button>
+  </nav>
+</div>
+
+<main>
+<!-- VIEW 1 -->
+<section class="view active" id="v-stack" role="tabpanel" aria-labelledby="t-stack">
+  <div class="stats rise" style="--i:0">
+    <div class="stat"><b><span class="cnt" data-to="7">7</span></b><span>계층</span></div>
+    <div class="stat"><b><span class="cnt" data-to="3">3</span><u>단</u></b><span>하이브리드 메모리</span></div>
+    <div class="stat"><b><span class="cnt" data-to="5">5</span><u>개</u></b><span>코어 엣지</span></div>
+    <div class="stat"><b>≤<span class="cnt" data-to="50">50</span><u>ms</u></b><span>Dossier 조회 목표</span></div>
+  </div>
+  <div class="vh rise" style="--i:1">
+    <div class="legend">
+      <span><i style="background:var(--infra)"></i>오픈소스 조합</span>
+      <span><i style="background:var(--moat)"></i>코어 해자</span>
+      <span><i style="border:1.5px solid var(--own)"></i>Arca 기보유·연결부</span>
+      <span><b class="ph in">12/1 포함</b><b class="ph half">12/1 일부</b><b class="ph next">12/1 이후</b></span>
+    </div>
+    <button class="btn pri" id="trace">요청 따라가기</button>
+  </div>
+  <div class="stack rise" style="--i:2" id="stack"></div>
+</section>
+
+<!-- VIEW 2 -->
+<section class="view" id="v-flow" role="tabpanel" aria-labelledby="t-flow">
+  <div class="vh rise" style="--i:0">
+    <div><h2>인간관계 OS · 5대 코어 엣지</h2><p>번호를 눌러 단계를 이동하고 시나리오 카드를 직접 눌러보세요. 모든 사람·수치는 예시입니다.</p></div>
+  </div>
+  <div class="rail rise" style="--i:1" id="rail"></div>
+  <div class="flowgrid rise" style="--i:2">
+    <div class="card" id="edge"></div>
+    <div class="card"><div class="scn-h"><span class="eyebrow">시나리오 카드</span><span class="badge">예시 · 가상 데이터</span></div><div class="scn" id="scn"></div></div>
+  </div>
+</section>
+
+<!-- VIEW 3 -->
+<section class="view" id="v-ux" role="tabpanel" aria-labelledby="t-ux">
+  <div class="vh rise" style="--i:0">
+    <div><h2>긁고 반응하기 · 라이브 목업</h2><p>답변의 문장을 드래그하거나 탭하고, 아래 이모지를 눌러보세요. 오른쪽이 바로 바뀝니다.</p></div>
+    <button class="btn" id="reset">처음 상태로</button>
+  </div>
+  <div class="uxgrid rise" style="--i:1">
+    <div class="chat">
+      <div class="mu">12/1 전까지 준호님이랑 맞출 것만 정리해줘</div>
+      <div class="reacts" id="arcaR" aria-live="polite"></div>
+      <div class="capt">Arca는 "접수했습니다" 대신 이모지로 응답합니다</div>
+      <div class="answrap" id="answrap">
+        <div class="ma" id="ans"></div>
+        <div class="abar" id="abar" role="toolbar" aria-label="선택한 문장 액션">
+          <button data-a="pin">📌 기억</button><button data-a="taste">✨ 취향</button><button data-a="run">⚡ 실행</button>
+        </div>
+      </div>
+      <div class="rxrow" id="rxrow">
+        <button class="rx" data-r="pin" aria-pressed="false"><span class="e">📌</span>기억</button>
+        <button class="rx" data-r="run" aria-pressed="false"><span class="e">⚡</span>실행</button>
+        <button class="rx pos" data-r="like" aria-pressed="false"><span class="e">❤️</span>취향</button>
+        <button class="rx neg" data-r="nope" aria-pressed="false"><span class="e">👎</span>반려</button>
+      </div>
+      <p class="tip">문장을 긁거나 탭하면 액션바가 뜹니다. 이미 눌러 둔 반응은 한 번 더 누르면 취소됩니다.</p>
+    </div>
+    <div class="sidecol">
+      <div class="pn"><h4>메모리 · 시간축 팩트<span class="n" id="nMem">0</span></h4><div id="lMem"></div></div>
+      <div class="pn"><h4>TASTE.md 관찰 로그<span class="n" id="nTaste">0</span></h4><div id="lTaste"></div></div>
+      <div class="pn"><h4>실행 큐 · T3 V2<span class="n" id="nQ">0</span></h4><div id="lQ"></div></div>
+      <div class="pn"><h4>이모지 → 동작 매핑</h4>
+        <div class="maprow">
+          <b>📌 🧠 ⭐</b><span>제대로 저장하고 이해 (팩트 + 원문 링크 + Dossier)</span>
+          <b>⚡ 🚀</b><span>바로 실행 (외부 동작은 1탭 승인)</span>
+          <b>❤️ 👍 🔥</b><span>취향·품질 긍정 신호</span>
+          <b>👎 🗑️</b><span>반려·노이즈 신호, 필요하면 재작성</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<p class="foot">12/1 범위 표기는 ARCHITECTURE.md(2026-11-26) 기준이고, 완성형 계층은 논의용 설계입니다. 시나리오의 사람·일정·자료는 모두 예시이며, 50ms와 유료 API 0원은 측정값이 아니라 목표입니다. 외부 CDN 없이 이 파일 하나로 동작합니다.</p>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var mq=matchMedia('(prefers-reduced-motion: reduce)');
+var reduce=function(){return mq.matches};
+var esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+var now=function(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)};
+
+/* ---------- theme ---------- */
+var root=document.documentElement,dq=matchMedia('(prefers-color-scheme: dark)');
+try{var sv=localStorage.getItem('arca-arch-theme');if(sv==='light'||sv==='dark')root.dataset.theme=sv}catch(e){}
+$('#theme').addEventListener('click',function(){
+  var cur=root.dataset.theme||(dq.matches?'dark':'light'),nx=cur==='dark'?'light':'dark';
+  root.dataset.theme=nx;try{localStorage.setItem('arca-arch-theme',nx)}catch(e){}
+});
+
+/* ---------- counters ---------- */
+function countUp(el,to,dur){
+  if(reduce()){el.textContent=to;return}
+  var t0=performance.now();dur=dur||900;el.textContent=0;
+  (function f(t){var p=Math.min(1,(t-t0)/dur);el.textContent=Math.round(to*(1-Math.pow(1-p,3)));if(p<1)requestAnimationFrame(f)})(t0);
+}
+function runCounters(scope){$$('.cnt[data-to]',scope).forEach(function(el){countUp(el,+el.dataset.to)})}
+
+/* ---------- toast ---------- */
+var toastT;
+function toast(msg){var t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('show')},2200)}
+
+/* ---------- summary filter ---------- */
+$$('.scard').forEach(function(b){b.addEventListener('click',function(){
+  var f=b.dataset.f,on=b.getAttribute('aria-pressed')!=='true';
+  $$('.scard').forEach(function(x){x.setAttribute('aria-pressed','false')});
+  if(on){b.setAttribute('aria-pressed','true');document.body.dataset.f=f}else{delete document.body.dataset.f}
+})});
+
+/* ---------- data: layers ---------- */
+var K={i:'infra',m:'moat',o:'own'};
+var PH={in:['in','12/1 포함'],half:['half','12/1 일부'],next:['next','12/1 이후']};
+var LAYERS=[
+{n:1,name:'Surfaces',sub:'화면 · 어디서 시작해도 같은 작업 ID',ph:'in',
+ chips:[['맥 앱','o'],['iOS 앱','o'],['Telegram DM','i'],['우측 그래프','o']],
+ what:'맥·iOS 앱, Telegram DM, 데스크톱 우측 그래프에서 같은 작업을 시작하고 확인합니다. 진행·diff·테스트·승인 상태는 하나의 이벤트 스트림(SSE)에서 읽고, 재접속하면 마지막 이벤트 번호부터 이어집니다.',
+ parts:[['맥·iOS 앱','o','작업 탭에서 접수·중단·승인을 같은 작업 카드로 처리'],['Telegram DM','i','polling 소비자 1개, update ID로 재수신 제거 (Hermes·OpenClaw 패턴)'],['우측 그래프','o','노드를 누르면 로그·diff·승인 카드가 열림']],
+ mini:['접수','워크트리','수정','테스트','검토'],
+ trace:'맥 앱 답변에서 문장 하나를 긁고 ⚡를 누른다.'},
+{n:2,name:'Highlight & Emoji-Action',sub:'긁고 반응하기 · 1초 제스처',ph:'next',
+ chips:[['📌 기억','m'],['✨ 취향','m'],['⚡ 실행','m'],['이모지 반응','m'],['Arca 이모지 응답','m']],
+ what:'"기억해줘", "실행해줘"를 타이핑하는 대신 텍스트를 긁거나 이모지를 남깁니다. 반응이 곧 메모리 커밋이고 실행 트리거입니다. Arca도 접수·기억·착수·완료를 이모지로 돌려줍니다.',
+ parts:[['긁기 액션바','m','📌 기억 · ✨ 취향 · ⚡ 실행. 저장한 문장엔 표시가 남음'],['이모지 반응','m','📌🧠⭐ 저장·이해 / ⚡🚀 실행 / ❤️👍🔥 취향 긍정 / 👎🗑️ 반려'],['Arca의 반응','m','👀 접수 · 🧠 기억 · ⚡ 착수 · ✅ 완료 · ✋ 승인 대기']],
+ go:['ux','3번째 뷰에서 직접 해보기'],
+ trace:'액션바가 뜨고 ⚡ → 문장이 실행 브리프가 되고 원문 대화 링크가 붙는다.'},
+{n:3,name:'Input Bus',sub:'Zero-Entry · 직접 입력 0',ph:'half',
+ chips:[['녹음','m'],['링','m'],['메신저','m'],['메일','m'],['Aside','m']],
+ what:'사람이 정리해서 넣는 단계를 없앱니다. 녹음·링·메신저·메일·브라우저에서 들어온 원본을 같은 이벤트 형식으로 맞추고 출처 링크를 붙입니다. 긁기·이모지 반응도 같은 버스로 들어옵니다.',
+ parts:[['녹음 · 링','m','대화 원본과 상대 태그'],['메신저 · 메일','m','Telegram·Gmail 등 수신 원본'],['Aside','m','로그인된 브라우저 화면 수집']],
+ trace:'반응 이벤트가 녹음·메일과 같은 형식으로 정규화된다.'},
+{n:4,name:'3단 하이브리드 메모리',sub:'시간축 · 50ms · 파일',ph:'half',
+ chips:[['Graphiti','i'],['Supermemory','i'],['Letta MemFS','i'],['관계 원장 스키마','m']],
+ what:'세 저장소가 서로 다른 일을 맡습니다. 사실의 시간을 보존하고, 사람별 문서를 즉시 꺼내고, 취향 규칙은 파일로 둡니다. 12/1에는 ARCA Brain 읽기 도구(회의·사람·약속) 3개로 시작합니다.',
+ parts:[['Graphiti','i','시간축 지식 그래프. 사실이 언제부터 언제까지 참이었는지 보존'],['Supermemory','i','50ms Dossier. 사람·프로젝트별 요약을 즉시 조회'],['Letta MemFS','i','파일 기반 메모리. TASTE.md 같은 규칙을 에이전트가 직접 읽고 씀'],['관계 원장 스키마','m','약속·호혜 원장과 .md + [[백링크]] Dossier 구조']],
+ trace:'문장에 나온 사람의 Dossier와 열린 약속을 조회한다.'},
+{n:5,name:'Policy & 1-Tap Trust Gate',sub:'읽기·수정은 자동, 외부 동작은 1탭',ph:'half',
+ chips:[['1탭 승인 카드','o'],['동작 해시 승인 키','o'],['기본 거절','o'],['실행 영수증','o']],
+ what:'저장소 읽기·수정과 지정 빌드·테스트는 승인 카드 없이 진행합니다. 외부로 나가는 동작은 1탭에서 멈춥니다. 승인 키는 요청자·동작 해시·만료에 묶여 한 번만 쓰입니다.',
+ parts:[['자동','o','저장소 읽기·수정, 지정 빌드·테스트'],['1탭 승인','o','12/1은 승인된 Git push·초안 PR만. 승인 시점의 SHA·리모트·브랜치·제목이 같아야 실행'],['논의','o','발송·결제·삭제는 12/1 도구 목록에서 빠져 있음. 완성형에서 같은 1탭 규칙으로 넓힐지 결정 필요']],
+ trace:'메일 발송은 외부 동작이라 1탭 승인 카드에서 멈춘다.'},
+{n:6,name:'Cost Router & ai-gateway',sub:'구독 풀 · 유료 API 0원 목표',ph:'in',
+ chips:[['Cost Router','o'],['ai-gateway','o'],['구독 풀','o'],['Codex low~xhigh','i']],
+ what:'접수·상태 조회·중단은 모델을 부르지 않습니다. 나머지는 작업 난이도로 티어를 고르고, 구독 전용 헤더를 붙인 로컬 게이트웨이를 통해 호출합니다. 목표는 구독료 외 유료 API 0원이며 구독 쿼터는 계속 소모됩니다.',
+ parts:[['라우터','o','인사·짧은 교정 low/medium, 범위 분명한 코드 수정 Codex medium, 설계·다중 파일 디버깅 high(명시 요청은 xhigh)'],['ai-gateway','o','로컬 127.0.0.1:8787. <code>x-ai-gateway-subscription-only: 1</code> · <code>x-ai-gateway-no-fallback: 1</code>'],['사용자 경계','o','공용 풀은 사용자별 허용 근거가 있을 때만 켬. 기본은 본인 Codex 로그인']],
+ trace:'초안 작성은 medium 티어로 구독 풀에서 호출된다. 유료 API는 0건.'},
+{n:7,name:'T3 Orchestrator V2 + Fleet',sub:'실행·상태의 원본',ph:'in',
+ chips:[['T3 Orchestrator V2 (MIT)','i'],['Codex App Server','i'],['Git 워크트리','i'],['Fleet','o']],
+ what:'T3 V2가 별도 로컬 프로세스로 스레드·실행·도구 이벤트의 원본을 맡습니다. Codex App Server가 작업별 Git 워크트리에서 코드를 고치고 테스트합니다. 결과는 같은 이벤트 스트림으로 화면에 돌아갑니다.',
+ parts:[['T3 Orchestrator V2','i','명령 영수증·이벤트 기록·재개 커서. 별도 포트·데이터 디렉터리'],['Codex App Server','i','사용자별 로그인, 사용자당 동시 1개, 턴당 15분 상한'],['Fleet','o','맥북 · 맥스튜디오 · 맥미니 · 도쿄 서버']],
+ trace:'T3 V2가 워크트리에서 초안을 만들고 승인 대기에서 멈춘다.'}
+];
+var LINKS=['선택·반응 이벤트','반응 신호 + 원본 입력','정규화 이벤트 + 출처 링크','Dossier·약속 원장 맥락','승인된 의도','모델·effort가 정해진 작업'];
+var chev='<svg class="lchev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
+function chip(c){return '<span class="chip '+K[c[1]]+'"><i></i>'+c[0]+'</span>'}
+
+function buildStack(){
+  var h='';
+  LAYERS.forEach(function(L,i){
+    var ph=PH[L.ph];
+    h+='<article class="layer'+(i===0?' open':'')+'" data-n="'+L.n+'">'
+     +'<button class="lhead" aria-expanded="'+(i===0)+'" aria-controls="lb'+L.n+'">'
+     +'<span class="ln">'+L.n+'</span>'
+     +'<span class="lt"><b>'+L.name+'</b><span class="ph '+ph[0]+'">'+ph[1]+'</span><small>'+L.sub+'</small></span>'
+     +'<span class="chips lchips">'+L.chips.map(chip).join('')+'</span>'+chev+'</button>'
+     +'<div class="lnote"><div class="inner"><p><b>'+L.n+'</b>'+L.trace+'</p></div></div>'
+     +'<div class="lbody" id="lb'+L.n+'"><div class="inner"><div class="ldetail">'
+     +'<div><h5>하는 일</h5><p class="what">'+L.what+'</p>'
+     +(L.mini?'<div class="mini">'+L.mini.map(function(m,k){return (k?'<span class="ar">→</span>':'')+'<span class="node" style="--k:'+k+'">'+m+'</span>'}).join('')+'</div>':'')
+     +(L.go?'<button class="btn sm golink" data-go="'+L.go[0]+'">'+L.go[1]+'</button>':'')
+     +'</div><div><h5>구성 요소</h5><div class="parts">'
+     +L.parts.map(function(p){return '<div class="part">'+chip([p[0],p[1]])+'<p>'+p[2]+'</p></div>'}).join('')
+     +'</div></div></div></div></div></article>';
+    if(i<LAYERS.length-1)h+='<div class="link" style="--i:'+i+'" aria-hidden="true"><span>'+LINKS[i]+'</span></div>';
+  });
+  h+='<div class="ret" id="ret"><svg viewBox="0 0 24 24"><path d="M3 12h13a4 4 0 0 0 0-8H9"/><path d="M6 9l-3 3 3 3"/></svg><span>7번에서 나온 diff·테스트 결과·승인 카드·이모지 응답은 같은 이벤트 스트림으로 1번 화면에 돌아옵니다.</span></div>';
+  $('#stack').innerHTML=h;
+}
+buildStack();
+$('#stack').addEventListener('click',function(e){
+  var g=e.target.closest('[data-go]');if(g){show(g.dataset.go);return}
+  var hd=e.target.closest('.lhead');if(!hd)return;
+  var l=hd.parentNode,o=!l.classList.contains('open');
+  l.classList.toggle('open',o);hd.setAttribute('aria-expanded',o);
+});
+
+/* trace */
+var traceT,tracing=false,tb=$('#trace');
+function clearTrace(){clearTimeout(traceT);tracing=false;$$('.layer').forEach(function(l){l.classList.remove('now','noted')});$('#ret').style.borderColor='';tb.textContent='요청 따라가기'}
+tb.addEventListener('click',function(){
+  if(tracing){clearTrace();return}
+  clearTrace();var ls=$$('.layer');
+  if(reduce()){ls.forEach(function(l){l.classList.add('noted')});return}
+  tracing=true;tb.textContent='중지';var i=0;
+  (function step(){
+    ls.forEach(function(l){l.classList.remove('now')});
+    if(i>=ls.length){tracing=false;tb.textContent='다시 보기';$('#ret').style.borderColor='var(--infra)';return}
+    var l=ls[i++];l.classList.add('now','noted');
+    l.scrollIntoView({block:'center',behavior:'smooth'});
+    traceT=setTimeout(step,1700);
+  })();
+});
+
+/* ---------- tabs ---------- */
+var cur='stack',tabs=$$('#tabs button');
+function moveInd(){var b=$('#tabs button[aria-selected="true"]'),ind=$('#ind');ind.style.width=b.offsetWidth+'px';ind.style.transform='translateX('+b.offsetLeft+'px)'}
+function show(v){
+  if(v!=='stack')clearTrace();
+  cur=v;
+  tabs.forEach(function(b){b.setAttribute('aria-selected',b.dataset.v===v)});
+  $$('.view').forEach(function(s){s.classList.toggle('active',s.id==='v-'+v)});
+  moveInd();
+  var sc=$('#v-'+v);runCounters(sc);
+  if(v==='flow')renderFlow(true);
+  if(v==='ux')renderUx();
+  try{history.replaceState(null,'','#'+v)}catch(e){}
+  var tb2=$('.tabbar');if(window.scrollY>tb2.offsetTop)window.scrollTo({top:tb2.offsetTop-4,behavior:reduce()?'auto':'smooth'});
+}
+tabs.forEach(function(b,i){
+  b.addEventListener('click',function(){show(b.dataset.v)});
+  b.addEventListener('keydown',function(e){
+    var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(!d)return;
+    var n=tabs[(i+d+tabs.length)%tabs.length];n.focus();show(n.dataset.v);
+  });
+});
+addEventListener('resize',moveInd);
+
+/* ---------- flow view ---------- */
+var EDGES=[
+{t:'Zero-Entry 수집',tg:'Input Bus',what:'사람이 직접 입력하는 칸이 없습니다. 들어온 원본에서 상대와 약속 후보를 뽑습니다.',inp:'통화 녹음 · 메일 · 메신저 · 캘린더',out:'사람·회사·날짜가 붙은 이벤트',ly:[3]},
+{t:'Promise & Reciprocity 원장',tg:'Graphiti',what:'누가 누구에게 무엇을 언제까지 약속했는지, 주고받은 균형은 어떤지를 시간축으로 쌓습니다.',inp:'이벤트 속 약속 후보',out:'내가 준 것 · 받을 것 · 기한 · 상태',ly:[4]},
+{t:'50ms Living Dossier',tg:'Supermemory · .md',what:'새 사실이 들어오면 사람·회사 문서가 갱신됩니다. 문서는 .md이고 [[백링크]]로 위키처럼 이어집니다.',inp:'원장 + 이벤트',out:'사람별 .md Dossier (조회 50ms 목표)',ly:[4]},
+{t:'미팅 5분 전 브리프 & Give-First',tg:'캘린더 + Dossier',what:'미팅 직전에 한 장으로 요약하고, 내가 먼저 줄 수 있는 것을 맨 위에 올립니다.',inp:'캘린더 일정 + Dossier',out:'지난 대화 · 열린 약속 · 먼저 줄 것',ly:[4,1]},
+{t:'T3 V2 자동 선실행 & 1탭 승인',tg:'T3 V2 · Trust Gate',what:'약속 이행에 필요한 초안·자료는 미리 만들어 두고, 외부로 나가는 건 1탭에서 멈춥니다.',inp:'먼저 줄 것 · 열린 약속',out:'준비된 산출물 + 승인 카드',ly:[5,6,7]}
+];
+var LNAME={1:'Surfaces',3:'Input Bus',4:'메모리',5:'Trust Gate',6:'Cost Router',7:'T3 V2'};
+var step=1,S={give:{a:true,b:true},done:{l1:false,l2:false},apr:{a:null,b:null},tm:{}};
+var BL={'2026-11-26 통화':['통화 요약 · 11/26','약속 #1 · SAFE 구조안 공유','약속 #2 · LP 2곳 소개'],'SAFE 구조안 공유':['열린 약속 · 기한 11/28','Dossier 김서연.md','미팅 브리프 12/3'],'LP 2곳 소개':['받을 것 · 기한 12/2','Dossier 김서연.md'],'시드 라운드':['통화 요약 · 11/26','Dossier 시드 투자사.md','일정 · 12/3 14:00'],'미팅 브리프':['미팅 5분 전 자동 생성','먼저 줄 것 2건']};
+
+function buildRail(){
+  $('#rail').innerHTML=EDGES.map(function(e,i){return '<button class="st" data-s="'+(i+1)+'" aria-label="엣지 '+(i+1)+' '+e.t+'"><span class="c">'+(i+1)+'</span><span class="t">'+e.t+'</span></button>'}).join('');
+}
+buildRail();
+$('#rail').addEventListener('click',function(e){var b=e.target.closest('.st');if(b){step=+b.dataset.s;renderFlow(true)}});
+
+function renderFlow(anim){
+  $$('.st').forEach(function(b,i){b.classList.toggle('on',i+1===step);b.classList.toggle('past',i+1<step)});
+  $('#rail').style.setProperty('--p',step-1);
+  var e=EDGES[step-1];
+  $('#edge').innerHTML='<span class="eyebrow">엣지 '+step+' / 5</span><h3>'+e.t+'</h3><p class="what">'+e.what+'</p>'
+    +'<div class="io"><div><span>입력</span><b>'+e.inp+'</b></div><div><span>출력</span><b>'+e.out+'</b></div><div><span>쓰는 곳</span><span class="chips">'+e.ly.map(function(n){return '<button class="btn sm" data-ly="'+n+'">'+n+'. '+LNAME[n]+'</button>'}).join('')+'</span></div></div>'
+    +'<div class="nav"><button class="btn" data-nav="-1"'+(step===1?' disabled':'')+'>이전</button><button class="btn pri" data-nav="1"'+(step===5?' disabled':'')+'>다음 단계</button></div>';
+  renderScn(anim);
+}
+$('#edge').addEventListener('click',function(e){
+  var n=e.target.closest('[data-nav]');if(n){step+=+n.dataset.nav;renderFlow(true);return}
+  var l=e.target.closest('[data-ly]');if(l){goLayer(+l.dataset.ly)}
+});
+function goLayer(n){
+  show('stack');
+  var l=$('.layer[data-n="'+n+'"]');
+  setTimeout(function(){
+    $$('.layer').forEach(function(x){x.classList.remove('open');$('.lhead',x).setAttribute('aria-expanded','false')});
+    l.classList.add('open');$('.lhead',l).setAttribute('aria-expanded','true');
+    l.scrollIntoView({block:'center',behavior:reduce()?'auto':'smooth'});
+  },60);
+}
+function ck(){return '<span class="ck"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>'}
+function openCount(){return (S.done.l1?0:1)+(S.done.l2?0:1)}
+function scnHtml(){
+  var h='';
+  if(step===1){
+    h='<div class="rows">'
+     +'<div class="row" style="--d:0"><span class="tag blue">녹음</span><div class="grow"><b>통화 12분</b><small>Arca Ring · 11/26 15:40</small></div></div>'
+     +'<div class="row" style="--d:1"><span class="tag blue">메일</span><div class="grow"><b>"시드 라운드 일정 확인"</b><small>Gmail 수신 1통</small></div></div>'
+     +'<div class="row" style="--d:2"><span class="tag blue">메신저</span><div class="grow"><b>Telegram 메시지 1건</b><small>"12/3 14:00 괜찮아요"</small></div></div></div>'
+     +'<div class="kvs"><div class="kv"><span>사람</span><b>김서연</b></div><div class="kv"><span>회사</span><b>시드 투자사</b></div><div class="kv"><span>다음 만남</span><b>12/3 14:00</b></div><div class="kv"><span>약속 후보</span><b><span class="cnt" data-to="2">2</span>건</b></div></div>'
+     +'<div class="big0"><b class="cnt" data-to="0">0</b><span>직접 입력한 칸</span></div>';
+  }else if(step===2){
+    h='<div class="ledcols"><div><p class="colh">내가 준 것</p><button class="led" data-act="led" data-k="l1" aria-pressed="'+S.done.l1+'">'+ck()+'<span><b>SAFE 구조안 공유</b><small>기한 11/28 · '+(S.done.l1?'이행 완료':'열림')+'</small></span></button></div>'
+     +'<div><p class="colh">받을 것</p><button class="led" data-act="led" data-k="l2" aria-pressed="'+S.done.l2+'">'+ck()+'<span><b>LP 2곳 소개</b><small>기한 12/2 · '+(S.done.l2?'이행 완료':'열림')+'</small></span></button></div></div>'
+     +'<div class="sumline"><span>열린 약속 <b><span class="cnt" data-to="'+openCount()+'">'+openCount()+'</span></b>건</span><span>가장 가까운 기한 <b>'+(S.done.l1?(S.done.l2?'없음':'12/2'):'11/28')+'</b></span></div><p class="tip" style="margin-top:10px">항목을 눌러 이행 완료로 바꿔보세요.</p>';
+  }else if(step===3){
+    var b=function(k){return '<button class="bl" data-act="bl" data-k="'+k+'" aria-pressed="false">[['+k+']]</button>'};
+    h='<div class="doc"><div class="h"># 김서연 · 시드 투자사</div>'
+     +'- 마지막 대화: '+b('2026-11-26 통화')+'<br>- 열린 약속: '+b('SAFE 구조안 공유')+' · '+b('LP 2곳 소개')+'<br>- 관심: '+b('시드 라운드')+'<br>- 다음 만남: 12/3 14:00 · '+b('미팅 브리프')+'</div>'
+     +'<div class="bls" id="bls">백링크를 눌러 이 문서와 연결된 문서를 확인하세요.</div>'
+     +'<div class="latency"><span>조회 목표</span><i></i><b class="mono">50ms</b></div>';
+  }else if(step===4){
+    h='<div class="brief"><div class="bsec"><h5>지난 대화</h5><p>11/26 통화에서 시드 라운드 일정과 SAFE 구조를 이야기함</p><p>상대가 LP 2곳 소개를 약속함</p><p>내가 구조안 공유를 약속함</p></div>'
+     +'<div class="bsec"><h5>열린 약속</h5><p><b><span class="cnt" data-to="'+openCount()+'">'+openCount()+'</span></b>건</p></div>'
+     +'<div class="gv"><h5>먼저 줄 것 · Give-First</h5><div class="rows">'
+     +'<button class="led" data-act="give" data-k="a" aria-pressed="'+S.give.a+'">'+ck()+'<span><b>SAFE 구조안 v2</b><small>약속 이행 · 기한 11/28</small></span></button>'
+     +'<button class="led" data-act="give" data-k="b" aria-pressed="'+S.give.b+'">'+ck()+'<span><b>시장 자료 1부</b><small>지난 통화에서 물어본 자료</small></span></button></div></div></div>'
+     +'<p class="tip" style="margin-top:10px">미팅 5분 전(12/3 13:55)에 자동 생성되는 카드입니다. 체크한 항목이 5단계로 넘어갑니다.</p>';
+  }else{
+    var any=false,tasks='';
+    [['a','SAFE 구조안 v2 · 전달 메일 초안'],['b','시장 자료 1부 · 전달 메일 초안']].forEach(function(t){
+      if(!S.give[t[0]])return;any=true;var a=S.apr[t[0]]||'prep';
+      var stp=[['준비 중',a==='prep'?'act':'done'],['승인 대기',a==='wait'?'act wait':(a==='prep'?'':'done')],[a==='no'?'거절됨':'발송됨',(a==='ok'||a==='no')?'done':'']];
+      tasks+='<div class="task"><div class="top2"><b>'+t[1]+'</b><span class="tag blue">T3 V2</span></div><div class="steps">'+stp.map(function(s){return '<i class="'+s[1]+'">'+s[0]+'</i>'}).join('')+'</div>'
+        +(a==='wait'?'<div class="acts"><button class="btn sm ok" data-act="apr" data-k="'+t[0]+'" data-v="ok">승인 · 발송</button><button class="btn sm" data-act="apr" data-k="'+t[0]+'" data-v="no">거절</button></div>':'')
+        +(a==='ok'?'<small class="tip">영수증: 발송 1건 · 승인 키 1회 소비</small>':'')+(a==='no'?'<small class="tip">외부 동작 0건 · 초안은 그대로 열람 가능</small>':'')+'</div>';
+    });
+    h=any?'<div class="rows">'+tasks+'</div>':'<p class="empty">4단계에서 먼저 줄 것을 하나 이상 선택하세요.</p>';
+    var sent=(S.apr.a==='ok'?1:0)+(S.apr.b==='ok'?1:0);
+    h+='<div class="big0"><b class="cnt" data-to="0">0</b><span>승인 없이 나간 외부 동작 · 승인한 발송 '+sent+'건</span></div>';
+  }
+  return h;
+}
+function renderScn(anim){
+  var el=$('#scn');el.innerHTML=scnHtml();
+  if(step===5)ensureStep5();
+  if(anim){el.classList.remove('go');void el.offsetWidth;el.classList.add('go');runCounters(el)}
+}
+function ensureStep5(){
+  ['a','b'].forEach(function(k,i){
+    if(S.give[k]&&S.apr[k]==null){S.apr[k]='prep';S.tm[k]=setTimeout(function(){S.apr[k]='wait';if(cur==='flow'&&step===5)renderScn(false)},reduce()?0:1000+i*700)}
+  });
+}
+$('#scn').addEventListener('click',function(e){
+  var t=e.target.closest('[data-act]');if(!t)return;var a=t.dataset.act,k=t.dataset.k;
+  if(a==='led'){S.done[k]=!S.done[k];renderScn(false);runCounters($('#scn'))}
+  else if(a==='give'){
+    S.give[k]=!S.give[k];
+    if(!S.give[k]){clearTimeout(S.tm[k]);S.apr[k]=null}
+    renderScn(false);
+  }else if(a==='bl'){
+    $$('.bl').forEach(function(x){x.setAttribute('aria-pressed',x===t)});
+    $('#bls').innerHTML='<b>[['+esc(k)+']]</b> ← 연결된 문서 '+BL[k].length+'개: '+BL[k].map(esc).join(' · ');
+  }else if(a==='apr'){
+    S.apr[k]=t.dataset.v;
+    if(t.dataset.v==='ok'&&k==='a'){S.done.l1=true;toast('원장 갱신 · SAFE 구조안 공유 이행 완료')}
+    else if(t.dataset.v==='ok'){toast('발송 완료 · 승인 키 소비됨')}
+    else toast('거절 · 외부 동작 0건');
+    renderScn(false);
+  }
+});
+
+/* ---------- ux view ---------- */
+var ANS=[
+ ['12/1까지 맞출 건 세 가지예요.','첫째, T3 V2 어댑터를 빌드하고 실제 턴까지 돌려야 1일차가 끝나요.','둘째, 준호님 실행 호스트나 전용 macOS 계정을 준비해야 해요.','셋째, Telegram 내부 시범 봇 토큰을 11/27에 확보해야 해요.'],
+ ['승인이 필요한 외부 동작은 Git push와 초안 PR로만 좁혀요.','머지·배포·삭제·발송·결제는 이번 도구 목록에서 뺐어요.'],
+ ['두 계정의 모델 ID·effort·과금 출처 증빙은 11/27에 받아요.']
+];
+var sentences=[];
+(function(){var h='',i=0;ANS.forEach(function(p){h+='<p>';p.forEach(function(s){sentences.push(s);h+='<span class="s" data-i="'+i+'">'+esc(s)+'</span> ';i++});h+='</p>'});$('#ans').innerHTML=h})();
+var U,uxInit=false;
+function freshU(){return {mem:[],taste:[],q:[],rx:{},marks:{},prevAr:{}}}
+U=freshU();
+var BADGE={pin:'📌',taste:'✨',run:'⚡'};
+function uxReset(){U.q.forEach(function(q){clearTimeout(q.tm)});U=freshU();$$('#rxrow .rx').forEach(function(b){b.setAttribute('aria-pressed','false')});renderUx()}
+$('#reset').addEventListener('click',uxReset);
+
+function addMem(key,kind,text,meta){if(U.mem.some(function(m){return m.key===key}))return;U.mem.push({key:key,kind:kind,text:text,meta:meta,fresh:true})}
+function addTaste(key,sign,text){if(U.taste.some(function(m){return m.key===key}))return;U.taste.push({key:key,sign:sign,text:text,fresh:true})}
+function addQ(key,type,text){
+  if(U.q.some(function(m){return m.key===key}))return;
+  var q={key:key,type:type,text:text,at:0,fresh:true,tm:null};U.q.push(q);
+  // run: 대기→착수→승인 대기에서 멈춤(1탭 승인 후 완료) / rewrite: 대기→재작성→완료
+  (function adv(){
+    q.tm=setTimeout(function(){q.at++;renderUx();if(q.at<2)adv()},reduce()?0:(q.at===0?700:1100));
+  })();
+}
+function rmKey(prefix){
+  ['mem','taste','q'].forEach(function(l){U[l]=U[l].filter(function(x){var hit=x.key.indexOf(prefix)===0;if(hit&&x.tm)clearTimeout(x.tm);return !hit})});
+}
+var RXHANDLE={
+ pin:function(){
+  var m=now();
+  addMem('rx:pin:1','결정','12/1 전 확정할 것 3가지: T3 V2 어댑터 · 준호님 실행 호스트 · Telegram 봇 토큰','시간축 팩트 · '+m+' · 원문 ↩ 이 답변');
+  addMem('rx:pin:2','결정','외부 동작은 Git push·초안 PR만 승인 대상','시간축 팩트 · '+m+' · 원문 ↩ 이 답변');
+  addMem('rx:pin:3','Dossier','준호님.md 갱신 · 열린 항목 +3','Living Dossier · [[12/1 체크]]');
+ },
+ run:function(){addQ('rx:run','run','12/1 체크 3건 → 작업 카드')},
+ like:function(){addTaste('rx:like','+','[긍정] 결론 먼저 → 항목 3개 → 제외 범위 순서의 답변 구조')},
+ nope:function(){addTaste('rx:nope','-','[반려] 이 답변 → 슬롭 후보로 기록');addQ('rx:nope','rewrite','답변 재작성 요청')}
+};
+var RXMSG={pin:'기억했어요 · 메모리 3건',run:'실행 큐에 올렸어요',like:'취향 로그에 +1',nope:'반려 기록 · 재작성 시작'};
+$('#rxrow').addEventListener('click',function(e){
+  var b=e.target.closest('.rx');if(!b)return;var r=b.dataset.r,on=b.getAttribute('aria-pressed')!=='true';
+  b.setAttribute('aria-pressed',on);
+  if(on){RXHANDLE[r]();toast(RXMSG[r]);b.classList.remove('bump');void b.offsetWidth;b.classList.add('bump')}
+  else{rmKey('rx:'+r);toast('반응을 취소했어요')}
+  renderUx();
+});
+
+/* highlight bar */
+var abar=$('#abar'),ans=$('#ans'),wrap=$('#answrap'),pend=[],selT;
+function hideBar(){abar.classList.remove('show');pend=[]}
+function selInfo(){
+  var s=getSelection();if(!s||!s.rangeCount||s.isCollapsed)return null;
+  var r=s.getRangeAt(0);if(!ans.contains(r.commonAncestorContainer))return null;
+  var idx=$$('.s',ans).filter(function(n){return r.intersectsNode(n)}).map(function(n){return +n.dataset.i});
+  if(!idx.length)return null;
+  return {idx:idx,rect:r.getBoundingClientRect()};
+}
+function placeBar(info){
+  var w=wrap.getBoundingClientRect(),rc=info.rect;
+  abar.classList.add('show');
+  var bw=abar.offsetWidth,bh=abar.offsetHeight,coarse=matchMedia('(pointer:coarse)').matches;
+  var left=rc.left-w.left+rc.width/2-bw/2;left=Math.max(0,Math.min(left,w.width-bw));
+  var top=coarse?rc.bottom-w.top+10:rc.top-w.top-bh-8;
+  if(top<-bh-30)top=rc.bottom-w.top+10;
+  abar.style.left=left+'px';abar.style.top=top+'px';
+}
+document.addEventListener('selectionchange',function(){
+  clearTimeout(selT);
+  selT=setTimeout(function(){
+    var info=selInfo();
+    if(!info){if(!abar.matches(':hover'))hideBar();return}
+    pend=info.idx;placeBar(info);
+  },140);
+});
+ans.addEventListener('click',function(e){
+  var s=e.target.closest('.s');if(!s)return;var sel=getSelection();
+  if(sel.isCollapsed){sel.removeAllRanges();var r=document.createRange();r.selectNodeContents(s);sel.addRange(r)}
+});
+abar.addEventListener('mousedown',function(e){e.preventDefault()});
+abar.addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b||!pend.length)return;
+  var a=b.dataset.a,m=now(),done=0;
+  pend.forEach(function(i){
+    var key='s:'+i+':'+a;
+    if(U.marks[i]&&U.marks[i][a])return;
+    (U.marks[i]=U.marks[i]||{})[a]=true;done++;
+    var t=sentences[i];
+    if(a==='pin')addMem(key,'팩트',t,'시간축 팩트 · '+m+' · 원문 ↩ 답변 '+(i+1)+'번째 문장');
+    if(a==='taste')addTaste(key,'+','[기준 후보] "'+t+'"');
+    if(a==='run')addQ(key,'run',t);
+  });
+  toast(done?({pin:'📌 메모리에 저장했어요',taste:'✨ 취향 로그에 남겼어요',run:'⚡ 실행 큐에 올렸어요'})[a]:'이미 반영한 문장이에요');
+  getSelection().removeAllRanges();hideBar();renderUx();
+});
+document.addEventListener('scroll',function(){if(abar.classList.contains('show')){var info=selInfo();if(info)placeBar(info)}},{passive:true});
+
+/* render ux */
+var STEP_RUN=['대기','착수','승인 대기','완료'],STEP_RW=['대기','재작성','완료'];
+function setCount(el,n){if(+el.textContent===n)return;el.textContent=n}
+function renderUx(){
+  if(cur!=='ux'&&uxInit)return;uxInit=true;
+  // marks on sentences
+  $$('.s',ans).forEach(function(n){
+    var m=U.marks[n.dataset.i]||{};
+    n.classList.toggle('m-pin',!!m.pin);n.classList.toggle('m-taste',!!m.taste);n.classList.toggle('m-run',!!m.run);
+    var bd=$('.bd',n);if(bd)bd.remove();
+    var t=['pin','taste','run'].filter(function(k){return m[k]}).map(function(k){return BADGE[k]}).join('');
+    if(t){var sp=document.createElement('span');sp.className='bd';sp.textContent=t;n.appendChild(sp)}
+  });
+  // mem
+  $('#lMem').innerHTML=U.mem.length?U.mem.map(function(m){var c=m.fresh?' new':'';m.fresh=false;return '<div class="it'+c+'"><span class="k">'+m.kind+'</span>'+esc(m.text)+'<small>'+esc(m.meta)+'</small></div>'}).join(''):'<p class="empty">아직 없음. 문장을 긁거나 📌를 눌러보세요.</p>';
+  // taste
+  $('#lTaste').innerHTML=U.taste.length?'<div class="taste">'+U.taste.map(function(t){var c=t.fresh?' class="new"':'';t.fresh=false;return '<div'+c+'><span class="'+(t.sign==='+'?'p':'m')+'">'+t.sign+'</span> '+now()+' '+esc(t.text)+'</div>'}).join('')+'</div>':'<p class="empty">아직 없음. ✨ 또는 ❤️·👎를 눌러보세요.</p>';
+  // queue
+  $('#lQ').innerHTML=U.q.length?U.q.map(function(q){
+    var st=q.type==='run'?STEP_RUN:STEP_RW,c=q.fresh?' new':'';q.fresh=false;
+    var done=q.at>=st.length-1;
+    var steps=st.map(function(s,i){var k=i<q.at||(done&&i===q.at)?'done':(i===q.at?'act'+(s==='승인 대기'?' wait':''):'');return '<i class="'+k+'">'+s+'</i>'}).join('');
+    var ap=(q.type==='run'&&q.at===2)?'<div class="acts" style="margin-top:8px"><button class="btn sm ok" data-q="'+q.key+'">1탭 승인</button></div>':'';
+    return '<div class="it'+c+'"><div>'+esc(q.text)+'</div><div class="steps" style="margin-top:6px">'+steps+'</div>'+ap+'</div>';
+  }).join(''):'<p class="empty">아직 없음. ⚡를 눌러보세요.</p>';
+  setCount($('#nMem'),U.mem.length);setCount($('#nTaste'),U.taste.length);setCount($('#nQ'),U.q.length);
+  // arca reactions
+  var R=[['👀','접수']];
+  if(U.mem.length)R.push(['🧠','기억 완료']);
+  if(U.q.some(function(q){return q.at>=1}))R.push(['⚡','실행 착수']);
+  if(U.q.some(function(q){return q.type==='run'&&q.at===2}))R.push(['✋','승인 대기']);
+  if(U.q.some(function(q){return q.at>=(q.type==='run'?3:2)}))R.push(['✅','완료']);
+  var prev=U.prevAr;U.prevAr={};
+  $('#arcaR').innerHTML=R.map(function(r){U.prevAr[r[0]]=1;return '<span class="ar'+(prev[r[0]]?'':' new')+'"><em>'+r[0]+'</em>'+r[1]+'</span>'}).join('');
+}
+$('#lQ').addEventListener('click',function(e){
+  var b=e.target.closest('[data-q]');if(!b)return;
+  var q=U.q.filter(function(x){return x.key===b.dataset.q})[0];
+  if(q){q.at=3;toast('승인했어요 · 승인 키 1회 소비');renderUx()}
+});
+
+/* ---------- boot ---------- */
+function boot(){
+  var h=(location.hash||'').slice(1);
+  runCounters($('#split').parentNode);
+  setTimeout(function(){$('#split').classList.add('in')},60);
+  if(h==='flow'||h==='ux')show(h);else{moveInd();runCounters($('#v-stack'))}
+  renderUx();
+}
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(moveInd);
+boot();
+})();
+</script>
+</body>
+</html>
