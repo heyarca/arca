@@ -228,6 +228,7 @@ dependencies = [
 name = "arca-harness-http"
 version = "0.1.0"
 dependencies = [
+ "arca-core",
  "arca-harness-api",
  "async-trait",
  "axum",
@@ -239,6 +240,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+ "url",
 ]
 
 [[package]]

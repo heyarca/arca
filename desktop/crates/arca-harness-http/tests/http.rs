@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use tower::ServiceExt;
+use url::Url;
 
 const NOW: &str = "2026-11-27T00:00:00Z";
 
@@ -61,6 +62,7 @@ struct MockService {
     get_run_count: watch::Sender<usize>,
     get_run_rx: watch::Receiver<usize>,
     hold_on_call: Mutex<Option<usize>>,
+    replay_cap: Mutex<Option<u64>>,
     hold_armed_tx: watch::Sender<bool>,
     hold_armed_rx: watch::Receiver<bool>,
     hold_release_tx: watch::Sender<bool>,
@@ -85,6 +87,7 @@ impl MockService {
             get_run_count,
             get_run_rx,
             hold_on_call: Mutex::new(None),
+            replay_cap: Mutex::new(None),
             hold_armed_tx,
             hold_armed_rx,
             hold_release_tx,
@@ -225,6 +228,12 @@ impl MockService {
         self.state.lock().unwrap().get_run_error = Some(error);
     }
 
+    /// Caps every replay at sequences up to this number even when the run summary claims
+    /// more, emulating a store that cannot replay its full retained tail.
+    fn limit_replay_to(&self, sequence: u64) {
+        *self.replay_cap.lock().unwrap() = Some(sequence);
+    }
+
     fn after_calls(&self) -> Vec<Option<u64>> {
         self.after_calls.lock().unwrap().clone()
     }
@@ -348,10 +357,12 @@ impl HarnessService for MockService {
                     events: record.events.clone(),
                 }
             } else {
+                let cap = *self.replay_cap.lock().unwrap();
                 let events = record
                     .events
                     .iter()
                     .filter(|event| after.is_none_or(|cursor| event.sequence > cursor))
+                    .filter(|event| cap.is_none_or(|cap| event.sequence <= cap))
                     .cloned()
                     .collect();
                 EventsPage::Events { events }
@@ -1102,6 +1113,99 @@ async fn server_errors_redact_internal_detail() {
         !message.contains("sqlite constraint detail"),
         "message leaked detail: {message}"
     );
+}
+
+#[tokio::test]
+async fn sse_closes_without_end_when_the_replay_stalls_short_of_the_terminal_cursor() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 4);
+    service.limit_replay_to(3);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    let text = body_text(response).await;
+    let items = parse_sse(&text);
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
+    assert!(
+        items
+            .iter()
+            .all(|item| item.event.as_deref() != Some("end")),
+        "a stalled replay must not claim the terminal cursor: {text:?}"
+    );
+}
+
+// ---------- real server and client ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn harness_client_receives_every_event_and_finishes_on_a_real_server() {
+    use arca_core::harness::{HarnessClient, SecretToken, StreamItem};
+
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = app(&service);
+    let server = tokio::spawn(async move {
+        arca_harness_http::serve(listener, app).await.unwrap();
+    });
+
+    let client = HarnessClient::new(
+        Url::parse(&format!("http://{addr}")).unwrap(),
+        SecretToken::new("good"),
+    )
+    .unwrap();
+    let mut stream = client.events(RunId("run-1".into()), None);
+
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("no first item within 5s")
+        .expect("stream ended before the first item")
+        .expect("client stream errored");
+
+    // Live commits on the server while the client holds the stream open.
+    service
+        .commit(
+            "run-1",
+            RunEventKind::UserMessage {
+                text: "second".into(),
+            },
+        )
+        .await;
+    service
+        .commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+
+    let delivered = tokio::time::timeout(Duration::from_secs(5), async move {
+        let mut delivered = Vec::new();
+        match first {
+            StreamItem::Event(event) => delivered.push(event.sequence),
+            StreamItem::Snapshot { events, .. } => {
+                delivered.extend(events.iter().map(|event| event.sequence))
+            }
+        }
+        while let Some(item) = stream.next().await {
+            match item.expect("client stream errored") {
+                StreamItem::Event(event) => delivered.push(event.sequence),
+                StreamItem::Snapshot { events, .. } => {
+                    delivered.extend(events.iter().map(|event| event.sequence))
+                }
+            }
+        }
+        delivered
+    })
+    .await
+    .expect("client did not finish within 5s");
+
+    assert_eq!(delivered, vec![1, 2, 3]);
+    server.abort();
 }
 
 // ---------- loopback policy ----------

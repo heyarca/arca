@@ -125,8 +125,10 @@ async fn flush(
 /// Once the run is terminal, flushes every event up to the terminal summary's
 /// `lastEventSequence` straight from the service (notification hints are irrelevant here:
 /// commits can precede their broadcast and a receiver can be lagged or closed), then sends the
-/// final `end` event with that cursor and reports that the stream may close. A read error ends
-/// the stream without `end` because the tail cannot be guaranteed.
+/// final `end` event with that cursor and reports that the stream may close. The `end` event
+/// goes out only once the delivered cursor equals that sequence: a flush that stalls short of
+/// it, or a read error, closes the stream without `end` so the client reconnects from its
+/// cursor instead of treating a claimed cursor it never received as delivered.
 async fn reached_terminal(
     service: &Arc<dyn HarnessService>,
     user: &UserId,
@@ -148,8 +150,11 @@ async fn reached_terminal(
             return true;
         }
         if *last_sent == before {
-            break;
+            return true;
         }
+    }
+    if *last_sent != Some(target) {
+        return true;
     }
     let end = Event::default()
         .event("end")
