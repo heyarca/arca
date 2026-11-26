@@ -99,12 +99,11 @@ impl RelayStore {
         let mut state = self.lock();
         state.require_generation(expected_generation)?;
         state.reset();
-        if let (Some(persistence), Some(profile)) = (&self.persistence, &state.profile) {
-            persistence.disconnect(
-                profile,
-                state.confirmation.as_ref().unwrap_or(&Confirmation::Absent),
-            )?;
-            state.confirmation = Some(Confirmation::Absent);
+        if let (Some(persistence), Some(profile)) = (&self.persistence, state.profile.clone()) {
+            let expected = state.confirmation.clone();
+            persistence.disconnect(&profile, expected.as_ref(), |published| {
+                state.confirmation = Some(published);
+            })?;
         }
         Ok(state.generation)
     }
@@ -186,6 +185,7 @@ impl RelayStore {
             .await?;
         self.github.revision(scope, &auth.token, &repo).await?;
         let record = AttachmentRecord {
+            version: 0,
             account_login: user.login,
             account_id: user.id,
             repo_full_name: repo.full_name,
@@ -218,7 +218,7 @@ impl RelayStore {
                     record,
                     &auth.token,
                     |record| {
-                        state.confirmation = Some(Confirmation::of(Some(&record)));
+                        state.confirmation = Some(Confirmation::attached(&record));
                         state.credential = Some(record.clone());
                         publish(state, record)
                     },
