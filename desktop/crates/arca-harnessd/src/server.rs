@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arca_harness::HarnessCore;
@@ -28,6 +29,11 @@ use crate::socket::prepare_socket_path;
 /// Resolves when the daemon must stop accepting and shut down. Production wires
 /// [`shutdown_signal`]; tests inject a oneshot.
 pub type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// How long the shutdown waits for an in-flight delivery RPC and its receipt to finish.
+/// Past the deadline the claim is left for lease recovery and the same stable command id
+/// re-dispatches idempotently on the next start.
+pub const WORKER_DEADLINE: Duration = Duration::from_secs(10);
 
 /// SIGTERM or SIGINT.
 pub fn shutdown_signal() -> impl Future<Output = ()> {
@@ -68,6 +74,7 @@ pub async fn serve_t3_with(
     auth: T3Auth,
     executor: Arc<dyn ActionExecutor>,
     shutdown: ShutdownSignal,
+    deadline: Duration,
 ) -> Result<(), Error> {
     // A duplicate start must refuse before it opens and recovers the database, so the
     // socket location check runs first: a live harness on the same path stops us here.
@@ -102,15 +109,40 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
-    serve_core_on_socket(config, core, Some(orchestrator), database_lock, shutdown).await
+    serve_core_on_socket(
+        config,
+        core,
+        Some(orchestrator),
+        database_lock,
+        shutdown,
+        deadline,
+    )
+    .await
 }
 
-/// The daemon's own delivery worker, so shutdown can terminate and join it. The core's
-/// spawn_delivery_worker is detached and cannot be stopped. Polling covers the private
-/// delivery notification of the core worker.
-pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+/// The daemon's own delivery worker, so shutdown can stop and join it cooperatively: the
+/// stop flag is checked between passes, never inside one, so an in-flight RPC and its
+/// receipt transaction always finish. Polling covers the private delivery notification
+/// of the core worker.
+pub struct DeliveryWorker {
+    handle: tokio::task::JoinHandle<()>,
+    stop: Arc<AtomicBool>,
+}
+
+impl DeliveryWorker {
+    fn signal_stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> DeliveryWorker {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_for_task = Arc::clone(&stop);
+    let handle = tokio::spawn(async move {
         loop {
+            if stop_for_task.load(Ordering::Acquire) {
+                break;
+            }
             let delivered = core.deliver_pending().await.unwrap_or(0);
             if delivered == 0 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -118,25 +150,34 @@ pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> tokio::task::JoinHandle<
                 tokio::task::yield_now().await;
             }
         }
-    })
+    });
+    DeliveryWorker { handle, stop }
 }
 
-/// Drains the outbox, waits for the adapter followers to finish, and terminates the
-/// delivery worker. Runs while the caller still holds the database lock, so nothing
-/// touches the database after the lock guard drops.
+/// Stops delivery after the current pass: drains the outbox, waits for the adapter
+/// followers, and joins the worker once its in-flight RPC and receipt transaction have
+/// finished. Runs while the caller still holds the database lock. A worker whose pass
+/// exceeds the deadline is left running with its claim for lease recovery (the same
+/// stable command id re-dispatches idempotently on the next start) instead of being
+/// aborted mid-RPC.
 pub async fn stop_delivery(
     core: &Arc<HarnessCore>,
     adapter: Option<&Arc<T3Orchestrator>>,
-    worker: tokio::task::JoinHandle<()>,
+    worker: DeliveryWorker,
+    deadline: Duration,
 ) {
+    worker.signal_stop();
     let _ = core.wait_for_outbox().await;
     if let Some(adapter) = adapter
         && !adapter.wait_idle().await
     {
         eprintln!("arca-harnessd: adapter followers did not stop within the shutdown budget");
     }
-    worker.abort();
-    let _ = worker.await;
+    if tokio::time::timeout(deadline, worker.handle).await.is_err() {
+        eprintln!(
+            "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
+        );
+    }
 }
 
 /// Binds the per-user socket, starts the delivery worker, and serves the local router
@@ -158,6 +199,7 @@ pub async fn serve_core_on_socket(
     // Held for the daemon's lifetime; released when this function returns.
     database_lock: DatabaseLock,
     shutdown: ShutdownSignal,
+    deadline: Duration,
 ) -> Result<(), Error> {
     // Bind before the delivery worker exists: a bind failure leaves no task behind.
     let listener = UnixListener::bind(&config.socket_path)?;
@@ -182,7 +224,7 @@ pub async fn serve_core_on_socket(
         }
     };
     eprintln!("arca-harnessd shutting down");
-    stop_delivery(&core, adapter.as_ref(), worker).await;
+    stop_delivery(&core, adapter.as_ref(), worker, deadline).await;
     database_lock.release();
     serve_result
 }
