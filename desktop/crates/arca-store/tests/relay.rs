@@ -16,8 +16,8 @@ use arca_store::{
     MeetingList, MeetingNoteSection, MeetingRead, RelayError, RelayStore,
 };
 use support::{
-    GitHubFixture, LEGACY_UID, LOGIN, OTHER_REPO, PRIVATE_REPO, TOKEN, TOKEN_TWO, UID, attach,
-    authorize, authorize_current,
+    ForbiddenResponse, GitHubFixture, LEGACY_UID, LOGIN, OTHER_REPO, PRIVATE_REPO, TOKEN,
+    TOKEN_TWO, UID, attach, authorize, authorize_current,
 };
 use tokio::{sync::oneshot, time::advance};
 
@@ -283,6 +283,73 @@ async fn device_flow_respects_poll_intervals_slow_down_and_expiry() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn device_authorization_cannot_publish_after_polling_has_expired() {
+    let github = Arc::new(GitHubFixture::default());
+    let store = Arc::new(github.store(Some("fixture-client")));
+    let started = store
+        .start_device_flow(store.set_profile(Some("fixture-profile".into())))
+        .await
+        .unwrap();
+    let (at_user, reached_user) = oneshot::channel();
+    let (resume, paused) = oneshot::channel();
+    *github.pause_user.lock().unwrap() = Some((at_user, paused));
+    advance(Duration::from_secs(started.value.interval_seconds.into())).await;
+    let generation = started.generation;
+    let old_poll = tokio::spawn({
+        let store = store.clone();
+        async move { store.poll_device_flow(generation).await }
+    });
+    reached_user.await.unwrap();
+    advance(Duration::from_secs(started.value.expires_in_seconds.into())).await;
+    assert_eq!(
+        store.poll_device_flow(generation).await,
+        Err(RelayError::DeviceFlowExpired)
+    );
+    resume.send(()).unwrap();
+    assert_eq!(old_poll.await.unwrap(), Err(RelayError::DeviceFlowExpired));
+    assert_eq!(
+        store
+            .confirm_repository(generation, LOGIN, PRIVATE_REPO)
+            .await,
+        Err(RelayError::InvalidToken)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn rate_limit_signals_preserve_the_attachment_but_permission_denial_fences_it() {
+    let github = Arc::new(GitHubFixture::default());
+    let store = github.store(Some("fixture-client"));
+    attach(&store).await;
+    let generation = store.generation();
+    for (forbidden, retry_after_seconds) in [
+        (ForbiddenResponse::RetryAfter, Some(30)),
+        (ForbiddenResponse::Exhausted, None),
+        (ForbiddenResponse::Secondary, None),
+    ] {
+        *github.forbidden_user.lock().unwrap() = Some(forbidden);
+        assert_eq!(
+            store.list_meetings().await,
+            Err(RelayError::RateLimited {
+                retry_after_seconds
+            })
+        );
+        assert_eq!(store.generation(), generation);
+        assert_eq!(github.content_reads.load(SeqCst), 0);
+    }
+    *github.forbidden_user.lock().unwrap() = None;
+    assert!(matches!(
+        store.list_meetings().await.unwrap().value,
+        MeetingList::Ready { .. }
+    ));
+    let prior_reads = github.content_reads.load(SeqCst);
+    *github.forbidden_user.lock().unwrap() = Some(ForbiddenResponse::Permission);
+    assert_eq!(store.list_meetings().await, Err(RelayError::Forbidden));
+    assert_ne!(store.generation(), generation);
+    assert_eq!(store.list_meetings().await, Err(RelayError::NotAttached));
+    assert_eq!(github.content_reads.load(SeqCst), prior_reads);
+}
+
 #[tokio::test]
 async fn an_unconfigured_build_reports_a_refusal() {
     let github = Arc::new(GitHubFixture::default());
@@ -437,38 +504,56 @@ async fn unsupported_inner_notes_do_not_hide_the_list_or_transcript() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn missing_ref_is_not_empty_and_moved_default_branch_is_retried_once() {
+async fn missing_ref_requires_positive_empty_repository_evidence() {
     let github = Arc::new(GitHubFixture::default());
-    let store = Arc::new(github.store(Some("fixture-client")));
+    let store = github.store(Some("fixture-client"));
     attach(&store).await;
     github.branch_missing.store(true, SeqCst);
     assert_eq!(
         store.list_meetings().await,
         Err(RelayError::RevisionChanged)
     );
-    assert_eq!(github.content_reads.load(SeqCst), 0);
-    github.branch_missing.store(false, SeqCst);
-
-    let (started, reached_branch) = oneshot::channel();
-    let (resume, paused) = oneshot::channel();
-    *github.pause_branch.lock().unwrap() = Some((started, paused));
-    let read = tokio::spawn({
-        let store = store.clone();
-        async move { store.list_meetings().await }
-    });
-    reached_branch.await.unwrap();
-    github.branch_renamed.store(true, SeqCst);
-    resume.send(()).unwrap();
-    assert!(matches!(
-        read.await.unwrap().unwrap().value,
-        MeetingList::Ready { .. }
-    ));
-
+    github.ambiguous_commit_conflict.store(true, SeqCst);
+    assert_eq!(
+        store.list_meetings().await,
+        Err(RelayError::Http { status: 409 })
+    );
+    github.ambiguous_commit_conflict.store(false, SeqCst);
     github.empty_repository.store(true, SeqCst);
     assert_eq!(
         store.list_meetings().await.unwrap().value,
         MeetingList::Empty
     );
+    github.commits_denied.store(true, SeqCst);
+    assert_eq!(store.list_meetings().await, Err(RelayError::Forbidden));
+    assert_eq!(github.commit_probes.load(SeqCst), 4);
+    assert_eq!(github.content_reads.load(SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn moved_default_branch_is_retried_once_without_following_a_redirect() {
+    for redirect in [false, true] {
+        let github = Arc::new(GitHubFixture::default());
+        github.branch_redirect.store(redirect, SeqCst);
+        let store = Arc::new(github.store(Some("fixture-client")));
+        attach(&store).await;
+        let (started, reached_branch) = oneshot::channel();
+        let (resume, paused) = oneshot::channel();
+        *github.pause_branch.lock().unwrap() = Some((started, paused));
+        let read = tokio::spawn({
+            let store = store.clone();
+            async move { store.list_meetings().await }
+        });
+        reached_branch.await.unwrap();
+        github.branch_renamed.store(true, SeqCst);
+        resume.send(()).unwrap();
+        assert!(matches!(
+            read.await.unwrap().unwrap().value,
+            MeetingList::Ready { .. }
+        ));
+        assert_eq!(github.commit_probes.load(SeqCst), 0);
+        assert_eq!(github.branch_reads.load(SeqCst), 5);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -684,6 +769,85 @@ async fn delayed_mutations_cannot_modify_a_different_profiles_credentials() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stale_disconnect_cannot_delete_a_newer_confirmation_for_the_same_profile() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let first = persisted(&github, &path, &vault);
+    attach(&first).await;
+    let old_generation = first.generation();
+    let second = persisted(&github, &path, &vault);
+    second.set_profile(Some("fixture-profile".into()));
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&second).await;
+    second
+        .confirm_repository(second.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    assert_eq!(first.disconnect(old_generation), Err(RelayError::Stale));
+    assert_newer_pair_is_intact(&second, &vault).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn fresh_oauth_cannot_overwrite_a_competing_confirmation_from_present_or_absent() {
+    for previously_attached in [false, true] {
+        let github = Arc::new(GitHubFixture::default());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("attachments.json");
+        let vault = SharedVault::default();
+        let first = Arc::new(persisted(&github, &path, &vault));
+        if previously_attached {
+            attach(&first).await;
+        } else {
+            first.set_profile(Some("fixture-profile".into()));
+        }
+        authorize_current(&first).await;
+        let (at_branch, reached_branch) = oneshot::channel();
+        let (resume, paused) = oneshot::channel();
+        *github.pause_branch.lock().unwrap() = Some((at_branch, paused));
+        let pending = tokio::spawn({
+            let first = first.clone();
+            async move {
+                first
+                    .confirm_repository(first.generation(), LOGIN, PRIVATE_REPO)
+                    .await
+            }
+        });
+        reached_branch.await.unwrap();
+        let second = persisted(&github, &path, &vault);
+        second.set_profile(Some("fixture-profile".into()));
+        github.issue_second_token.store(true, SeqCst);
+        authorize_current(&second).await;
+        second
+            .confirm_repository(second.generation(), LOGIN, OTHER_REPO)
+            .await
+            .unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(pending.await.unwrap(), Err(RelayError::Stale));
+        assert_newer_pair_is_intact(&second, &vault).await;
+    }
+}
+
+async fn assert_newer_pair_is_intact(store: &RelayStore, vault: &SharedVault) {
+    let restored = store
+        .restore_connection(store.generation())
+        .await
+        .unwrap()
+        .value
+        .unwrap();
+    assert_eq!(restored.repository.full_name, OTHER_REPO);
+    assert_eq!(
+        vault
+            .entries()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [TOKEN_TWO]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn restart_recovers_only_pairs_confirmed_together_at_each_failure_point() {
     for fault in [
         FAIL_AFTER_TOKEN_STAGE,
@@ -821,7 +985,8 @@ async fn an_independent_store_disconnect_fences_the_first_store() {
     let first = Arc::new(persisted(&github, &path, &vault));
     attach(&first).await;
     let second = persisted(&github, &path, &vault);
-    second.set_profile(Some("fixture-profile".into()));
+    let generation = second.set_profile(Some("fixture-profile".into()));
+    second.restore_connection(generation).await.unwrap();
     let (started, reached_file) = oneshot::channel();
     let (resume, paused) = oneshot::channel();
     *github.pause_file.lock().unwrap() = Some((started, paused));
