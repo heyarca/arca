@@ -10,6 +10,9 @@ use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::executor::ActionExecutor;
 use arca_harness::policy::ProjectPolicy;
+use std::future::Future;
+use std::pin::Pin;
+
 use arca_harness_api::{HarnessService, ProjectId, ServiceIdentity, UserId};
 use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
@@ -22,6 +25,41 @@ use crate::lock::DatabaseLock;
 use crate::policy::ConfigProjectPolicy;
 use crate::socket::prepare_socket_path;
 
+/// Resolves when the daemon must stop accepting and shut down. Production wires
+/// [`shutdown_signal`]; tests inject a oneshot.
+pub type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// SIGTERM or SIGINT.
+pub fn shutdown_signal() -> impl Future<Output = ()> {
+    #[cfg(unix)]
+    fn terminate() -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async {
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(mut stream) => {
+                    stream.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn terminate() -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(std::future::pending())
+    }
+
+    let terminate = terminate();
+    async move {
+        let interrupt = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        tokio::select! {
+            _ = terminate => {},
+            _ = interrupt => {},
+        }
+    }
+}
+
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
 /// attach the adapter to the core, prepare the per-user Unix socket location, and serve
 /// until shutdown.
@@ -29,6 +67,7 @@ pub async fn serve_t3_with(
     config: DaemonConfig,
     auth: T3Auth,
     executor: Arc<dyn ActionExecutor>,
+    shutdown: ShutdownSignal,
 ) -> Result<(), Error> {
     // A duplicate start must refuse before it opens and recovers the database, so the
     // socket location check runs first: a live harness on the same path stops us here.
@@ -63,7 +102,7 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
-    serve_core_on_socket(config, core, Some(orchestrator), database_lock).await
+    serve_core_on_socket(config, core, Some(orchestrator), database_lock, shutdown).await
 }
 
 /// The daemon's own delivery worker, so shutdown can terminate and join it. The core's
@@ -106,12 +145,19 @@ pub async fn stop_delivery(
 /// awaited, and the delivery worker is terminated before this function returns and the
 /// lock guard drops. Exposed for hosts that hold the core handle (for an adapter that
 /// attaches before serving, and for tests).
+/// Binds the per-user socket, starts the delivery worker, and serves the local router
+/// with the service identity until the shutdown signal resolves. The serving future owns
+/// the shutdown path and the database lock: it is awaited to completion, never dropped.
+/// When the signal fires, the socket stops accepting, the outbox is drained, the adapter
+/// followers are awaited, and the delivery worker is terminated while the lock is still
+/// held; the lock guard drops only when this function returns.
 pub async fn serve_core_on_socket(
     config: DaemonConfig,
     core: Arc<HarnessCore>,
     adapter: Option<Arc<T3Orchestrator>>,
     // Held for the daemon's lifetime; released when this function returns.
     database_lock: DatabaseLock,
+    shutdown: ShutdownSignal,
 ) -> Result<(), Error> {
     // Bind before the delivery worker exists: a bind failure leaves no task behind.
     let listener = UnixListener::bind(&config.socket_path)?;
@@ -125,11 +171,20 @@ pub async fn serve_core_on_socket(
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
     };
-    let served = serve_unix(listener, local_router(service, identity)).await;
+    let serve_result = tokio::select! {
+        served = serve_unix(listener, local_router(service, identity)) => {
+            // The accept loop failed on its own; shut down and report the error.
+            served.map_err(Error::from)
+        }
+        _ = shutdown => {
+            eprintln!("arca-harnessd shutdown signal received");
+            Ok(())
+        }
+    };
     eprintln!("arca-harnessd shutting down");
     stop_delivery(&core, adapter.as_ref(), worker).await;
-    drop(database_lock);
-    Ok(served?)
+    database_lock.release();
+    serve_result
 }
 
 pub fn build_project_map(config: &DaemonConfig) -> Result<ProjectMap, Error> {
