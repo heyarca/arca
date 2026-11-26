@@ -2,7 +2,10 @@ use arca_core::secrets::SecretStore;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-use crate::{AttachmentRecord, AttachmentStore, AttachmentTransaction, CredentialSlot, RelayError};
+use crate::{
+    AttachmentEntry, AttachmentRecord, AttachmentStore, AttachmentTransaction, CredentialSlot,
+    RelayError,
+};
 
 pub(crate) struct Persistence {
     pub(crate) secrets: Box<dyn SecretStore>,
@@ -13,24 +16,32 @@ pub(crate) struct Persistence {
 pub(crate) enum Confirmation {
     #[default]
     Absent,
+    Disconnected(u64),
     Confirmed {
+        version: u64,
         id: String,
         fingerprint: String,
     },
 }
 
 impl Confirmation {
-    pub(crate) fn of(record: Option<&AttachmentRecord>) -> Self {
-        match record {
-            Some(record) => Self::Confirmed {
-                id: record.confirmation_id.clone(),
-                fingerprint: record.credential_fingerprint.clone(),
-            },
+    fn of(entry: Option<&AttachmentEntry>) -> Self {
+        match entry {
+            Some(AttachmentEntry::Attached(record)) => Self::attached(record),
+            Some(AttachmentEntry::Disconnected { version, .. }) => Self::Disconnected(*version),
             None => Self::Absent,
         }
     }
 
-    fn require(&self, current: Option<&AttachmentRecord>) -> Result<(), RelayError> {
+    pub(crate) fn attached(record: &AttachmentRecord) -> Self {
+        Self::Confirmed {
+            version: record.version,
+            id: record.confirmation_id.clone(),
+            fingerprint: record.credential_fingerprint.clone(),
+        }
+    }
+
+    fn require(&self, current: Option<&AttachmentEntry>) -> Result<(), RelayError> {
         if self != &Self::of(current) {
             return Err(RelayError::Stale);
         }
@@ -50,16 +61,28 @@ impl Persistence {
     }
 
     pub(crate) fn restore(&self, profile: &str) -> Result<Restored, RelayError> {
-        let attachment = self.attachments.lock()?;
-        let record = attachment.load(profile)?;
-        let confirmation = Confirmation::of(record.as_ref());
-        // Orphan cleanup is based on the record read under this same lock.
-        let binding = match record {
+        let mut attachment = self.attachments.lock()?;
+        let entry = attachment.load(profile)?;
+        let confirmation = Confirmation::of(entry.as_ref());
+        let binding = match entry {
             None => self.delete_both(profile).map(|()| None),
-            Some(record) => self.token(profile, &record).and_then(|token| {
-                self.delete(profile, record.credential_slot.other())?;
-                Ok(Some((record, token)))
-            }),
+            Some(AttachmentEntry::Disconnected {
+                version,
+                cleanup_pending,
+            }) => {
+                if cleanup_pending {
+                    self.finish_disconnect(&mut *attachment, profile, version)
+                        .map(|()| None)
+                } else {
+                    self.delete_both(profile).map(|()| None)
+                }
+            }
+            Some(AttachmentEntry::Attached(record)) => {
+                self.token(profile, &record).and_then(|token| {
+                    self.delete(profile, record.credential_slot.other())?;
+                    Ok(Some((record, token)))
+                })
+            }
         };
         Ok(Restored {
             confirmation,
@@ -101,14 +124,15 @@ impl Persistence {
         if let Some(credential) = credential {
             self.token(profile, credential)?;
         }
-        if let Some(previous) = previous {
+        record.version = next_version(previous.as_ref())?;
+        if let Some(AttachmentEntry::Attached(previous)) = previous {
             record.credential_slot = previous.credential_slot.other();
         }
         // Keep the committed slot untouched until its replacement is durable.
         self.secrets
             .set(&secret_key(profile, record.credential_slot), token)
             .map_err(|_| RelayError::Persistence)?;
-        attachment.save(profile, &record)?;
+        attachment.save(profile, &AttachmentEntry::Attached(record.clone()))?;
         self.delete(profile, record.credential_slot.other())?;
         Ok(publish(record))
     }
@@ -116,16 +140,57 @@ impl Persistence {
     pub(crate) fn disconnect(
         &self,
         profile: &str,
-        expected: &Confirmation,
+        expected: Option<&Confirmation>,
+        publish: impl FnOnce(Confirmation),
     ) -> Result<(), RelayError> {
         let mut attachment = self.attachments.lock()?;
         let current = attachment.load(profile)?;
-        expected.require(current.as_ref())?;
-        if current.is_none() {
-            return Ok(());
+        if let Some(expected) = expected {
+            expected.require(current.as_ref())?;
+        } else if matches!(current, Some(AttachmentEntry::Attached(_))) {
+            return Err(RelayError::Stale);
         }
-        attachment.delete(profile)?;
-        self.delete_both(profile)
+        match current.as_ref() {
+            None => publish(Confirmation::Absent),
+            Some(AttachmentEntry::Disconnected {
+                version,
+                cleanup_pending,
+            }) => {
+                publish(Confirmation::Disconnected(*version));
+                if *cleanup_pending {
+                    self.finish_disconnect(&mut *attachment, profile, *version)?;
+                }
+            }
+            Some(AttachmentEntry::Attached(_)) => {
+                let version = next_version(current.as_ref())?;
+                attachment.save(
+                    profile,
+                    &AttachmentEntry::Disconnected {
+                        version,
+                        cleanup_pending: true,
+                    },
+                )?;
+                publish(Confirmation::Disconnected(version));
+                self.finish_disconnect(&mut *attachment, profile, version)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_disconnect(
+        &self,
+        attachment: &mut dyn AttachmentTransaction,
+        profile: &str,
+        version: u64,
+    ) -> Result<(), RelayError> {
+        self.delete_both(profile)?;
+        attachment.save(
+            profile,
+            &AttachmentEntry::Disconnected {
+                version,
+                cleanup_pending: false,
+            },
+        )
     }
 
     fn delete_both(&self, profile: &str) -> Result<(), RelayError> {
@@ -140,7 +205,9 @@ impl Persistence {
         profile: &str,
         expected: &AttachmentRecord,
     ) -> Result<(), RelayError> {
-        let record = attachment.load(profile)?.ok_or(RelayError::InvalidToken)?;
+        let Some(AttachmentEntry::Attached(record)) = attachment.load(profile)? else {
+            return Err(RelayError::InvalidToken);
+        };
         if record != *expected {
             return Err(RelayError::Stale);
         }
@@ -162,6 +229,13 @@ impl Persistence {
             .delete(&secret_key(profile, slot))
             .map_err(|_| RelayError::Persistence)
     }
+}
+
+fn next_version(current: Option<&AttachmentEntry>) -> Result<u64, RelayError> {
+    current
+        .map_or(0, AttachmentEntry::version)
+        .checked_add(1)
+        .ok_or(RelayError::Persistence)
 }
 
 pub(crate) fn fingerprint(token: &str) -> String {
