@@ -61,20 +61,20 @@ Four Rust crates to start. The full tree, the toolchain pins and the four root-f
 
 ## Phases
 
-Sizes are estimates in person-weeks with agent help. They are not measurements and not dates. Phases are ordered by gates, not by calendar.
+Phases are ordered by gates, not by calendar.
 
-| Phase | Goal | Exit gate (short) | Estimate |
-| --- | --- | --- | --- |
-| P0 | Scaffold `desktop/` and a composer test harness | Gates cover only what P0 builds (bindings or the contract-test fallback, app launch through WebDriver, release checks that fail on a deliberate leak, the unmodified Swift `MarkdownTests` scheme); Korean IME checklist passes or the owner approves button-only send; first footprint and start-time numbers recorded; root web build unchanged | 1–2 |
-| P1 | Read-only shell with Markdown parity | Browser sign-in with no server change works beside the Swift app; read-only repo attach reads meetings, sends no request other than `GET` or `HEAD` to GitHub outside device authorization, and makes zero content reads for a wrong account, public repo or revoked token; Markdown golden files match the unmodified Swift parser | 3–5 |
-| P2 | Chat send, Harness v3 client, tasks and workflow UI | Desktop contract tests on synthetic fixtures; chat success, 401 and 429; atomic stale-tag rejection for hashline; live isolation and fault checks run by the Harness host owner | 4–6 |
-| P3 | macOS recording (P3a), then cloud transcription and notes (P3b) | P3a: recording works with the network off; signed, notarized and stapled build; fresh permission prompts. P3b: no cloud upload before opt-in; on-device transcript offline without a grant (if on-device Speech is selected in D5); cloud transcription and cloud summary tested separately | 5–8 |
-| P4 | Device data, sync, import, brain replica, connectors | Full export manifest with field, relationship and checksum equality; a signed Swift build with a reverse importer before any handoff; mutually exclusive writer ownership tested across crashes; rollback rehearsed after new data; team data online only | 8–12 |
-| P5 | Windows | Clean-machine install, WASAPI loopback, WebView2 IME checklist, signed installer | 4–7 |
-| P6 | Cutover; retire the Swift macOS target | Every in-scope checklist line points to a passed gate; updater and rollback rehearsed on the release candidate; then the Swift Mac release is withdrawn | 2–4 |
-| P7 | Optional: iOS uses the Rust core through UniFFI | Decided after P4; not sized | — |
+| Phase | Goal | Exit gate (short) |
+| --- | --- | --- |
+| P0 | Scaffold `desktop/` and a composer test harness | Gates cover only what P0 builds (bindings or the contract-test fallback, app launch through WebDriver, release checks that fail on a deliberate leak, the unmodified Swift `MarkdownTests` scheme); Korean IME checklist passes or the owner approves button-only send; first footprint and start-time numbers recorded; root web build unchanged |
+| P1 | Read-only shell with Markdown parity | Browser sign-in with no server change works beside the Swift app; read-only repo attach reads meetings, sends no request other than `GET` or `HEAD` to GitHub outside device authorization, and makes zero content reads for a wrong account, public repo or revoked token; Markdown golden files match the unmodified Swift parser |
+| P2 | Chat send, Harness v3 client, tasks and workflow UI | Desktop contract tests on synthetic fixtures; chat success, 401 and 429; atomic stale-tag rejection for hashline; live isolation and fault checks run by the Harness host owner |
+| P3 | macOS recording (P3a), then cloud transcription and notes (P3b) | P3a: recording works with the network off; signed, notarized and stapled build; fresh permission prompts. P3b: no cloud upload before opt-in; on-device transcript offline without a grant (if on-device Speech is selected in D5); cloud transcription and cloud summary tested separately |
+| P4 | Device data, sync, import, brain replica, connectors | Full export manifest with field, relationship and checksum equality; a signed Swift build with a reverse importer before any handoff; mutually exclusive writer ownership tested across crashes; rollback rehearsed after new data; team data online only |
+| P5 | Windows | Clean-machine install, WASAPI loopback, WebView2 IME checklist, signed installer |
+| P6 | Cutover; retire the Swift macOS target | Every in-scope checklist line points to a passed gate; updater and rollback rehearsed on the release candidate; then the Swift Mac release is withdrawn |
+| P7 | Optional: iOS uses the Rust core through UniFFI | Decided after P4 |
 
-P0 through P6 add up to 27–44 person-weeks, assuming the deferred list in the plan's §1. Details, dependencies and risks per phase: [porting-plan.md §4](./porting-plan.md#4-phases-and-gates).
+Details, dependencies and risks per phase: [porting-plan.md §4](./porting-plan.md#4-phases-and-gates).
 
 ## Decisions needed
 
@@ -90,7 +90,7 @@ The owner and Minsung decide these. Options and a recommendation for each are in
 8. Distribution: Developer ID with the Tauri updater is recommended, with the Mac App Store as a non-goal. A reversal must come before the first signing gate (P3a).
 9. Provisional performance ceilings for the P1 gate.
 10. T3 Orchestrator V2 packaging after P6. Through P6 it stays a separate process.
-11. The scope of the first cutover, confirmed at P0 because the estimates depend on it.
+11. The scope of the first cutover, confirmed at P0.
 12. **For Minsung to accept, as one item:** three additions to the Swift Mac app in one signed build before any writer handoff: the export command, the importer for the reverse export, and the writer-handoff state. Without them there is no tested way back.
 
 ## Reading order
@@ -105,12 +105,12 @@ The owner and Minsung decide these. Options and a recommendation for each are in
 
 ## Replication Appendix
 
-This file adds no measurement of its own. Each number in the tables above is copied from the linked section, and that document's appendix holds the commands, the raw-output location and the limits. The phase estimates and the facts first stated in the plan (Apple API availability, crate versions and released sources, WebDriver support, Markdown line and test counts) are reproduced from the appendix of [porting-plan.md](./porting-plan.md#replication-appendix).
+This file adds no measurement of its own. Each number in the tables above is copied from the linked section, and that document's appendix holds the commands, the raw-output location and the limits. The facts first stated in the plan (Apple API availability, crate versions and released sources, WebDriver support, Markdown line and test counts) are reproduced from the appendix of [porting-plan.md](./porting-plan.md#replication-appendix).
 
 **Access required:** read access to this repository at `553394c8`. **Snapshot date:** 2026-11-27 KST.
 
 - **Signal definitions:** unchanged from the source documents. Memory means summed `phys_footprint`, not RSS. Bundle size means `du -sk` allocated blocks. **Outcome sensitivity:** quoting RSS instead of physical footprint would move the minimal Tauri figure from 64.05 MiB to 174.22 MiB.
 - **Verbatim queries:** none run for this file. To check a row, open the linked section and its appendix.
-- **Derivation:** `P0..P6 total = (1+3+4+5+8+4+2) .. (2+5+6+8+12+7+4) = 27 .. 44` person-weeks. Claim-check counts are a tally of the bold verdict in each row of the research.md claim table; "Unverifiable as a production range" counts as unverifiable. Re-tally if that table changes.
+- **Derivation:** claim-check counts are a tally of the bold verdict in each row of the research.md claim table; "Unverifiable as a production range" counts as unverifiable. Re-tally if that table changes.
 - **Rebuild command:** none; this Markdown is the source of record. Check links with the anchor script described in the porting-plan appendix, and whitespace with `git diff --no-index --check /dev/null docs/rust-rewrite/README.md`.
 - **Drift and limits:** the table goes stale when a source document changes. No Tauri-based Arca desktop build exists, so every product-level number for it is Unverified.

@@ -11,40 +11,6 @@
  "hark_bundle_mib": 51.92,
  "tauri_min_bundle_mib": 9.76,
  "proposed_bundle_ceiling_mib": 60,
- "phase_estimates_pw": {
-  "P0": [
-   1,
-   2
-  ],
-  "P1": [
-   3,
-   5
-  ],
-  "P2": [
-   4,
-   6
-  ],
-  "P3": [
-   5,
-   8
-  ],
-  "P4": [
-   8,
-   12
-  ],
-  "P5": [
-   4,
-   7
-  ],
-  "P6": [
-   2,
-   4
-  ]
- },
- "phase_total_pw": [
-  27,
-  44
- ],
  "claim_check_verdicts": {
   "Supported": 5,
   "Not supported": 5,

@@ -1,6 +1,6 @@
 # Porting plan: Rust core + Tauri v2 desktop
 
-**Status: plan only. Nothing is ported.** The plan has eight phases with exit gates, starts with four Rust crates, and estimates 27–44 person-weeks with agent help for phases P0–P6. Four facts shape it. The meeting library and chat history are in local SwiftData and a GitHub relay, not behind the Next.js server. `SpeechAnalyzer` is a Swift-only API. Harness v3 must keep serving iOS and Telegram when the desktop window is closed. The Swift Mac app keeps syncing on its own timer, so a data handoff needs a rule that both apps follow.
+**Status: plan only. Nothing is ported.** The plan has eight phases with exit gates, and starts with four Rust crates. Four facts shape it. The meeting library and chat history are in local SwiftData and a GitHub relay, not behind the Next.js server. `SpeechAnalyzer` is a Swift-only API. Harness v3 must keep serving iOS and Telegram when the desktop window is closed. The Swift Mac app keeps syncing on its own timer, so a data handoff needs a rule that both apps follow.
 
 Baseline: `heyarca/arca-app` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`. Evidence cutoff: 2026-11-27 KST. Inputs: [current-app.md](./current-app.md), [research.md](./research.md), [reference-apps.md](./reference-apps.md), [t3.md](./t3.md) and [`docs/architecture/v3/`](../architecture/v3/README.md) from PR #82. This document links to those sections instead of repeating them. Paths without a prefix are relative to the repo root; `V/` and `F/` are the short forms used in current-app.md (`apps/arca/Packages/ArcaVoiceKit/Sources/` and `apps/arca/ArcaVoice/Features/`).
 
@@ -21,7 +21,7 @@ Non-goals:
 - No Mac App Store build, unless the owner reverses this before the first signing gate in P3 (D8).
 - No Harness v3 or authoritative brain database inside the desktop window or tray process (§2.1). No offline copy of team or restricted brain data through P6 (§2.2).
 - No native deep-link sign-in in P1. It needs a change to two server routes and its own deploy (§4, P1).
-- Deferred from the first cutover (the owner confirms at P0, D11; the estimates assume this list): CallLab, Arca Max, the browser agent, DayLog, Growth, Vitals and Zone UI ("defer/drop" in the [porting map](./current-app.md#porting-map)); connectors other than the two in P4; summary e-mail sending, ambient auto-brief and crash-note sync. The notch and floating companion windows are a native-bridge row in the porting map, not a dropped one: they are built after P6 only if D11 keeps them, and ordinary windows come first.
+- Deferred from the first cutover (the owner confirms at P0, D11): CallLab, Arca Max, the browser agent, DayLog, Growth, Vitals and Zone UI ("defer/drop" in the [porting map](./current-app.md#porting-map)); connectors other than the two in P4; summary e-mail sending, ambient auto-brief and crash-note sync. The notch and floating companion windows are a native-bridge row in the porting map, not a dropped one: they are built after P6 only if D11 keeps them, and ordinary windows come first.
 
 ## 2. Target architecture
 
@@ -228,7 +228,7 @@ The tag in brackets is the first phase in which a block exists; a phase gate run
 
 ## 4. Phases and gates
 
-Sizes are **estimates** in person-weeks for one engineer working with coding agents. They are judgement, not measurements, and they are not dates. They assume the deferred list in §1. A phase starts when its dependencies have passed their gates. The only calendar dates in this plan are the ones PR #82 set.
+A phase starts when its dependencies have passed their gates. The only calendar dates in this plan are the ones PR #82 set.
 
 The suggested order was kept, with these changes that the evidence forced:
 
@@ -255,7 +255,6 @@ The suggested order was kept, with these changes that the evidence forced:
 | Exit gate | (1) The §3.4 blocks marked P0 pass: web (unchanged), Rust, UI, bindings, the instrumented launch test, the release checks, and the unmodified Swift `MarkdownTests` scheme. `tsc --listFiles` at the root shows no `desktop/` path. (2) The bindings step rewrites `bindings.ts` and the diff is empty; a deliberate signature change makes it fail. If tauri-specta cannot be used, the §2.3 contract tests are the gate instead, with the same deliberate-failure check. (3) One WebdriverIO test launches the instrumented build on macOS and reads the window. The release checks pass on the uninstrumented bundle, and the deliberate leak test fails as required (§3.4). (4) The [manual Korean input checklist](./research.md#manual-korean-input-release-checklist) is run on the packaged app on macOS 26.2. The result is a full pass, or the degraded mode in §5 with the owner's written approval. (5) Empty-profile idle footprint, bundle size, cold start and warm start are recorded (§5). (6) A commit that only touches `desktop/` is checked against the Vercel project. |
 | Dependencies | D1, D6, D7, D11. None on the Harness dogfood. No signing credentials: the bundle is ad-hoc signed and stays on the build Mac. |
 | Risks | tauri-specta RC does not build with Tauri 2.12.7. The embedded WebDriver plugin does not work as documented. |
-| Estimate | 1–2 person-weeks. |
 
 ### P1: Read-only shell and Markdown parity
 
@@ -271,7 +270,6 @@ The suggested order was kept, with these changes that the evidence forced:
 | Dependencies | P0. D1. The GitHub App client ID as build configuration. |
 | Risks | Accounts that never paired a repo see an empty library until P4. The `flow=device` page is a web onboarding page, so the user returns to the app by hand. |
 | Later option | Native deep-link sign-in. It needs a new flow value in `app/api/arca/auth/google/route.ts:47` and a scheme mapping in `app/api/arca/auth/google/callback/route.ts:30`, shipped as its own web PR with its own deploy and rollback, and a test with both apps installed. The owner schedules it; no phase depends on it. |
-| Estimate | 3–5 person-weeks. |
 
 ### P2: Chat send, Harness v3 client, tasks and workflow UI
 
@@ -284,7 +282,6 @@ The suggested order was kept, with these changes that the evidence forced:
 | Exit gate, host-owned | Run by the Harness host owner on the live services, with the result attached: every row of the [pilot acceptance table](./t3.md#pilot-acceptance-evidence), including distinct macOS users or hosts per runner and a non-desktop client that keeps its stream when the desktop quits. The desktop then adds one live check: a run started on the desktop is reopened on iOS and Telegram with the same run ID, and a guessed run ID of the other user is refused. |
 | Dependencies | P1. The Harness v3 API after the 12/1 dogfood; Minsung states the contract version. |
 | Risks | The API changes during 12/2–12/15. The Harness is reachable only over the tailnet (`docs/architecture/v3/ARCHITECTURE.md:90–92`). Gesture and relationship routes (`docs/architecture/v3/README.md:55–60`) come with P4. |
-| Estimate | 4–6 person-weeks. |
 
 ### P3: macOS recording, transcription, meeting notes
 
@@ -298,8 +295,7 @@ Two parts with separate gates. P3a can start after P0, in parallel with P1 and P
 | P3a exit gate | (1) Rust tests replay PCM fixtures through the state machine: start, pause, device change, crash mid-write, recovery. (2) Record, stop, recover and play back all work with the network turned off, and a transport double fails the test on any outbound request. (3) The build is Developer ID signed, notarized and stapled: `codesign --verify --deep --strict`, `spctl -a -t exec -vv` and `xcrun stapler validate` all pass on a second Mac, and `check:release` passes on this signed bundle. (4) On that build: fresh prompts for microphone and system audio show the right text; denial and later grant both work; the secret store works. (5) Manual matrix: default input change, headphones in and out, sleep and wake, 60 minutes continuous, system audio from a meeting app. (6) No audio sample crosses IPC: the channel payload type has no byte buffer. (7) Footprint while recording is recorded. |
 | P3b exit gate | (1) Without enrolment and consent the client starts no cloud upload (a transport double fails the test on one), and the recording is kept. This is client policy; the server would accept a device token. (2) If D5 includes on-device Speech: a synthetic audio file gives a transcript with the network off and no grant, on macOS 26 and on the D4 floor. A permission prompt alone does not pass this item. (3) After opt-in, cloud transcription succeeds on a synthetic file; the same file is transcribed in the Swift app and differences are listed. (4) Cloud summary is its own opt-in action with its own success test; a transcript does not pass it. (5) 401 leads to the enrol prompt; 429 or quota leaves the job pending and retries later without a duplicate upload; an oversized clip is split, not dropped. |
 | Dependencies | P3a: P0, D4, D8, a Developer ID certificate and notary credentials. P3b: P1, D5. |
-| Risks | The tap needs main-thread and aggregate-device handling that the Swift code already solved; port its behaviour, not only its calls. Hardened runtime blocks an unsigned helper. Mic and loopback clocks drift. |
-| Estimate | 5–8 person-weeks. The largest unknown in the plan. |
+| Risks | The tap needs main-thread and aggregate-device handling that the Swift code already solved; port its behaviour, not only its calls. Hardened runtime blocks an unsigned helper. Mic and loopback clocks drift. P3 is the largest unknown in the plan. |
 
 ### P4: Device data, sync, import, brain replica, connectors
 
@@ -314,7 +310,6 @@ Two parts with separate gates. P3a can start after P0, in parallel with P1 and P
 | Brain replica gate | (10) FTS5 trigram and `vec0` checks from §2.7 pass in the shipped SQLite build. (11) Personal replica tests: restart from a saved cursor, snapshot on a pruned cursor, an offline edit that conflicts on reconnect. (12) Team and restricted data: every read goes to the host and is authorized there; a request for another collection is denied; with the network off or access revoked the app shows nothing from that collection, and the app data directory holds no row or file from it. (13) Offline team data is not part of P0–P6. It needs its own later gate on real devices with PR #82's rules: a read lease of at most 24 hours, cache and key purge on reconnect, and no raw text, recordings or restricted documents offline (`docs/architecture/v3/MEMORY-ENGINE.md:22`). (14) Living Dossier read p95 is below the 50 ms target in `docs/architecture/v3/MEMORY-ENGINE.md:5` on the agreed fixture, or the owner and Minsung change the target in writing. |
 | Dependencies | P1, P2 for chats. D2, D3 and D12. PR #82 brain migration stages 0–1 (`docs/architecture/v3/MEMORY-ENGINE.md:341–342`); the brain write cutover (stage 3, line 344) is a separate event with its own gate and is not combined with the relay handoff. The 12/2–12/15 Swift work is finished. |
 | Risks | Fields lost while counts match. Two desktop apps pushing `tasks.json`. Local-only data created after the handoff. The installed SwiftData store path is **Unverified** ([current-app.md](./current-app.md#drift-limits-and-known-gaps)); the export route avoids reading it. |
-| Estimate | 8–12 person-weeks. |
 
 ### P5: Windows
 
@@ -325,7 +320,6 @@ Two parts with separate gates. P3a can start after P0, in parallel with P1 and P
 | Exit gate | (1) Install on a clean Windows 11 machine, with and without WebView2 present. (2) The Korean checklist in WebView2 with the Microsoft Korean IME: full pass, or the approved degraded mode. (3) The P3a matrix, adapted: endpoint change, unplug, sleep and resume, network off. (4) Signed installer verified on a second machine. (5) Rust tests pass on `x86_64-pc-windows-msvc`. (6) Footprint and bundle size recorded. |
 | Dependencies | P3 for the audio contract, P4 for data. A Windows test machine and a code-signing certificate; neither is available on the planning Mac. |
 | Risks | No Windows measurement of any kind exists yet ([research.md](./research.md#open-questions)). No Apple Speech. Candidate-window placement bugs in WebView2 ([research.md](./research.md#what-the-engine-gives-us-and-what-it-does-not)). |
-| Estimate | 4–7 person-weeks. |
 
 ### P6: Cutover and retirement of the Swift macOS target
 
@@ -336,7 +330,6 @@ Two parts with separate gates. P3a can start after P0, in parallel with P1 and P
 | Exit gate | (1) Every in-scope checklist line points to a passed phase gate; sign-off covers the deferred lines only as "accepted as missing". The owner and Minsung sign after one week of daily use by both. (2) Update from version N to N+1 through the updater on the signed channel, and a manual return to N with data intact. (3) The P4 rollback rehearsal is repeated on the release candidate against the D12 Swift build. Only after it passes is that Swift Mac build withdrawn. (4) Performance ceilings from D9 are met on the release build. (5) VoiceOver pass on chat, library and recording. (6) Licence notices for bundled Rust and npm dependencies are generated and shipped. (7) iOS and watchOS build and sync as before. |
 | Dependencies | P2, P3, P4. P5 is not required. |
 | Risks | Deferred features turn out to be in daily use. Users must grant every permission again. |
-| Estimate | 2–4 person-weeks. |
 
 ### P7 (optional): iOS uses the Rust core through UniFFI
 
@@ -417,8 +410,8 @@ The owner and Minsung decide. Each row has a recommendation; none is decided her
 | D8 | Distribution channel | (a) Developer ID, notarization, stapling, Tauri updater; NSIS installer on Windows. (b) Mac App Store. | (a), with the Mac App Store as a non-goal (§1). The app is not sandboxed today, and process taps, worktrees and helper processes are an App Sandbox review risk ([research.md](./research.md#tauri-v2)). A reversal must come before the P3a signing gate, because that gate validates one channel. | P3a |
 | D9 | Provisional performance ceilings | Accept §5 (200 MiB empty-profile idle, 60 MiB bundle, start times set from P0, 10% rule), change them, or wait for P1 numbers. | Accept as provisional and revisit at the P1 gate with real numbers. | P1 |
 | D10 | T3 Orchestrator V2 packaging | A: separate process. B: bundled Tauri sidecar. C: Rust talks to `codex app-server` directly ([t3.md](./t3.md#compare-the-boundaries)). | A through P6. B is considered after P6. C is a separate prototype track that gates no phase. | P2 |
-| D11 | Scope of the first cutover | Confirm the deferred list in §1, name the one Composio toolkit for P4, and say whether the notch and floating windows are wanted after P6. A server comment names "ARCA for Teams (Electron)" (`app/api/arca/auth/google/route.ts:44–45`); its source is not in this repo and its state is **Unverified**. | Keep the deferred list; the estimates in §4 assume it. Treat ARCA for Teams as out of scope. | P0 |
-| D12 | Three additions to the Swift Mac app, in one signed build before any writer handoff | The export command, the reverse importer (or a separately tested Swift restore utility) and the writer-handoff state. (a) Accept all three. (b) Accept none: then there is no tested way back, and P6 must not proceed under this plan. | (a). This is the only Swift work the plan asks of the Swift code owner, and it is one item: without the importer the retained Swift release cannot read data created after the handoff. Minsung's acceptance is needed before P4 is sized as final. | P4 |
+| D11 | Scope of the first cutover | Confirm the deferred list in §1, name the one Composio toolkit for P4, and say whether the notch and floating windows are wanted after P6. A server comment names "ARCA for Teams (Electron)" (`app/api/arca/auth/google/route.ts:44–45`); its source is not in this repo and its state is **Unverified**. | Keep the deferred list. Treat ARCA for Teams as out of scope. | P0 |
+| D12 | Three additions to the Swift Mac app, in one signed build before any writer handoff | The export command, the reverse importer (or a separately tested Swift restore utility) and the writer-handoff state. (a) Accept all three. (b) Accept none: then there is no tested way back, and P6 must not proceed under this plan. | (a). This is the only Swift work the plan asks of the Swift code owner, and it is one item: without the importer the retained Swift release cannot read data created after the handoff. Minsung's acceptance is needed before P4. | P4 |
 
 ## 8. T3 Code
 
@@ -462,10 +455,9 @@ Raw outputs and scripts: [`evidence/plan/`](./evidence/plan/README.md). The down
 | Apple API language and OS availability | `interfaceLanguage` variants and `metadata.platforms[].introducedAt` in the documentation JSON behind each Apple page | The same data the documentation site renders. "Swift-only" means the page has no Objective-C variant. |
 | WebDriver support on macOS | Text of the Tauri WebDriver page, with its "Last updated" date | Documentation statement; not executed. |
 | Hangul coverage of the UI font | Count of code points in U+AC00–U+D7A3 in each bundled TTF's best `cmap` | Direct read of the font files at the baseline. |
-| Markdown rule size; verifier feasibility | Physical line count of the parser file; count of `func test…(` in the test file; one `swiftc` build of the unmodified parser with a small `@main` driver | Size of the parity task, and proof that the parser compiles outside Xcode. Not an effort measure. |
-| Phase size | Person-weeks, judgement | No velocity data exists. Do not quote as a schedule. |
+| Markdown rule size; verifier feasibility | Physical line count of the parser file; count of `func test…(` in the test file; one `swiftc` build of the unmodified parser with a small `@main` driver | Scope of the parity task, and proof that the parser compiles outside Xcode. |
 
-**Outcome sensitivity:** reading "latest stable" alone would report tauri-specta 1.0.2 and hide that the Tauri v2 line is a release candidate. Using the Tauri manual-driver page instead of the WebdriverIO service page would give "macOS not supported". Changing any phase range changes the 27–44 total. Re-fetching "latest" after the cutoff can return newer versions; compare against `registry-snapshot.tsv`, or keep only versions whose publication time is before the cutoff.
+**Outcome sensitivity:** reading "latest stable" alone would report tauri-specta 1.0.2 and hide that the Tauri v2 line is a release candidate. Using the Tauri manual-driver page instead of the WebdriverIO service page would give "macOS not supported". Re-fetching "latest" after the cutoff can return newer versions; compare against `registry-snapshot.tsv`, or keep only versions whose publication time is before the cutoff.
 
 ### Verbatim queries
 
@@ -511,9 +503,6 @@ The `4733|/v3/runs` search returns only Xcode object IDs and a PDF, which is the
 ### Derivation pseudocode
 
 ```text
-PHASE_PW = {P0: 1..2, P1: 3..5, P2: 4..6, P3: 5..8, P4: 8..12, P5: 4..7, P6: 2..4}   # judgement
-total_pw = sum(low) .. sum(high) = 27 .. 44
-
 TAURI_MIN_FOOTPRINT_MIB = 64.05     # research.md, minimal release build
 SLACK_FOOTPRINT_MIB     = 538.23    # research.md, quiet-session snapshot
 IDLE_CEILING_MIB        = 200       # proposal for D9, not a measurement
@@ -538,6 +527,6 @@ git diff --no-index --check /dev/null docs/rust-rewrite/porting-plan.md
 
 - **Nothing in `desktop/` was built or run.** No Tauri scaffold, no tauri-specta build, no WebdriverIO run, no audio tap, no Speech bridge, no SQLite build with FTS5 trigram and `vec0`, no signing or notarization, no Windows machine. Each is marked Unverified where it is used and has a gate in §4. The one thing compiled was the unmodified Swift Markdown parser with a small `@main` driver.
 - **Unverified items in this document:** the language, location and owner of the Harness v3 and brain services in the dogfood; tauri-specta 2.0.0-rc.29 against Tauri 2.12.7; the embedded WebDriver on macOS; `keyring` 4 at runtime in a signed build; Keychain and permission behaviour for a new bundle; how the Swift Mac app is distributed and updated; Vercel behaviour on a `desktop/`-only commit; whether any external CI is attached; cold and warm start of any app; Swift app runtime footprint; Pretendard size cost; the Speech bridge through `swift-rs`; local Whisper size, speed and Korean accuracy; Windows consent behaviour; the state and owner of "ARCA for Teams (Electron)"; availability of a macOS 15 test machine.
-- **Estimates are not measurements.** Phase sizes and performance ceilings are proposals.
+- **Performance ceilings are proposals,** not measurements.
 - **Input documents can change.** Section links were checked against the files in this folder on 2026-11-27; line citations were checked against the baseline commit, not against later commits.
 - **Dates.** Only the PR #82 dates (11/27–12/1 and 12/2–12/15) are used. The plan sets no new date.
