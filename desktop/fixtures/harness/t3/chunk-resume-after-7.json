@@ -1,0 +1,22 @@
+{
+  "_tag": "Chunk",
+  "requestId": "5",
+  "values": [
+    {
+      "kind": "event",
+      "sequence": 8,
+      "event": {
+        "id": "evt-synthetic-8",
+        "threadId": "thread-synthetic-1",
+        "occurredAt": "2026-11-27T09:04:00.000Z",
+        "type": "thread.unsettled",
+        "payload": {
+          "id": "thread-synthetic-1",
+          "projectId": "project-synthetic-1",
+          "title": "Synthetic thread",
+          "settled": false
+        }
+      }
+    }
+  ]
+}
