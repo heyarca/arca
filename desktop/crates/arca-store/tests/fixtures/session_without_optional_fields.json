@@ -1,0 +1,17 @@
+{
+  "createdAt": "2024-12-31T23:59:59Z",
+  "duration": 3.5,
+  "segments": [
+    {
+      "channelRaw": "microphone",
+      "end": 3.5,
+      "start": 0.0,
+      "text": "Older synthetic line."
+    }
+  ],
+  "sourceRaw": "voiceMemo",
+  "stateRaw": "ready",
+  "title": "Synthetic older recording",
+  "uid": "watch-fixture_1",
+  "updatedAt": "2025-01-01T00:00:00Z"
+}

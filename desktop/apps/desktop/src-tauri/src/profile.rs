@@ -4,7 +4,15 @@ use std::{
     path::Path,
 };
 
+use arca_core::secrets::KeychainSecretStore;
 use uuid::Uuid;
+
+pub(crate) fn keychain() -> KeychainSecretStore {
+    #[cfg(not(feature = "e2e"))]
+    return KeychainSecretStore::default();
+    #[cfg(feature = "e2e")]
+    return KeychainSecretStore::new("com.thezone.arca.desktop.e2e");
+}
 
 pub(crate) fn local_profile(directory: &Path) -> io::Result<Uuid> {
     let path = directory.join("profile-id");

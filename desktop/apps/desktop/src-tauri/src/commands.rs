@@ -1,16 +1,18 @@
 use arca_core::arca::ArcaError;
+use arca_store::RelayError;
 use serde::Serialize;
 use tauri::{AppHandle, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{links::is_external_link, sign_in};
+use crate::{links::is_external_link, relay, sign_in};
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum DesktopError {
     Arca { error: ArcaError },
     SignOut { error: ArcaError },
+    SignOutRelay { error: RelayError },
     OpenBrowser,
     InvalidLink,
     OpenExternalLink,
@@ -78,6 +80,15 @@ pub(crate) fn bindings() -> tauri_specta::Builder<Wry> {
             sign_in::sign_out,
             open_external_link,
             copy_text,
+            relay::relay_start_device_flow,
+            relay::relay_poll_device_flow,
+            relay::relay_cancel_device_flow,
+            relay::relay_repositories,
+            relay::relay_confirm_repository,
+            relay::relay_restore_connection,
+            relay::relay_disconnect,
+            relay::relay_list_meetings,
+            relay::relay_read_meeting,
         ])
         .events(tauri_specta::collect_events![sign_in::SignInStateChanged])
 }
@@ -136,6 +147,9 @@ mod tests {
         let command_errors = arca_errors.into_iter().map(DesktopError::from).chain([
             DesktopError::SignOut {
                 error: SecretStoreError::Unavailable.into(),
+            },
+            DesktopError::SignOutRelay {
+                error: RelayError::Persistence,
             },
             DesktopError::OpenBrowser,
             DesktopError::InvalidLink,
