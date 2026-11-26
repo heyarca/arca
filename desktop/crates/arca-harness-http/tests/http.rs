@@ -9,6 +9,7 @@ use arca_harness_http::router;
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
+use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -46,6 +47,7 @@ struct State {
     runs: HashMap<RunId, RunRecord>,
     approvals: HashMap<ApprovalId, ApprovalSummary>,
     idempotency: HashMap<(UserId, IdempotencyKey), (String, RunId)>,
+    get_run_error: Option<HarnessError>,
     next_run: u64,
 }
 
@@ -58,7 +60,7 @@ struct MockService {
     park_gate: AtomicBool,
     get_run_count: watch::Sender<usize>,
     get_run_rx: watch::Receiver<usize>,
-    hold_enabled: AtomicBool,
+    hold_on_call: Mutex<Option<usize>>,
     hold_armed_tx: watch::Sender<bool>,
     hold_armed_rx: watch::Receiver<bool>,
     hold_release_tx: watch::Sender<bool>,
@@ -82,7 +84,7 @@ impl MockService {
             park_gate: AtomicBool::new(false),
             get_run_count,
             get_run_rx,
-            hold_enabled: AtomicBool::new(false),
+            hold_on_call: Mutex::new(None),
             hold_armed_tx,
             hold_armed_rx,
             hold_release_tx,
@@ -106,8 +108,22 @@ impl MockService {
     /// The first events_after call builds its page, then blocks until release_hold. A commit
     /// made while it is blocked lands in the subscribe-to-read window of the stream.
     fn with_hold(self) -> Self {
-        self.hold_enabled.store(true, Ordering::SeqCst);
+        *self.hold_on_call.lock().unwrap() = Some(0);
         self
+    }
+
+    /// Holds the second events_after call instead, which is the first flush of a running
+    /// stream, so commits can land between a flush and the terminal check.
+    fn hold_second_read(self) -> Self {
+        *self.hold_on_call.lock().unwrap() = Some(1);
+        self
+    }
+
+    /// Commits to the store without ever broadcasting a notification.
+    async fn silent_commit(&self, run_id: &str, kind: RunEventKind) {
+        let mut state = self.state.lock().unwrap();
+        let record = state.runs.get_mut(&RunId(run_id.to_string())).unwrap();
+        push_event(record, kind);
     }
 
     async fn wait_hold_armed(&self) {
@@ -195,12 +211,18 @@ impl MockService {
         push_event(record, kind);
         let sequence = record.summary.last_event_sequence;
         drop(state);
-        self.tx
-            .send(EventCommitted {
-                run_id: RunId(run_id.to_string()),
-                sequence,
-            })
-            .unwrap();
+        let _ = self.tx.send(EventCommitted {
+            run_id: RunId(run_id.to_string()),
+            sequence,
+        });
+    }
+
+    fn receiver_count(&self) -> usize {
+        self.tx.receiver_count()
+    }
+
+    fn inject_get_run_error(&self, error: HarnessError) {
+        self.state.lock().unwrap().get_run_error = Some(error);
     }
 
     fn after_calls(&self) -> Vec<Option<u64>> {
@@ -295,6 +317,9 @@ impl HarnessService for MockService {
     async fn get_run(&self, _user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError> {
         self.get_run_count.send_modify(|count| *count += 1);
         let state = self.state.lock().unwrap();
+        if let Some(error) = &state.get_run_error {
+            return Err(error.clone());
+        }
         state
             .runs
             .get(run_id)
@@ -308,7 +333,11 @@ impl HarnessService for MockService {
         run_id: &RunId,
         after: Option<u64>,
     ) -> Result<EventsPage, HarnessError> {
-        self.after_calls.lock().unwrap().push(after);
+        let call_index = {
+            let mut calls = self.after_calls.lock().unwrap();
+            calls.push(after);
+            calls.len() - 1
+        };
         self.gate_tx.send_replace(true);
         let page = {
             let state = self.state.lock().unwrap();
@@ -328,7 +357,7 @@ impl HarnessService for MockService {
                 EventsPage::Events { events }
             }
         };
-        if self.hold_enabled.load(Ordering::SeqCst) {
+        if *self.hold_on_call.lock().unwrap() == Some(call_index) {
             self.hold_armed_tx.send_replace(true);
             let mut release = self.hold_release_rx.clone();
             release.wait_for(|released| *released).await.unwrap();
@@ -665,6 +694,21 @@ fn parse_sse(text: &str) -> Vec<SseItem> {
         .collect()
 }
 
+fn run_event_ids(items: &[SseItem]) -> Vec<Option<u64>> {
+    items
+        .iter()
+        .filter(|item| item.event.as_deref() == Some("run-event"))
+        .map(|item| item.id)
+        .collect()
+}
+
+fn end_item(items: &[SseItem]) -> &SseItem {
+    items
+        .iter()
+        .find(|item| item.event.as_deref() == Some("end"))
+        .expect("stream did not end with an end event")
+}
+
 fn events_request(uri: &str, last_event_id: Option<u64>) -> axum::http::Request<Body> {
     let mut builder = axum::http::Request::builder().method("GET").uri(uri);
     if let Some(sequence) = last_event_id {
@@ -688,16 +732,13 @@ async fn sse_initial_events_carry_ids_and_run_event_names() {
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "text/event-stream");
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
     assert!(
-        items
+        items[0..3]
             .iter()
             .all(|item| item.event.as_deref() == Some("run-event"))
     );
-    for (index, item) in items.iter().enumerate() {
+    for (index, item) in items[0..3].iter().enumerate() {
         let payload: Value = serde_json::from_str(&item.data).unwrap();
         assert_eq!(payload["sequence"], index as u64 + 1);
         assert_eq!(payload["runId"], "run-1");
@@ -708,6 +749,10 @@ async fn sse_initial_events_carry_ids_and_run_event_names() {
         };
         assert_eq!(payload["kind"]["type"], expected_kind);
     }
+    let end = end_item(&items);
+    assert_eq!(end.id, None);
+    let payload: Value = serde_json::from_str(&end.data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
 }
 
 #[tokio::test]
@@ -720,10 +765,9 @@ async fn sse_resumes_from_last_event_id_header() {
         .await
         .unwrap();
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(2), Some(3), Some(4)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(2), Some(3), Some(4)]);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 4);
 }
 
 #[tokio::test]
@@ -738,10 +782,7 @@ async fn sse_after_query_and_header_precedence() {
         .await
         .unwrap();
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(2), Some(3), Some(4)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(2), Some(3), Some(4)]);
 
     let response = app
         .clone()
@@ -750,7 +791,7 @@ async fn sse_after_query_and_header_precedence() {
         .unwrap();
     let items = parse_sse(&body_text(response).await);
     assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        run_event_ids(&items),
         vec![Some(1), Some(2), Some(3), Some(4)]
     );
 
@@ -759,10 +800,26 @@ async fn sse_after_query_and_header_precedence() {
         .await
         .unwrap();
     let items = parse_sse(&body_text(response).await);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(2), Some(3), Some(4)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(2), Some(3), Some(4)]);
+}
+
+#[tokio::test]
+async fn sse_returns_end_immediately_at_the_tip_of_a_terminal_run() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 2);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", Some(3)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(run_event_ids(&items), Vec::<Option<u64>>::new());
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].event.as_deref(), Some("end"));
+    assert_eq!(items[0].id, None);
+    let payload: Value = serde_json::from_str(&items[0].data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
 }
 
 #[tokio::test]
@@ -793,15 +850,18 @@ async fn sse_snapshot_when_cursor_is_beyond_the_run() {
             .unwrap(),
     );
 
-    assert_eq!(items[0].id, None);
+    assert_eq!(items[0].id, Some(2));
     assert_eq!(items[0].event.as_deref(), Some("snapshot"));
     let snapshot: Value = serde_json::from_str(&items[0].data).unwrap();
+    assert_eq!(snapshot["type"], "snapshot");
     assert_eq!(snapshot["run"]["runId"], "run-1");
     assert_eq!(snapshot["run"]["state"], "accepted");
     assert_eq!(snapshot["events"].as_array().unwrap().len(), 2);
     assert_eq!(items[1].id, Some(3));
     assert_eq!(items[1].event.as_deref(), Some("run-event"));
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
     assert_eq!(service.after_calls(), vec![Some(999), Some(2)]);
 }
 
@@ -839,10 +899,9 @@ async fn sse_delivers_live_events_after_commit_notifications() {
         .unwrap()
         .unwrap();
     let items = parse_sse(&text);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
     let second: Value = serde_json::from_str(&items[1].data).unwrap();
     assert_eq!(second["kind"]["type"], "userMessage");
     assert_eq!(second["kind"]["text"], "second");
@@ -891,9 +950,11 @@ async fn sse_recovers_from_lagged_broadcast() {
         .unwrap();
     let items = parse_sse(&text);
     assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        run_event_ids(&items),
         vec![Some(1), Some(2), Some(3), Some(4), Some(5), Some(6)]
     );
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 6);
     assert_eq!(service.after_calls(), vec![None, Some(1)]);
 }
 
@@ -908,13 +969,139 @@ async fn sse_ends_once_the_run_is_terminal() {
         .unwrap();
     let text = body_text(response).await;
     let items = parse_sse(&text);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
     let last: Value = serde_json::from_str(&items[2].data).unwrap();
     assert_eq!(last["kind"]["type"], "stateChanged");
     assert_eq!(last["kind"]["to"], "succeeded");
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
+}
+
+#[tokio::test]
+async fn sse_releases_the_stream_task_when_the_consumer_disconnects() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    assert_eq!(service.receiver_count(), 1);
+
+    let mut stream = response.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("no first frame within 5s")
+        .expect("stream ended before the first frame")
+        .expect("stream errored before the first frame");
+    assert!(String::from_utf8_lossy(&first).contains("run-event"));
+
+    // The client consumed the initial frame and disconnects while the run is idle and
+    // nonterminal; no new event may be needed to release the stream task.
+    drop(stream);
+    let released = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if service.receiver_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    released.expect("stream task did not release within 5s");
+}
+
+#[tokio::test]
+async fn sse_flushes_a_terminal_commit_that_never_broadcast() {
+    let service = Arc::new(MockService::hold_second_read(MockService::new(16)));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    let collector = tokio::spawn(body_text(response));
+
+    // A diagnostic wakes the stream and its flush blocks mid-read.
+    service
+        .commit(
+            "run-1",
+            RunEventKind::Error {
+                code: "diag".into(),
+                message: "before the terminal commit".into(),
+            },
+        )
+        .await;
+    service.wait_hold_armed().await;
+
+    // The terminal transition is committed while that flush is in flight and never
+    // broadcasts: the summary the stream is about to read already carries sequence 3.
+    service
+        .silent_commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+    service.release_hold();
+
+    let text = tokio::time::timeout(Duration::from_secs(5), collector)
+        .await
+        .unwrap()
+        .unwrap();
+    let items = parse_sse(&text);
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
+    assert_eq!(service.after_calls(), vec![None, Some(1), Some(2)]);
+}
+
+#[tokio::test]
+async fn unknown_routes_and_wrong_methods_are_error_body_json() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+
+    let unknown = authorized(get_request("/v3/nope"), "good");
+    let response = app.clone().oneshot(unknown).await.unwrap();
+    assert_eq!(response.status(), 404);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "notFound");
+
+    let request = axum::http::Request::builder()
+        .method("DELETE")
+        .uri("/v3/runs/run-1")
+        .header("authorization", "Bearer good")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 405);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "methodNotAllowed");
+}
+
+#[tokio::test]
+async fn server_errors_redact_internal_detail() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_run("run-1", 1);
+    service.inject_get_run_error(HarnessError::Internal("sqlite constraint detail".into()));
+    let app = app(&service);
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs/run-1"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 500);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "internal");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        !message.contains("sqlite constraint detail"),
+        "message leaked detail: {message}"
+    );
 }
 
 // ---------- loopback policy ----------
@@ -1058,12 +1245,11 @@ async fn sse_delivers_event_committed_during_the_initial_read() {
     assert_eq!(response.status(), 200);
     let text = body_text(response).await;
     let items = parse_sse(&text);
-    assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Some(1), Some(2)]
-    );
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2)]);
     let second: Value = serde_json::from_str(&items[1].data).unwrap();
     assert_eq!(second["kind"]["type"], "stateChanged");
     assert_eq!(second["kind"]["to"], "succeeded");
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 2);
     assert_eq!(service.after_calls(), vec![None, Some(1)]);
 }
