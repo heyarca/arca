@@ -172,8 +172,13 @@ name = "arca-desktop"
 version = "0.1.0"
 dependencies = [
  "arca-core",
+ "arca-harness",
+ "arca-harness-api",
+ "arca-harness-http",
  "arca-store",
  "async-trait",
+ "futures-util",
+ "keyring",
  "objc2-app-kit",
  "objc2-foundation",
  "percent-encoding",
@@ -189,6 +194,7 @@ dependencies = [
  "tauri-plugin-wdio-webdriver",
  "tauri-specta",
  "tempfile",
+ "time",
  "tokio",
  "unicode-general-category",
  "url",

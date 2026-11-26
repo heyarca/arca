@@ -16,6 +16,15 @@ const COMMANDS: &[&str] = &[
     "relay_disconnect",
     "relay_list_meetings",
     "relay_read_meeting",
+    "harness_status",
+    "harness_list_runs",
+    "harness_create_run",
+    "harness_get_run",
+    "harness_post_message",
+    "harness_stop_run",
+    "harness_respond_approval",
+    "harness_subscribe",
+    "harness_unsubscribe",
     #[cfg(feature = "e2e")]
     "security_evidence",
 ];

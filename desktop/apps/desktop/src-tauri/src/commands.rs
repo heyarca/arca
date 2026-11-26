@@ -115,7 +115,18 @@ pub(crate) fn bindings() -> tauri_specta::Builder<Wry> {
             relay::relay_disconnect,
             relay::relay_list_meetings,
             relay::relay_read_meeting,
+            crate::harness::harness_status,
+            crate::harness::harness_list_runs,
+            crate::harness::harness_create_run,
+            crate::harness::harness_get_run,
+            crate::harness::harness_post_message,
+            crate::harness::harness_stop_run,
+            crate::harness::harness_respond_approval,
+            crate::harness::harness_subscribe,
+            crate::harness::harness_unsubscribe,
         ])
+        // Harness run event sequences are u64; they stay far below the number precision limit.
+        .dangerously_cast_bigints_to_number()
         .events(tauri_specta::collect_events![sign_in::SignInStateChanged])
 }
 

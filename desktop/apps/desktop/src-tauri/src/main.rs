@@ -4,6 +4,7 @@ use tauri::Manager;
 
 mod browser;
 mod commands;
+mod harness;
 mod instance;
 mod links;
 mod navigation;
