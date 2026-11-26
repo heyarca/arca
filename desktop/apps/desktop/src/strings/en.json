@@ -183,5 +183,7 @@
  "errApprovalConsumed": "This approval was already used.",
  "errUnavailable": "The service is unavailable. Try again later.",
  "errInternal": "Something went wrong. Try again.",
- "errNotAvailable": "Runs are unavailable in this build."
+ "errNotAvailable": "Runs are unavailable in this build.",
+ "errUnsafeSocket": "The local Harness service is not safe to reach. Try again later.",
+ "errIdentityMismatch": "The local Harness service belongs to a different account."
 }

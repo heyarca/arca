@@ -71,7 +71,8 @@ export type RunSummary = {
 
 export type EventsPage =
   | { type: "events"; events: RunEvent[] }
-  | { type: "snapshot"; run: RunSummary; events: RunEvent[] };
+  | { type: "snapshot"; run: RunSummary; events: RunEvent[] }
+  | { type: "error"; code: string };
 
 export type ErrorBody = { code: string; message: string };
 
@@ -136,6 +137,8 @@ function harnessErrorCode(error: unknown): string {
   if (kind === "harnessUnavailable") return "unavailable";
   if (kind === "harnessNotLinked") return "unauthorized";
   if (kind === "harnessNotSetUp") return "notAvailable";
+  if (kind === "harnessUnsafeSocket") return "unsafeSocket";
+  if (kind === "harnessIdentityMismatch") return "identityMismatch";
   return "internal";
 }
 
@@ -163,6 +166,10 @@ export const nativeHarnessData: HarnessData = {
       if (!open) return;
       if (item.type === "event") onItem({ type: "events", events: [item.event] });
       else if (item.type === "snapshot") onItem({ type: "snapshot", run: item.run, events: item.events });
+      else if (item.type === "error") {
+        open = false;
+        onItem({ type: "error", code: harnessErrorCode({ kind: "harness", error: item.error }) });
+      }
       else open = false;
     };
     const subscriptionId = await callHarness(() =>
