@@ -8,7 +8,9 @@ publish = false
 specta = ["dep:specta"]
 
 [dependencies]
+arca-harness-api = { path = "../arca-harness-api" }
 async-trait = "0.1.89"
+futures-util = "0.3"
 http = "1.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -16,7 +18,7 @@ serde_json = "1.0"
 # The crates.io manifest for tauri-specta =2.0.0-rc.29 pins this exact version.
 specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
 thiserror = "2.0"
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
