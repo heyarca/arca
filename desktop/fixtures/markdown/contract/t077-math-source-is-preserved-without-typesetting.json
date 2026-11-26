@@ -1,0 +1,11 @@
+{
+  "inputId": "t077-math-source-is-preserved-without-typesetting",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "inlineCode", "run": {"text": "\\(code\\)"}}, {"kind": "text", "run": {"text": " "}}, {"kind": "strong", "children": [{"kind": "text", "run": {"text": "after."}}]}, {"kind": "text", "run": {"text": "은"}}]}
+    ],
+    "compact": "\\(code\\) after.은",
+    "search": "\\(code\\) after.은"
+  }
+}

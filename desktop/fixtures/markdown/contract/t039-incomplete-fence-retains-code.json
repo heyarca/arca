@@ -1,0 +1,11 @@
+{
+  "inputId": "t039-incomplete-fence-retains-code",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": null, "run": {"text": "```\nend"}, "copyText": "```\nend"}
+    ],
+    "compact": "```\nend",
+    "search": "``` end"
+  }
+}

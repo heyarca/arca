@@ -1,0 +1,11 @@
+{
+  "inputId": "t066-math-preserves-surrounding-emphasis-and-link-context",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test"}, "children": [{"kind": "text", "run": {"text": "formula "}}, {"kind": "math", "run": {"text": "$x$"}}]}]}
+    ],
+    "compact": "formula $x$",
+    "search": "formula $x$"
+  }
+}

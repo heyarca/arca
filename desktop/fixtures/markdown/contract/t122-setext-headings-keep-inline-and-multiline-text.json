@@ -1,0 +1,12 @@
+{
+  "inputId": "t122-setext-headings-keep-inline-and-multiline-text",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "Outline"}}]}]},
+      {"kind": "heading", "level": 2, "legacy": false, "children": [{"kind": "text", "run": {"text": "Details"}}]}
+    ],
+    "compact": "Outline Details",
+    "search": "Outline Details"
+  }
+}

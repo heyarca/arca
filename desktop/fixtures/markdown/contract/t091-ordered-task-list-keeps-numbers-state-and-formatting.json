@@ -1,0 +1,11 @@
+{
+  "inputId": "t091-ordered-task-list-keeps-numbers-state-and-formatting",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": true, "start": 2, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Done"}}]}]}]}
+    ],
+    "compact": "2. ☑ Done",
+    "search": "Done"
+  }
+}

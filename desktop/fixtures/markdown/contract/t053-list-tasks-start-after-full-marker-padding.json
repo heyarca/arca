@@ -1,0 +1,11 @@
+{
+  "inputId": "t053-list-tasks-start-after-full-marker-padding",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "완료"}}]}]}, {"checked": false, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Pending"}}]}]}]}
+    ],
+    "compact": "1. ☑ 완료 2. ☐ Pending",
+    "search": "완료 Pending"
+  }
+}

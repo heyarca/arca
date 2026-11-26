@@ -1,0 +1,12 @@
+{
+  "inputId": "t127-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": null, "run": {"text": "Title\n==="}, "copyText": "Title\n==="},
+      {"kind": "literal", "run": {"text": "$$\nFormula\n---\n$$"}}
+    ],
+    "compact": "Title\n=== $$\nFormula\n---\n$$",
+    "search": "Title === $$ Formula --- $$"
+  }
+}

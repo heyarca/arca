@@ -1,0 +1,12 @@
+{
+  "inputId": "t089-ordered-task-list-keeps-numbers-state-and-formatting",
+  "difference": "accepted difference",
+  "reason": "CommonMark removes the escaping backslash. The marker remains ordinary text and does not create a task.",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "[x] literal"}}]}]}]}
+    ],
+    "compact": "1. [x] literal",
+    "search": "[x] literal"
+  }
+}

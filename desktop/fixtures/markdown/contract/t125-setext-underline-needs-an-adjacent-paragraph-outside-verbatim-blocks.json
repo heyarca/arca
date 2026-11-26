@@ -1,0 +1,12 @@
+{
+  "inputId": "t125-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "difference": "accepted difference",
+  "reason": "An indented line does not interrupt a running CommonMark paragraph. No Setext heading is inferred across it.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Intro\n---\n==="}}]}
+    ],
+    "compact": "Intro --- ===",
+    "search": "Intro --- ==="
+  }
+}

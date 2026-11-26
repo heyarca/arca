@@ -1,0 +1,11 @@
+{
+  "inputId": "adv-escaped-table-pipes",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "A"}}]}, {"children": [{"kind": "text", "run": {"text": "B"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "one | two"}}]}, {"children": [{"kind": "inlineCode", "run": {"text": "foo|bar"}}]}]]}
+    ],
+    "compact": "A B one | two foo|bar",
+    "search": "A B one | two foo|bar"
+  }
+}

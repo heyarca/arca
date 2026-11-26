@@ -1,0 +1,13 @@
+{
+  "inputId": "t020-compact-preview-uses-the-same-safe-grammar",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Title"}}]},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "중요."}}]}, {"kind": "text", "run": {"text": "은"}}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "unsafe"}}]}]}]}]},
+      {"kind": "list", "ordered": true, "start": 4, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "fourth"}}]}]}]}
+    ],
+    "compact": "Title • 중요.은 • unsafe 4. fourth",
+    "search": "Title 중요.은 unsafe fourth"
+  }
+}

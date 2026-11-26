@@ -1,0 +1,11 @@
+{
+  "inputId": "t014-author-html-remains-inert-and-boundary-never-leaks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "html", "run": {"text": "<b>"}}, {"kind": "text", "run": {"text": "literal"}}, {"kind": "html", "run": {"text": "</b>"}}, {"kind": "html", "run": {"text": "<!--arca-markdown-boundary-->"}}, {"kind": "text", "run": {"text": " "}}, {"kind": "strong", "children": [{"kind": "text", "run": {"text": "예시."}}]}, {"kind": "text", "run": {"text": "은"}}]}
+    ],
+    "compact": "<b>literal</b><!--arca-markdown-boundary--> 예시.은",
+    "search": "<b>literal</b><!--arca-markdown-boundary--> 예시.은"
+  }
+}

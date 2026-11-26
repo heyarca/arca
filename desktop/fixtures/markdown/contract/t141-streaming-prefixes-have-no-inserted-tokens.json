@@ -1,0 +1,11 @@
+{
+  "inputId": "t141-streaming-prefixes-have-no-inserted-tokens",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 3, "legacy": true, "children": [{"kind": "text", "run": {"text": "\"가상 기록\""}}]}
+    ],
+    "compact": "\"가상 기록\"",
+    "search": "\"가상 기록\""
+  }
+}

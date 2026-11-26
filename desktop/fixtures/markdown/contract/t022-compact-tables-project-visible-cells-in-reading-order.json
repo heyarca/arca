@@ -1,0 +1,12 @@
+{
+  "inputId": "t022-compact-tables-project-visible-cells-in-reading-order",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 3, "legacy": true, "children": [{"kind": "text", "run": {"text": "가상 캠프"}}]},
+      {"kind": "table", "align": ["left", "right"], "header": [{"children": [{"kind": "text", "run": {"text": "지역"}}]}, {"children": [{"kind": "text", "run": {"text": "운영"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "산길"}}]}, {"children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/hidden-target"}, "children": [{"kind": "text", "run": {"text": "일정"}}]}]}], [{"children": [{"kind": "text", "run": {"text": "숲길"}}]}, {"children": [{"kind": "inlineCode", "run": {"text": "오전|오후"}}]}]]}
+    ],
+    "compact": "가상 캠프 지역 운영 산길 일정 숲길 오전|오후",
+    "search": "가상 캠프 지역 운영 산길 일정 숲길 오전|오후"
+  }
+}

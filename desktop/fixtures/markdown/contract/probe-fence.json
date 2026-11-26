@@ -1,0 +1,11 @@
+{
+  "inputId": "probe-fence",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": "swift", "run": {"text": "a"}, "copyText": "a"}
+    ],
+    "compact": "a",
+    "search": "a"
+  }
+}

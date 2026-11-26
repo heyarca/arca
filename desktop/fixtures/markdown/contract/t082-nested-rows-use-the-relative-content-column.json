@@ -1,0 +1,12 @@
+{
+  "inputId": "t082-nested-rows-use-the-relative-content-column",
+  "difference": "accepted difference",
+  "reason": "List padding follows CommonMark. Extra padding is syntax rather than leading spaces in the first prose leaf.",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "padded item"}}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "ordinary"}}]}]}]}
+    ],
+    "compact": "• padded item • ordinary",
+    "search": "padded item ordinary"
+  }
+}

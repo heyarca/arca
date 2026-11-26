@@ -1,0 +1,11 @@
+{
+  "inputId": "t010-adjacent-math-code-and-literal-source-remain-intact",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "before "}}, {"kind": "math", "run": {"text": "\\(a_b * c &amp; [x] \\text{y}\\)"}}, {"kind": "text", "run": {"text": " after"}}]}, {"kind": "inlineCode", "run": {"text": "**code.**은"}}, {"kind": "math", "run": {"text": "$2*x*$"}}]}
+    ],
+    "compact": "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$",
+    "search": "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "inputId": "crlf-heading-list",
+  "difference": "Swift bug corrected",
+  "reason": "Do not include a carriage return in the heading or list leaf, or render a CR-only paragraph.",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "H"}}]},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "a"}}]}]}]}
+    ],
+    "compact": "H • a",
+    "search": "H a"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "inputId": "t031-fence-length-and-code-payload",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": "text", "run": {"text": "**literal.**은"}, "copyText": "**literal.**은"}
+    ],
+    "compact": "**literal.**은",
+    "search": "**literal.**은"
+  }
+}

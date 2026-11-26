@@ -1,0 +1,11 @@
+{
+  "inputId": "t011-adjacent-math-code-and-literal-source-remain-intact",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "math", "run": {"text": "\\(a_b * c &amp; [x] \\text{y}\\)"}}]}
+    ],
+    "compact": "\\(a_b * c &amp; [x] \\text{y}\\)",
+    "search": "\\(a_b * c &amp; [x] \\text{y}\\)"
+  }
+}

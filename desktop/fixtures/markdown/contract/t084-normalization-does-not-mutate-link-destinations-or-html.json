@@ -1,0 +1,11 @@
+{
+  "inputId": "t084-normalization-does-not-mutate-link-destinations-or-html",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/**예시.**은"}, "children": [{"kind": "text", "run": {"text": "source"}}]}]}
+    ],
+    "compact": "source",
+    "search": "source"
+  }
+}

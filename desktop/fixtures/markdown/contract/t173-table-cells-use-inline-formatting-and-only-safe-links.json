@@ -1,0 +1,12 @@
+{
+  "inputId": "t173-table-cells-use-inline-formatting-and-only-safe-links",
+  "difference": "kept Arca behavior",
+  "reason": "Unescaped pipes inside matched code spans are shielded. Escaped pipes, Korean bold, safe labels and alt text stay visible.",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "내용"}}]}, {"children": [{"kind": "text", "run": {"text": "예시"}}]}], "rows": [[{"children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "솔숲."}}]}, {"kind": "text", "run": {"text": "은"}}]}, {"children": [{"kind": "inlineCode", "run": {"text": "a`b|c"}}, {"kind": "text", "run": {"text": "과 "}}, {"kind": "inlineCode", "run": {"text": "오전|오후"}}]}], [{"children": [{"kind": "text", "run": {"text": "연필|펜"}}]}, {"children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/map"}, "children": [{"kind": "text", "run": {"text": "지도"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "가짜"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "imageAlt", "run": {"text": "장식"}}]}]]}
+    ],
+    "compact": "내용 예시 솔숲.은 a`b|c과 오전|오후 연필|펜 지도 가짜 장식",
+    "search": "내용 예시 솔숲.은 a`b|c과 오전|오후 연필|펜 지도 가짜 장식"
+  }
+}

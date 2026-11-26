@@ -1,0 +1,12 @@
+{
+  "inputId": "t104-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "difference": "accepted difference",
+  "reason": "An incomplete separator stays prose. Compact folds its line break to a space and CommonMark treats leading indentation as syntax.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "| 항목 | 안내 |\n| --- |"}}]}
+    ],
+    "compact": "| 항목 | 안내 | | --- |",
+    "search": "| 항목 | 안내 | | --- |"
+  }
+}

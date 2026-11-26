@@ -1,0 +1,12 @@
+{
+  "inputId": "crlf-fence",
+  "difference": "Swift bug corrected",
+  "reason": "CRLF does not contaminate the info label or include the closing fence in the copy payload.",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": "swift", "run": {"text": "a"}, "copyText": "a"}
+    ],
+    "compact": "a",
+    "search": "a"
+  }
+}

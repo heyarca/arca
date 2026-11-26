@@ -1,0 +1,11 @@
+{
+  "inputId": "t046-korean-punctuation-boundary",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "\"인용\""}}]}, {"kind": "text", "run": {"text": "는"}}]}
+    ],
+    "compact": "\"인용\"는",
+    "search": "\"인용\"는"
+  }
+}

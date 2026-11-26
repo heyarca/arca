@@ -1,0 +1,12 @@
+{
+  "inputId": "t081-nested-rows-use-the-relative-content-column",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": true, "start": 10, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Parent"}}]}]}]},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Separate"}}]}]}]}
+    ],
+    "compact": "10. Parent • Separate",
+    "search": "Parent Separate"
+  }
+}

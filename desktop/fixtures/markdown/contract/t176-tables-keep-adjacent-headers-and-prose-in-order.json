@@ -1,0 +1,13 @@
+{
+  "inputId": "t176-tables-keep-adjacent-headers-and-prose-in-order",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": ["left", "center", "right"], "header": [{"children": [{"kind": "text", "run": {"text": "코스"}}]}, {"children": [{"kind": "text", "run": {"text": "위치"}}]}, {"children": [{"kind": "text", "run": {"text": "시간"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "솔숲"}}]}, {"children": [{"kind": "text", "run": {"text": "북쪽"}}]}, {"children": [{"kind": "text", "run": {"text": "20분"}}]}], [{"children": [{"kind": "text", "run": {"text": "강변"}}]}, {"children": [{"kind": "text", "run": {"text": "남쪽"}}]}, {"children": [{"kind": "text", "run": {"text": "35분"}}]}]]},
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "준비"}}]}, {"children": [{"kind": "text", "run": {"text": "추천"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "모자"}}]}, {"children": [{"kind": "text", "run": {"text": "챙기기"}}]}]]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "다음에는 공원을 살펴봐요."}}]}
+    ],
+    "compact": "코스 위치 시간 솔숲 북쪽 20분 강변 남쪽 35분 준비 추천 모자 챙기기 다음에는 공원을 살펴봐요.",
+    "search": "코스 위치 시간 솔숲 북쪽 20분 강변 남쪽 35분 준비 추천 모자 챙기기 다음에는 공원을 살펴봐요."
+  }
+}

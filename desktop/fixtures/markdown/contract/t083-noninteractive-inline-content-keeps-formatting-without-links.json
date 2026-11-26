@@ -1,0 +1,11 @@
+{
+  "inputId": "t083-noninteractive-inline-content-keeps-formatting-without-links",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "Ready"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "external", "url": "https://example.test/draft"}, "children": [{"kind": "text", "run": {"text": "document"}}]}, {"kind": "text", "run": {"text": " and "}}, {"kind": "inlineCode", "run": {"text": "draft_v2"}}]}
+    ],
+    "compact": "Ready document and draft_v2",
+    "search": "Ready document and draft_v2"
+  }
+}
