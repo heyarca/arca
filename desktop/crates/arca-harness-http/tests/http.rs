@@ -1,8 +1,9 @@
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
     ApprovalSummary, Authenticator, CreateRunRequest, EventCommitted, EventsPage, HarnessError,
-    HarnessService, IdempotencyKey, PostMessageRequest, ProjectId, RunEvent, RunEventKind, RunId,
-    RunState, RunSummary, StopRunRequest, ThreadId, UserId,
+    HarnessService, IdempotencyKey, PostMessageRequest, ProjectId, RUN_LIST_LIMIT,
+    RUN_TITLE_MAX_CHARS, RunEvent, RunEventKind, RunId, RunList, RunListItem, RunState, RunSummary,
+    StopRunRequest, ThreadId, UserId,
 };
 use arca_harness_http::router;
 use async_trait::async_trait;
@@ -37,6 +38,7 @@ impl Authenticator for MockAuth {
 struct RunRecord {
     summary: RunSummary,
     events: Vec<RunEvent>,
+    created_seq: u64,
 }
 
 #[derive(Default)]
@@ -56,6 +58,11 @@ struct MockService {
     park_gate: AtomicBool,
     get_run_count: watch::Sender<usize>,
     get_run_rx: watch::Receiver<usize>,
+    hold_enabled: AtomicBool,
+    hold_armed_tx: watch::Sender<bool>,
+    hold_armed_rx: watch::Receiver<bool>,
+    hold_release_tx: watch::Sender<bool>,
+    hold_release_rx: watch::Receiver<bool>,
     after_calls: Mutex<Vec<Option<u64>>>,
 }
 
@@ -64,6 +71,8 @@ impl MockService {
         let (tx, _) = broadcast::channel(capacity);
         let (gate_tx, gate_rx) = watch::channel(false);
         let (get_run_count, get_run_rx) = watch::channel(0usize);
+        let (hold_armed_tx, hold_armed_rx) = watch::channel(false);
+        let (hold_release_tx, hold_release_rx) = watch::channel(false);
         Self {
             state: Mutex::new(State::default()),
             tx,
@@ -73,6 +82,11 @@ impl MockService {
             park_gate: AtomicBool::new(false),
             get_run_count,
             get_run_rx,
+            hold_enabled: AtomicBool::new(false),
+            hold_armed_tx,
+            hold_armed_rx,
+            hold_release_tx,
+            hold_release_rx,
             after_calls: Mutex::new(Vec::new()),
         }
     }
@@ -89,8 +103,26 @@ impl MockService {
         self
     }
 
+    /// The first events_after call builds its page, then blocks until release_hold. A commit
+    /// made while it is blocked lands in the subscribe-to-read window of the stream.
+    fn with_hold(self) -> Self {
+        self.hold_enabled.store(true, Ordering::SeqCst);
+        self
+    }
+
+    async fn wait_hold_armed(&self) {
+        let mut armed = self.hold_armed_rx.clone();
+        armed.wait_for(|armed| *armed).await.unwrap();
+    }
+
+    fn release_hold(&self) {
+        self.hold_release_tx.send_replace(true);
+    }
+
     fn seed_run(&self, run_id: &str, event_count: u64) {
         let mut state = self.state.lock().unwrap();
+        state.next_run += 1;
+        let created_seq = state.next_run;
         let run_id = RunId(run_id.to_string());
         let summary = RunSummary {
             run_id: run_id.clone(),
@@ -104,6 +136,7 @@ impl MockService {
         let mut record = RunRecord {
             summary,
             events: Vec::new(),
+            created_seq,
         };
         for _ in 0..event_count {
             push_event(
@@ -175,6 +208,14 @@ impl MockService {
     }
 }
 
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_owned()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
+}
+
 fn push_event(record: &mut RunRecord, kind: RunEventKind) {
     let sequence = record.summary.last_event_sequence + 1;
     if let RunEventKind::StateChanged { to, .. } = &kind {
@@ -218,15 +259,37 @@ impl HarnessService for MockService {
             created_at: NOW.into(),
             updated_at: NOW.into(),
         };
+        let created_seq = state.next_run;
         state.runs.insert(
             run_id.clone(),
             RunRecord {
                 summary: summary.clone(),
                 events: Vec::new(),
+                created_seq,
             },
         );
         state.idempotency.insert(key, (body, run_id.clone()));
         Ok((summary, true))
+    }
+
+    async fn list_runs(&self, _user: &UserId) -> Result<RunList, HarnessError> {
+        let state = self.state.lock().unwrap();
+        let mut rows: Vec<&RunRecord> = state.runs.values().collect();
+        rows.sort_by_key(|record| std::cmp::Reverse(record.created_seq));
+        rows.truncate(RUN_LIST_LIMIT);
+        let runs = rows
+            .iter()
+            .map(|record| RunListItem {
+                run: record.summary.clone(),
+                title: record.events.iter().find_map(|event| match &event.kind {
+                    RunEventKind::UserMessage { text } => {
+                        Some(truncate_chars(text, RUN_TITLE_MAX_CHARS))
+                    }
+                    _ => None,
+                }),
+            })
+            .collect();
+        Ok(RunList { runs })
     }
 
     async fn get_run(&self, _user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError> {
@@ -247,21 +310,30 @@ impl HarnessService for MockService {
     ) -> Result<EventsPage, HarnessError> {
         self.after_calls.lock().unwrap().push(after);
         self.gate_tx.send_replace(true);
-        let state = self.state.lock().unwrap();
-        let record = state.runs.get(run_id).ok_or(HarnessError::NotFound)?;
-        if after.is_some_and(|cursor| cursor > record.summary.last_event_sequence) {
-            return Ok(EventsPage::Snapshot {
-                run: record.summary.clone(),
-                events: record.events.clone(),
-            });
+        let page = {
+            let state = self.state.lock().unwrap();
+            let record = state.runs.get(run_id).ok_or(HarnessError::NotFound)?;
+            if after.is_some_and(|cursor| cursor > record.summary.last_event_sequence) {
+                EventsPage::Snapshot {
+                    run: record.summary.clone(),
+                    events: record.events.clone(),
+                }
+            } else {
+                let events = record
+                    .events
+                    .iter()
+                    .filter(|event| after.is_none_or(|cursor| event.sequence > cursor))
+                    .cloned()
+                    .collect();
+                EventsPage::Events { events }
+            }
+        };
+        if self.hold_enabled.load(Ordering::SeqCst) {
+            self.hold_armed_tx.send_replace(true);
+            let mut release = self.hold_release_rx.clone();
+            release.wait_for(|released| *released).await.unwrap();
         }
-        let events = record
-            .events
-            .iter()
-            .filter(|event| after.is_none_or(|cursor| event.sequence > cursor))
-            .cloned()
-            .collect();
-        Ok(EventsPage::Events { events })
+        Ok(page)
     }
 
     async fn post_message(
@@ -858,4 +930,140 @@ fn ensure_loopback_refuses_non_loopback_addresses() {
 fn ensure_loopback_accepts_loopback_addresses() {
     assert!(arca_harness_http::ensure_loopback("127.0.0.1:8080".parse().unwrap()).is_ok());
     assert!(arca_harness_http::ensure_loopback("[::1]:8080".parse().unwrap()).is_ok());
+}
+
+// ---------- run list ----------
+
+#[tokio::test]
+async fn list_runs_returns_newest_first_with_titles() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let first = authorized(post_json("/v3/runs", create_body("k1", "hi")), "good");
+    app.clone().oneshot(first).await.unwrap();
+    let second = authorized(post_json("/v3/runs", create_body("k2", "again")), "good");
+    app.clone().oneshot(second).await.unwrap();
+    let message = authorized(
+        post_json(
+            "/v3/runs/run-1/messages",
+            json!({ "text": "first message", "idempotencyKey": "m1" }),
+        ),
+        "good",
+    );
+    app.clone().oneshot(message).await.unwrap();
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let list: Value = body_json(response).await;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0]["run"]["runId"], "run-2");
+    assert_eq!(runs[0]["run"]["state"], "accepted");
+    assert!(runs[0]["title"].is_null());
+    assert_eq!(runs[1]["run"]["runId"], "run-1");
+    assert_eq!(runs[1]["title"], "first message");
+}
+
+#[tokio::test]
+async fn list_runs_truncates_long_titles() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let create = authorized(post_json("/v3/runs", create_body("k1", "hi")), "good");
+    app.clone().oneshot(create).await.unwrap();
+    let long = "a".repeat(RUN_TITLE_MAX_CHARS + 10);
+    let message = authorized(
+        post_json(
+            "/v3/runs/run-1/messages",
+            json!({ "text": long, "idempotencyKey": "m1" }),
+        ),
+        "good",
+    );
+    app.clone().oneshot(message).await.unwrap();
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "good"))
+        .await
+        .unwrap();
+    let list: Value = body_json(response).await;
+    let title = list["runs"][0]["title"].as_str().unwrap();
+    assert_eq!(title.chars().count(), RUN_TITLE_MAX_CHARS);
+}
+
+#[tokio::test]
+async fn list_runs_caps_at_the_contract_limit() {
+    let service = Arc::new(MockService::new(16));
+    for index in 0..=RUN_LIST_LIMIT {
+        service.seed_run(&format!("r-{index}"), 0);
+    }
+    let app = app(&service);
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let list: Value = body_json(response).await;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), RUN_LIST_LIMIT);
+    assert_eq!(runs[0]["run"]["runId"], format!("r-{}", RUN_LIST_LIMIT));
+    assert_eq!(runs.last().unwrap()["run"]["runId"], "r-1");
+    assert!(runs.iter().all(|row| row["run"]["runId"] != "r-0"));
+}
+
+#[tokio::test]
+async fn list_runs_requires_auth() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let response = app.clone().oneshot(get_request("/v3/runs")).await.unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "bad"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+}
+
+// ---------- subscribe-before-read window ----------
+
+#[tokio::test]
+async fn sse_delivers_event_committed_during_the_initial_read() {
+    let service = Arc::new(MockService::with_hold(MockService::new(16)));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+
+    let response_task = tokio::spawn(app.oneshot(events_request("/v3/runs/run-1/events", None)));
+    service.wait_hold_armed().await;
+    service
+        .commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+    service.release_hold();
+
+    let response = tokio::time::timeout(Duration::from_secs(5), response_task)
+        .await
+        .expect("handler did not finish within 5s")
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let text = body_text(response).await;
+    let items = parse_sse(&text);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2)]
+    );
+    let second: Value = serde_json::from_str(&items[1].data).unwrap();
+    assert_eq!(second["kind"]["type"], "stateChanged");
+    assert_eq!(second["kind"]["to"], "succeeded");
+    assert_eq!(service.after_calls(), vec![None, Some(1)]);
 }
