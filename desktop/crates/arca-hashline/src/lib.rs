@@ -12,6 +12,9 @@ mod hash;
 mod refs;
 mod text;
 
+#[cfg(test)]
+mod tests;
+
 pub use apply::{Edit, Op, Report, apply, strip_line_prefixes};
 pub use hash::{format, format_line, line_hash, lines, tag};
 pub use refs::{mismatch_message, normalize_ref, parse_ref, parse_ref_with_hint, validate};
