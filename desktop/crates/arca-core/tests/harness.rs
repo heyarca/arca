@@ -6,7 +6,8 @@ use arca_core::transport::Url;
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
     ApprovalSummary, CreateRunRequest, EventsPage, IdempotencyKey, PostMessageRequest, ProjectId,
-    RunEvent, RunEventKind, RunId, RunState, RunSummary, StopRunRequest, ThreadId,
+    RunEvent, RunEventKind, RunId, RunList, RunListItem, RunState, RunSummary, StopRunRequest,
+    ThreadId,
 };
 use futures_util::Stream;
 use futures_util::StreamExt;
@@ -209,6 +210,48 @@ async fn message_stop_and_approval_routes_post_json_bodies() {
         .unwrap();
     assert_eq!(responded, approval);
     server.verify().await;
+}
+
+#[tokio::test]
+async fn list_runs_decodes_the_200_body_and_maps_errors() {
+    let server = MockServer::start().await;
+    let list = RunList {
+        runs: vec![
+            RunListItem {
+                run: run_summary(RunState::Running, 12),
+                title: Some("fix the build".into()),
+            },
+            RunListItem {
+                run: run_summary(RunState::Stopped, 3),
+                title: None,
+            },
+        ],
+    };
+    Mock::given(method("GET"))
+        .and(path("/v3/runs"))
+        .and(header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&list))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = client_at(Url::parse(&server.uri()).unwrap());
+    assert_eq!(client.list_runs().await.unwrap(), list);
+    server.verify().await;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/runs"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({ "code": "unauthorized", "message": "no detail" })),
+        )
+        .mount(&server)
+        .await;
+    let client = client_at(Url::parse(&server.uri()).unwrap());
+    assert_eq!(
+        client.list_runs().await.unwrap_err(),
+        HarnessClientError::Unauthorized
+    );
 }
 
 #[tokio::test]

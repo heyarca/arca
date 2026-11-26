@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use arca_harness_api::{
     ApprovalId, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest, ErrorBody, EventsPage,
-    PostMessageRequest, RunEvent, RunEventKind, RunId, RunSummary, StopRunRequest,
+    PostMessageRequest, RunEvent, RunEventKind, RunId, RunList, RunSummary, StopRunRequest,
 };
 use futures_util::Stream;
 use futures_util::stream::unfold;
@@ -202,6 +202,14 @@ impl HarnessClient {
         let (status, run) = self.execute(request).await?;
         expect_status(status, &[StatusCode::OK, StatusCode::CREATED])?;
         Ok(run)
+    }
+
+    /// Lists the runs of the caller, newest first (`GET /v3/runs`).
+    pub async fn list_runs(&self) -> Result<RunList, HarnessClientError> {
+        let request = self.request(reqwest::Method::GET, route_url(&self.base, "/v3/runs"));
+        let (status, list) = self.execute(request).await?;
+        expect_status(status, &[StatusCode::OK])?;
+        Ok(list)
     }
 
     pub async fn get_run(&self, run_id: &RunId) -> Result<RunSummary, HarnessClientError> {
