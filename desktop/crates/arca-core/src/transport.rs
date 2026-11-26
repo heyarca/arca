@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 pub use url::Url;
 
+/// Maximum response size for general requests; smaller APIs should set a lower limit.
+pub const DEFAULT_RESPONSE_BODY_LIMIT: usize = 16 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -16,6 +19,8 @@ pub enum HttpError {
     ClientInitialization,
     #[error("The HTTP request failed.")]
     RequestFailed,
+    #[error("The HTTP response exceeded the allowed body size.")]
+    ResponseTooLarge,
 }
 
 pub struct HttpRequest {
@@ -23,6 +28,7 @@ pub struct HttpRequest {
     pub url: Url,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
+    pub response_body_limit: usize,
 }
 
 impl HttpRequest {
@@ -32,6 +38,7 @@ impl HttpRequest {
             url,
             headers: HeaderMap::new(),
             body: Vec::new(),
+            response_body_limit: DEFAULT_RESPONSE_BODY_LIMIT,
         }
     }
 }
@@ -97,7 +104,12 @@ impl HttpClient {
 
     pub async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         self.policy.check(&request)?;
-        self.transport.send(request).await
+        let limit = request.response_body_limit;
+        let response = self.transport.send(request).await?;
+        if response.body.len() > limit {
+            return Err(HttpError::ResponseTooLarge);
+        }
+        Ok(response)
     }
 }
 
@@ -127,17 +139,23 @@ impl HttpTransport for ReqwestTransport {
         if !request.body.is_empty() {
             outgoing = outgoing.body(request.body);
         }
-        let response = outgoing
+        let mut response = outgoing
             .send()
             .await
             .map_err(|_| HttpError::RequestFailed)?;
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response
-            .bytes()
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
             .map_err(|_| HttpError::RequestFailed)?
-            .to_vec();
+        {
+            if chunk.len() > request.response_body_limit - body.len() {
+                return Err(HttpError::ResponseTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
         Ok(HttpResponse {
             status,
             headers,

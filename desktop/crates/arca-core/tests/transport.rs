@@ -98,3 +98,64 @@ async fn reqwest_never_sends_an_unlisted_post_or_follows_a_redirect() {
     assert_eq!(redirect.status, StatusCode::TEMPORARY_REDIRECT);
     server.verify().await;
 }
+
+#[tokio::test]
+async fn response_limit_is_enforced_for_success_and_error_bodies() {
+    let server = MockServer::start().await;
+    for (path_name, status) in [("/success", 200), ("/error", 503)] {
+        Mock::given(path(path_name))
+            .respond_with(ResponseTemplate::new(status).set_body_bytes(vec![0; 9]))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let http = HttpClient::new(ReqwestTransport::new().unwrap(), MethodPolicy::read_only());
+    for path_name in ["/success", "/error"] {
+        let mut request = HttpRequest::new(
+            Method::GET,
+            Url::parse(&format!("{}{path_name}", server.uri())).unwrap(),
+        );
+        request.response_body_limit = 8;
+        assert!(matches!(
+            http.send(request).await,
+            Err(HttpError::ResponseTooLarge)
+        ));
+    }
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn response_limit_stops_reading_before_chunked_body_finishes() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::oneshot,
+    };
+
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (release, released) = oneshot::channel();
+    let server = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(connection.read_u8().await.unwrap());
+            }
+            connection.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n5\r\nworld\r\n").await.unwrap();
+            // There is no Content-Length or terminating chunk. Cap before waiting for EOF.
+            released.await.unwrap();
+        }).await.unwrap();
+    });
+    let http = HttpClient::new(ReqwestTransport::new().unwrap(), MethodPolicy::read_only());
+    let mut request =
+        HttpRequest::new(Method::GET, Url::parse(&format!("http://{addr}/")).unwrap());
+    request.response_body_limit = 8;
+    let result = tokio::time::timeout(Duration::from_secs(4), http.send(request)).await;
+    release.send(()).unwrap();
+    server.await.unwrap();
+    assert!(matches!(result, Ok(Err(HttpError::ResponseTooLarge))));
+}
