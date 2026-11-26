@@ -269,6 +269,8 @@ dependencies = [
  "arca-harness",
  "arca-harness-api",
  "arca-harness-http",
+ "arca-harness-t3",
+ "arca-t3",
  "async-trait",
  "axum",
  "base64 0.21.7",
@@ -281,6 +283,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

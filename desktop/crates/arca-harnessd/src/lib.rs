@@ -16,7 +16,7 @@ pub use config::DaemonConfig;
 pub use executor::DisabledExecutor;
 pub use policy::ConfigProjectPolicy;
 pub use secret::CallerSecret;
-pub use server::{bind_listener, run_with, serve_core, serve_with};
+pub use server::{bind_listener, serve_core, serve_t3_with};
 
 /// Every failure the daemon reports at startup or while serving.
 #[derive(Debug, thiserror::Error)]
@@ -27,8 +27,8 @@ pub enum Error {
     SecretSource(String),
     #[error("the t3 section is missing; the harness serves nothing without an orchestrator")]
     T3NotConfigured,
-    #[error("the t3 adapter is not built; wire arca-harness-t3 before starting the daemon")]
-    T3AdapterNotBuilt,
+    #[error("the t3 adapter failed: {0}")]
+    T3(#[from] arca_harness_t3::T3AdapterError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

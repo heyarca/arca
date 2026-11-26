@@ -1,12 +1,14 @@
-//! The daemon configuration file: strict JSON, validated before the service binds. T3 auth
-//! secrets are not part of the file; they are read from the macOS Keychain (see
+//! The daemon configuration file: strict JSON, validated before the service binds. The T3
+//! auth secret is not part of the file; it is read from the macOS Keychain (see
 //! `crate::secret`).
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use arca_harness_http::ensure_loopback;
+use arca_t3::RuntimeMode;
 use serde::Deserialize;
+use url::Url;
 
 use crate::Error;
 
@@ -14,7 +16,7 @@ fn default_bind() -> SocketAddr {
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 4733)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DaemonConfig {
     pub database_path: PathBuf,
@@ -24,14 +26,31 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub t3: Option<T3Config>,
     pub projects: Vec<ProjectConfig>,
-    pub cursors_dir: PathBuf,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectConfig {
     pub id: String,
     pub repo_path: PathBuf,
+    #[serde(default)]
+    pub t3_project_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<ModelConfig>,
+    #[serde(default)]
+    pub runtime_mode: Option<RuntimeMode>,
+    #[serde(default)]
+    pub test_commands: Vec<String>,
+}
+
+/// The model selection of one project; `options` carries provider-specific JSON.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ModelConfig {
+    pub instance_id: String,
+    pub model: String,
+    #[serde(default)]
+    pub options: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -39,6 +58,10 @@ pub struct ProjectConfig {
 pub struct T3Config {
     pub url: String,
     pub auth: T3AuthConfig,
+    /// The stable id of this T3 installation across adapter restarts.
+    pub backend_instance: String,
+    /// The adapter ledger directory; absolute, created when missing.
+    pub state_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -86,6 +109,42 @@ impl DaemonConfig {
                     project.repo_path.display()
                 )));
             }
+            let configured = (
+                project.t3_project_id.is_some(),
+                project.model.is_some(),
+                project.runtime_mode.is_some(),
+            );
+            match self.t3 {
+                Some(_) if configured != (true, true, true) => {
+                    return Err(Error::Config(format!(
+                        "project {} requires t3ProjectId, model and runtimeMode while the t3 section is configured",
+                        project.id
+                    )));
+                }
+                None if configured != (false, false, false) => {
+                    return Err(Error::Config(format!(
+                        "project {} carries t3 fields but the t3 section is null",
+                        project.id
+                    )));
+                }
+                _ => {}
+            }
+        }
+        if let Some(t3) = &self.t3 {
+            if t3.backend_instance.trim().is_empty() {
+                return Err(Error::Config(
+                    "t3.backendInstance must not be empty".to_owned(),
+                ));
+            }
+            if !t3.state_dir.is_absolute() {
+                return Err(Error::Config(format!(
+                    "t3.stateDir must be an absolute path: {}",
+                    t3.state_dir.display()
+                )));
+            }
+            t3.url
+                .parse::<Url>()
+                .map_err(|error| Error::Config(format!("t3.url is not a valid URL: {error}")))?;
         }
         Ok(())
     }
