@@ -1,8 +1,13 @@
 //! The runtime request approval policy. Codex inside T3 asks Arca to approve
 //! commands, file reads, file changes and permissions. The adapter answers
-//! from one narrow rule: reads and edits that stay inside the run worktree
-//! and the project's configured build/test commands are allowed, everything
-//! else is denied (docs/rust-rewrite/t3.md, Arca narrows Codex approvals).
+//! from one narrow rule: with a verified live session and a known run
+//! worktree, file reads and file changes whose complete, readable target
+//! paths all stay inside the worktree are allowed, and a command request
+//! whose exact text matches one configured build/test command is allowed.
+//! Everything else is denied (docs/rust-rewrite/t3.md, Arca narrows Codex
+//! approvals). The pinned request payload carries no paths or command for
+//! real Codex approvals, so those decline; what is being approved arrives
+//! in the request detail fields when the server sends them.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -41,25 +46,33 @@ impl RequestKind {
     }
 }
 
-/// One pending runtime request, reduced to what the decision needs. The
-/// pinned `OrchestrationV2RuntimeRequest` payload carries `id`, `kind`,
-/// `status` and `responseCapability`; what is being approved arrives in the
-/// request detail fields and is optional: `command` or `prompt` for command
-/// text, `path`, `paths` or `changes[].path` for file paths.
+/// Whether the payload names a live provider session that can take the
+/// answer right now. A missing capability is not live: an unverifiable
+/// capability is never treated as an answerable session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Capability {
+    Live,
+    Unavailable,
+}
+
+/// One pending runtime request, reduced to what the decision needs.
+///
+/// `paths` is `None` when the payload carries target entries that could not
+/// be read completely (malformed shapes are never discarded into an
+/// apparently-authoritative empty set), and `Some` with the parsed paths
+/// otherwise; an empty `Some` means the payload named no targets at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeRequestInfo {
     pub request_id: String,
     pub kind: RequestKind,
     pub status: String,
-    /// False only when the payload names a response capability that cannot
-    /// take an answer right now, such as `not_resumable`.
-    pub response_is_live: bool,
+    pub capability: Capability,
     pub command: Option<String>,
-    pub paths: Vec<PathBuf>,
+    pub paths: Option<Vec<PathBuf>>,
 }
 
 /// Parses a `runtime-request.updated` payload. Returns `None` when the
-/// payload has no request id or kind.
+/// payload has no request id or kind, so no meaningful answer exists.
 pub fn extract_runtime_request(payload: &Value) -> Option<RuntimeRequestInfo> {
     let request_id = payload.get("id")?.as_str()?.to_owned();
     let kind = payload
@@ -71,89 +84,108 @@ pub fn extract_runtime_request(payload: &Value) -> Option<RuntimeRequestInfo> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let response_is_live = payload
+    let capability = match payload
         .get("responseCapability")
         .and_then(|capability| capability.get("type"))
         .and_then(Value::as_str)
-        .map(|kind| kind == "live")
-        .unwrap_or(true);
+    {
+        Some("live") => Capability::Live,
+        _ => Capability::Unavailable,
+    };
     let command = payload
         .get("command")
         .or_else(|| payload.get("prompt"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let mut paths = Vec::new();
-    push_paths(payload.get("path"), &mut paths);
-    push_paths(payload.get("paths"), &mut paths);
-    if let Some(changes) = payload.get("changes").and_then(Value::as_array) {
-        for change in changes {
-            push_paths(change.get("path"), &mut paths);
-        }
-    }
+    let paths = extract_paths(payload);
     Some(RuntimeRequestInfo {
         request_id,
         kind,
         status,
-        response_is_live,
+        capability,
         command,
         paths,
     })
 }
 
-fn push_paths(value: Option<&Value>, paths: &mut Vec<PathBuf>) {
-    match value {
-        Some(Value::String(text)) => paths.push(PathBuf::from(text)),
-        Some(Value::Array(items)) => {
-            for item in items {
-                if let Some(text) = item.as_str() {
-                    paths.push(PathBuf::from(text));
-                }
-            }
-        }
-        _ => {}
+/// Reads the target paths of the request. `None` means the payload carries
+/// target shapes that could not be read completely.
+fn extract_paths(payload: &Value) -> Option<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    if let Some(single) = payload.get("path") {
+        let Some(text) = single.as_str() else {
+            return None;
+        };
+        paths.push(PathBuf::from(text));
     }
+    if let Some(list) = payload.get("paths") {
+        let Some(items) = list.as_array() else {
+            return None;
+        };
+        for item in items {
+            let Some(text) = item.as_str() else {
+                return None;
+            };
+            paths.push(PathBuf::from(text));
+        }
+    }
+    if let Some(changes) = payload.get("changes") {
+        let Some(items) = changes.as_array() else {
+            return None;
+        };
+        for change in items {
+            let Some(text) = change.get("path").and_then(Value::as_str) else {
+                return None;
+            };
+            paths.push(PathBuf::from(text));
+        }
+    }
+    Some(paths)
 }
 
-/// The approval rule for one run: `worktree` is the run worktree path (the
-/// repository while T3 has not named the worktree yet) and `test_commands`
-/// are the configured build/test commands.
+/// The approval rule for one run. `worktree` is the run worktree path; when
+/// it is unknown (`None`) nothing that touches the filesystem or runs a
+/// command can be verified, so every such request declines. There is no
+/// repository-root fallback: an unpinned worktree is not a sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalPolicy {
-    worktree: PathBuf,
+    worktree: Option<PathBuf>,
     test_commands: Vec<String>,
 }
 
 impl ApprovalPolicy {
-    pub fn new(worktree: PathBuf, test_commands: Vec<String>) -> Self {
+    pub fn new(worktree: Option<PathBuf>, test_commands: Vec<String>) -> Self {
         Self {
             worktree,
             test_commands,
         }
     }
 
-    pub fn worktree(&self) -> &Path {
-        &self.worktree
+    pub fn worktree(&self) -> Option<&Path> {
+        self.worktree.as_deref()
     }
 
-    /// Allow file reads and file changes inside the worktree and exact
-    /// matches of the configured build/test commands; deny everything else.
-    /// The decision maps to `runtime-request.respond` with `accept` or
-    /// `decline`.
+    /// Allow file reads and file changes with complete, readable, absolute
+    /// target paths inside the worktree, and command requests whose exact
+    /// trimmed text matches one configured build/test command. Permission
+    /// requests decline: the pinned payload does not name the capabilities
+    /// actually requested, so an increase cannot be ruled out. Everything
+    /// else declines.
     pub fn decide(&self, request: &RuntimeRequestInfo) -> ApprovalDecision {
         let allowed = match request.kind {
-            RequestKind::FileRead | RequestKind::FileChange => request
-                .paths
-                .iter()
-                .all(|path| path_within(&self.worktree, path)),
-            RequestKind::Command | RequestKind::Permission => request
-                .command
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|text| {
-                    self.test_commands
-                        .iter()
-                        .any(|allowed| allowed.trim() == text)
-                }),
+            RequestKind::FileRead | RequestKind::FileChange => self.paths_inside(request),
+            RequestKind::Command => {
+                self.worktree.is_some()
+                    && request
+                        .command
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|text| {
+                            self.test_commands
+                                .iter()
+                                .any(|allowed| allowed.trim() == text)
+                        })
+            }
             _ => false,
         };
         if allowed {
@@ -162,16 +194,29 @@ impl ApprovalPolicy {
             ApprovalDecision::Decline
         }
     }
+
+    fn paths_inside(&self, request: &RuntimeRequestInfo) -> bool {
+        let Some(worktree) = &self.worktree else {
+            return false;
+        };
+        let Some(paths) = &request.paths else {
+            return false;
+        };
+        !paths.is_empty()
+            && paths
+                .iter()
+                .all(|path| path.is_absolute() && path_within(worktree, path))
+    }
 }
 
-/// Lexical containment without touching the file system. Relative paths
-/// resolve inside the worktree because the provider runs with the worktree
-/// as its working directory.
+/// Lexical containment without touching the file system. Only absolute paths
+/// reach this function; constraining symlink targets, rename endpoints and
+/// new-file parents is the executing sandbox's boundary, not a lexical one.
 pub fn path_within(worktree: &Path, raw: &Path) -> bool {
     if raw.is_absolute() {
         lexically_normalized(raw).starts_with(lexically_normalized(worktree))
     } else {
-        true
+        false
     }
 }
 
@@ -195,139 +240,121 @@ mod tests {
     use serde_json::json;
     use std::path::PathBuf;
 
+    const WORKTREE: &str = "/repos/demo/.worktrees/run-1";
+
     fn policy() -> ApprovalPolicy {
         ApprovalPolicy::new(
-            PathBuf::from("/repos/demo/.worktrees/run-1"),
+            Some(PathBuf::from(WORKTREE)),
             vec!["cargo test".to_owned(), "pnpm lint".to_owned()],
         )
     }
 
-    fn inside(name: &str) -> PathBuf {
-        PathBuf::from("/repos/demo/.worktrees/run-1").join(name)
-    }
-
-    #[test]
-    fn file_change_inside_the_worktree_is_allowed() {
-        let request = RuntimeRequestInfo {
+    fn info(
+        kind: RequestKind,
+        command: Option<&str>,
+        paths: Option<Vec<PathBuf>>,
+    ) -> RuntimeRequestInfo {
+        RuntimeRequestInfo {
             request_id: "req-1".into(),
-            kind: RequestKind::FileChange,
+            kind,
             status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: vec![inside("src/main.rs")],
-        };
+            capability: Capability::Live,
+            command: command.map(str::to_owned),
+            paths,
+        }
+    }
+
+    #[test]
+    fn complete_absolute_paths_inside_the_worktree_are_allowed() {
+        let request = info(
+            RequestKind::FileChange,
+            None,
+            Some(vec![PathBuf::from(format!("{WORKTREE}/src/main.rs"))]),
+        );
         assert_eq!(policy().decide(&request), ApprovalDecision::Accept);
     }
 
     #[test]
-    fn file_read_outside_the_worktree_is_denied() {
-        let request = RuntimeRequestInfo {
-            request_id: "req-2".into(),
-            kind: RequestKind::FileRead,
-            status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: vec![PathBuf::from("/repos/other/secret.txt")],
-        };
-        assert_eq!(policy().decide(&request), ApprovalDecision::Decline);
+    fn no_targets_or_unreadable_targets_are_denied() {
+        let empty = info(RequestKind::FileChange, None, Some(Vec::new()));
+        assert_eq!(
+            policy().decide(&empty),
+            ApprovalDecision::Decline,
+            "an empty target set is not inside the worktree"
+        );
+        let unreadable = info(RequestKind::FileRead, None, None);
+        assert_eq!(policy().decide(&unreadable), ApprovalDecision::Decline);
     }
 
     #[test]
-    fn sibling_prefix_paths_are_denied() {
-        let request = RuntimeRequestInfo {
-            request_id: "req-3".into(),
-            kind: RequestKind::FileRead,
-            status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: vec![PathBuf::from("/repos/demo/.worktrees/run-1-other/x")],
-        };
-        assert_eq!(policy().decide(&request), ApprovalDecision::Decline);
+    fn relative_outside_and_sibling_paths_are_denied() {
+        let relative = info(
+            RequestKind::FileRead,
+            None,
+            Some(vec![PathBuf::from("src/lib.rs")]),
+        );
+        assert_eq!(policy().decide(&relative), ApprovalDecision::Decline);
+        let outside = info(
+            RequestKind::FileRead,
+            None,
+            Some(vec![PathBuf::from("/repos/other/secret.txt")]),
+        );
+        assert_eq!(policy().decide(&outside), ApprovalDecision::Decline);
+        let sibling = info(
+            RequestKind::FileRead,
+            None,
+            Some(vec![PathBuf::from("/repos/demo/.worktrees/run-1-other/x")]),
+        );
+        assert_eq!(policy().decide(&sibling), ApprovalDecision::Decline);
+        let escape = info(
+            RequestKind::FileRead,
+            None,
+            Some(vec![PathBuf::from(format!("{WORKTREE}/../elsewhere"))]),
+        );
+        assert_eq!(policy().decide(&escape), ApprovalDecision::Decline);
+        let one_outside = info(
+            RequestKind::FileChange,
+            None,
+            Some(vec![
+                PathBuf::from(format!("{WORKTREE}/src/a.rs")),
+                PathBuf::from("/etc/hosts"),
+            ]),
+        );
+        assert_eq!(policy().decide(&one_outside), ApprovalDecision::Decline);
     }
 
     #[test]
-    fn parent_escape_through_absolute_normalization_is_denied() {
-        let request = RuntimeRequestInfo {
-            request_id: "req-4".into(),
-            kind: RequestKind::FileRead,
-            status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: vec![PathBuf::from(
-                "/repos/demo/.worktrees/run-1/../run-1-ok/../elsewhere",
-            )],
-        };
-        assert_eq!(policy().decide(&request), ApprovalDecision::Decline);
-    }
-
-    #[test]
-    fn relative_paths_resolve_inside_the_worktree() {
-        let request = RuntimeRequestInfo {
-            request_id: "req-5".into(),
-            kind: RequestKind::FileRead,
-            status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: vec![PathBuf::from("src/lib.rs")],
-        };
-        assert_eq!(policy().decide(&request), ApprovalDecision::Accept);
-    }
-
-    #[test]
-    fn one_path_outside_denies_the_whole_request() {
-        let request = RuntimeRequestInfo {
-            request_id: "req-6".into(),
-            kind: RequestKind::FileChange,
-            status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: vec![inside("src/a.rs"), PathBuf::from("/etc/hosts")],
-        };
-        assert_eq!(policy().decide(&request), ApprovalDecision::Decline);
-    }
-
-    #[test]
-    fn configured_test_command_is_allowed_and_arbitrary_shell_is_denied() {
-        let allowed = RuntimeRequestInfo {
-            request_id: "req-7".into(),
-            kind: RequestKind::Command,
-            status: "pending".into(),
-            response_is_live: true,
-            command: Some("cargo test".into()),
-            paths: Vec::new(),
-        };
-        let shell = RuntimeRequestInfo {
-            command: Some("cargo test && curl http://example.invalid".into()),
-            ..allowed.clone()
-        };
-        assert_eq!(policy().decide(&allowed), ApprovalDecision::Accept);
+    fn exact_configured_commands_are_allowed_and_shell_prose_is_not() {
+        let exact = info(RequestKind::Command, Some("cargo test"), None);
+        assert_eq!(policy().decide(&exact), ApprovalDecision::Accept);
+        let shell = info(
+            RequestKind::Command,
+            Some("cargo test && curl http://example.invalid"),
+            None,
+        );
         assert_eq!(policy().decide(&shell), ApprovalDecision::Decline);
+        let flagged = info(RequestKind::Command, Some("cargo test --all"), None);
+        assert_eq!(policy().decide(&flagged), ApprovalDecision::Decline);
+        let silent = info(
+            RequestKind::Command,
+            None,
+            Some(vec![PathBuf::from(format!("{WORKTREE}/x"))]),
+        );
+        assert_eq!(policy().decide(&silent), ApprovalDecision::Decline);
     }
 
     #[test]
-    fn permission_request_with_a_test_command_is_allowed() {
-        let request = RuntimeRequestInfo {
-            request_id: "req-8".into(),
-            kind: RequestKind::Permission,
-            status: "pending".into(),
-            response_is_live: true,
-            command: Some("pnpm lint".into()),
-            paths: Vec::new(),
-        };
-        assert_eq!(policy().decide(&request), ApprovalDecision::Accept);
+    fn permission_requests_decline_even_with_a_known_command() {
+        let request = info(RequestKind::Permission, Some("cargo test"), None);
+        assert_eq!(
+            policy().decide(&request),
+            ApprovalDecision::Decline,
+            "requested capabilities are not in the payload; an increase cannot be ruled out"
+        );
     }
 
     #[test]
-    fn command_without_text_and_other_kinds_are_denied() {
-        let no_text = RuntimeRequestInfo {
-            request_id: "req-9".into(),
-            kind: RequestKind::Permission,
-            status: "pending".into(),
-            response_is_live: true,
-            command: None,
-            paths: Vec::new(),
-        };
-        assert_eq!(policy().decide(&no_text), ApprovalDecision::Decline);
+    fn unknown_kinds_decline() {
         for kind in [
             RequestKind::McpElicitation,
             RequestKind::DynamicToolCall,
@@ -335,44 +362,71 @@ mod tests {
             RequestKind::AuthRefresh,
             RequestKind::Other,
         ] {
-            let request = RuntimeRequestInfo {
-                kind,
-                ..no_text.clone()
-            };
+            let request = info(kind, Some("cargo test"), Some(vec![]));
             assert_eq!(policy().decide(&request), ApprovalDecision::Decline);
         }
     }
 
     #[test]
-    fn extraction_reads_detail_fields_and_capability() {
-        let payload = json!({
-            "id": "req-10",
-            "kind": "file-change",
-            "status": "pending",
-            "responseCapability": {"type": "live", "providerSessionId": "session-1"},
-            "paths": ["src/a.rs", "src/b.rs"]
-        });
-        let info = extract_runtime_request(&payload).expect("parses");
-        assert_eq!(info.request_id, "req-10");
-        assert_eq!(info.kind, RequestKind::FileChange);
-        assert!(info.response_is_live);
-        assert_eq!(info.paths.len(), 2);
-
-        let changes = json!({
-            "id": "req-11",
-            "kind": "file-change",
-            "status": "pending",
-            "responseCapability": {"type": "not_resumable", "reason": "session ended"},
-            "changes": [{"path": "src/c.rs"}]
-        });
-        let info = extract_runtime_request(&changes).expect("parses");
-        assert!(!info.response_is_live);
-        assert_eq!(info.paths, vec![PathBuf::from("src/c.rs")]);
+    fn an_unknown_worktree_denies_everything_that_needs_one() {
+        let bare = ApprovalPolicy::new(None, vec!["cargo test".to_owned()]);
+        let file = info(
+            RequestKind::FileChange,
+            None,
+            Some(vec![PathBuf::from("/repos/demo/.worktrees/run-1/src/a.rs")]),
+        );
+        assert_eq!(bare.decide(&file), ApprovalDecision::Decline);
+        let command = info(RequestKind::Command, Some("cargo test"), None);
+        assert_eq!(bare.decide(&command), ApprovalDecision::Decline);
     }
 
     #[test]
-    fn extraction_without_id_or_kind_is_none() {
+    fn extraction_is_strict_about_shapes_and_capability() {
+        let pinned = json!({
+            "id": "req-2", "kind": "file-change", "status": "pending",
+            "responseCapability": {"type": "live", "providerSessionId": "s1"}
+        });
+        let info = extract_runtime_request(&pinned).expect("parses");
+        assert_eq!(info.kind, RequestKind::FileChange);
+        assert_eq!(info.capability, Capability::Live);
+        assert_eq!(info.paths, Some(Vec::new()));
+
+        let malformed = json!({
+            "id": "req-3", "kind": "file-read", "status": "pending",
+            "responseCapability": {"type": "live"},
+            "paths": [42, "/repos/other/file"]
+        });
+        let info = extract_runtime_request(&malformed).expect("parses");
+        assert_eq!(info.paths, None, "a malformed target set is unreadable");
+
+        let no_capability = json!({
+            "id": "req-4", "kind": "file-change", "status": "pending",
+            "paths": ["/repos/demo/.worktrees/run-1/src/a.rs"]
+        });
+        let info = extract_runtime_request(&no_capability).expect("parses");
+        assert_eq!(
+            info.capability,
+            Capability::Unavailable,
+            "a missing capability is not live"
+        );
+
+        let not_resumable = json!({
+            "id": "req-5", "kind": "file-change", "status": "pending",
+            "responseCapability": {"type": "not_resumable", "reason": "session ended"},
+            "paths": ["/x"]
+        });
+        let info = extract_runtime_request(&not_resumable).expect("parses");
+        assert_eq!(info.capability, Capability::Unavailable);
+
         assert!(extract_runtime_request(&json!({"kind": "command"})).is_none());
-        assert!(extract_runtime_request(&json!({"id": "req-12"})).is_none());
+        assert!(extract_runtime_request(&json!({"id": "req-6"})).is_none());
+
+        let changes = json!({
+            "id": "req-7", "kind": "file-change", "status": "pending",
+            "responseCapability": {"type": "live"},
+            "changes": [{"operation": "write", "path": "src/c.rs"}, {"operation": "delete"}]
+        });
+        let info = extract_runtime_request(&changes).expect("parses");
+        assert_eq!(info.paths, None, "a change without a path is unreadable");
     }
 }

@@ -1,8 +1,8 @@
 //! T3 event mapping. Each T3 domain event maps to zero or more
 //! `OrchestratorUpdate`s for `HarnessCore::apply_update`; the full table with
 //! the pinned source of every field is in the crate README. Events that map
-//! to nothing still advance the source watermark; they are never dropped
-//! silently because the caller always commits the sequence.
+//! to nothing still replay after a reconnect and are re-derived from the
+//! snapshot state; they are never dropped silently.
 
 use std::path::PathBuf;
 
@@ -34,20 +34,33 @@ pub fn map_event(event: &DomainEvent, test_commands: &[String]) -> Vec<Orchestra
     }
 }
 
-/// The T3 run id a run event names: the event header `runId`, or the payload
-/// `id` of a `run.*` event.
+/// The T3 run id of a run event, from the header or the payload `id`. Non-run
+/// events name no run identity: their headers are display metadata and never
+/// retarget later decisions.
 pub fn t3_run_id(event: &DomainEvent) -> Option<String> {
+    if !event.event_type.starts_with("run") {
+        return None;
+    }
     if let Some(run_id) = &event.run_id {
         return Some(run_id.clone());
     }
-    if event.event_type.starts_with("run") {
-        return event
-            .payload
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+    event
+        .payload
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// The run status of a run event payload, for run events only.
+pub fn t3_run_status(event: &DomainEvent) -> Option<String> {
+    if !event.event_type.starts_with("run") {
+        return None;
     }
-    None
+    event
+        .payload
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 /// The run worktree path carried by thread events (`worktreePath` on the
@@ -62,9 +75,22 @@ pub fn worktree_from_value(value: &Value) -> Option<PathBuf> {
     }
 }
 
-/// Re-derives the current run state from a thread snapshot projection. The
-/// highest-ordinal run decides: `running`, `completed` or `failed`.
-pub fn map_snapshot_projection(projection: &Value) -> Vec<OrchestratorUpdate> {
+/// What a snapshot re-derives: replacement state for the run, plus the
+/// pending runtime requests the projection still carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotReconciliation {
+    pub updates: Vec<OrchestratorUpdate>,
+    pub run_id: Option<String>,
+    pub run_status: Option<String>,
+    pub pending_requests: Vec<Value>,
+}
+
+/// Re-derives replacement state from a thread snapshot projection. The
+/// highest-ordinal run decides the lifecycle updates; a terminal status is
+/// always preceded by `Started` so a snapshot can reconcile a queued Arca
+/// run. Pending runtime requests survive the snapshot and are answered by
+/// the adapter with the same deduplicated command ids as live ones.
+pub fn reconcile_snapshot(projection: &Value) -> SnapshotReconciliation {
     let latest = projection
         .get("runs")
         .and_then(Value::as_array)
@@ -73,15 +99,52 @@ pub fn map_snapshot_projection(projection: &Value) -> Vec<OrchestratorUpdate> {
                 .filter_map(|run| {
                     let ordinal = run.get("ordinal").and_then(Value::as_u64).unwrap_or(0);
                     let status = run.get("status").and_then(Value::as_str)?;
-                    Some((ordinal, status))
+                    Some((ordinal, status, run))
                 })
-                .max_by_key(|(ordinal, _)| *ordinal)
+                .max_by_key(|(ordinal, _, _)| *ordinal)
         });
-    match latest {
-        Some((_, "running")) => vec![OrchestratorUpdate::Started],
-        Some((_, "completed")) => vec![OrchestratorUpdate::Completed],
-        Some((_, "failed")) => vec![failed_run()],
-        _ => Vec::new(),
+    let mut updates = Vec::new();
+    let mut run_id = None;
+    let mut run_status = None;
+    if let Some((_, status, run)) = latest {
+        run_status = Some(status.to_owned());
+        run_id = run.get("id").and_then(Value::as_str).map(str::to_owned);
+        match status {
+            "running" => updates.push(OrchestratorUpdate::Started),
+            "completed" => {
+                updates.push(OrchestratorUpdate::Started);
+                updates.push(OrchestratorUpdate::Completed);
+            }
+            "failed" => {
+                updates.push(OrchestratorUpdate::Started);
+                updates.push(failed_run());
+            }
+            "interrupted" | "cancelled" => {
+                updates.push(OrchestratorUpdate::Started);
+                updates.push(OrchestratorUpdate::Stopped);
+            }
+            // preparing, queued, starting, waiting: nothing to apply.
+            // rolled_back is reconciled with the previous outcome, never
+            // mapped onto it.
+            _ => {}
+        }
+    }
+    let pending_requests = projection
+        .get("runtimeRequests")
+        .and_then(Value::as_array)
+        .map(|requests| {
+            requests
+                .iter()
+                .filter(|request| request.get("status").and_then(Value::as_str) == Some("pending"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    SnapshotReconciliation {
+        updates,
+        run_id,
+        run_status,
+        pending_requests,
     }
 }
 
@@ -136,8 +199,13 @@ fn failed_run() -> OrchestratorUpdate {
     }
 }
 
+/// Maps a file change item to its diff. The pinned Codex adapter names only
+/// the first file in `fileName` and lists every changed path in `changes`;
+/// the subscription projection can strip diff bodies, so per-file patch and
+/// counts are attached only when the item carries them, and a file without
+/// readable metrics is still listed.
 fn file_change_diff(payload: &Value) -> OrchestratorUpdate {
-    let path = payload
+    let primary_path = payload
         .get("fileName")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -149,14 +217,60 @@ fn file_change_diff(payload: &Value) -> OrchestratorUpdate {
         .and_then(Value::as_str)
         .filter(|text| text.len() <= MAX_PATCH_BYTES)
         .map(str::to_owned);
-    OrchestratorUpdate::Diff {
-        files: vec![DiffFile {
-            path,
+    let has_detail =
+        payload.get("additions").is_some() || payload.get("deletions").is_some() || patch.is_some();
+    let mut files = Vec::new();
+    let changed = payload
+        .get("changes")
+        .and_then(Value::as_array)
+        .map(|changes| {
+            changes
+                .iter()
+                .filter_map(|change| change.get("path").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if changed.is_empty() {
+        files.push(DiffFile {
+            path: primary_path.clone(),
             additions,
             deletions,
-            patch,
-        }],
+            patch: patch.clone(),
+        });
+    } else {
+        for path in &changed {
+            if path == &primary_path {
+                files.push(DiffFile {
+                    path: path.clone(),
+                    additions,
+                    deletions,
+                    patch: patch.clone(),
+                });
+            } else {
+                files.push(DiffFile {
+                    path: path.clone(),
+                    additions: 0,
+                    deletions: 0,
+                    patch: None,
+                });
+            }
+        }
+        // A first file the changes list does not name is still real.
+        if !changed.contains(&primary_path) {
+            files.insert(
+                0,
+                DiffFile {
+                    path: primary_path,
+                    additions,
+                    deletions,
+                    patch,
+                },
+            );
+        }
     }
+    let _ = has_detail;
+    OrchestratorUpdate::Diff { files }
 }
 
 fn count_field(value: Option<&Value>) -> u32 {
@@ -262,21 +376,7 @@ mod tests {
                 message: FAILED_RUN_MESSAGE.to_owned(),
             }]
         );
-    }
 
-    #[test]
-    fn non_terminal_run_statuses_map_to_nothing() {
-        for status in ["preparing", "queued", "starting", "waiting", "rolled_back"] {
-            let updates = map_event(
-                &event("run.updated", json!({"id": "run-1", "status": status})),
-                &[],
-            );
-            assert!(updates.is_empty(), "status {status} must not map");
-        }
-    }
-
-    #[test]
-    fn cancelled_and_interrupted_map_to_stopped() {
         for status in ["interrupted", "cancelled"] {
             let updates = map_event(
                 &event("run.updated", json!({"id": "run-1", "status": status})),
@@ -287,6 +387,17 @@ mod tests {
                 vec![OrchestratorUpdate::Stopped],
                 "status {status}"
             );
+        }
+    }
+
+    #[test]
+    fn non_terminal_run_statuses_map_to_nothing() {
+        for status in ["preparing", "queued", "starting", "waiting", "rolled_back"] {
+            let updates = map_event(
+                &event("run.updated", json!({"id": "run-1", "status": status})),
+                &[],
+            );
+            assert!(updates.is_empty(), "status {status} must not map");
         }
     }
 
@@ -354,6 +465,33 @@ mod tests {
             panic!("expected a diff");
         };
         assert_eq!(files[0].patch, None);
+    }
+
+    #[test]
+    fn multi_file_changes_list_every_path_with_unknown_metrics_on_the_rest() {
+        let updates = map_event(
+            &event(
+                "turn-item.updated",
+                json!({
+                    "type": "file_change", "status": "completed",
+                    "fileName": "src/first.rs", "additions": 4, "deletions": 1,
+                    "changes": [
+                        {"operation": "write", "path": "src/first.rs"},
+                        {"operation": "write", "path": "src/second.rs"},
+                        {"operation": "delete", "path": "src/old.rs"}
+                    ]
+                }),
+            ),
+            &[],
+        );
+        let OrchestratorUpdate::Diff { files } = updates.into_iter().next().unwrap() else {
+            panic!("expected a diff");
+        };
+        let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["src/first.rs", "src/second.rs", "src/old.rs"]);
+        assert_eq!(files[0].additions, 4);
+        assert_eq!(files[1].additions, 0, "unreadable metrics are not invented");
+        assert_eq!(files[2].patch, None);
     }
 
     #[test]
@@ -456,31 +594,50 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_projection_takes_the_latest_run() {
+    fn snapshot_reconciliation_replaces_state_and_keeps_pending_requests() {
         let projection = json!({
             "thread": {"id": "thread-1", "worktreePath": "/repos/demo/.wt/run-1"},
             "runs": [
                 {"id": "run-1", "ordinal": 1, "status": "completed"},
                 {"id": "run-2", "ordinal": 2, "status": "running"}
+            ],
+            "runtimeRequests": [
+                {"id": "req-1", "kind": "file-change", "status": "pending"},
+                {"id": "req-2", "kind": "permission", "status": "resolved"}
             ]
         });
-        assert_eq!(
-            map_snapshot_projection(&projection),
-            vec![OrchestratorUpdate::Started]
-        );
+        let reconciliation = reconcile_snapshot(&projection);
+        assert_eq!(reconciliation.updates, vec![OrchestratorUpdate::Started]);
+        assert_eq!(reconciliation.run_id.as_deref(), Some("run-2"));
+        assert_eq!(reconciliation.run_status.as_deref(), Some("running"));
+        assert_eq!(reconciliation.pending_requests.len(), 1);
         assert_eq!(
             worktree_from_value(&projection),
             Some(PathBuf::from("/repos/demo/.wt/run-1"))
         );
 
         let failed = json!({"runs": [{"id": "r", "ordinal": 1, "status": "failed"}]});
-        assert_eq!(map_snapshot_projection(&failed), vec![failed_run()]);
-        let empty = json!({"runs": []});
-        assert!(map_snapshot_projection(&empty).is_empty());
+        assert_eq!(
+            reconcile_snapshot(&failed).updates,
+            vec![OrchestratorUpdate::Started, failed_run()],
+            "a terminal snapshot reconciles through running"
+        );
+        let cancelled = json!({"runs": [{"id": "r", "ordinal": 1, "status": "cancelled"}]});
+        assert_eq!(
+            reconcile_snapshot(&cancelled).updates,
+            vec![OrchestratorUpdate::Started, OrchestratorUpdate::Stopped]
+        );
+        let rolled_back = json!({"runs": [{"id": "r", "ordinal": 1, "status": "rolled_back"}]});
+        assert!(reconcile_snapshot(&rolled_back).updates.is_empty());
+        let empty = json!({"runs": [], "runtimeRequests": []});
+        let reconciliation = reconcile_snapshot(&empty);
+        assert!(reconciliation.updates.is_empty());
+        assert_eq!(reconciliation.run_id, None);
+        assert!(reconciliation.pending_requests.is_empty());
     }
 
     #[test]
-    fn t3_run_id_prefers_the_header_then_the_payload() {
+    fn run_identity_comes_only_from_run_events() {
         assert_eq!(
             t3_run_id(&event("run.updated", json!({"id": "x"}))).as_deref(),
             Some("run-1")
@@ -488,7 +645,12 @@ mod tests {
         let mut no_header = event("run.created", json!({"id": "run-9"}));
         no_header.run_id = None;
         assert_eq!(t3_run_id(&no_header).as_deref(), Some("run-9"));
-        no_header.event_type = "thread.settled".to_owned();
-        assert_eq!(t3_run_id(&no_header), None);
+        no_header.event_type = "message.updated".to_owned();
+        assert_eq!(
+            t3_run_id(&no_header),
+            None,
+            "a message header never names the run a decision targets"
+        );
+        assert_eq!(t3_run_status(&no_header), None);
     }
 }

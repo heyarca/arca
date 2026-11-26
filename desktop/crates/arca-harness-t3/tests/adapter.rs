@@ -550,8 +550,14 @@ async fn a_restart_with_the_same_state_does_not_reapply_finished_runs() {
     .await;
     let events_before = run_count(&core, &run.run_id).await;
 
+    // Kill the stream first so the follower wakes from the socket instead of
+    // the liveness tick, then drop the core it would reconnect for.
     drop(connection);
     drop(core);
+    assert!(
+        adapter.wait_idle().await,
+        "the follower must stop once its core is gone"
+    );
     drop(adapter);
 
     let server2 = support::start_fake_server().await;
@@ -634,7 +640,7 @@ async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
     for (expected_request, expected_decision) in [
         ("req-outside", "decline"),
         ("req-inside", "accept"),
-        ("req-cargo", "accept"),
+        ("req-cargo", "decline"),
         ("req-shell", "decline"),
     ] {
         let respond = ctx.connection.next_request().await;
