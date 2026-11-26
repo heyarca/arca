@@ -36,7 +36,6 @@ tauri-plugin-wdio = { version = "=1.5.1", optional = true }
 tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = "=4.2.0"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSWorkspace"] }

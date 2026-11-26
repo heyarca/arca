@@ -141,14 +141,14 @@ export type GitHubAccount = {
 	login: string,
 };
 
-export type HarnessClientError = { kind: "notFound" } | { kind: "forbidden" } | { kind: "unauthorized" } | { kind: "idempotencyConflict" } | { kind: "invalidTransition" } | { kind: "approvalExpired" } | { kind: "approvalConsumed" } | { kind: "unavailable" } | { kind: "internal" } | { kind: "payloadTooLarge" } | { kind: "badRequest" } | { kind: "invalidBaseUrl" } | { kind: "invalidToken" } | { kind: "transport" } | { kind: "decode" } | { kind: "unexpectedStatus"; status: number };
+export type HarnessClientError = { kind: "notFound" } | { kind: "forbidden" } | { kind: "unauthorized" } | { kind: "idempotencyConflict" } | { kind: "invalidTransition" } | { kind: "approvalExpired" } | { kind: "approvalConsumed" } | { kind: "unavailable" } | { kind: "internal" } | { kind: "payloadTooLarge" } | { kind: "badRequest" } | { kind: "invalidBaseUrl" } | { kind: "invalidToken" } | { kind: "unsafeSocket" } | { kind: "identityMismatch" } | { kind: "transport" } | { kind: "decode" } | { kind: "unexpectedStatus"; status: number };
 
 /**
  *  Typed command error. The kinds are shaped exactly like the shared `DesktopError` additions
  *  the harness commands need, so the generated bindings and the UI mapping stay stable if
  *  they move into that type.
  */
-export type HarnessCommandError = { kind: "harness"; error: HarnessClientError } | { kind: "harnessNotSetUp" } | { kind: "harnessNotLinked" } | { kind: "harnessUnavailable" };
+export type HarnessCommandError = { kind: "harness"; error: HarnessClientError } | { kind: "harnessUnsafeSocket" } | { kind: "harnessIdentityMismatch" } | { kind: "harnessNotSetUp" } | { kind: "harnessNotLinked" } | { kind: "harnessUnavailable" };
 
 export type HarnessStatus = {
 	configured: boolean,
@@ -159,10 +159,14 @@ export type HarnessStatus = {
 export type HarnessStreamItem = HarnessStreamItem_Serialize | HarnessStreamItem_Deserialize;
 
 /**  One item delivered to a subscribed webview, in stream order. The stream ends with `End`. */
-export type HarnessStreamItem_Deserialize = { type: "event"; event: RunEvent_Deserialize } | { type: "snapshot"; run: RunSummary_Deserialize; events: RunEvent_Deserialize[] } | { type: "end"; lastEventSequence: number };
+export type HarnessStreamItem_Deserialize = { type: "event"; event: RunEvent_Deserialize } | { type: "snapshot"; run: RunSummary_Deserialize; events: RunEvent_Deserialize[] } | 
+/**  A fatal stream failure, redacted to the client error kind. */
+{ type: "error"; error: HarnessClientError } | { type: "end"; lastEventSequence: number };
 
 /**  One item delivered to a subscribed webview, in stream order. The stream ends with `End`. */
-export type HarnessStreamItem_Serialize = { type: "event"; event: RunEvent_Serialize } | { type: "snapshot"; run: RunSummary_Serialize; events: RunEvent_Serialize[] } | { type: "end"; lastEventSequence: number };
+export type HarnessStreamItem_Serialize = { type: "event"; event: RunEvent_Serialize } | { type: "snapshot"; run: RunSummary_Serialize; events: RunEvent_Serialize[] } | 
+/**  A fatal stream failure, redacted to the client error kind. */
+{ type: "error"; error: HarnessClientError } | { type: "end"; lastEventSequence: number };
 
 export type HttpError = { kind: "methodNotAllowed"; method: string } | { kind: "clientInitialization" } | { kind: "requestFailed" } | { kind: "timeout" } | { kind: "responseTooLarge" };
 
@@ -373,8 +377,9 @@ export type RunList_Serialize = {
  *  Run lifecycle from PR #82:
  *  accepted -> queued -> running -> succeeded | failed | stopped;
  *  running -> awaiting_approval -> running | stopped; running -> needs_reconciliation.
- *  Two edges are not drawn in PR #82 and are needed in practice: accepted -> failed (the
- *  orchestrator rejected the command) and queued -> stopped (stop before the run started).
+ *  Edges not drawn in PR #82 and needed in practice: accepted -> failed (the orchestrator rejected
+ *  the command), queued -> stopped (stop before the run started), and needs_reconciliation ->
+ *  running | stopped (an owner lifts the hold with evidence, or a stop is proven).
  */
 export type RunState = "accepted" | "queued" | "running" | "awaitingApproval" | "succeeded" | "failed" | "stopped" | "needsReconciliation";
 
