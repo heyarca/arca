@@ -1,5 +1,9 @@
 use std::collections::VecDeque;
 use std::io;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
 use std::time::{Duration, Instant};
 
 /// Interleaved native PCM. This stays inside the Rust audio boundary.
@@ -16,7 +20,36 @@ pub enum SourceEvent {
     DeviceChanged,
 }
 
+/// The worker opens this gate only after both devices are armed. Native sources
+/// drop callbacks before then rather than queueing samples that predate the epoch.
+#[derive(Clone, Default)]
+pub struct CaptureGate(Arc<AtomicU8>);
+
+const PENDING: u8 = 0;
+const OPEN: u8 = 1;
+const CLOSED: u8 = 2;
+
+impl CaptureGate {
+    pub fn is_open(&self) -> bool {
+        self.0.load(Ordering::Acquire) == OPEN
+    }
+
+    pub(crate) fn open(&self) {
+        let _ = self
+            .0
+            .compare_exchange(PENDING, OPEN, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    /// Irreversibly stops admission to the current part, including the peer source.
+    pub fn close(&self) {
+        self.0.store(CLOSED, Ordering::Release);
+    }
+}
+
 pub trait AudioSource: Send {
+    /// Configures the hardware without starting capture.
+    fn prepare(&mut self, gate: CaptureGate) -> io::Result<()>;
+    /// Arms the prepared device. PCM from before the shared gate opens is ignored.
     fn start(&mut self) -> io::Result<()>;
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>>;
     /// Stops producing events. Already queued PCM must remain readable until drained.
@@ -80,6 +113,10 @@ pub mod fake {
     }
 
     impl AudioSource for FixtureSource {
+        fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+            Ok(())
+        }
+
         fn start(&mut self) -> io::Result<()> {
             self.pending = self.runs.pop_front().unwrap_or_default().into();
             Ok(())

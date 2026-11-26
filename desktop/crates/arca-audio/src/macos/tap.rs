@@ -1,6 +1,6 @@
 use super::routing::{OutputRoute, device_uid, property, status};
-use super::{PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL};
-use crate::{AudioSource, PcmPacket, SourceEvent, SystemAudioSource};
+use super::{LOST, PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL};
+use crate::{AudioSource, CaptureGate, PcmPacket, SourceEvent, SystemAudioSource};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::{AnyThread, rc::Retained, runtime::AnyObject};
@@ -13,7 +13,6 @@ use std::io;
 use std::mem::size_of;
 use std::ptr::{self, NonNull};
 use std::slice;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -23,15 +22,25 @@ pub struct CoreAudioSystemAudio {
 }
 
 impl AudioSource for CoreAudioSystemAudio {
-    fn start(&mut self) -> io::Result<()> {
+    fn prepare(&mut self, gate: CaptureGate) -> io::Result<()> {
         if self.running.is_some() {
             return Err(io::Error::other("System audio is already running"));
         }
         let route = OutputRoute::read()?;
         let anchor = device_uid(route.anchor)?;
-        let (queue, writer) = PacketQueue::new();
-        self.running = Some((Tap::start(&anchor, writer)?, route, Instant::now()));
+        let (queue, writer) = PacketQueue::new(gate);
+        self.running = Some((Tap::prepare(&anchor, writer)?, route, Instant::now()));
         self.queue = Some(queue);
+        Ok(())
+    }
+
+    fn start(&mut self) -> io::Result<()> {
+        let (tap, _, checked) = self
+            .running
+            .as_mut()
+            .ok_or_else(|| io::Error::other("System audio is not prepared"))?;
+        tap.start()?;
+        *checked = Instant::now();
         Ok(())
     }
 
@@ -62,7 +71,7 @@ struct Tap {
 }
 
 impl Tap {
-    fn start(anchor: &NSString, writer: PacketWriter) -> io::Result<Self> {
+    fn prepare(anchor: &NSString, writer: PacketWriter) -> io::Result<Self> {
         let mut tap = Self {
             id: kAudioObjectUnknown,
             aggregate: kAudioObjectUnknown,
@@ -110,6 +119,9 @@ impl Tap {
         })?;
         let queue = DispatchQueue::new("com.thezone.arca.desktop.systemtap", None);
         let block = RcBlock::new(move |_, input: NonNull<AudioBufferList>, _, _, _| {
+            if !writer.accepting() {
+                return;
+            }
             // The Core Audio input list and its sample pointers are valid only during this callback.
             match unsafe { stereo_samples(input) } {
                 Ok(samples) if !samples.is_empty() => writer.write(PcmPacket {
@@ -118,7 +130,7 @@ impl Tap {
                     samples,
                 }),
                 Ok(_) => {}
-                Err(()) => writer.failed.store(true, Ordering::Relaxed),
+                Err(()) => writer.interrupt(LOST),
             }
         });
         // Core Audio retains the queue and the copied block until the IOProc is destroyed.
@@ -130,11 +142,15 @@ impl Tap {
                 RcBlock::as_ptr(&block),
             )
         })?;
-        status("Start tap aggregate", unsafe {
-            AudioDeviceStart(tap.aggregate, tap.proc_id)
-        })?;
-        tap.running = true;
         Ok(tap)
+    }
+
+    fn start(&mut self) -> io::Result<()> {
+        status("Start tap aggregate", unsafe {
+            AudioDeviceStart(self.aggregate, self.proc_id)
+        })?;
+        self.running = true;
+        Ok(())
     }
 }
 

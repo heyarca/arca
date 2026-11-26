@@ -1,7 +1,6 @@
 use crate::pcm::SAMPLE_RATE;
-use std::fs::{File, OpenOptions};
+use cap_std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
 
 const FILE_HEADER: &[u8] = b"caff\0\x01\0\0";
 const DESCRIPTION_SIZE: u64 = 32;
@@ -10,8 +9,7 @@ const BYTES_PER_FRAME: u64 = 2;
 const HEADER_LEN: usize = 68;
 const LPCM_DESCRIPTION: [u32; 5] = [LPCM_LITTLE_ENDIAN, BYTES_PER_FRAME as u32, 1, 1, 16];
 
-pub(crate) fn create(path: &Path) -> io::Result<File> {
-    let mut file = File::create_new(path)?;
+pub(crate) fn initialize(mut file: File) -> io::Result<File> {
     let mut header = Vec::with_capacity(HEADER_LEN);
     header.extend_from_slice(FILE_HEADER);
     header.extend_from_slice(b"desc");
@@ -40,13 +38,15 @@ pub(crate) fn write(file: &mut File, samples: &[i16]) -> io::Result<()> {
 }
 
 /// Returns the number of complete PCM frames. Recovery can drop an incomplete tail.
-pub(crate) fn frames(path: &Path, repair: bool) -> io::Result<u64> {
-    let mut file = OpenOptions::new().read(true).write(repair).open(path)?;
+pub(crate) fn frames(mut file: &File, repair: bool) -> io::Result<u64> {
     let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok(0);
+    }
     // Our writer emits the entire header before accepting any PCM.
     if repair && len < HEADER_LEN as u64 {
-        drop(file);
-        std::fs::remove_file(path)?;
+        file.set_len(0)?;
+        file.sync_all()?;
         return Ok(0);
     }
     if read::<8>(&mut file)? != FILE_HEADER {
@@ -103,7 +103,7 @@ pub(crate) fn frames(path: &Path, repair: bool) -> io::Result<u64> {
     Err(invalid_caf())
 }
 
-fn read<const N: usize>(file: &mut File) -> io::Result<[u8; N]> {
+fn read<const N: usize>(mut file: impl Read) -> io::Result<[u8; N]> {
     let mut buf = [0; N];
     file.read_exact(&mut buf)?;
     Ok(buf)

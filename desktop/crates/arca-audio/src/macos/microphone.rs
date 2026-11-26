@@ -1,9 +1,8 @@
-use super::{PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL};
-use crate::{AudioSource, MicrophoneSource, PcmPacket, SourceEvent};
+use super::{CHANGED, LOST, PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL};
+use crate::{AudioSource, CaptureGate, MicrophoneSource, PcmPacket, SourceEvent};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, I24, SampleFormat, SizedSample};
 use std::io;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -13,7 +12,7 @@ pub struct CpalMicrophone {
 }
 
 impl AudioSource for CpalMicrophone {
-    fn start(&mut self) -> io::Result<()> {
+    fn prepare(&mut self, gate: CaptureGate) -> io::Result<()> {
         if self.stream.is_some() {
             return Err(io::Error::other("Microphone is already running"));
         }
@@ -23,7 +22,7 @@ impl AudioSource for CpalMicrophone {
         let id = device.id().map_err(io::Error::other)?;
         let supported = device.default_input_config().map_err(io::Error::other)?;
         let config = supported.config();
-        let (queue, writer) = PacketQueue::new();
+        let (queue, writer) = PacketQueue::new(gate);
         let stream = match supported.sample_format() {
             SampleFormat::F32 => stream::<f32>(device, config, writer),
             SampleFormat::I8 => stream::<i8>(device, config, writer),
@@ -38,9 +37,18 @@ impl AudioSource for CpalMicrophone {
             }
         }
         .map_err(io::Error::other)?;
-        stream.play().map_err(io::Error::other)?;
         self.queue = Some(queue);
         self.stream = Some((stream, id, Instant::now()));
+        Ok(())
+    }
+
+    fn start(&mut self) -> io::Result<()> {
+        let (stream, _, checked) = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| io::Error::other("Microphone is not prepared"))?;
+        stream.play().map_err(io::Error::other)?;
+        *checked = Instant::now();
         Ok(())
     }
 
@@ -80,7 +88,7 @@ where
     device.build_input_stream(
         config,
         move |samples: &[T], _| {
-            if !writer.changed.load(Ordering::Relaxed) {
+            if writer.accepting() {
                 writer.write(PcmPacket {
                     sample_rate,
                     channels,
@@ -94,8 +102,8 @@ where
         move |error| match error.kind() {
             ErrorKind::DeviceChanged
             | ErrorKind::DeviceNotAvailable
-            | ErrorKind::StreamInvalidated => errors.changed.store(true, Ordering::Relaxed),
-            _ => errors.failed.store(true, Ordering::Relaxed),
+            | ErrorKind::StreamInvalidated => errors.interrupt(CHANGED),
+            _ => errors.interrupt(LOST),
         },
         None,
     )

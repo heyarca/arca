@@ -1,14 +1,17 @@
 use crate::{
     caf,
     pcm::{Normalizer, SAMPLE_RATE},
+    session_fs::{self, SessionDir},
     source::PcmPacket,
 };
-use std::fs::{self, File};
-use std::io;
+use cap_std::fs::{Dir, File};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const FINISHED: &str = "finished";
+const PENDING: &str = ".finished.pending";
+const COMPLETION: &[u8] = b"arca-audio-v1\n";
 const PART_PREFIX: &str = "part-";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,60 +84,103 @@ pub struct RecordingArtifacts {
 
 impl RecordingArtifacts {
     pub fn open_finished(directory: &Path) -> io::Result<Self> {
-        if !directory.join(FINISHED).try_exists()? {
+        let store = PartStore(SessionDir::open(directory, false)?);
+        if !store.is_finished()? {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "Recording is not finalized",
             ));
         }
-        PartStore(directory.into()).artifacts(false)
+        let artifacts = store.scan(false, |_, _| Ok(()))?;
+        artifacts.require_audio()?;
+        Ok(artifacts)
     }
 
     pub fn duration(&self, channel: Channel) -> Duration {
-        let frames: u64 = self
-            .files
-            .iter()
-            .filter(|file| file.channel == channel)
-            .map(|file| file.frames)
-            .sum();
-        Duration::from_secs_f64(frames as f64 / f64::from(SAMPLE_RATE))
+        duration(
+            self.files
+                .iter()
+                .filter(|f| f.channel == channel)
+                .map(|f| f.frames)
+                .sum(),
+        )
+    }
+
+    /// Parts are sequential, while the two tracks within each part are concurrent.
+    pub fn elapsed(&self) -> Duration {
+        duration(self.elapsed_frames())
+    }
+
+    pub(crate) fn elapsed_frames(&self) -> u64 {
+        self.files
+            .chunk_by(|a, b| a.part == b.part)
+            .filter_map(|files| files.iter().map(|f| f.frames).max())
+            .sum()
+    }
+
+    fn require_audio(&self) -> io::Result<()> {
+        if self.files.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "No audio was captured",
+            ));
+        }
+        Ok(())
     }
 }
 
-pub(crate) struct PartStore(PathBuf);
+pub(crate) fn duration(frames: u64) -> Duration {
+    let rate = u64::from(SAMPLE_RATE);
+    Duration::from_secs(frames / rate) + Duration::from_nanos(frames % rate * 1_000_000_000 / rate)
+}
+
+pub(crate) struct PartStore(SessionDir);
 
 impl PartStore {
     pub(crate) fn create(directory: &Path) -> io::Result<Self> {
-        fs::create_dir(directory)?;
-        Ok(Self(directory.into()))
+        SessionDir::open(directory, true).map(Self)
     }
 
     pub(crate) fn recover(directory: &Path) -> io::Result<(Self, RecordingArtifacts)> {
-        if directory.join(FINISHED).try_exists()? {
+        let store = Self(SessionDir::open(directory, false)?);
+        if store.is_finished()? {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "Recording is already finalized",
             ));
         }
-        let store = Self(directory.into());
-        let artifacts = store.artifacts(true)?;
+        let artifacts = store.scan(true, |_, _| Ok(()))?;
         Ok((store, artifacts))
     }
 
-    fn directories(&self) -> io::Result<Vec<(usize, PathBuf)>> {
-        let mut parts = vec![(0, self.0.clone())];
-        for entry in fs::read_dir(&self.0)? {
-            let entry = entry?;
-            if let Some(index) = entry
-                .file_name()
+    fn is_finished(&self) -> io::Result<bool> {
+        let Some(file) = session_fs::open_file(&self.0.root, FINISHED, false)? else {
+            return Ok(false);
+        };
+        let mut bytes = Vec::with_capacity(COMPLETION.len() + 1);
+        file.take((COMPLETION.len() + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes != COMPLETION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid recording completion marker",
+            ));
+        }
+        Ok(true)
+    }
+
+    fn parts(&self) -> io::Result<Vec<(usize, PathBuf)>> {
+        let mut parts = vec![(0, PathBuf::new())];
+        for entry in self.0.root.entries()? {
+            let name = entry?.file_name();
+            if let Some(index) = name
                 .to_str()
                 .and_then(|s| s.strip_prefix(PART_PREFIX))
                 .and_then(|s| s.parse::<usize>().ok())
                 && index > 0
-                && entry.file_name() == format!("{PART_PREFIX}{index}").as_str()
-                && entry.file_type()?.is_dir()
+                && name == format!("{PART_PREFIX}{index}").as_str()
             {
-                parts.push((index, entry.path()));
+                parts.push((index, name.into()));
             }
         }
         parts.sort_unstable_by_key(|(index, _)| *index);
@@ -142,12 +188,14 @@ impl PartStore {
     }
 
     pub(crate) fn new_part(&self, with_system_audio: bool) -> io::Result<Part> {
-        let parts = self.directories()?;
+        let root = &self.0.root;
+        let parts = self.parts()?;
         let root_unused = parts.len() == 1
-            && !self.0.join(Channel::Microphone.filename()).try_exists()?
-            && !self.0.join(Channel::SystemAudio.filename()).try_exists()?;
+            && session_fs::open_file(root, Channel::Microphone.filename(), false)?.is_none()
+            && session_fs::open_file(root, Channel::SystemAudio.filename(), false)?.is_none();
+        let dir;
         let directory = if root_unused {
-            self.0.clone()
+            root
         } else {
             let index = parts
                 .last()
@@ -155,45 +203,109 @@ impl PartStore {
                 .0
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("Too many recording parts"))?;
-            let next = self.0.join(format!("{PART_PREFIX}{index}"));
-            fs::create_dir(&next)?;
-            next
+            let next = PathBuf::from(format!("{PART_PREFIX}{index}"));
+            session_fs::create_dir(root, &next)?;
+            dir = session_fs::open_dir(root, &next)?;
+            &dir
         };
         Ok(Part {
-            microphone: Track::create(&directory, Channel::Microphone)?,
+            microphone: Track::create(directory, Channel::Microphone)?,
             system_audio: with_system_audio
-                .then(|| Track::create(&directory, Channel::SystemAudio))
+                .then(|| Track::create(directory, Channel::SystemAudio))
                 .transpose()?,
         })
     }
 
-    fn artifacts(&self, repair: bool) -> io::Result<RecordingArtifacts> {
+    fn scan(
+        &self,
+        repair: bool,
+        mut sync: impl FnMut(SyncPoint, SyncHandle<'_>) -> io::Result<()>,
+    ) -> io::Result<RecordingArtifacts> {
+        let root = &self.0.root;
         let mut files = Vec::new();
-        for (part, directory) in self.directories()? {
+        for (part, name) in self.parts()? {
+            let handle;
+            let directory = if part == 0 {
+                root
+            } else {
+                handle = session_fs::open_dir(root, &name)?;
+                &handle
+            };
             for channel in [Channel::Microphone, Channel::SystemAudio] {
-                let path = directory.join(channel.filename());
-                if !path.try_exists()? {
+                let Some(file) = session_fs::open_file(directory, channel.filename(), repair)?
+                else {
                     continue;
-                }
-                let frames = caf::frames(&path, repair)?;
+                };
+                let frames = caf::frames(&file, repair)?;
                 if frames > 0 {
+                    sync(SyncPoint::Audio, SyncHandle::File(&file))?;
                     files.push(PartFile {
                         part,
                         channel,
-                        path,
                         frames,
+                        path: self.0.path.join(&name).join(channel.filename()),
                     });
                 }
+            }
+            if part != 0 {
+                sync(SyncPoint::Part, SyncHandle::Dir(directory))?;
             }
         }
         Ok(RecordingArtifacts { files })
     }
 
     pub(crate) fn finish(&self) -> io::Result<RecordingArtifacts> {
-        let artifacts = self.artifacts(false)?;
-        // Parts are already closed and synced. Publishing the marker needs no audio copy.
-        File::create_new(self.0.join(FINISHED))?;
+        self.finish_with(|_, handle| handle.sync())
+    }
+
+    fn finish_with(
+        &self,
+        mut sync: impl FnMut(SyncPoint, SyncHandle<'_>) -> io::Result<()>,
+    ) -> io::Result<RecordingArtifacts> {
+        let root = &self.0.root;
+        let artifacts = self.scan(false, &mut sync)?;
+        artifacts.require_audio()?;
+        sync(SyncPoint::Session, SyncHandle::Dir(root))?;
+        sync(SyncPoint::Parent, SyncHandle::Dir(&self.0.parent))?;
+        if session_fs::open_file(root, PENDING, false)?.is_some() {
+            root.remove_file(PENDING)?;
+        }
+        let mut marker = session_fs::create_file(root, PENDING)?;
+        marker.write_all(COMPLETION)?;
+        sync(SyncPoint::Marker, SyncHandle::File(&marker))?;
+        drop(marker);
+        root.rename(PENDING, root, FINISHED)?;
+        if let Err(error) = sync(SyncPoint::Published, SyncHandle::Dir(root)) {
+            // Do not acknowledge completion if the rename cannot be made durable.
+            let _ = root.remove_file(FINISHED);
+            let _ = session_fs::sync_dir(root);
+            return Err(error);
+        }
         Ok(artifacts)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyncPoint {
+    Audio,
+    Part,
+    Session,
+    Parent,
+    Marker,
+    Published,
+}
+
+enum SyncHandle<'a> {
+    File(&'a File),
+    Dir(&'a Dir),
+}
+
+impl SyncHandle<'_> {
+    fn sync(self) -> io::Result<()> {
+        match self {
+            Self::File(file) => file.sync_all(),
+            Self::Dir(dir) => session_fs::sync_dir(dir),
+        }
     }
 }
 
@@ -211,28 +323,92 @@ impl Part {
                 .as_mut()
                 .expect("No system source for this part"),
         };
-        caf::write(&mut track.file, &track.normalizer.convert(packet)?)
+        let samples = track.normalizer.convert(packet)?;
+        caf::write(&mut track.file, &samples)?;
+        track.frames += samples.len() as u64;
+        Ok(())
+    }
+
+    pub(crate) fn frames(&self) -> u64 {
+        self.microphone
+            .frames
+            .max(self.system_audio.as_ref().map_or(0, |track| track.frames))
     }
 
     pub(crate) fn close(self) -> io::Result<()> {
-        self.microphone.file.sync_all()?;
-        if let Some(system_audio) = self.system_audio {
-            system_audio.file.sync_all()?;
-        }
-        Ok(())
+        let mic = self.microphone.file.sync_all();
+        let system = self
+            .system_audio
+            .map_or(Ok(()), |track| track.file.sync_all());
+        mic.and(system)
     }
 }
 
 struct Track {
     file: File,
     normalizer: Normalizer,
+    frames: u64,
 }
 
 impl Track {
-    fn create(directory: &Path, channel: Channel) -> io::Result<Self> {
+    fn create(directory: &Dir, channel: Channel) -> io::Result<Self> {
         Ok(Self {
-            file: caf::create(&directory.join(channel.filename()))?,
+            file: caf::initialize(session_fs::create_file(directory, channel.filename())?)?,
             normalizer: Normalizer::default(),
+            frames: 0,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn completion_requires_every_sync_before_and_after_marker_rename() {
+        use SyncPoint::*;
+        let order = [Audio, Audio, Part, Session, Parent, Marker, Published];
+        let parent = tempdir().unwrap();
+        for fail_at in 0..=order.len() {
+            let path = parent.path().join(fail_at.to_string());
+            let store = PartStore::create(&path).unwrap();
+            for _ in 0..2 {
+                let mut part = store.new_part(false).unwrap();
+                part.write(
+                    Channel::Microphone,
+                    PcmPacket {
+                        sample_rate: SAMPLE_RATE,
+                        channels: 1,
+                        samples: vec![0.25],
+                    },
+                )
+                .unwrap();
+                // Exercise completion after a crash without going through Part::close.
+                drop(part);
+            }
+            let mut points = Vec::new();
+            let result = store.finish_with(|point, handle| {
+                assert_eq!(store.is_finished().unwrap(), point == Published);
+                points.push(point);
+                if points.len() - 1 == fail_at {
+                    return Err(io::Error::other("Injected sync failure"));
+                }
+                handle.sync()
+            });
+            if fail_at == order.len() {
+                assert_eq!(points, order);
+                assert_eq!(
+                    RecordingArtifacts::open_finished(&path).unwrap(),
+                    result.unwrap()
+                );
+            } else {
+                assert_eq!(points, order[..=fail_at]);
+                assert!(result.is_err());
+                assert!(!store.is_finished().unwrap());
+                let (recovered, _) = PartStore::recover(&path).unwrap();
+                assert_eq!(recovered.finish().unwrap().files.len(), 2);
+            }
+        }
     }
 }

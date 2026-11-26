@@ -1,8 +1,8 @@
-use arca_audio::SourceEvent::{self, DeviceChanged, Pcm};
+use arca_audio::SourceEvent::{self, Pcm};
 use arca_audio::fake::{FixtureSource, ManualClock};
 use arca_audio::{
-    AudioSource, Channel, LabeledUtterance, MicrophoneSource, PcmPacket, Phase, Recording,
-    RecordingArtifacts, Speaker, label_utterance,
+    AudioSource, CaptureGate, Channel, LabeledUtterance, MicrophoneSource, PcmPacket, Phase,
+    Recording, RecordingArtifacts, Speaker, label_utterance,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -40,7 +40,7 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     let directory = parent.path().join("recording");
     let mic = FixtureSource::new([
         vec![mono(&[0.25, 0.5])],
-        vec![mono(&[-0.25]), DeviceChanged],
+        vec![mono(&[-0.25])],
         vec![packet(48_000, 1, &[0.25]), packet(48_000, 1, &[0.5, 0.75])],
     ]);
     let system = FixtureSource::new([
@@ -62,15 +62,21 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     recording.pause().unwrap();
     assert_eq!(recording.snapshot().phase, Phase::Paused);
     clock.advance(Duration::from_secs(9));
-    assert_eq!(recording.poll().unwrap().elapsed, Duration::from_secs(2));
+    assert_eq!(
+        recording.poll().unwrap().elapsed,
+        Duration::from_micros(125)
+    );
 
     recording.resume().unwrap();
+    assert_eq!(recording.poll().unwrap().phase, Phase::Recording);
     clock.advance(Duration::from_secs(3));
-    assert_eq!(recording.poll().unwrap().phase, Phase::Recording); // automatic route restart
+    recording.device_changed().unwrap();
+    assert_eq!(recording.poll().unwrap().phase, Phase::Recording);
     clock.advance(Duration::from_secs(4));
-    let artifacts = recording.stop().unwrap(); // drains queued PCM before publishing the manifest
+    let artifacts = recording.stop().unwrap();
     assert_eq!(recording.snapshot().phase, Phase::Finished);
-    assert_eq!(recording.snapshot().elapsed, Duration::from_secs(9));
+    assert_eq!(recording.snapshot().elapsed, Duration::from_micros(250));
+    assert_eq!(recording.snapshot().elapsed, artifacts.elapsed());
     assert_eq!(
         RecordingArtifacts::open_finished(&directory).unwrap(),
         artifacts
@@ -147,6 +153,10 @@ fn recover_retains_complete_frames_and_never_appends_into_the_crashed_part() {
 struct MissingMicrophone;
 
 impl AudioSource for MissingMicrophone {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        Ok(())
+    }
+
     fn start(&mut self) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::NotFound))
     }
@@ -196,7 +206,7 @@ fn write_failure_leaves_an_unfinished_recoverable_recording() {
 }
 
 #[test]
-fn each_identified_utterance_is_labeled_once() {
+fn label_uses_one_result_for_an_already_matched_utterance() {
     assert_eq!(Channel::Microphone.speaker(), Speaker::Me);
     assert_eq!(Channel::SystemAudio.speaker(), Speaker::Other);
     assert_eq!(
