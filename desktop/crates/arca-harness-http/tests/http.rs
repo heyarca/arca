@@ -59,7 +59,7 @@ struct MockService {
     park_gate: AtomicBool,
     get_run_count: watch::Sender<usize>,
     get_run_rx: watch::Receiver<usize>,
-    hold_enabled: AtomicBool,
+    hold_on_call: Mutex<Option<usize>>,
     hold_armed_tx: watch::Sender<bool>,
     hold_armed_rx: watch::Receiver<bool>,
     hold_release_tx: watch::Sender<bool>,
@@ -83,7 +83,7 @@ impl MockService {
             park_gate: AtomicBool::new(false),
             get_run_count,
             get_run_rx,
-            hold_enabled: AtomicBool::new(false),
+            hold_on_call: Mutex::new(None),
             hold_armed_tx,
             hold_armed_rx,
             hold_release_tx,
@@ -107,8 +107,22 @@ impl MockService {
     /// The first events_after call builds its page, then blocks until release_hold. A commit
     /// made while it is blocked lands in the subscribe-to-read window of the stream.
     fn with_hold(self) -> Self {
-        self.hold_enabled.store(true, Ordering::SeqCst);
+        *self.hold_on_call.lock().unwrap() = Some(0);
         self
+    }
+
+    /// Holds the second events_after call instead, which is the first flush of a running
+    /// stream, so commits can land between a flush and the terminal check.
+    fn hold_second_read(self) -> Self {
+        *self.hold_on_call.lock().unwrap() = Some(1);
+        self
+    }
+
+    /// Commits to the store without ever broadcasting a notification.
+    async fn silent_commit(&self, run_id: &str, kind: RunEventKind) {
+        let mut state = self.state.lock().unwrap();
+        let record = state.runs.get_mut(&RunId(run_id.to_string())).unwrap();
+        push_event(record, kind);
     }
 
     async fn wait_hold_armed(&self) {
@@ -311,7 +325,11 @@ impl HarnessService for MockService {
         run_id: &RunId,
         after: Option<u64>,
     ) -> Result<EventsPage, HarnessError> {
-        self.after_calls.lock().unwrap().push(after);
+        let call_index = {
+            let mut calls = self.after_calls.lock().unwrap();
+            calls.push(after);
+            calls.len() - 1
+        };
         self.gate_tx.send_replace(true);
         let page = {
             let state = self.state.lock().unwrap();
@@ -331,7 +349,7 @@ impl HarnessService for MockService {
                 EventsPage::Events { events }
             }
         };
-        if self.hold_enabled.load(Ordering::SeqCst) {
+        if *self.hold_on_call.lock().unwrap() == Some(call_index) {
             self.hold_armed_tx.send_replace(true);
             let mut release = self.hold_release_rx.clone();
             release.wait_for(|released| *released).await.unwrap();
@@ -983,6 +1001,53 @@ async fn sse_releases_the_stream_task_when_the_consumer_disconnects() {
     })
     .await;
     released.expect("stream task did not release within 5s");
+}
+
+#[tokio::test]
+async fn sse_flushes_a_terminal_commit_that_never_broadcast() {
+    let service = Arc::new(MockService::hold_second_read(MockService::new(16)));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    let collector = tokio::spawn(body_text(response));
+
+    // A diagnostic wakes the stream and its flush blocks mid-read.
+    service
+        .commit(
+            "run-1",
+            RunEventKind::Error {
+                code: "diag".into(),
+                message: "before the terminal commit".into(),
+            },
+        )
+        .await;
+    service.wait_hold_armed().await;
+
+    // The terminal transition is committed while that flush is in flight and never
+    // broadcasts: the summary the stream is about to read already carries sequence 3.
+    service
+        .silent_commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+    service.release_hold();
+
+    let text = tokio::time::timeout(Duration::from_secs(5), collector)
+        .await
+        .unwrap()
+        .unwrap();
+    let items = parse_sse(&text);
+    assert_eq!(run_event_ids(&items), vec![Some(1), Some(2), Some(3)]);
+    let payload: Value = serde_json::from_str(&end_item(&items).data).unwrap();
+    assert_eq!(payload["lastEventSequence"], 3);
+    assert_eq!(service.after_calls(), vec![None, Some(1), Some(2)]);
 }
 
 // ---------- loopback policy ----------
