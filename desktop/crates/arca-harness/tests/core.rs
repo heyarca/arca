@@ -40,6 +40,39 @@ impl ProjectPolicy for AllowAllPolicy {
     }
 }
 
+/// Allow-all policy whose resolved binding can be switched at runtime, so pin drift on a
+/// lift is observable.
+struct SwitchablePolicy {
+    binding: std::sync::Mutex<(PathBuf, String)>,
+}
+
+impl SwitchablePolicy {
+    fn new(repo_path: &str, base_ref: &str) -> Self {
+        Self {
+            binding: std::sync::Mutex::new((PathBuf::from(repo_path), base_ref.to_owned())),
+        }
+    }
+
+    fn switch_to(&self, repo_path: &str, base_ref: &str) {
+        *self.binding.lock().unwrap() = (PathBuf::from(repo_path), base_ref.to_owned());
+    }
+}
+
+impl ProjectPolicy for SwitchablePolicy {
+    fn authorize(
+        &self,
+        _user: &UserId,
+        project: &ProjectId,
+    ) -> Result<AuthorizedProject, HarnessError> {
+        let binding = self.binding.lock().unwrap();
+        Ok(AuthorizedProject {
+            id: project.clone(),
+            repo_path: binding.0.clone(),
+            base_ref: Some(binding.1.clone()),
+        })
+    }
+}
+
 /// Denies every project; used to prove a refused project leaves nothing behind and that a
 /// hold lift cannot proceed without real re-authorization.
 struct DenyAllPolicy;
@@ -3383,16 +3416,43 @@ fn build_v4_database(path: &Path) {
         [],
     )
     .unwrap();
-    // A held in-flight row as schema 4's hold_legacy left it (no hold_kind column).
+    // Held rows exactly as schema 4's hold_legacy left them (no hold_kind column): the
+    // ACCEPTED intake was held with its persisted dispatch intent and NO thread, and a
+    // previously running row was held with its thread still mapped.
     conn.execute(
         r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at, repo_path, stop_requested, reconciliation_hold)
-         VALUES ('legacy-held', 'user-a', 'project-1', 'v4-thread', '"needsReconciliation"', 3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '', 0, 1)"#,
+         VALUES ('legacy-held', 'user-a', 'project-1', NULL, '"needsReconciliation"', 3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '', 0, 1)"#,
         [],
     )
     .unwrap();
     conn.execute(
         r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
          ('legacy-held', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"v4 held work"}')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO intake (user_id, idempotency_key, body_hash, run_id, t3_command_id, created_at)
+         VALUES ('user-a', 'v4-held-key', 'v4-hash', 'legacy-held', 'legacy-held-command-id', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO outbox (intent_id, run_id, outbox_seq, domain, command_id, payload_json, created_at)
+         VALUES ('v4-held-intent', 'legacy-held', 1, 'dispatch', 'legacy-held-command-id',
+                 '{"type":"dispatch","text":"v4 held work"}', '2026-01-01T00:00:00Z')"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at, repo_path, stop_requested, reconciliation_hold)
+         VALUES ('legacy-held-mapped', 'user-a', 'project-1', 'v4-mapped-thread', '"needsReconciliation"', 2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '', 0, 1)"#,
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (run_id, sequence, at, kind_json) VALUES
+         ('legacy-held-mapped', 1, '2026-01-01T00:00:00Z', '{"type":"userMessage","text":"v4 mapped work"}')"#,
         [],
     )
     .unwrap();
@@ -3434,7 +3494,8 @@ async fn predecessor_v4_database_migrates_and_reopens_unchanged() {
         panic!("a dispatch call was expected");
     };
     assert_eq!(command_id, "legacy-persisted-command-id");
-    // The schema-4 held row gets a reason and can be lifted to running.
+    // The schema-4 held INTAKE (no thread, pending dispatch intent) is classified by
+    // evidence and lifts back to accepted; the re-dispatch then records its thread.
     core.lift_reconciliation_hold(
         &user_a(),
         &RunId("legacy-held".into()),
@@ -3442,11 +3503,26 @@ async fn predecessor_v4_database_migrates_and_reopens_unchanged() {
     )
     .await
     .unwrap();
+    core.wait_for_outbox().await.unwrap();
     let held = core
         .get_run(&user_a(), &RunId("legacy-held".into()))
         .await
         .unwrap();
-    assert_eq!(held.state, RunState::Running);
+    assert_eq!(held.state, RunState::Queued);
+    assert!(held.thread_id.is_some());
+    // The mapped-thread held row lifts to running, never accepted.
+    core.lift_reconciliation_hold(
+        &user_a(),
+        &RunId("legacy-held-mapped".into()),
+        "reconciled against the backend",
+    )
+    .await
+    .unwrap();
+    let mapped = core
+        .get_run(&user_a(), &RunId("legacy-held-mapped".into()))
+        .await
+        .unwrap();
+    assert_eq!(mapped.state, RunState::Running);
     let held_before = reopened_events_count(&core, &RunId("legacy-held".into())).await;
     let accepted_before = reopened_events_count(&core, &RunId("legacy-accepted".into())).await;
     drop(core);
@@ -3492,12 +3568,35 @@ async fn predecessor_v4_database_migrates_and_reopens_unchanged() {
         }
         _ => false,
     }));
-    reopened.deliver_pending().await.unwrap();
-    // The reconciled accepted run does not dispatch while held.
-    assert_eq!(orchestrator.dispatch_calls().len(), 1);
+    // Both dispatches flowed: the legacy-accepted run and the lifted held intake.
+    assert_eq!(orchestrator.dispatch_calls().len(), 2);
+    // The lifted held intake's dispatch used its persisted command id.
+    let held_calls = orchestrator.dispatch_calls();
+    let held_call = held_calls
+        .iter()
+        .find(
+            |call| matches!(call, RecordedCall::Dispatch { run_id, .. } if run_id == "legacy-held"),
+        )
+        .expect("the held intake re-dispatched");
+    let RecordedCall::Dispatch { command_id, .. } = held_call else {
+        panic!("unreachable");
+    };
+    assert_eq!(command_id, "legacy-held-command-id");
     // The accepted run's history grew only by restart reconciliation (2 events).
     let accepted_after = reopened_events_count(&reopened, &RunId("legacy-accepted".into())).await;
     assert_eq!(accepted_after, accepted_before + 2);
+    // The held intake's history grew only by restart reconciliation since `held_before`
+    // (2 events); its dispatch receipt was part of the earlier count.
+    let held_after = reopened_events_count(&reopened, &RunId("legacy-held".into())).await;
+    assert_eq!(held_after, held_before + 2);
+    // At reopen the queued run was reconciled (restart semantics); its thread mapping is
+    // preserved for the eventual lift.
+    let held_row = reopened
+        .get_run(&user_a(), &RunId("legacy-held".into()))
+        .await
+        .unwrap();
+    assert_eq!(held_row.state, RunState::NeedsReconciliation);
+    assert!(held_row.thread_id.is_some());
 }
 
 /// N1/#8: the lift persists the re-authorized repo target and reason, resumes accepted only
@@ -3627,4 +3726,77 @@ async fn message_b_waits_for_failed_message_a() {
         .rposition(|t| *t == "message a")
         .expect("a delivered");
     assert!(last_a < first_b);
+}
+
+/// N1/#8 follow-up: lifting a run that already has a mapped thread and a pinned target must
+/// NOT replace the pinned binding with the newly resolved one - re-authorization checks
+/// access only, and the approval executor still receives the original binding.
+#[tokio::test]
+async fn lift_keeps_the_pinned_target_of_mapped_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let policy = Arc::new(SwitchablePolicy::new("/tmp/synthetic-repo", "main"));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        policy.clone(),
+    )
+    .await
+    .unwrap();
+    let run_id = running_run_on(&core, &user_a(), "key-pin").await;
+    // The configured branch advances to a different commit while the run is held.
+    let reopened = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        policy.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened.get_run(&user_a(), &run_id).await.unwrap().state,
+        RunState::NeedsReconciliation
+    );
+    policy.switch_to("/tmp/switched-repo", "hotfix");
+    reopened
+        .lift_reconciliation_hold(&user_a(), &run_id, "reconciled")
+        .await
+        .unwrap();
+    // The run resumes running; a new approval cycle now exercises the stored binding.
+    apply(
+        &reopened,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::ApprovalNeeded {
+            action: push_action(),
+        },
+    )
+    .await;
+    let events = expect_events(&reopened, &user_a(), &run_id).await;
+    let approval = events
+        .iter()
+        .find_map(|kind| match kind {
+            RunEventKind::ApprovalRequested { approval } => Some(approval.clone()),
+            _ => None,
+        })
+        .expect("an approval was requested");
+    let summary = reopened
+        .respond_approval(&user_a(), &approval.approval_id, approve_request("key-pin"))
+        .await
+        .unwrap();
+    assert_eq!(summary.state, ApprovalState::Succeeded);
+    let calls = executor.calls();
+    assert_eq!(calls.len(), 1);
+    // The ORIGINAL pinned binding reached the executor, not the switched one.
+    assert_eq!(calls[0].project.repo_path, Path::new("/tmp/synthetic-repo"));
+    assert_eq!(calls[0].project.base_ref, Some("main".into()));
 }
