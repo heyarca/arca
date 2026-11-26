@@ -45,7 +45,20 @@ impl From<HarnessError> for HttpError {
     fn from(err: HarnessError) -> Self {
         let (code_number, code) = err.status_and_code();
         let status = StatusCode::from_u16(code_number).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        Self::new(status, code, err.to_string())
+        let message = if status.is_server_error() {
+            generic_server_message(code)
+        } else {
+            err.to_string()
+        };
+        Self::new(status, code, message)
+    }
+}
+
+/// Server-class errors carry internal or upstream detail; the response keeps only the class.
+fn generic_server_message(code: &str) -> String {
+    match code {
+        "unavailable" => "the orchestrator is unavailable".to_owned(),
+        _ => "internal harness error".to_owned(),
     }
 }
 

@@ -26,8 +26,9 @@ id_type!(
 /// Run lifecycle from PR #82:
 /// accepted -> queued -> running -> succeeded | failed | stopped;
 /// running -> awaiting_approval -> running | stopped; running -> needs_reconciliation.
-/// Two edges are not drawn in PR #82 and are needed in practice: accepted -> failed (the
-/// orchestrator rejected the command) and queued -> stopped (stop before the run started).
+/// Edges not drawn in PR #82 and needed in practice: accepted -> failed (the orchestrator rejected
+/// the command), queued -> stopped (stop before the run started), and needs_reconciliation ->
+/// running | stopped (an owner lifts the hold with evidence, or a stop is proven).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +63,8 @@ impl RunState {
                 | (Running, NeedsReconciliation)
                 | (AwaitingApproval, Running)
                 | (AwaitingApproval, Stopped)
+                | (NeedsReconciliation, Running)
+                | (NeedsReconciliation, Stopped)
         )
     }
 }
@@ -170,9 +173,14 @@ pub enum StepStatus {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DiffFile {
+    /// Path relative to the project root.
     pub path: String,
-    pub additions: u32,
-    pub deletions: u32,
+    /// The previous path when the file was renamed.
+    pub old_path: Option<String>,
+    /// Added and removed line counts; `None` when the backend did not report them (show
+    /// "unknown", never zero).
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
     /// Unified diff text, when it is small enough to send in the event.
     pub patch: Option<String>,
 }
@@ -316,6 +324,22 @@ pub enum EventsPage {
         events: Vec<RunEvent>,
     },
 }
+
+/// `GET /v3/identity`: the account this Harness serves. A client refuses a service that is
+/// provisioned for a different issuer or user than the one it is signed in as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceIdentity {
+    /// Canonical origin of the Arca deployment that issued the user id.
+    pub issuer: String,
+    pub user_id: UserId,
+}
+
+/// The per-user Harness socket, relative to the user's home directory. Local clients connect only
+/// through this Unix socket; its parent directory must be owned by the user with mode 0700, and
+/// both ends check that the peer runs as the same user id. No bearer secret is used locally.
+pub const DEFAULT_SOCKET_PATH: &str = "Library/Application Support/Arca/Harness/harness.sock";
 
 /// The JSON error body of every non-2xx response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,151 @@
+//! The daemon configuration file: strict JSON, validated before the service binds. The T3
+//! auth secret is not part of the file; it is read from the macOS Keychain (see
+//! `crate::secret`).
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use arca_harness_http::ensure_loopback;
+use arca_t3::RuntimeMode;
+use serde::Deserialize;
+use url::Url;
+
+use crate::Error;
+
+fn default_bind() -> SocketAddr {
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 4733)
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct DaemonConfig {
+    pub database_path: PathBuf,
+    #[serde(default = "default_bind")]
+    pub bind: SocketAddr,
+    pub user_id: String,
+    #[serde(default)]
+    pub t3: Option<T3Config>,
+    pub projects: Vec<ProjectConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProjectConfig {
+    pub id: String,
+    pub repo_path: PathBuf,
+    #[serde(default)]
+    pub t3_project_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<ModelConfig>,
+    #[serde(default)]
+    pub runtime_mode: Option<RuntimeMode>,
+    #[serde(default)]
+    pub test_commands: Vec<String>,
+}
+
+/// The model selection of one project; `options` carries provider-specific JSON.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ModelConfig {
+    pub instance_id: String,
+    pub model: String,
+    #[serde(default)]
+    pub options: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct T3Config {
+    pub url: String,
+    pub auth: T3AuthConfig,
+    /// The stable id of this T3 installation across adapter restarts.
+    pub backend_instance: String,
+    /// The adapter ledger directory; absolute, created when missing.
+    pub state_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct T3AuthConfig {
+    #[serde(rename = "type")]
+    pub kind: T3AuthKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum T3AuthKind {
+    Bearer,
+    WsTicket,
+}
+
+impl DaemonConfig {
+    pub fn load(path: &Path) -> Result<Self, Error> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|error| Error::Config(format!("cannot read {}: {error}", path.display())))?;
+        Self::from_json(&raw)
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, Error> {
+        let config: Self =
+            serde_json::from_str(raw).map_err(|error| Error::Config(error.to_string()))?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        ensure_loopback(self.bind).map_err(|error| Error::Config(error.to_string()))?;
+        for project in &self.projects {
+            if !project.repo_path.is_absolute() {
+                return Err(Error::Config(format!(
+                    "project {} repoPath must be an absolute path: {}",
+                    project.id,
+                    project.repo_path.display()
+                )));
+            }
+            if !project.repo_path.is_dir() {
+                return Err(Error::Config(format!(
+                    "project {} repoPath must be an existing directory: {}",
+                    project.id,
+                    project.repo_path.display()
+                )));
+            }
+            let configured = (
+                project.t3_project_id.is_some(),
+                project.model.is_some(),
+                project.runtime_mode.is_some(),
+            );
+            match self.t3 {
+                Some(_) if configured != (true, true, true) => {
+                    return Err(Error::Config(format!(
+                        "project {} requires t3ProjectId, model and runtimeMode while the t3 section is configured",
+                        project.id
+                    )));
+                }
+                None if configured != (false, false, false) => {
+                    return Err(Error::Config(format!(
+                        "project {} carries t3 fields but the t3 section is null",
+                        project.id
+                    )));
+                }
+                _ => {}
+            }
+        }
+        if let Some(t3) = &self.t3 {
+            if t3.backend_instance.trim().is_empty() {
+                return Err(Error::Config(
+                    "t3.backendInstance must not be empty".to_owned(),
+                ));
+            }
+            if !t3.state_dir.is_absolute() {
+                return Err(Error::Config(format!(
+                    "t3.stateDir must be an absolute path: {}",
+                    t3.state_dir.display()
+                )));
+            }
+            t3.url
+                .parse::<Url>()
+                .map_err(|error| Error::Config(format!("t3.url is not a valid URL: {error}")))?;
+        }
+        Ok(())
+    }
+}

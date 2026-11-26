@@ -19,6 +19,8 @@ pub enum HttpError {
     ClientInitialization,
     #[error("The HTTP request failed.")]
     RequestFailed,
+    #[error("The HTTP request timed out.")]
+    Timeout,
     #[error("The HTTP response exceeded the allowed body size.")]
     ResponseTooLarge,
 }
@@ -29,6 +31,21 @@ pub struct HttpRequest {
     pub headers: HeaderMap,
     pub body: Vec<u8>,
     pub response_body_limit: usize,
+}
+
+/// Header values and body bytes stay out of debug output: headers can carry
+/// credentials and bodies can carry recordings.
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("header_count", &self.headers.len())
+            .field("body_len", &self.body.len())
+            .field("response_body_limit", &self.response_body_limit)
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -119,13 +136,25 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new() -> Result<Self, HttpError> {
+        Self::with_timeout(std::time::Duration::from_secs(15))
+    }
+
+    pub fn with_timeout(timeout: std::time::Duration) -> Result<Self, HttpError> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .timeout(std::time::Duration::from_secs(15))
+            .timeout(timeout)
             .build()
             .map_err(|_| HttpError::ClientInitialization)?;
         Ok(Self { client })
+    }
+}
+
+fn transport_failure(error: reqwest::Error) -> HttpError {
+    if error.is_timeout() {
+        HttpError::Timeout
+    } else {
+        HttpError::RequestFailed
     }
 }
 
@@ -139,18 +168,11 @@ impl HttpTransport for ReqwestTransport {
         if !request.body.is_empty() {
             outgoing = outgoing.body(request.body);
         }
-        let mut response = outgoing
-            .send()
-            .await
-            .map_err(|_| HttpError::RequestFailed)?;
+        let mut response = outgoing.send().await.map_err(transport_failure)?;
         let status = response.status();
         let headers = response.headers().clone();
         let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| HttpError::RequestFailed)?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(transport_failure)? {
             if chunk.len() > request.response_body_limit - body.len() {
                 return Err(HttpError::ResponseTooLarge);
             }
