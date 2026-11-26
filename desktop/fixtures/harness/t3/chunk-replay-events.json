@@ -1,0 +1,39 @@
+{
+  "_tag": "Chunk",
+  "requestId": "2",
+  "values": [
+    {
+      "kind": "event",
+      "sequence": 12,
+      "event": {
+        "id": "evt-synthetic-12",
+        "threadId": "thread-synthetic-1",
+        "occurredAt": "2026-11-27T09:00:00.000Z",
+        "type": "run.updated",
+        "payload": {
+          "id": "run-synthetic-1",
+          "threadId": "thread-synthetic-1",
+          "status": "queued",
+          "userMessageId": "msg-synthetic-1"
+        }
+      }
+    },
+    {
+      "kind": "event",
+      "sequence": 13,
+      "event": {
+        "id": "evt-synthetic-13",
+        "threadId": "thread-synthetic-1",
+        "runId": "run-synthetic-1",
+        "occurredAt": "2026-11-27T09:00:01.000Z",
+        "type": "message.updated",
+        "payload": {
+          "id": "msg-synthetic-1",
+          "threadId": "thread-synthetic-1",
+          "role": "user",
+          "text": "Summarise the failing test output."
+        }
+      }
+    }
+  ]
+}

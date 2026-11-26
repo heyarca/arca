@@ -1,0 +1,38 @@
+{
+  "_tag": "Chunk",
+  "requestId": "3",
+  "values": [
+    {
+      "kind": "event",
+      "sequence": 6,
+      "event": {
+        "id": "evt-synthetic-6",
+        "threadId": "thread-synthetic-1",
+        "runId": "run-synthetic-1",
+        "occurredAt": "2026-11-27T09:03:00.000Z",
+        "type": "run.updated",
+        "payload": {
+          "id": "run-synthetic-1",
+          "threadId": "thread-synthetic-1",
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "kind": "event",
+      "sequence": 7,
+      "event": {
+        "id": "evt-synthetic-7",
+        "threadId": "thread-synthetic-1",
+        "occurredAt": "2026-11-27T09:03:30.000Z",
+        "type": "thread.settled",
+        "payload": {
+          "id": "thread-synthetic-1",
+          "projectId": "project-synthetic-1",
+          "title": "Synthetic thread",
+          "settled": true
+        }
+      }
+    }
+  ]
+}
