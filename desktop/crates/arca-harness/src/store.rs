@@ -275,6 +275,22 @@ fn hold_legacy_runs_without_target_tx(tx: &Transaction<'_>) -> Result<(), Harnes
     Ok(())
 }
 
+/// Lexical path comparison for repository binding identity: equal paths mean the same
+/// repository target.
+fn same_repository_path(pinned: &str, authorized: &std::path::Path) -> bool {
+    Path::new(pinned) == authorized
+}
+
+fn events_push_tx(
+    tx: &Transaction<'_>,
+    run: &mut RunRow,
+    kind: &RunEventKind,
+    now: &str,
+) -> Result<(), HarnessError> {
+    append_event_tx(tx, run, kind, now)?;
+    Ok(())
+}
+
 fn run_summary_minimal(run_id: &RunId, now: &str) -> RunSummary {
     RunSummary {
         run_id: run_id.clone(),
@@ -1159,12 +1175,38 @@ impl Store {
                 to: RunState::Running,
             });
         }
-        // Pin preservation: a run that already carries a bound repository (and especially a
-        // mapped thread) keeps its original binding; re-authorization here only proves the
-        // caller may still act on this project. Only a legacy dispatch row with NO target
-        // takes the freshly authorized binding.
+        // Pin preservation and target safety, decided BEFORE any mutation: a run with a
+        // pinned repository is released only when the current authorization maps to the
+        // SAME repository (the pinned commit SHA is kept regardless of newer commits); a
+        // mapped run with NO verified target stays held until its thread has been verified.
+        // Only a threadless legacy dispatch intake takes the freshly authorized binding.
         let pinned = !run.repo_path.is_empty();
         let mapped = run.thread_id.is_some();
+        let same_repository = pinned && same_repository_path(&run.repo_path, &authorized.repo_path);
+        if pinned && !same_repository {
+            let audit = RunEventKind::Error {
+                code: "liftRepositoryMismatch".into(),
+                message: format!(
+                    "the run is pinned to {} but the project now authorizes {}; the run stays held",
+                    run.repo_path,
+                    authorized.repo_path.to_string_lossy()
+                ),
+            };
+            events_push_tx(&tx, &mut run, &audit, now)?;
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Err(HarnessError::Forbidden);
+        }
+        if mapped && !pinned {
+            let audit = RunEventKind::Error {
+                code: "liftTargetMissing".into(),
+                message: "the run has a mapped thread but no verified repository binding; the run stays held".into(),
+            };
+            events_push_tx(&tx, &mut run, &audit, now)?;
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Err(HarnessError::Forbidden);
+        }
         let resume_accepted = run.hold_kind.as_deref() == Some("legacyDispatch")
             && run.state == RunState::NeedsReconciliation
             && !mapped;
