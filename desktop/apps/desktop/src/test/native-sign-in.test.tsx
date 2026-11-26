@@ -68,3 +68,26 @@ it("retries local sign-out without showing the retired identity", async () => {
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.signIn }).disabled).toBe(false));
   expect(signOut).toHaveBeenCalledTimes(2);
 });
+
+it.each([false, true])("retires the old identity while the invalidating snapshot is pending (accountChanged=%s)", async (accountChanged) => {
+  let invalidate!: (value: SignInSnapshot) => void;
+  let finish!: (value: SignInSnapshot) => void;
+  const incoming = accountChanged
+    ? snapshot({ status: "idle" }, { relayGeneration: 3, error: { kind: "arca", error: { kind: "accountChanged" } } })
+    : snapshot({ status: "linked", identity: { ...identity, userId: "another-fixture", email: "replacement@example.invalid" } }, { relayGeneration: 3 });
+  let current = linked;
+  let deferred = false;
+  render(<App data={fixtureData({
+    signInState: () => deferred ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve(current),
+    subscribeSignIn: async (callback) => { invalidate = callback; return () => {}; },
+  })} />);
+  openAccount();
+  expect(await screen.findByText(identity.email)).toBeTruthy();
+  await act(async () => { deferred = true; invalidate(incoming); });
+  expect(screen.queryByText(identity.email)).toBeNull();
+  expect(screen.queryByRole("heading", { name: labels.sync })).toBeNull();
+  await act(async () => { deferred = false; current = incoming; finish(incoming); });
+  if (incoming.state.status === "linked") expect(await screen.findByText(incoming.state.identity.email)).toBeTruthy();
+  else expect(await screen.findByText(labels.accountChanged)).toBeTruthy();
+  expect(screen.queryByText(identity.email)).toBeNull();
+});

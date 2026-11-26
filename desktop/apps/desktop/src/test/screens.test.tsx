@@ -24,19 +24,14 @@ async function button(name: string) {
 }
 
 describe("Arca account", () => {
-  it("waits for the browser and shows only the checked identity, with explicit cloud enrollment", async () => {
-    const enroll = vi.fn(async () => "enrolled" as const);
-    render(<App data={fixtureData({ enrollCloud: enroll })} />);
+  it("waits for the browser and shows only the checked identity", async () => {
+    render(<App data={fixtureData()} />);
     open("profile");
     fireEvent.click(await button(labels.signIn));
     expect(await screen.findByText(labels.signInWaiting)).toBeTruthy();
     expect(screen.queryByText(identity.email)).toBeNull();
     fireEvent.click(await button(labels.checkAgain));
     expect(await screen.findByText(identity.email)).toBeTruthy();
-    expect(enroll).not.toHaveBeenCalled();
-    fireEvent.click(await button(labels.useCloud));
-    expect(await screen.findByText(labels.cloudEnrolled)).toBeTruthy();
-    expect(enroll).toHaveBeenCalledTimes(1);
   });
 
   it("cancels without showing the identity from a late check", async () => {

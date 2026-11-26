@@ -31,10 +31,6 @@ export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
     checkSignIn: async () => ({ status: "linked", identity }),
     cancelSignIn: async () => ({ status: "cancelled" }),
     signOut: async () => ({ status: "idle" }),
-    getCloudState: async () => "notEnrolled",
-    enrollCloud: async () => "enrolled",
-    getNow: async () => null,
-    listPeople: async () => [],
     restoreRelay: async () => ({ generation: 1, value: null }),
     startRelayAuthorization: async () => ({ generation: 2, value: {
       userCode: "ABCD-1234", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 0, expiresInSeconds: 600,

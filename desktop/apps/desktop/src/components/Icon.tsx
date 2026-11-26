@@ -11,8 +11,6 @@ const icons = {
   sync: <path d="M3 11a9 9 0 0 1 16-5l2 2m0-5v5h-5M21 13a9 9 0 0 1-16 5l-2-2m0 5v-5h5" />,
   note: <path d="M5 3h10l4 4v14H5zm3 7h8m-8 4h8m-8 4h5" />,
   offline: <path d="m3 3 18 18M3.5 9a14 14 0 0 1 3-1.8m3.2-1A14 14 0 0 1 20.5 9M6 13a10 10 0 0 1 4.5-1.8m5 .6A10 10 0 0 1 18 13m-9.5 3a5.5 5.5 0 0 1 5.8-.6M12 20h.01" />,
-  people: <><circle cx="9" cy="8" r="3" /><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1m1-15a3 3 0 0 1 0 6m3.5 9v-1a6 6 0 0 0-2-4.5" /></>,
-  now: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   check: <path d="m5 12 4 4 10-10" />,
 } satisfies Record<string, ReactNode>;
 

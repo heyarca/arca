@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react";
 import { errorKind } from "../data/contract";
-import type { DesktopData, CloudState } from "../data/contract";
 import type { useSignIn } from "../data/useSignIn";
 import type { useRelay } from "../data/useRelay";
 import { Icon } from "../components/Icon";
@@ -16,8 +14,8 @@ const statusLabels = {
 
 const alertStates = new Set(["error", "accountChanged", "openBrowser", "retrySignOut", "signOutWhileSaving"]);
 
-export function Account({ signIn, data, relay }: {
-  signIn: ReturnType<typeof useSignIn>; data: DesktopData; relay: ReturnType<typeof useRelay> | null;
+export function Account({ signIn, relay }: {
+  signIn: ReturnType<typeof useSignIn>; relay: ReturnType<typeof useRelay> | null;
 }) {
   const { t } = useLanguage();
   const { state } = signIn;
@@ -31,7 +29,6 @@ export function Account({ signIn, data, relay }: {
           <dl className="metadata">
             <dt>{t("loggedInAs")}</dt><dd>{state.identity.email}</dd>
           </dl>
-          <CloudEnrollment key={JSON.stringify([state.identity.userId, state.identity.organizationId])} data={data} />
           {signIn.signOutRelayError && <p role="alert">{t("signOutRelayError")}</p>}
           <div className="actions">
             <button type="button" className="button" disabled={relay?.busy} onClick={async () => {
@@ -62,36 +59,5 @@ export function Account({ signIn, data, relay }: {
         </>
       )}
     </section>
-  );
-}
-
-function CloudEnrollment({ data }: { data: DesktopData }) {
-  const { t } = useLanguage();
-  const [state, setState] = useState<CloudState | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let current = true;
-    void data.getCloudState().then((next) => { if (current) setState(next); }, () => { if (current) setFailed(true); });
-    return () => { current = false; };
-  }, [data]);
-
-  async function enroll() {
-    setBusy(true);
-    setFailed(false);
-    try { setState(await data.enrollCloud()); }
-    catch { setFailed(true); }
-    finally { setBusy(false); }
-  }
-
-  return (
-    <div className="cloud-control">
-      {failed && <p role="alert">{t("cloudError")}</p>}
-      {state === "enrolled" ? <p role="status">{t("cloudEnrolled")}</p> : (
-        <button type="button" className="button" onClick={enroll} disabled={busy || (state === null && !failed)}>
-          {t("useCloud")}
-        </button>
-      )}
-    </div>
   );
 }

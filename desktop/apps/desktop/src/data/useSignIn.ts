@@ -3,6 +3,12 @@ import type { DesktopData, SignInState } from "./contract";
 
 type SignInIssue = "error" | "accountChanged" | "openBrowser" | "retrySignOut" | "signOutWhileSaving";
 export type SignInViewState = SignInState | { status: "loading" | SignInIssue };
+type Linked = Extract<SignInState, { status: "linked" }>;
+
+function sameOwner(left: Linked, right: SignInState) {
+  return right.status === "linked" && left.identity.userId === right.identity.userId &&
+    left.identity.organizationId === right.identity.organizationId && left.identity.email === right.identity.email;
+}
 
 function signInIssue(error: unknown): SignInIssue {
   if (typeof error !== "object" || !error || !("kind" in error)) return "error";
@@ -24,7 +30,7 @@ export function useSignIn(data: DesktopData) {
   const [signOutRelayError, setSignOutRelayError] = useState<{ error: unknown } | null>(null);
   const [relayScope, setRelayScope] = useState({ generation: -1, configured: false });
   const relayScopeRef = useRef(relayScope);
-  const lastLinked = useRef<Extract<SignInState, { status: "linked" }> | null>(null);
+  const lastLinked = useRef<Linked | null>(null);
   const commands = useRef(0);
   const reads = useRef(0);
   const signingOut = useRef(false);
@@ -81,11 +87,18 @@ export function useSignIn(data: DesktopData) {
       }
     }
 
-    // Read after subscribing. An event may be queued before the command replies,
-    // so re-read the current snapshot instead of applying that event's payload.
     void data.subscribeSignIn((snapshot) => {
-      // Fence old relay resolutions before the asynchronous account refresh returns.
-      if (current && advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured)) void refresh();
+      if (!current || !advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured)) return;
+      const accountChanged = snapshot.error?.kind === "arca" && snapshot.error.error.kind === "accountChanged";
+      const previous = lastLinked.current;
+      if (accountChanged || (previous && !sameOwner(previous, snapshot.state))) {
+        lastLinked.current = null;
+        setSignOutRelayError(null);
+        setCheckFailed(false);
+        setState({ status: accountChanged ? "accountChanged" : "loading" });
+      }
+      // An event invalidates the old view; only a current read populates a replacement.
+      void refresh();
     }).then((unlisten) => {
       if (!current) { unlisten(); return; }
       unsubscribe = unlisten;

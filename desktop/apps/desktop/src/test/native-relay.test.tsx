@@ -108,3 +108,33 @@ it("reports unreadable notes and shows the available transcript", async () => {
   expect(screen.queryByText(labels.noNotes)).toBeNull();
   expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
 });
+
+it("retries the repository list after authorization without polling the consumed device flow", async () => {
+  const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization);
+  const listRepositories = vi.fn(fixtureData().listRepositories).mockRejectedValueOnce({ kind: "offline" });
+  render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization, listRepositories })} />);
+  open("profile");
+  fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
+  expect(await screen.findByText(labels.offline)).toBeTruthy();
+  expect(screen.getByText(relayConnection.account.login)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.checkAgain })).toBeNull();
+  expect(screen.queryByRole("button", { name: labels.openGithub })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: labels.refreshList }));
+  expect(await screen.findByRole("button", { name: new RegExp(relayConnection.repository.fullName) })).toBeTruthy();
+  expect(pollRelayAuthorization).toHaveBeenCalledTimes(1);
+  expect(listRepositories).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["deviceFlowDenied", labels.githubAuthorizationDenied], ["deviceFlowExpired", labels.githubAuthorizationExpired],
+])("retains the %s reason without offering dead-code actions", async (kind, message) => {
+  const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization).mockRejectedValue({ kind });
+  render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization })} />);
+  open("profile");
+  fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.reconnect })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.openGithub })).toBeNull();
+  expect(screen.queryByRole("button", { name: labels.checkAgain })).toBeNull();
+  expect(pollRelayAuthorization).toHaveBeenCalledTimes(1);
+});

@@ -55,6 +55,6 @@ function Workspace({ data, signIn, place, openProfile, relay }: WorkspaceProps &
   switch (place) {
     case "chat": return <Chat data={data} openProfile={relay ? undefined : openProfile} />;
     case "library": return <Library data={data} relay={relay} openProfile={openProfile} />;
-    case "profile": return <Profile data={data} signIn={signIn} relay={relay} />;
+    case "profile": return <Profile signIn={signIn} relay={relay} />;
   }
 }

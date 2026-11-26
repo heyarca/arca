@@ -41,7 +41,9 @@ function AttachContent({ relay }: { relay: ReturnType<typeof useRelay> }) {
       <>
         {status}
         <h3>{t("syncOffer")}</h3><p>{t("syncReadOnly")}</p>
-        <button type="button" className="button primary" onClick={relay.start} disabled={busy}>{t("continueWithGithub")}</button>
+        <button type="button" className="button primary" onClick={relay.start} disabled={busy}>
+          {t(errorKind(issue) === "deviceFlowExpired" || errorKind(issue) === "deviceFlowDenied" ? "reconnect" : "continueWithGithub")}
+        </button>
       </>
     );
     case "authorizing": return (
@@ -55,6 +57,16 @@ function AttachContent({ relay }: { relay: ReturnType<typeof useRelay> }) {
           {issue !== null && <button type="button" className="button" onClick={relay.resumePoll} disabled={busy}>{t("checkAgain")}</button>}
           <button type="button" className="button" onClick={relay.cancel} disabled={busy}>{t("cancel")}</button>
         </div>
+      </>
+    );
+    case "listing": return (
+      <>
+        <h3>{t("chooseRepo")}</h3>
+        <dl className="metadata"><dt>{t("github")}</dt><dd>{state.account.login}</dd></dl>
+        {issue === null ? <p role="status">{t("loading")}</p> : <>
+          {status}
+          <button type="button" className="button" onClick={relay.refresh} disabled={busy}>{t("refreshList")}</button>
+        </>}
       </>
     );
     case "choose": return (
