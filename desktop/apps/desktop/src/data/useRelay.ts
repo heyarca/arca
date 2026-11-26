@@ -77,7 +77,8 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
 
   const state = view?.generation === relayScope.generation ? view.value : null;
   const authorizing = state?.status === "authorizing" ? state : null;
-  const poll = useCallback((authorization: DeviceAuthorization) => {
+  const poll = useCallback((authorization: DeviceAuthorization, expectedGeneration: number) => {
+    if (expectedGeneration !== relayGeneration()) return;
     return execute<AttachState>(async (generation) => {
       const result = await data.pollRelayAuthorization(generation);
       if (result.generation !== relayGeneration()) throw { kind: "stale" };
@@ -92,9 +93,9 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
 
   useEffect(() => {
     if (!authorizing || issue || busy) return;
-    const timer = window.setTimeout(() => { void poll(authorizing.authorization); }, authorizing.authorization.intervalSeconds * 1_000);
+    const timer = window.setTimeout(() => { void poll(authorizing.authorization, relayScope.generation); }, authorizing.authorization.intervalSeconds * 1_000);
     return () => window.clearTimeout(timer);
-  }, [authorizing, issue, busy, poll]);
+  }, [authorizing, issue, busy, poll, relayScope.generation]);
 
   const readFailure = useCallback((error: unknown) => {
     const kind = errorKind(error);
@@ -115,11 +116,17 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
       catch (error) { setIssue({ error }); }
     },
     restore,
-    resumePoll: () => { if (authorizing) void poll(authorizing.authorization); },
-    cancel: () => execute(data.cancelRelayAuthorization, () => needsAuthorization),
-    disconnect: () => execute(data.disconnectRelay, () => needsAuthorization),
+    resumePoll: () => { if (authorizing) void poll(authorizing.authorization, relayScope.generation); },
+    cancel: () => {
+      if (!authorizing || !accept(relayScope.generation)) return;
+      return execute(data.cancelRelayAuthorization, () => needsAuthorization);
+    },
+    disconnect: () => {
+      if (state?.status !== "attached" || !accept(relayScope.generation)) return;
+      return execute(data.disconnectRelay, () => needsAuthorization);
+    },
     refresh: () => {
-      if (state?.status !== "choose") return;
+      if (state?.status !== "choose" || !accept(relayScope.generation)) return;
       return execute(data.listRepositories, (repositories) => ({ ...state, repositories }));
     },
     choose: (repository: Repository) => {
