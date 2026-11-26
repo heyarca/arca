@@ -148,12 +148,14 @@ pub fn chunk(request_id: &str, values: Vec<Value>) -> Value {
     serde_json::json!({"_tag": "Chunk", "requestId": request_id, "values": values})
 }
 
-/// The `OrchestrationV2ThreadLaunchResult` of a synthetic launch.
-pub fn launch_result(thread_id: &str) -> Value {
+/// The `OrchestrationV2ThreadLaunchResult` of a synthetic launch. The worktree path must
+/// be distinct from the repository root: the adapter treats a launch that names the root
+/// as unpinned and keeps the approval policy unbound.
+pub fn launch_result(thread_id: &str, worktree_path: &std::path::Path) -> Value {
     serde_json::json!({
         "threadId": thread_id,
         "projection": {
-            "thread": {"id": thread_id, "worktreePath": "/repos/demo/.worktrees/run-1"},
+            "thread": {"id": thread_id, "worktreePath": worktree_path},
             "runs": []
         },
         "resumed": false,

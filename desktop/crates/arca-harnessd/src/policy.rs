@@ -36,7 +36,7 @@ impl ProjectPolicy for ConfigProjectPolicy {
             Some(config) => Ok(AuthorizedProject {
                 id: project.clone(),
                 repo_path: config.repo_path.clone(),
-                base_ref: None,
+                base_ref: config.base_ref.clone(),
             }),
             None => Err(HarnessError::Forbidden),
         }
