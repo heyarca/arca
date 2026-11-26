@@ -1,0 +1,97 @@
+:root {
+  color-scheme: light;
+  --font: "Plus Jakarta Sans", "Pretendard", system-ui, sans-serif;
+  --bg: #ffffff;
+  --surface: #f1f2f5;
+  --surface2: #ffffff;
+  --surface3: #e8e9ed;
+  --line: rgb(16 17 19 / 7%);
+  --line2: rgb(16 17 19 / 18%);
+  --ink: #101113;
+  --dim: #4a4e57;
+  --mute: #5f636c;
+  --faint: #5f636c;
+  --link: #2a5fc4;
+  --userBubble: #fdb487;
+  --userInk: #101113;
+  --control: #ffffff;
+  --tabBar: #ffffff;
+  --selectedTab: var(--surface3);
+  --primaryButton: var(--ink);
+  --primaryGlyph: var(--bg);
+  --placeholder: var(--mute);
+  --o1: #b8400c;
+  --ember: #e8590c;
+  --emberDeep: #e8590c;
+  --rec: #ff4a1c;
+  --live: #23a55a;
+  --progressTrack: #dadce2;
+  --paper: #fdfaf6;
+  --pInk: #17151a;
+  --pDim: #46414c;
+  --pMute: #7b7580;
+  --pLine: #ebe4dd;
+  --pTint: #f5eee7;
+  --pAccent: #d9480f;
+  --recording: var(--rec);
+  --idle: var(--ember);
+  --pixel: rgb(32% 91% 90%);
+  --spiritNight: var(--bg);
+  --speaker-0: #ff6000;
+  --speaker-1: #3b6fd8;
+  --speaker-2: #2a9d6f;
+  --speaker-3: #8a5cd0;
+  --speaker-4: #d6457a;
+  --speaker-5: #1c93a8;
+  --speaker-6: #b7791f;
+  --speaker-7: #5b6b8c;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+  --space-xxl: 24px;
+  --space-xxxl: 32px;
+  --space-gutter: 16px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 26px;
+  --radius-xl: 30px;
+  --radius-bubble: 22px;
+  --radius-joined: 6px;
+
+  --type-display: 700 2rem / 1.25 var(--font);
+  --type-title1: 700 1.625rem / 1.2308 var(--font);
+  --type-title2: 700 1.25rem / 1.3 var(--font);
+  --type-headline: 600 1rem / 1.25 var(--font);
+  --type-body: 400 1rem / 1.25 var(--font);
+  --type-sub: 400 .9375rem / 1.3333 var(--font);
+  --type-caption: 400 .8125rem / 1.2308 var(--font);
+  --type-eyebrow: 600 .8125rem / 1.2308 var(--font);
+  --type-document: 400 1rem / 1.75 var(--font);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #101113;
+    --surface: #25272d;
+    --surface2: #1b1d21;
+    --surface3: #353536;
+    --line: rgb(244 245 247 / 7%);
+    --line2: rgb(101 102 104 / 18%);
+    --ink: #f4f5f7;
+    --dim: #b7bac3;
+    --mute: #8d8e92;
+    --faint: #9195a1;
+    --link: #82a8f8;
+    --control: #131414;
+    --tabBar: #141415;
+    --o1: #ff914e;
+    --ember: #ff7a2e;
+    --emberDeep: #ff6000;
+    --live: #4cd98a;
+    --progressTrack: #3c3e45;
+  }
+}
