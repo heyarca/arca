@@ -11,6 +11,7 @@ use arca_harness_api::{
     WorkflowStep,
 };
 use async_trait::async_trait;
+use uuid::Uuid;
 
 use crate::policy::AuthorizedProject;
 
@@ -29,6 +30,21 @@ pub struct SourcePosition {
     pub backend_instance: String,
     pub thread_id: ThreadId,
     pub sequence: u64,
+}
+
+/// Stable command id for one keyed operation: each operation domain and every field is
+/// length-delimited, so separator-bearing fields cannot collide across domains or arities.
+pub fn command_id(domain: &str, fields: &[&str]) -> String {
+    const NS: Uuid = Uuid::from_bytes([
+        0x7a, 0x72, 0xc6, 0x4a, 0x53, 0xd4, 0x4c, 0x2e, 0x8b, 0x1f, 0x3a, 0x9d, 0xe0, 0x6c, 0x5b,
+        0x17,
+    ]);
+    let mut bytes = Vec::new();
+    for field in std::iter::once(domain).chain(fields.iter().copied()) {
+        bytes.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(field.as_bytes());
+    }
+    Uuid::new_v5(&NS, &bytes).to_string()
 }
 
 #[derive(Debug, thiserror::Error)]
