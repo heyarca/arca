@@ -384,6 +384,8 @@ struct EventStreamState {
     cursor: Option<u64>,
     backoff: Duration,
     finished: bool,
+    connection: Option<(reqwest::Response, SseParser)>,
+    pending: std::collections::VecDeque<SseFrame>,
 }
 
 enum Step {
@@ -477,56 +479,74 @@ impl HarnessClient {
         run_id: RunId,
         last_event_id: Option<u64>,
     ) -> impl Stream<Item = Result<StreamItem, HarnessClientError>> + use<> {
-        unfold(
+        Box::pin(unfold(
             EventStreamState {
                 client: self.clone(),
                 run_id,
                 cursor: last_event_id,
                 backoff: RECONNECT_BACKOFF_START,
                 finished: false,
+                connection: None,
+                pending: std::collections::VecDeque::new(),
             },
             |mut state: EventStreamState| async move {
                 if state.finished {
                     return None;
                 }
                 loop {
-                    let mut response = match state.connect().await {
-                        Ok(response) => response,
-                        Err(ConnectFailure::Transient) => {
-                            tokio::time::sleep(state.backoff).await;
-                            state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
-                            continue;
+                    // Frames parsed from an earlier chunk are delivered before reading on.
+                    while let Some(frame) = state.pending.pop_front() {
+                        match state.handle_frame(frame) {
+                            Step::Ignored => {}
+                            Step::Fatal(error) => {
+                                state.finished = true;
+                                return Some((Err(error), state));
+                            }
+                            Step::Item(item) => return Some((Ok(*item), state)),
                         }
-                        Err(ConnectFailure::Fatal(error)) => {
-                            state.finished = true;
-                            return Some((Err(error), state));
-                        }
+                    }
+                    let (mut response, mut parser) = match state.connection.take() {
+                        Some(connection) => connection,
+                        None => match state.connect().await {
+                            Ok(response) => (response, SseParser::default()),
+                            Err(ConnectFailure::Transient) => {
+                                tokio::time::sleep(state.backoff).await;
+                                state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
+                                continue;
+                            }
+                            Err(ConnectFailure::Fatal(error)) => {
+                                state.finished = true;
+                                return Some((Err(error), state));
+                            }
+                        },
                     };
-                    let mut parser = SseParser::default();
                     while let Ok(Some(bytes)) = response.chunk().await {
-                        let frames = match parser.feed(&bytes) {
-                            Ok(frames) => frames,
+                        match parser.feed(&bytes) {
+                            Ok(frames) => state.pending.extend(frames),
                             Err(()) => {
                                 state.finished = true;
                                 return Some((Err(HarnessClientError::Decode), state));
                             }
-                        };
-                        for frame in frames {
+                        }
+                        while let Some(frame) = state.pending.pop_front() {
                             match state.handle_frame(frame) {
                                 Step::Ignored => {}
                                 Step::Fatal(error) => {
                                     state.finished = true;
                                     return Some((Err(error), state));
                                 }
-                                Step::Item(item) => return Some((Ok(*item), state)),
+                                Step::Item(item) => {
+                                    state.connection = Some((response, parser));
+                                    return Some((Ok(*item), state));
+                                }
                             }
                         }
-                        // A clean end or a read error leaves the loop; both resume.
                     }
+                    // A clean end or a read error drops the connection; resume after a backoff.
                     tokio::time::sleep(state.backoff).await;
                     state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
                 }
             },
-        )
+        ))
     }
 }
