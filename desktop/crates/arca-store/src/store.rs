@@ -176,11 +176,17 @@ impl RelayStore {
             owner_key,
             Some(&observed.confirmation),
             |published, removed_attachment| {
-                let matches_attachment = state.attachment.as_ref().is_some_and(|current| {
-                    Confirmation::attached(current) == observed.confirmation
-                });
+                let obsolete_attachment =
+                    state
+                        .attachment
+                        .as_ref()
+                        .is_some_and(|current| match &published {
+                            Confirmation::Disconnected(version) => *version > current.version,
+                            Confirmation::Absent => true,
+                            Confirmation::Confirmed { .. } => false,
+                        });
                 if state.profile.as_deref() == Some(owner_key)
-                    && (removed_attachment || matches_attachment)
+                    && (removed_attachment || obsolete_attachment)
                 {
                     state.reset();
                     state.confirmation = Some(published);

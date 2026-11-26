@@ -830,6 +830,48 @@ async fn delayed_local_disconnect_noop_preserves_new_authorization() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn acknowledging_a_newer_disconnect_allows_the_old_handle_to_reattach() {
+    let github = Arc::new(GitHubFixture::default());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("attachments.json");
+    let vault = SharedVault::default();
+    let owner = "fixture-profile";
+    let first = persisted(&github, &path, &vault);
+    attach(&first).await;
+    let generation = first.generation();
+    let second = persisted(&github, &path, &vault);
+    let second_generation = second.set_profile(Some(owner.into()));
+    second.restore_connection(second_generation).await.unwrap();
+    second.disconnect(second.generation()).unwrap();
+
+    let requests = github.requests.load(SeqCst);
+    let observed = first.inspect_local(owner).unwrap();
+    assert!(observed.connection().is_none());
+    assert_eq!(
+        first.disconnect_local(owner, observed),
+        Ok(DisconnectOutcome::AlreadyDisconnected)
+    );
+    let acknowledged_generation = first.generation();
+    assert_eq!(github.requests.load(SeqCst), requests);
+    github.issue_second_token.store(true, SeqCst);
+    authorize_current(&first).await;
+    let reattached = first
+        .confirm_repository(first.generation(), LOGIN, OTHER_REPO)
+        .await
+        .unwrap();
+    assert_eq!(reattached.value.repository.full_name, OTHER_REPO);
+    assert_ne!(acknowledged_generation, generation);
+    assert_eq!(
+        vault
+            .entries()
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [TOKEN_TWO]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn local_disconnect_after_account_change_only_touches_the_old_owner() {
     let github = Arc::new(GitHubFixture::default());
     let dir = tempfile::tempdir().unwrap();
