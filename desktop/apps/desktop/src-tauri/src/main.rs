@@ -23,11 +23,6 @@ fn main() {
     #[cfg(feature = "e2e")]
     let invoke = security::wrap(invoke);
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.set_focus();
-            }
-        }))
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -36,9 +31,13 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(invoke)
         .setup(move |app| {
-            app.manage(instance::InstanceLock::acquire(
-                &app.path().app_data_dir()?,
-            )?);
+            let Some(lock) = instance::InstanceLock::try_acquire(&app.path().app_data_dir()?)?
+            else {
+                eprintln!("{}", instance::duplicate_launch_message());
+                app.handle().exit(0);
+                return Ok(());
+            };
+            app.manage(lock);
             bindings.mount_events(app);
             sign_in::initialize(app.handle())?;
             navigation::create_main_window(app.handle())?;

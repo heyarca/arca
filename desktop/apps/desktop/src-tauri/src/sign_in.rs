@@ -11,7 +11,7 @@ use std::{
 use arca_core::{
     arca::{ArcaClient, ArcaError, ArcaServerClient},
     secrets::KeychainSecretStore,
-    sign_in::{POLL_INTERVAL, SignIn, SignInState},
+    sign_in::{POLL_INTERVAL, SignIn, SignInState, StoredOwner},
 };
 use arca_store::RelayStore;
 use serde::Serialize;
@@ -51,6 +51,19 @@ impl SignInStateChanged {
             None if *state == self.state => self.error.clone(),
             None => None,
         }
+    }
+}
+
+pub(crate) fn verified_sign_out_owner(
+    state: SignInState,
+) -> Result<Option<StoredOwner>, DesktopError> {
+    match state {
+        SignInState::Saving => Err(ArcaError::SignOutWhileSaving.into()),
+        SignInState::Linked { identity } => Ok(Some(StoredOwner {
+            user_id: identity.user_id,
+            organization_id: identity.organization_id,
+        })),
+        _ => Ok(None),
     }
 }
 
@@ -206,7 +219,7 @@ impl ProfileSignIn {
     }
 
     async fn drive(&self, operation: Operation) -> Result<SignInState, DesktopError> {
-        let (controller, relay_retired) = {
+        let (controller, relay_retired, verified_owner) = {
             let mut live = self
                 .live
                 .lock()
@@ -218,17 +231,19 @@ impl ProfileSignIn {
             {
                 return Ok(live.snapshot.state.clone());
             }
-            if matches!(operation, Operation::SignOut) {
-                if live.controller.state() == SignInState::Saving {
-                    return Err(ArcaError::SignOutWhileSaving.into());
-                }
+            let verified_owner = if matches!(operation, Operation::SignOut) {
+                let owner = verified_sign_out_owner(live.controller.state())?;
                 live.controller.cancel();
                 live.relay_suspended = true;
                 self.publish(&mut live, None);
-            }
+                owner
+            } else {
+                None
+            };
             (
                 Arc::clone(&live.controller),
                 AtomicBool::new(live.relay_retired),
+                verified_owner,
             )
         };
         let mut work = pin!(async {
@@ -239,6 +254,7 @@ impl ProfileSignIn {
                         &controller,
                         &self.profile_id,
                         self.client.credential_scope(),
+                        verified_owner.as_ref(),
                     )
                     .await?;
                     relay_retired.store(true, Ordering::Relaxed);

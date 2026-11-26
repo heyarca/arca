@@ -210,6 +210,7 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
         &restarted,
         LOCAL_PROFILE,
         mismatched_client.credential_scope(),
+        None,
     )
     .await
     .unwrap();
@@ -239,6 +240,108 @@ async fn sign_out_removes_relay_for_the_old_owner_and_requires_new_authorization
         assert_eq!(
             relay.repositories().await.unwrap_err(),
             RelayError::InvalidToken
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn linked_sign_out_removes_relay_even_if_the_arca_device_item_was_deleted() {
+    let profile = "synthetic-profile-missing-device";
+    let gh = Url::parse("http://127.0.0.1:4000").unwrap();
+    let secrets = InspectableSecrets::default();
+    let relay_offline = Arc::new(AtomicBool::new(false));
+    let relay = RelayStore::with_transport(
+        Some("synthetic-client"),
+        LocalTransport(relay_offline.clone()),
+        GitHubEndpoints {
+            api: gh.clone(),
+            web: gh,
+        },
+    )
+    .unwrap()
+    .with_persistence(secrets.clone(), MemoryAttachmentStore::default());
+    let owner_a = linked("a");
+    for issuer in [ARCA_A, ARCA_B] {
+        let generation = select_profile(&relay, profile, issuer, &owner_a);
+        let device = relay.start_device_flow(generation).await.unwrap();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        relay.poll_device_flow(device.generation).await.unwrap();
+        relay
+            .confirm_repository(device.generation, "fixture", "fixture/private")
+            .await
+            .unwrap();
+    }
+    let key_a = owner_key(profile, ARCA_A, "synthetic-org", "a");
+    let key_b = owner_key(profile, ARCA_B, "synthetic-org", "a");
+    // Simulate an orphaned second GitHub token slot from an interrupted store transaction.
+    for key in [&key_a, &key_b] {
+        secrets
+            .set(&format!("github-relay:2:{key}"), "synthetic-orphan-token")
+            .unwrap();
+    }
+    let before_cleanup = secrets.0.lock().unwrap().clone();
+    assert_eq!(before_cleanup.len(), 4);
+
+    let arca_secrets = Arc::new(InspectableSecrets::default());
+    let client = Arc::new(ArcaClient::with_transport(ARCA_A, ArcaTransport("a")).unwrap());
+    let controller = SignIn::new(profile, client.clone(), arca_secrets.clone());
+    assert!(controller.start().await.unwrap().is_some());
+    assert_eq!(controller.check_again().await.unwrap(), owner_a);
+    let captured = crate::sign_in::verified_sign_out_owner(controller.state())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        controller.stored_owner().await.unwrap().as_ref(),
+        Some(&captured)
+    );
+    relay.set_profile(None);
+    relay_offline.store(true, Ordering::SeqCst);
+    let inconsistent = StoredOwner {
+        user_id: "wrong-owner".into(),
+        organization_id: captured.organization_id.clone(),
+    };
+    let failed = cleanup_persisted_owner(
+        &relay,
+        &controller,
+        profile,
+        client.credential_scope(),
+        Some(&inconsistent),
+    )
+    .await;
+    assert!(matches!(
+        failed,
+        Err(DesktopError::Arca {
+            error: ArcaError::AccountChanged
+        })
+    ));
+    assert_eq!(*secrets.0.lock().unwrap(), before_cleanup);
+
+    arca_secrets.0.lock().unwrap().clear();
+    assert!(controller.stored_owner().await.unwrap().is_none());
+    assert_eq!(controller.state(), owner_a);
+    cleanup_persisted_owner(
+        &relay,
+        &controller,
+        profile,
+        client.credential_scope(),
+        Some(&captured),
+    )
+    .await
+    .unwrap();
+    controller.sign_out().await.unwrap();
+    assert!(relay.inspect_local(&key_a).unwrap().connection().is_none());
+    assert!(relay.inspect_local(&key_b).unwrap().connection().is_some());
+    for slot in 1..=2 {
+        assert!(
+            secrets
+                .get(&format!("github-relay:{slot}:{key_a}"))
+                .unwrap()
+                .is_none()
+        );
+        let same_slot = format!("github-relay:{slot}:{key_b}");
+        assert_eq!(
+            secrets.get(&same_slot).unwrap().as_ref(),
+            before_cleanup.get(&same_slot)
         );
     }
 }

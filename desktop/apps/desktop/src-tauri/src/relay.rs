@@ -6,7 +6,10 @@ use std::{
     task::Poll,
 };
 
-use arca_core::sign_in::SignInState;
+use arca_core::{
+    arca::ArcaError,
+    sign_in::{SignInState, StoredOwner},
+};
 use arca_store::{
     DeviceAuthorization, DevicePoll, JsonAttachmentStore, MeetingList, MeetingRead,
     RelayConnection, RelayError, RelayRepository, RelayStore, Scoped,
@@ -62,12 +65,18 @@ pub(crate) async fn cleanup_persisted_owner(
     controller: &arca_core::sign_in::SignIn,
     local_id: &str,
     origin: &str,
+    verified_owner: Option<&StoredOwner>,
 ) -> Result<(), DesktopError> {
-    let owner = controller
+    let persisted_owner = controller
         .stored_owner()
         .await
         .map_err(super::sign_in::sign_out_error)?;
-    if let Some(owner) = owner {
+    if let (Some(persisted), Some(verified)) = (persisted_owner.as_ref(), verified_owner)
+        && persisted != verified
+    {
+        return Err(ArcaError::AccountChanged.into());
+    }
+    if let Some(owner) = persisted_owner.as_ref().or(verified_owner) {
         disconnect_owner(
             relay,
             local_id,
