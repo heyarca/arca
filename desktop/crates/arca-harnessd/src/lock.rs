@@ -17,9 +17,20 @@ pub struct DatabaseLock {
 
 impl DatabaseLock {
     /// Takes the exclusive lock without waiting; a held lock means another harness
-    /// already owns the database.
+    /// already owns the database. The lock file is named from the canonical database
+    /// path, so an aliased configured path locks the same file as the real one, and a
+    /// symlinked database file is refused.
     pub fn acquire(database_path: &Path) -> Result<Self, Error> {
-        let path = lock_file_path(database_path);
+        let canonical = canonical_database_path(database_path)?;
+        if let Ok(meta) = std::fs::symlink_metadata(&canonical)
+            && meta.file_type().is_symlink()
+        {
+            return Err(Error::Lock(format!(
+                "{} is a symlink; the database file must not be a symlink",
+                canonical.display()
+            )));
+        }
+        let path = lock_file_path(&canonical);
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -46,6 +57,26 @@ impl DatabaseLock {
     }
 }
 
+/// The configured path with its directory resolved: an alias directory names the same
+/// database and must produce the same lock file. The database file itself may not exist
+/// yet on a first start.
+fn canonical_database_path(database_path: &Path) -> Result<PathBuf, Error> {
+    let file_name = database_path
+        .file_name()
+        .ok_or_else(|| Error::Lock("the database path has no file name".into()))?;
+    let parent = database_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| Error::Lock("the database path has no parent directory".into()))?;
+    let canonical_parent = parent.canonicalize().map_err(|error| {
+        Error::Lock(format!(
+            "cannot resolve the database directory {}: {error}",
+            parent.display()
+        ))
+    })?;
+    Ok(canonical_parent.join(file_name))
+}
+
 fn lock_file_path(database_path: &Path) -> PathBuf {
     let mut path = database_path.as_os_str().to_owned();
     path.push(".lock");
@@ -59,9 +90,43 @@ mod tests {
     #[test]
     fn the_lock_file_sits_next_to_the_database() {
         let dir = tempfile::tempdir().unwrap();
-        let lock = DatabaseLock::acquire(&dir.path().join("harness.db")).unwrap();
-        assert_eq!(lock.path(), dir.path().join("harness.db.lock"));
-        assert!(dir.path().join("harness.db.lock").exists());
+        let database = dir.path().canonicalize().unwrap().join("harness.db");
+        let lock = DatabaseLock::acquire(&database).unwrap();
+        assert_eq!(lock.path(), database.with_extension("db.lock"));
+        assert!(database.with_extension("db.lock").exists());
+    }
+
+    #[test]
+    fn an_alias_directory_locks_the_canonical_sidecar() {
+        let real = tempfile::tempdir().unwrap();
+        let alias_root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(real.path(), alias_root.path().join("link")).unwrap();
+        let database = alias_root.path().join("link").join("harness.db");
+        let lock = DatabaseLock::acquire(&database).unwrap();
+        assert!(real.path().join("harness.db.lock").exists());
+        assert!(!alias_root.path().join("harness.db.lock").exists());
+        let error = DatabaseLock::acquire(&database).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("another harness holds the database lock"),
+            "{error}"
+        );
+        drop(lock);
+    }
+
+    #[test]
+    fn a_symlinked_database_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.db");
+        std::fs::write(&target, b"not opened").unwrap();
+        let database = dir.path().join("harness.db");
+        std::os::unix::fs::symlink(&target, &database).unwrap();
+        let error = DatabaseLock::acquire(&database).unwrap_err();
+        assert!(
+            error.to_string().contains("must not be a symlink"),
+            "{error}"
+        );
     }
 
     #[test]
