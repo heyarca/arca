@@ -5,6 +5,7 @@ import { basename, extname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { assertReleasePolicy } from "./security-policy.mjs";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const bundle = join(desktop, "target/release/bundle/macos/Arca.app/Contents");
@@ -12,7 +13,7 @@ const releaseId = "com.thezone.arca.desktop";
 const plugin = /^tauri-plugin-wdio(?:-webdriver)? v\S+/m;
 const binaryMarkers = [
   "tauri-plugin-wdio", "tauri_plugin_wdio", "wdio-webdriver", "plugin:wdio|",
-  "wdio:default", "TAURI_WEBDRIVER_PORT",
+  "wdio:default", "TAURI_WEBDRIVER_PORT", "security_evidence",
 ];
 
 class Finding extends Error {}
@@ -102,7 +103,7 @@ function checkConfiguration(directory) {
   const available = capabilitiesAt(join(directory, "capabilities"));
   const selected = app.security?.capabilities ?? [];
   if (!Array.isArray(selected)) throw new Error("Invalid release capability list");
-  const resolved = selected.length === 0 ? available.values() : selected.map((entry) =>
+  const resolved = selected.length === 0 ? [...available.values()] : selected.map((entry) =>
     typeof entry === "string" ? available.get(entry) : entry);
   for (const capability of resolved) {
     if (typeof capability?.identifier !== "string" || !Array.isArray(capability.permissions)) {
@@ -115,6 +116,11 @@ function checkConfiguration(directory) {
         throw new Finding(`permission: ${name} is granted by ${capability.identifier}`);
       }
     }
+  }
+  try {
+    assertReleasePolicy(app, resolved);
+  } catch (error) {
+    throw new Finding(`security policy: ${error.message}`);
   }
 }
 

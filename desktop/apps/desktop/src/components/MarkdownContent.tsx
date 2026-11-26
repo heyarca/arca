@@ -1,4 +1,4 @@
-import { parse } from "@arca/markdown/core";
+import { parse, toPlainText } from "@arca/markdown/core";
 import type { MarkdownVariant } from "@arca/markdown/core";
 import { render } from "@arca/markdown/react";
 import "@arca/markdown/react/style.css";
@@ -8,14 +8,18 @@ import type { DesktopData } from "../data/contract";
 import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 
-export function MarkdownContent({ source, variant, rootRef, data }: {
+export function MarkdownContent({ source, variant, contentLanguage, rootRef, data }: {
   source: string;
   variant: MarkdownVariant;
+  contentLanguage?: string | null;
   data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
   rootRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const { lang, t } = useLanguage();
+  const { t } = useLanguage();
   const document = useMemo(() => parse(source, { profile: "arca" }), [source]);
+  // An empty lang marks unknown content instead of inheriting the interface language.
+  const lang = useMemo(() => contentLanguage ?? (/\p{Script=Hangul}/u.test(toPlainText(document, "search")) ? "ko" : ""),
+    [contentLanguage, document]);
   const [error, setError] = useState<StringKey | null>(null);
   const run = async (action: () => Promise<void>, failure: StringKey) => {
     setError(null);

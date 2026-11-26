@@ -82,6 +82,26 @@ impl SignIn {
         lock_current(&self.inner).phase.view()
     }
 
+    /// Reads the owner bound to this local profile, not the current server claim.
+    /// Native cleanup can use it after an account change without accessing the device proof.
+    pub async fn stored_owner(&self) -> Result<Option<StoredOwner>, ArcaError> {
+        let active = self.slot.lock().await;
+        let is_retired = || {
+            matches!(
+                lock_current(&self.inner).phase,
+                Phase::Inactive | Phase::InactiveSaving | Phase::SigningOut | Phase::SignedOut
+            )
+        };
+        if *active > self.slot_generation || is_retired() {
+            return Ok(None);
+        }
+        let stored = self.read_stored_device().await;
+        if is_retired() {
+            return Ok(None);
+        }
+        Ok(stored?.map(|record| record.owner))
+    }
+
     /// Revalidates the saved owner via /me, including when this runtime was already linked.
     /// A different owner must use a different local profile; no attempt can silently rebind it.
     pub async fn restore(&self) -> Result<SignInState, ArcaError> {
@@ -148,7 +168,7 @@ impl SignIn {
     async fn mint_for_profile(
         &self,
         operation: &InFlight<'_>,
-    ) -> Result<Option<(DeviceCredential, BrowserSignInUrl, Option<BoundOwner>)>, ArcaError> {
+    ) -> Result<Option<(DeviceCredential, BrowserSignInUrl, Option<StoredOwner>)>, ArcaError> {
         self.client.check_browser_origin()?;
         let bound_owner = self
             .load_device(operation)
@@ -179,6 +199,10 @@ impl SignIn {
             }
             *active = self.slot_generation;
         }
+        self.read_stored_device().await
+    }
+
+    async fn read_stored_device(&self) -> Result<Option<StoredDevice>, ArcaError> {
         let (secrets, account) = (Arc::clone(&self.secrets), self.account.clone());
         let stored = tokio::task::spawn_blocking(move || secrets.get(&account))
             .await
@@ -355,7 +379,7 @@ impl SignIn {
     ) -> Result<SignInState, ArcaError> {
         let record = StoredDevice {
             token: attempt.credential.token().to_owned(),
-            owner: BoundOwner::from(&identity),
+            owner: StoredOwner::from(&identity),
         };
         let (inner, secrets, account) = (
             Arc::clone(&self.inner),
@@ -365,19 +389,24 @@ impl SignIn {
         // Once saving starts, finalization must happen even if the invoking task is dropped.
         tokio::spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
-                let _write = write;
-                if let Some(saved) = decode_device(secrets.get(&account)?)?
-                    && saved.owner != record.owner
-                {
-                    return Err(ArcaError::AccountChanged);
-                }
-                let value =
-                    serde_json::to_string(&record).map_err(|_| SecretStoreError::Unavailable)?;
-                secrets.set(&account, &value)?;
-                Ok(())
+                let result = (|| {
+                    if let Some(saved) = decode_device(secrets.get(&account)?)?
+                        && saved.owner != record.owner
+                    {
+                        return Err(ArcaError::AccountChanged);
+                    }
+                    let value = serde_json::to_string(&record)
+                        .map_err(|_| SecretStoreError::Unavailable)?;
+                    secrets.set(&account, &value)?;
+                    Ok(())
+                })();
+                (write, result)
             })
-            .await
-            .unwrap_or_else(|_| Err(SecretStoreError::Unavailable.into()));
+            .await;
+            let (_write, result) = match result {
+                Ok((write, result)) => (Some(write), result),
+                Err(_) => (None, Err(SecretStoreError::Unavailable.into())),
+            };
             let mut inner = lock_current(&inner);
             if inner.generation != generation {
                 return Ok(inner.phase.view());
@@ -548,7 +577,7 @@ impl Phase {
 
 struct Attempt {
     credential: DeviceCredential,
-    bound_owner: Option<BoundOwner>,
+    bound_owner: Option<StoredOwner>,
     deadline: Instant,
     next_poll: Instant,
     polling: bool,
@@ -557,16 +586,17 @@ struct Attempt {
 #[derive(Serialize, Deserialize)]
 struct StoredDevice {
     token: String,
-    owner: BoundOwner,
+    owner: StoredOwner,
 }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
-struct BoundOwner {
-    user_id: String,
-    organization_id: String,
+/// Native-only identifiers for the account previously bound to a local profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredOwner {
+    pub user_id: String,
+    pub organization_id: String,
 }
 
-impl BoundOwner {
+impl StoredOwner {
     fn from(identity: &AccountIdentity) -> Self {
         Self {
             user_id: identity.user_id.clone(),

@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DesktopData, SignInState } from "./contract";
+import type { DesktopData, SignInSnapshot, SignInState } from "./contract";
 
 type SignInIssue = "error" | "accountChanged" | "openBrowser" | "retrySignOut" | "signOutWhileSaving";
 export type SignInViewState = SignInState | { status: "loading" | SignInIssue };
+type Linked = Extract<SignInState, { status: "linked" }>;
+
+function sameOwner(left: Linked, right: SignInState) {
+  return right.status === "linked" && left.identity.userId === right.identity.userId &&
+    left.identity.organizationId === right.identity.organizationId && left.identity.email === right.identity.email;
+}
 
 function signInIssue(error: unknown): SignInIssue {
   if (typeof error !== "object" || !error || !("kind" in error)) return "error";
@@ -24,9 +30,10 @@ export function useSignIn(data: DesktopData) {
   const [signOutRelayError, setSignOutRelayError] = useState<{ error: unknown } | null>(null);
   const [relayScope, setRelayScope] = useState({ generation: -1, configured: false });
   const relayScopeRef = useRef(relayScope);
-  const lastLinked = useRef<Extract<SignInState, { status: "linked" }> | null>(null);
+  const lastLinked = useRef<Linked | null>(null);
   const commands = useRef(0);
   const reads = useRef(0);
+  const revision = useRef(-1);
   const signingOut = useRef(false);
 
   const advanceRelay = useCallback((generation: number, configured = relayScopeRef.current.configured) => {
@@ -40,6 +47,13 @@ export function useSignIn(data: DesktopData) {
     return true;
   }, []);
   const relayGeneration = useCallback(() => relayScopeRef.current.generation, []);
+
+  const observeSnapshot = useCallback((snapshot: SignInSnapshot) => {
+    if (snapshot.revision < revision.current) return false;
+    revision.current = snapshot.revision;
+    advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured);
+    return true;
+  }, [advanceRelay]);
 
   const present = useCallback((state: SignInState | undefined, error: unknown) => {
     const relayFailure = typeof error === "object" && error && "kind" in error && error.kind === "signOutRelay";
@@ -64,28 +78,34 @@ export function useSignIn(data: DesktopData) {
     setCheckFailed(waiting);
   }, []);
 
+  const refresh = useCallback(async () => {
+    const read = ++reads.current;
+    const command = commands.current;
+    const isCurrent = () => read === reads.current && command === commands.current;
+    try {
+      const snapshot = await data.signInState();
+      if (isCurrent() && observeSnapshot(snapshot)) present(snapshot.state, snapshot.error);
+    } catch (error) {
+      if (isCurrent()) present(undefined, error);
+    }
+  }, [data, observeSnapshot, present]);
+
   useEffect(() => {
     let current = true;
     let unsubscribe: (() => void) | undefined;
 
-    async function refresh() {
-      if (!current) return;
-      const read = ++reads.current;
-      const command = commands.current;
-      const isCurrent = () => current && read === reads.current && command === commands.current;
-      try {
-        const snapshot = await data.signInState();
-        if (isCurrent() && advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured)) present(snapshot.state, snapshot.error);
-      } catch (error) {
-        if (isCurrent()) present(undefined, error);
-      }
-    }
-
-    // Read after subscribing. An event may be queued before the command replies,
-    // so re-read the current snapshot instead of applying that event's payload.
     void data.subscribeSignIn((snapshot) => {
-      // Fence old relay resolutions before the asynchronous account refresh returns.
-      if (current && advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured)) void refresh();
+      if (!current || snapshot.revision <= revision.current || !observeSnapshot(snapshot)) return;
+      const accountChanged = snapshot.error?.kind === "arca" && snapshot.error.error.kind === "accountChanged";
+      const previous = lastLinked.current;
+      if (accountChanged || (previous && !sameOwner(previous, snapshot.state))) {
+        lastLinked.current = null;
+        setSignOutRelayError(null);
+        setCheckFailed(false);
+        setState({ status: accountChanged ? "accountChanged" : "loading" });
+      }
+      // An event invalidates the old view; only a current read populates a replacement.
+      void refresh();
     }).then((unlisten) => {
       if (!current) { unlisten(); return; }
       unsubscribe = unlisten;
@@ -98,11 +118,13 @@ export function useSignIn(data: DesktopData) {
       signingOut.current = false;
       unsubscribe?.();
     };
-  }, [data, present, advanceRelay]);
+  }, [data, present, observeSnapshot, refresh]);
 
   async function run(action: () => Promise<SignInState>, interim?: SignInViewState, signOut = false) {
     const command = ++commands.current;
     const observed = reads.current;
+    const observedRevision = revision.current;
+    const unchanged = () => observed === reads.current && observedRevision === revision.current;
     signingOut.current = signOut;
     if (interim) setState(interim);
     setCheckFailed(false);
@@ -110,11 +132,15 @@ export function useSignIn(data: DesktopData) {
       const next = await action();
       if (command !== commands.current) return;
       signingOut.current = false;
-      if (observed === reads.current) present(next, null);
+      if (!unchanged()) return;
+      if (next.status === "linked") {
+        // Command replies are unversioned. Only a current snapshot can publish an identity.
+        await refresh();
+      } else present(next, null);
     } catch (error) {
       if (command !== commands.current) return;
       signingOut.current = false;
-      if (observed === reads.current) present(undefined, error);
+      if (unchanged()) present(undefined, error);
     }
   }
 

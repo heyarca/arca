@@ -8,7 +8,7 @@ import { catalogs } from "../strings/catalog";
 import { fixtureData, identity, meeting, relayConnection, snapshot } from "./fixtures";
 
 const labels = catalogs.en;
-const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, ...fields });
+const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, revision: generation, ...fields });
 
 function open(place: "library" | "profile") {
   fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
@@ -68,12 +68,14 @@ it("shows retry-after seconds and keeps the attachment when a list is rate-limit
   expect(await screen.findByText(labels.syncOn)).toBeTruthy();
 });
 
-it("keeps Arca linked after a stale relay sign-out and restores the connection before retry", async () => {
+it("can retry local sign-out even when GitHub is offline", async () => {
   let current = linked(1);
-  const restoreRelay = vi.fn<DesktopData["restoreRelay"]>(async (generation) => {
-    current = linked(generation + 1);
-    return { generation: generation + 1, value: relayConnection };
-  });
+  const restoreRelay = vi.fn<DesktopData["restoreRelay"]>()
+    .mockImplementationOnce(async (generation) => {
+      current = linked(generation + 1);
+      return { generation: generation + 1, value: relayConnection };
+    })
+    .mockRejectedValue({ kind: "offline" });
   const signOut = vi.fn<DesktopData["signOut"]>()
     .mockImplementationOnce(async () => {
       current = linked(7, { error: { kind: "signOutRelay", error: { kind: "stale" } } });
@@ -86,10 +88,10 @@ it("keeps Arca linked after a stale relay sign-out and restores the connection b
   fireEvent.click(screen.getByRole("button", { name: labels.signOut }));
   expect(await screen.findByText(labels.signOutRelayError)).toBeTruthy();
   expect(screen.getByText(identity.email)).toBeTruthy();
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.retrySignOut }).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: labels.retrySignOut }));
   await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
-  expect(restoreRelay).toHaveBeenLastCalledWith(7);
+  expect(restoreRelay).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(identity.email)).toBeNull();
 });
 
 it("reports unreadable notes and shows the available transcript", async () => {
@@ -107,4 +109,34 @@ it("reports unreadable notes and shows the available transcript", async () => {
   expect(screen.getByText(labels.omittedDecisions)).toBeTruthy();
   expect(screen.queryByText(labels.noNotes)).toBeNull();
   expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
+});
+
+it("retries the repository list after authorization without polling the consumed device flow", async () => {
+  const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization);
+  const listRepositories = vi.fn(fixtureData().listRepositories).mockRejectedValueOnce({ kind: "offline" });
+  render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization, listRepositories })} />);
+  open("profile");
+  fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
+  expect(await screen.findByText(labels.offline)).toBeTruthy();
+  expect(screen.getByText(relayConnection.account.login)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.checkAgain })).toBeNull();
+  expect(screen.queryByRole("button", { name: labels.openGithub })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: labels.refreshList }));
+  expect(await screen.findByRole("button", { name: new RegExp(relayConnection.repository.fullName) })).toBeTruthy();
+  expect(pollRelayAuthorization).toHaveBeenCalledTimes(1);
+  expect(listRepositories).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["deviceFlowDenied", labels.githubAuthorizationDenied], ["deviceFlowExpired", labels.githubAuthorizationExpired],
+])("retains the %s reason without offering dead-code actions", async (kind, message) => {
+  const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization).mockRejectedValue({ kind });
+  render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization })} />);
+  open("profile");
+  fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.reconnect })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.openGithub })).toBeNull();
+  expect(screen.queryByRole("button", { name: labels.checkAgain })).toBeNull();
+  expect(pollRelayAuthorization).toHaveBeenCalledTimes(1);
 });

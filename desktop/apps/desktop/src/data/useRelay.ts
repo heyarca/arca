@@ -26,12 +26,15 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
   const fail = useCallback(async (error: unknown, current: () => boolean) => {
     if (!current()) return;
     const kind = errorKind(error);
+    if (kind === "deviceFlowExpired" || kind === "deviceFlowDenied") {
+      setView({ generation: relayGeneration(), value: needsAuthorization });
+    }
     if (typeof kind === "string" && refreshKinds.has(kind)) {
       setView(null);
       try { await refreshScope(); } catch { /* Keep the original refusal visible. */ }
     }
     if (current()) setIssue({ error });
-  }, [refreshScope]);
+  }, [refreshScope, relayGeneration]);
 
   const execute = useCallback(async <T,>(
     action: (generation: number) => Promise<Scoped<T>>,
@@ -85,9 +88,7 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
       if (result.value.kind === "pending") return { generation: result.generation, value: {
         status: "authorizing", authorization: { ...authorization, intervalSeconds: result.value.intervalSeconds },
       } };
-      const repositories = await data.listRepositories();
-      if (repositories.generation !== result.generation) throw { kind: "stale" };
-      return { generation: result.generation, value: { status: "choose", account: result.value.account, repositories: repositories.value } };
+      return { generation: result.generation, value: { status: "listing", account: result.value.account } };
     }, (next) => next, false, false);
   }, [data, execute, relayGeneration]);
 
@@ -96,6 +97,20 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
     const timer = window.setTimeout(() => { void poll(authorizing.authorization, relayScope.generation); }, authorizing.authorization.intervalSeconds * 1_000);
     return () => window.clearTimeout(timer);
   }, [authorizing, issue, busy, poll, relayScope.generation]);
+
+  const listing = state?.status === "listing" ? state : null;
+  const loadRepositories = useCallback((account: Extract<AttachState, { status: "listing" }>["account"], generation: number) => {
+    if (generation !== relayGeneration()) return;
+    return execute(async () => {
+      const result = await data.listRepositories();
+      if (result.generation !== generation) throw { kind: "stale" };
+      return result;
+    }, (repositories) => ({ status: "choose", account, repositories }));
+  }, [data, execute, relayGeneration]);
+
+  useEffect(() => {
+    if (listing) void loadRepositories(listing.account, relayScope.generation);
+  }, [listing, loadRepositories, relayScope.generation]);
 
   const readFailure = useCallback((error: unknown) => {
     const kind = errorKind(error);
@@ -126,8 +141,8 @@ export function useRelay(data: DesktopData, signIn: ReturnType<typeof useSignIn>
       return execute(data.disconnectRelay, () => needsAuthorization);
     },
     refresh: () => {
-      if (state?.status !== "choose" || !accept(relayScope.generation)) return;
-      return execute(data.listRepositories, (repositories) => ({ ...state, repositories }));
+      if (state?.status !== "choose" && state?.status !== "listing") return;
+      return loadRepositories(state.account, relayScope.generation);
     },
     choose: (repository: Repository) => {
       if (state?.status !== "choose" || !accept(relayScope.generation)) return;

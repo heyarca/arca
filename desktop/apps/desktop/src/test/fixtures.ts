@@ -20,21 +20,21 @@ export const meeting: Meeting = {
 };
 
 export function snapshot(state: SignInState = { status: "idle" }, fields: Partial<Omit<SignInSnapshot, "state">> = {}): SignInSnapshot {
-  return { state, error: null, relayConfigured: true, relayGeneration: 0, ...fields };
+  return { state, error: null, relayConfigured: true, relayGeneration: 0, revision: 0, ...fields };
 }
 
 export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
+  let current = snapshot();
   return {
-    signInState: async () => snapshot(),
+    signInState: async () => current,
     subscribeSignIn: async () => () => {},
     startSignIn: async () => ({ status: "waiting" }),
-    checkSignIn: async () => ({ status: "linked", identity }),
+    checkSignIn: async () => {
+      current = snapshot({ status: "linked", identity }, { revision: current.revision + 1 });
+      return current.state;
+    },
     cancelSignIn: async () => ({ status: "cancelled" }),
     signOut: async () => ({ status: "idle" }),
-    getCloudState: async () => "notEnrolled",
-    enrollCloud: async () => "enrolled",
-    getNow: async () => null,
-    listPeople: async () => [],
     restoreRelay: async () => ({ generation: 1, value: null }),
     startRelayAuthorization: async () => ({ generation: 2, value: {
       userCode: "ABCD-1234", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 0, expiresInSeconds: 600,

@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AttachmentEntry, AttachmentRecord, AttachmentStore, AttachmentTransaction, CredentialSlot,
-    RelayError,
+    DisconnectOutcome, RelayError,
 };
 
 pub(crate) struct Persistence {
@@ -25,7 +25,7 @@ pub(crate) enum Confirmation {
 }
 
 impl Confirmation {
-    fn of(entry: Option<&AttachmentEntry>) -> Self {
+    pub(crate) fn of(entry: Option<&AttachmentEntry>) -> Self {
         match entry {
             Some(AttachmentEntry::Attached(record)) => Self::attached(record),
             Some(AttachmentEntry::Disconnected { version, .. }) => Self::Disconnected(*version),
@@ -55,9 +55,12 @@ pub(crate) struct Restored {
 }
 
 impl Persistence {
+    pub(crate) fn inspect(&self, profile: &str) -> Result<Option<AttachmentEntry>, RelayError> {
+        self.attachments.lock()?.load(profile)
+    }
+
     pub(crate) fn confirmation(&self, profile: &str) -> Result<Confirmation, RelayError> {
-        let attachment = self.attachments.lock()?;
-        Ok(Confirmation::of(attachment.load(profile)?.as_ref()))
+        Ok(Confirmation::of(self.inspect(profile)?.as_ref()))
     }
 
     pub(crate) fn restore(&self, profile: &str) -> Result<Restored, RelayError> {
@@ -141,8 +144,8 @@ impl Persistence {
         &self,
         profile: &str,
         expected: Option<&Confirmation>,
-        publish: impl FnOnce(Confirmation),
-    ) -> Result<(), RelayError> {
+        publish: impl FnOnce(Confirmation, bool),
+    ) -> Result<DisconnectOutcome, RelayError> {
         let mut attachment = self.attachments.lock()?;
         let current = attachment.load(profile)?;
         if let Some(expected) = expected {
@@ -151,14 +154,20 @@ impl Persistence {
             return Err(RelayError::Stale);
         }
         match current.as_ref() {
-            None => publish(Confirmation::Absent),
+            None => {
+                publish(Confirmation::Absent, false);
+                Ok(DisconnectOutcome::AlreadyDisconnected)
+            }
             Some(AttachmentEntry::Disconnected {
                 version,
                 cleanup_pending,
             }) => {
-                publish(Confirmation::Disconnected(*version));
+                publish(Confirmation::Disconnected(*version), false);
                 if *cleanup_pending {
                     self.finish_disconnect(&mut *attachment, profile, *version)?;
+                    Ok(DisconnectOutcome::CleanupCompleted)
+                } else {
+                    Ok(DisconnectOutcome::AlreadyDisconnected)
                 }
             }
             Some(AttachmentEntry::Attached(_)) => {
@@ -170,11 +179,11 @@ impl Persistence {
                         cleanup_pending: true,
                     },
                 )?;
-                publish(Confirmation::Disconnected(version));
+                publish(Confirmation::Disconnected(version), true);
                 self.finish_disconnect(&mut *attachment, profile, version)?;
+                Ok(DisconnectOutcome::Disconnected)
             }
         }
-        Ok(())
     }
 
     fn finish_disconnect(

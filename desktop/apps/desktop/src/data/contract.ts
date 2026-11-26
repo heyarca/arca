@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
 import type { DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
@@ -14,13 +13,10 @@ export type { AccountIdentity_Serialize as AccountIdentity } from "../bindings";
 export type SignInState = SignInState_Serialize;
 export type SignInSnapshot = SignInStateChanged_Serialize;
 
-export type NowCard = { title: string; subtitle: string; dueAt: string | null };
-export type Person = { id: string; name: string; company: string | null; role: string | null };
-export type CloudState = "notEnrolled" | "enrolled";
-
 export type AttachState =
   | { status: "needsAuthorization" }
   | { status: "authorizing"; authorization: DeviceAuthorization }
+  | { status: "listing"; account: RelayConnection["account"] }
   | { status: "choose"; account: RelayConnection["account"]; repositories: Repository[] }
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
@@ -35,10 +31,6 @@ export interface DesktopData {
   checkSignIn(): Promise<SignInState>;
   cancelSignIn(): Promise<SignInState>;
   signOut(): Promise<SignInState>;
-  getCloudState(): Promise<CloudState>;
-  enrollCloud(): Promise<CloudState>;
-  getNow(): Promise<NowCard | null>;
-  listPeople(): Promise<Person[]>;
   restoreRelay(generation: number): Promise<Scoped<RelayConnection | null>>;
   startRelayAuthorization(generation: number): Promise<Scoped<DeviceAuthorization>>;
   pollRelayAuthorization(generation: number): Promise<Scoped<DevicePoll>>;
@@ -66,10 +58,6 @@ export const desktopData: DesktopData = {
   checkSignIn: () => unwrap(commands.checkAgain()),
   cancelSignIn: () => commands.cancelSignIn(),
   signOut: () => unwrap(commands.signOut()),
-  getCloudState: () => invoke("get_cloud_state"),
-  enrollCloud: () => invoke("enroll_cloud"),
-  getNow: () => invoke("get_now_card"),
-  listPeople: () => invoke("list_people"),
   restoreRelay: (generation) => unwrap(commands.relayRestoreConnection(generation)),
   startRelayAuthorization: (generation) => unwrap(commands.relayStartDeviceFlow(generation)),
   pollRelayAuthorization: (generation) => unwrap(commands.relayPollDeviceFlow(generation)),
