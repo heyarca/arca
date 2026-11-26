@@ -1,5 +1,46 @@
+use arca_core::arca::ArcaError;
 use serde::Serialize;
 use tauri::{AppHandle, Wry};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::{links::is_external_link, sign_in};
+
+#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum DesktopError {
+    Arca { error: ArcaError },
+    SignOut { error: ArcaError },
+    OpenBrowser,
+    InvalidLink,
+    OpenExternalLink,
+    ClipboardUnavailable,
+}
+
+impl From<ArcaError> for DesktopError {
+    fn from(error: ArcaError) -> Self {
+        Self::Arca { error }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+fn open_external_link(app: AppHandle, url: String) -> Result<(), DesktopError> {
+    if !is_external_link(&url) {
+        return Err(DesktopError::InvalidLink);
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| DesktopError::OpenExternalLink)
+}
+
+#[tauri::command]
+#[specta::specta]
+fn copy_text(app: AppHandle, text: String) -> Result<(), DesktopError> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|_| DesktopError::ClipboardUnavailable)
+}
 
 #[derive(Serialize, specta::Type)]
 struct AppInfo {
@@ -26,7 +67,19 @@ fn app_info(app: AppHandle) -> AppInfo {
 }
 
 pub(crate) fn bindings() -> tauri_specta::Builder<Wry> {
-    tauri_specta::Builder::new().commands(tauri_specta::collect_commands![app_info])
+    tauri_specta::Builder::new()
+        .error_handling(tauri_specta::ErrorHandlingMode::Result)
+        .commands(tauri_specta::collect_commands![
+            app_info,
+            sign_in::sign_in_state,
+            sign_in::start_sign_in,
+            sign_in::check_again,
+            sign_in::cancel_sign_in,
+            sign_in::sign_out,
+            open_external_link,
+            copy_text,
+        ])
+        .events(tauri_specta::collect_events![sign_in::SignInStateChanged])
 }
 
 #[test]
@@ -38,4 +91,80 @@ fn export_bindings() {
             concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts"),
         )
         .expect("Failed to export TypeScript bindings");
+}
+
+#[cfg(test)]
+mod tests {
+    use arca_core::{arca::ArcaEndpoint, secrets::SecretStoreError, transport::HttpError};
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn command_and_event_errors_expose_only_safe_metadata() {
+        let arca_errors = [
+            ArcaError::InvalidOrigin,
+            ArcaError::UnsupportedBrowserOrigin,
+            ArcaError::AccountChanged,
+            ArcaError::SignOutWhileSaving,
+            ArcaError::Http {
+                error: HttpError::MethodNotAllowed {
+                    method: "POST".into(),
+                },
+            },
+            ArcaError::Http {
+                error: HttpError::ClientInitialization,
+            },
+            ArcaError::Http {
+                error: HttpError::RequestFailed,
+            },
+            ArcaError::Http {
+                error: HttpError::ResponseTooLarge,
+            },
+            ArcaError::Server {
+                endpoint: ArcaEndpoint::Me,
+                status: 401,
+            },
+            ArcaError::InvalidResponse {
+                endpoint: ArcaEndpoint::MintDevice,
+            },
+            ArcaError::InvalidCredential,
+            ArcaError::SecretStore {
+                error: SecretStoreError::Unavailable,
+            },
+        ];
+        let command_errors = arca_errors.into_iter().map(DesktopError::from).chain([
+            DesktopError::SignOut {
+                error: SecretStoreError::Unavailable.into(),
+            },
+            DesktopError::OpenBrowser,
+            DesktopError::InvalidLink,
+            DesktopError::OpenExternalLink,
+            DesktopError::ClipboardUnavailable,
+        ]);
+        for error in command_errors {
+            assert_safe(&serde_json::to_value(error).unwrap());
+        }
+    }
+
+    fn assert_safe(value: &Value) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    assert!(
+                        ["kind", "error", "method", "endpoint", "status"].contains(&name.as_str())
+                    );
+                    assert_safe(value);
+                }
+            }
+            Value::String(value) => {
+                assert!(!value.contains("://"));
+                assert!(!value.contains(['/', '?', '#', '=', ':', '\r', '\n']));
+                assert!(!value.starts_with("d1."));
+                assert!(!value.to_ascii_lowercase().contains("authorization"));
+            }
+            Value::Number(_) => {}
+            _ => panic!("Unexpected IPC error metadata"),
+        }
+    }
 }

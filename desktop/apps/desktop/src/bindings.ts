@@ -2,15 +2,114 @@
 
 import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 import type { InvokeOptions } from "@tauri-apps/api/core";
+import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
+	signInState: (options?: InvokeOptions) => __TAURI_INVOKE<SignInStateChanged_Serialize>("sign_in_state", undefined, options),
+	startSignIn: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError>(__TAURI_INVOKE("start_sign_in", undefined, options)),
+	checkAgain: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError>(__TAURI_INVOKE("check_again", undefined, options)),
+	cancelSignIn: (options?: InvokeOptions) => __TAURI_INVOKE<SignInState_Serialize>("cancel_sign_in", undefined, options),
+	signOut: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError>(__TAURI_INVOKE("sign_out", undefined, options)),
+	openExternalLink: (url: string, options?: InvokeOptions) => typedError<null, DesktopError>(__TAURI_INVOKE("open_external_link", { url }, options)),
+	copyText: (text: string, options?: InvokeOptions) => typedError<null, DesktopError>(__TAURI_INVOKE("copy_text", { text }, options)),
+};
+
+/** Events */
+export const events = {
+	signInStateChanged: makeEvent<SignInStateChanged_Serialize, SignInStateChanged_Deserialize>("sign-in-state-changed"),
 };
 
 /* Types */
+export type AccountIdentity = AccountIdentity_Serialize | AccountIdentity_Deserialize;
+
+export type AccountIdentity_Deserialize = {
+	userId: string,
+	organizationId: string,
+	email: string,
+	plan?: string | null,
+	stats?: AccountStats | null,
+};
+
+export type AccountIdentity_Serialize = {
+	userId: string,
+	organizationId: string,
+	email: string,
+	plan: string | null,
+	stats: AccountStats | null,
+};
+
+export type AccountStats = {
+	sessionCount: number,
+	audioHours: number | null,
+};
+
 export type AppInfo = {
 	version: string,
 	build: string,
 	identifier: string,
 };
+
+export type ArcaEndpoint = "mintDevice" | "me";
+
+export type ArcaError = { kind: "invalidOrigin" } | { kind: "unsupportedBrowserOrigin" } | { kind: "accountChanged" } | { kind: "signOutWhileSaving" } | { kind: "http"; error: HttpError } | { kind: "server"; endpoint: ArcaEndpoint; status: number } | { kind: "invalidResponse"; endpoint: ArcaEndpoint } | { kind: "invalidCredential" } | { kind: "secretStore"; error: SecretStoreError };
+
+export type DesktopError = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" };
+
+export type HttpError = { kind: "methodNotAllowed"; method: string } | { kind: "clientInitialization" } | { kind: "requestFailed" } | { kind: "responseTooLarge" };
+
+export type SecretStoreError = { kind: "unavailable" };
+
+export type SignInState = SignInState_Serialize | SignInState_Deserialize;
+
+export type SignInStateChanged = SignInStateChanged_Serialize | SignInStateChanged_Deserialize;
+
+export type SignInStateChanged_Deserialize = {
+	state: SignInState_Deserialize,
+	error?: DesktopError | null,
+};
+
+export type SignInStateChanged_Serialize = {
+	state: SignInState_Serialize,
+	error: DesktopError | null,
+};
+
+export type SignInState_Deserialize = { status: "idle" } | { status: "starting" } | { status: "waiting" } | { status: "saving" } | { status: "linked"; identity: AccountIdentity_Deserialize } | { status: "cancelled" } | { status: "expired" };
+
+export type SignInState_Serialize = { status: "idle" } | { status: "starting" } | { status: "waiting" } | { status: "saving" } | { status: "linked"; identity: AccountIdentity_Serialize } | { status: "cancelled" } | { status: "expired" };
+
+/* Tauri Specta runtime */
+async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
+    try {
+        return { status: "ok", data: await result };
+    } catch (e) {
+        if (e instanceof Error) throw e;
+        return { status: "error", error: e as any };
+    }
+}
+
+type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
+
+type EventEmitTo<T> = [T] extends [null] ? (target: __TAURI_EVENT.EventTarget | string) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: T) => Promise<void>;
+
+function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload: TEmit) => unknown, deserialize?: (payload: any) => TListen) {
+    const mapEvent = (cb: __TAURI_EVENT.EventCallback<TListen>) => (event: __TAURI_EVENT.Event<any>) => cb({ ...event, payload: deserialize ? deserialize(event.payload) : event.payload });
+    const mapPayload = (payload: TEmit) => serialize ? serialize(payload) : payload;
+
+    const base = {
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => __TAURI_EVENT.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    };
+
+    const fn = (target: import("@tauri-apps/api/webview").Webview | import("@tauri-apps/api/window").Window) => ({
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => target.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => target.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    });
+
+    return Object.assign(fn, base);
+}

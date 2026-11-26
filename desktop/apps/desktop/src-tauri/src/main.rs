@@ -1,10 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod links;
+mod profile;
+mod sign_in;
 
 fn main() {
     let context = tauri::generate_context!();
-    let builder = tauri::Builder::default().invoke_handler(commands::bindings().invoke_handler());
+    let bindings = commands::bindings();
+    let builder = tauri::Builder::default()
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .invoke_handler(bindings.invoke_handler())
+        .setup(move |app| {
+            bindings.mount_events(app);
+            sign_in::initialize(app.handle())
+        });
 
     #[cfg(feature = "e2e")]
     let builder = {
