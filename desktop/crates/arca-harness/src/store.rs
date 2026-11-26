@@ -251,7 +251,10 @@ fn hold_legacy_runs_without_target_tx(tx: &Transaction<'_>) -> Result<(), Harnes
             params![run_id, last_seq + 2, now, transition_json],
         )
         .map_err(db)?;
-        let resume = if from == RunState::Accepted {
+        // Evidence over state: a mapped thread is an in-flight row; a threadless accepted
+        // intake is a dispatch waiting for authorization.
+        let resume = if from == RunState::Accepted && run_has_no_thread(tx, &RunId(run_id.clone()))
+        {
             "legacyDispatch"
         } else {
             "legacyReconcile"
@@ -282,6 +285,16 @@ fn run_summary_minimal(run_id: &RunId, now: &str) -> RunSummary {
         created_at: now.to_owned(),
         updated_at: now.to_owned(),
     }
+}
+
+fn run_has_no_thread(tx: &Transaction<'_>, run_id: &RunId) -> bool {
+    tx.query_row(
+        "SELECT thread_id IS NULL FROM runs WHERE run_id = ?1",
+        params![run_id.0],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|value| value != 0)
+    .unwrap_or(false)
 }
 
 fn db(error: rusqlite::Error) -> HarnessError {
@@ -860,19 +873,26 @@ impl Store {
                         hold_legacy_runs_without_target_tx(&tx)?;
                     }
                     if target == 5 {
-                        // Held rows from schema 4 predate hold_kind; label them by their
-                        // recorded state so a later lift resumes reason-specifically.
-                        let accepted_state = encode_state(&RunState::Accepted)?;
+                        // Held rows from schema 4 predate hold_kind; classify them by
+                        // durable evidence: no mapped thread plus a live dispatch intent
+                        // (and its persisted intake) is a legacy dispatch waiting to be
+                        // re-authorized; anything else is a reconciled in-flight row.
                         tx.execute(
-                            "UPDATE runs SET hold_kind = ?2
-                             WHERE reconciliation_hold = 1 AND hold_kind IS NULL AND state = ?1",
-                            params![accepted_state, "legacyDispatch"],
+                            "UPDATE runs SET hold_kind = 'legacyDispatch'
+                             WHERE reconciliation_hold = 1 AND hold_kind IS NULL
+                               AND thread_id IS NULL
+                               AND EXISTS (SELECT 1 FROM intake i WHERE i.run_id = runs.run_id)
+                               AND EXISTS (
+                                 SELECT 1 FROM outbox o
+                                 WHERE o.run_id = runs.run_id AND o.domain = 'dispatch'
+                               )",
+                            [],
                         )
                         .map_err(db)?;
                         tx.execute(
-                            "UPDATE runs SET hold_kind = ?1
+                            "UPDATE runs SET hold_kind = 'legacyReconcile'
                              WHERE reconciliation_hold = 1 AND hold_kind IS NULL",
-                            params!["legacyReconcile"],
+                            [],
                         )
                         .map_err(db)?;
                     }
@@ -1139,10 +1159,19 @@ impl Store {
                 to: RunState::Running,
             });
         }
+        // Pin preservation: a run that already carries a bound repository (and especially a
+        // mapped thread) keeps its original binding; re-authorization here only proves the
+        // caller may still act on this project. Only a legacy dispatch row with NO target
+        // takes the freshly authorized binding.
+        let pinned = !run.repo_path.is_empty();
+        let mapped = run.thread_id.is_some();
         let resume_accepted = run.hold_kind.as_deref() == Some("legacyDispatch")
-            && run.state == RunState::NeedsReconciliation;
-        run.repo_path = authorized.repo_path.to_string_lossy().into_owned();
-        run.base_ref = authorized.base_ref.clone();
+            && run.state == RunState::NeedsReconciliation
+            && !mapped;
+        if !pinned && resume_accepted {
+            run.repo_path = authorized.repo_path.to_string_lossy().into_owned();
+            run.base_ref = authorized.base_ref.clone();
+        }
         run.reconciliation_hold = false;
         run.hold_kind = None;
         run.updated_at = now.to_owned();
