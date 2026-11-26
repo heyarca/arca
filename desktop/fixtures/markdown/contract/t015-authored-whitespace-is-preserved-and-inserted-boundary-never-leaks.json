@@ -1,0 +1,11 @@
+{
+  "inputId": "t015-authored-whitespace-is-preserved-and-inserted-boundary-never-leaks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "  "}}, {"kind": "strong", "children": [{"kind": "text", "run": {"text": "예시."}}]}, {"kind": "text", "run": {"text": "은  "}}]}
+    ],
+    "compact": "  예시.은  ",
+    "search": "예시.은"
+  }
+}

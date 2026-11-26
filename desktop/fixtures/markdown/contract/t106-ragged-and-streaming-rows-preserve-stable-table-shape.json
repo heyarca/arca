@@ -1,0 +1,11 @@
+{
+  "inputId": "t106-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "항목"}}]}, {"children": [{"kind": "text", "run": {"text": "안내"}}]}], "rows": [[{"children": []}, {"children": []}]]}
+    ],
+    "compact": "항목 안내",
+    "search": "항목 안내"
+  }
+}

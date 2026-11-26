@@ -1,0 +1,12 @@
+{
+  "inputId": "t177-task-list-items-are-read-only-presentation-data",
+  "difference": "accepted difference",
+  "reason": "Statement-like task markers outside list rows are ordinary prose. The Swift helper alone does not define block grammar.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "[x] "}}, {"kind": "strong", "children": [{"kind": "text", "run": {"text": "done"}}]}]}
+    ],
+    "compact": "[x] done",
+    "search": "[x] done"
+  }
+}

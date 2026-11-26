@@ -1,0 +1,11 @@
+{
+  "inputId": "t172-streaming-prefixes-have-no-inserted-tokens",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "\"가상 기록\""}}]}, {"kind": "text", "run": {"text": "는 "}}, {"kind": "inlineCode", "run": {"text": "**코드.**은"}}, {"kind": "text", "run": {"text": "과 "}}, {"kind": "math", "run": {"text": "\\(a_b * c\\)"}}, {"kind": "text", "run": {"text": "를 담아요."}}]}
+    ],
+    "compact": "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)를 담아요.",
+    "search": "\"가상 기록\"는 **코드.**은과 \\(a_b * c\\)를 담아요."
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "inputId": "t100-paragraph-and-legacy-bold-heading",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "one\ntwo"}}]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "three"}}]},
+      {"kind": "heading", "level": 3, "legacy": true, "children": [{"kind": "text", "run": {"text": "Label"}}]}
+    ],
+    "compact": "one two three Label",
+    "search": "one two three Label"
+  }
+}

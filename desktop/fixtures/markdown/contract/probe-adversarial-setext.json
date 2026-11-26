@@ -1,0 +1,13 @@
+{
+  "inputId": "probe-adversarial-setext",
+  "difference": "Swift bug corrected",
+  "reason": "Normalize CRLF for Setext and paragraph recognition without changing the authored bytes.",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 2, "legacy": false, "children": [{"kind": "text", "run": {"text": "One\nTwo"}}]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "After"}}]}
+    ],
+    "compact": "One Two After",
+    "search": "One Two After"
+  }
+}

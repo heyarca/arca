@@ -1,0 +1,12 @@
+{
+  "inputId": "t079-nested-lists-and-indented-continuation-keep-reading-order",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": true, "start": 10, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "Plan"}}]}, {"kind": "text", "run": {"text": "\nFirst continuation"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": false, "blocks": [{"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/hidden-target"}, "children": [{"kind": "text", "run": {"text": "Review"}}]}, {"kind": "text", "run": {"text": "\nChild detail"}}]}, {"kind": "list", "ordered": true, "start": 4, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Confirm"}}]}]}]}]}]}, {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Parent tail"}}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Finish"}}]}]}]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Separate paragraph"}}]}
+    ],
+    "compact": "10. ☑ Plan First continuation ☐ Review Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph",
+    "search": "Plan First continuation Review Child detail Confirm Parent tail Finish Separate paragraph"
+  }
+}

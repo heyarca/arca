@@ -1,0 +1,11 @@
+{
+  "inputId": "t041-inline-markup-spans-authored-line-breaks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "bold\ncontinued"}}]}, {"kind": "text", "run": {"text": " after"}}]}
+    ],
+    "compact": "bold continued after",
+    "search": "bold continued after"
+  }
+}

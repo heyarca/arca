@@ -1,0 +1,15 @@
+{
+  "inputId": "t123-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Intro"}}]},
+      {"kind": "thematicBreak"},
+      {"kind": "thematicBreak"},
+      {"kind": "thematicBreak"},
+      {"kind": "thematicBreak"}
+    ],
+    "compact": "Intro — — — —",
+    "search": "Intro"
+  }
+}

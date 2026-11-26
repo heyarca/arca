@@ -1,0 +1,17 @@
+{
+  "inputId": "t124-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "==="}}]},
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "ATX"}}]},
+      {"kind": "thematicBreak"},
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Quote"}}]}]},
+      {"kind": "thematicBreak"},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Item"}}]}]}]},
+      {"kind": "thematicBreak"}
+    ],
+    "compact": "=== ATX — Quote — • Item —",
+    "search": "=== ATX Quote Item"
+  }
+}

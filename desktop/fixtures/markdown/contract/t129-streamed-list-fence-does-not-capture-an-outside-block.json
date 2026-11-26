@@ -1,0 +1,12 @@
+{
+  "inputId": "t129-streamed-list-fence-does-not-capture-an-outside-block",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": false, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Check this"}}]}, {"kind": "code", "info": "text", "run": {"text": "- [x] code"}, "copyText": "- [x] code"}]}]},
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Outside"}}]}
+    ],
+    "compact": "☐ Check this - [x] code Outside",
+    "search": "Check this - [x] code Outside"
+  }
+}

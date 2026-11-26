@@ -1,0 +1,11 @@
+{
+  "inputId": "t076-math-source-is-preserved-without-typesetting",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "$5 and $10"}}]}
+    ],
+    "compact": "$5 and $10",
+    "search": "$5 and $10"
+  }
+}

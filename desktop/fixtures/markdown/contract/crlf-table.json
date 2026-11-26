@@ -1,0 +1,11 @@
+{
+  "inputId": "crlf-table",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null], "header": [{"children": [{"kind": "text", "run": {"text": "A"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "B"}}]}]]}
+    ],
+    "compact": "A B",
+    "search": "A B"
+  }
+}

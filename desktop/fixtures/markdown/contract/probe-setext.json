@@ -1,0 +1,11 @@
+{
+  "inputId": "probe-setext",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 2, "legacy": false, "children": [{"kind": "text", "run": {"text": "uno"}}]}
+    ],
+    "compact": "uno",
+    "search": "uno"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "inputId": "t183-task-list-items-are-read-only-presentation-data",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": null, "run": {"text": "- [x] code"}, "copyText": "- [x] code"}
+    ],
+    "compact": "- [x] code",
+    "search": "- [x] code"
+  }
+}

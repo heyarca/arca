@@ -1,0 +1,14 @@
+{
+  "inputId": "t009-a-valid-separator-and-structural-pipes-are-required",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "A"}}]}, {"children": [{"kind": "text", "run": {"text": "B"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "x"}}]}, {"children": [{"kind": "text", "run": {"text": "y"}}]}]]},
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Keep | heading"}}]},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "keep | list"}}]}]}]},
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "keep | quote"}}]}]}
+    ],
+    "compact": "A B x y Keep | heading • keep | list keep | quote",
+    "search": "A B x y Keep | heading keep | list keep | quote"
+  }
+}

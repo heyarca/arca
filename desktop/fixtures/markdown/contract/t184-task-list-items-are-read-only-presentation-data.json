@@ -1,0 +1,11 @@
+{
+  "inputId": "t184-task-list-items-are-read-only-presentation-data",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "done"}}]}]}, {"checked": false, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "pending"}}]}]}]}
+    ],
+    "compact": "☑ done ☐ pending",
+    "search": "done pending"
+  }
+}

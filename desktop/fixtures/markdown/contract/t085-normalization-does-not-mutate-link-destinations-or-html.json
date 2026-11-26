@@ -1,0 +1,12 @@
+{
+  "inputId": "t085-normalization-does-not-mutate-link-destinations-or-html",
+  "difference": "accepted difference",
+  "reason": "Resolve references across the document. Definitions are not visible text and their destinations do not enter search.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/**예시.**은"}, "children": [{"kind": "text", "run": {"text": "source"}}]}]}
+    ],
+    "compact": "source",
+    "search": "source"
+  }
+}

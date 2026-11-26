@@ -1,0 +1,13 @@
+{
+  "inputId": "adv-raw-script",
+  "difference": "accepted difference",
+  "reason": "Separate inert HTML flow and inline tokens preserve raw tag text without creating elements or removing the visible syntax.",
+  "expected": {
+    "blocks": [
+      {"kind": "literal", "run": {"text": "<script>void 0</script>"}},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Inline "}}, {"kind": "html", "run": {"text": "<b>"}}, {"kind": "text", "run": {"text": "mark"}}, {"kind": "html", "run": {"text": "</b>"}}, {"kind": "text", "run": {"text": " and "}}, {"kind": "html", "run": {"text": "<img src=x onerror=\"void 0\">"}}, {"kind": "text", "run": {"text": "."}}]}
+    ],
+    "compact": "<script>void 0</script> Inline <b>mark</b> and <img src=x onerror=\"void 0\">.",
+    "search": "<script>void 0</script> Inline <b>mark</b> and <img src=x onerror=\"void 0\">."
+  }
+}

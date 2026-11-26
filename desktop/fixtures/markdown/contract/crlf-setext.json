@@ -1,0 +1,12 @@
+{
+  "inputId": "crlf-setext",
+  "difference": "Swift bug corrected",
+  "reason": "CRLF does not suppress Setext recognition.",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 2, "legacy": false, "children": [{"kind": "text", "run": {"text": "uno"}}]}
+    ],
+    "compact": "uno",
+    "search": "uno"
+  }
+}

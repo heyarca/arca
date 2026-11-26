@@ -1,0 +1,11 @@
+{
+  "inputId": "t018-code-and-escapes-are-not-repaired",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "inlineCode", "run": {"text": "**예시.**은"}}, {"kind": "text", "run": {"text": " 그리고 "}}, {"kind": "inlineCode", "run": {"text": "`**다른.**는`"}}]}
+    ],
+    "compact": "**예시.**은 그리고 `**다른.**는`",
+    "search": "**예시.**은 그리고 `**다른.**는`"
+  }
+}

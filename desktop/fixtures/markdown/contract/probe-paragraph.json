@@ -1,0 +1,11 @@
+{
+  "inputId": "probe-paragraph",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "line\nline"}}]}
+    ],
+    "compact": "line line",
+    "search": "line line"
+  }
+}

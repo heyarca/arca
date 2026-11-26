@@ -1,0 +1,11 @@
+{
+  "inputId": "t008-a-valid-separator-and-structural-pipes-are-required",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": null, "run": {"text": "    | A | B |\n    | --- | --- |\n    | x | y |"}, "copyText": "    | A | B |\n    | --- | --- |\n    | x | y |"}
+    ],
+    "compact": "    | A | B |\n    | --- | --- |\n    | x | y |",
+    "search": "| A | B | | --- | --- | | x | y |"
+  }
+}

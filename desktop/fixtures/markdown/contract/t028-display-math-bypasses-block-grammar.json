@@ -1,0 +1,11 @@
+{
+  "inputId": "t028-display-math-bypasses-block-grammar",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "literal", "run": {"text": "\\[\n# unfinished"}}
+    ],
+    "compact": "\\[\n# unfinished",
+    "search": "\\[ # unfinished"
+  }
+}

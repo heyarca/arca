@@ -1,0 +1,11 @@
+{
+  "inputId": "t032-hard-break-markers-render-one-break",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "a"}}, {"kind": "break", "run": {"text": "\n"}}, {"kind": "text", "run": {"text": "b"}}]}
+    ],
+    "compact": "a b",
+    "search": "a b"
+  }
+}

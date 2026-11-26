@@ -1,0 +1,11 @@
+{
+  "inputId": "t080-nested-rows-use-the-relative-content-column",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Parent"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Child"}}]}, {"kind": "list", "ordered": true, "start": 4, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Grandchild"}}]}]}]}]}]}, {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Last line"}}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Sibling"}}]}]}]}
+    ],
+    "compact": "• Parent • Child 4. Grandchild Last line • Sibling",
+    "search": "Parent Child Grandchild Last line Sibling"
+  }
+}
