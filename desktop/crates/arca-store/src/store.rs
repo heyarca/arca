@@ -128,9 +128,13 @@ impl RelayStore {
         state.reset();
         if let (Some(persistence), Some(profile)) = (&self.persistence, state.profile.clone()) {
             let expected = state.confirmation.clone();
-            persistence.disconnect(&profile, expected.as_ref(), |published| {
-                state.confirmation = Some(published);
-            })?;
+            persistence.disconnect(
+                &profile,
+                expected.as_ref(),
+                |published, _removed_attachment| {
+                    state.confirmation = Some(published);
+                },
+            )?;
         }
         Ok(state.generation)
     }
@@ -168,12 +172,21 @@ impl RelayStore {
         }
         let persistence = self.persistence.as_ref().ok_or(RelayError::Persistence)?;
         let mut state = self.lock();
-        persistence.disconnect(owner_key, Some(&observed.confirmation), |published| {
-            if state.profile.as_deref() == Some(owner_key) {
-                state.reset();
-                state.confirmation = Some(published);
-            }
-        })
+        persistence.disconnect(
+            owner_key,
+            Some(&observed.confirmation),
+            |published, removed_attachment| {
+                let matches_attachment = state.attachment.as_ref().is_some_and(|current| {
+                    Confirmation::attached(current) == observed.confirmation
+                });
+                if state.profile.as_deref() == Some(owner_key)
+                    && (removed_attachment || matches_attachment)
+                {
+                    state.reset();
+                    state.confirmation = Some(published);
+                }
+            },
+        )
     }
 
     pub async fn restore_connection(

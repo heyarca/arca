@@ -798,6 +798,38 @@ async fn local_disconnect_of_the_active_owner_works_offline_and_fences_cached_me
 }
 
 #[tokio::test(start_paused = true)]
+async fn delayed_local_disconnect_noop_preserves_new_authorization() {
+    for previously_disconnected in [false, true] {
+        let github = Arc::new(GitHubFixture::default());
+        let dir = tempfile::tempdir().unwrap();
+        let vault = SharedVault::default();
+        let store = persisted(&github, &dir.path().join("attachments.json"), &vault);
+        let owner = "fixture-profile";
+        store.set_profile(Some(owner.into()));
+        if previously_disconnected {
+            attach(&store).await;
+            store.disconnect(store.generation()).unwrap();
+        }
+        let observed = store.inspect_local(owner).unwrap();
+        assert!(observed.connection().is_none());
+        authorize_current(&store).await;
+        let generation = store.generation();
+        let requests = github.requests.load(SeqCst);
+        assert_eq!(
+            store.disconnect_local(owner, observed),
+            Ok(DisconnectOutcome::AlreadyDisconnected)
+        );
+        assert_eq!(store.generation(), generation);
+        assert_eq!(github.requests.load(SeqCst), requests);
+        let confirmed = store
+            .confirm_repository(generation, LOGIN, PRIVATE_REPO)
+            .await
+            .unwrap();
+        assert_eq!(confirmed.value.repository.full_name, PRIVATE_REPO);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn local_disconnect_after_account_change_only_touches_the_old_owner() {
     let github = Arc::new(GitHubFixture::default());
     let dir = tempfile::tempdir().unwrap();

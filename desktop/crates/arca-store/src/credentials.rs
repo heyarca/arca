@@ -144,7 +144,7 @@ impl Persistence {
         &self,
         profile: &str,
         expected: Option<&Confirmation>,
-        publish: impl FnOnce(Confirmation),
+        publish: impl FnOnce(Confirmation, bool),
     ) -> Result<DisconnectOutcome, RelayError> {
         let mut attachment = self.attachments.lock()?;
         let current = attachment.load(profile)?;
@@ -155,14 +155,14 @@ impl Persistence {
         }
         match current.as_ref() {
             None => {
-                publish(Confirmation::Absent);
+                publish(Confirmation::Absent, false);
                 Ok(DisconnectOutcome::AlreadyDisconnected)
             }
             Some(AttachmentEntry::Disconnected {
                 version,
                 cleanup_pending,
             }) => {
-                publish(Confirmation::Disconnected(*version));
+                publish(Confirmation::Disconnected(*version), false);
                 if *cleanup_pending {
                     self.finish_disconnect(&mut *attachment, profile, *version)?;
                     Ok(DisconnectOutcome::CleanupCompleted)
@@ -179,7 +179,7 @@ impl Persistence {
                         cleanup_pending: true,
                     },
                 )?;
-                publish(Confirmation::Disconnected(version));
+                publish(Confirmation::Disconnected(version), true);
                 self.finish_disconnect(&mut *attachment, profile, version)?;
                 Ok(DisconnectOutcome::Disconnected)
             }
