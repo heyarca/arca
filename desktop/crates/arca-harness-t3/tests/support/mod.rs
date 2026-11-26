@@ -1,0 +1,253 @@
+//! An in-process fake T3 Orchestrator V2 WebSocket server for the adapter
+//! tests. Frames follow the pinned Effect RPC JSON codec; every payload is
+//! synthetic. Connections are handed to the test in accept order so a
+//! reconnect can be observed as a second `FakeConnection`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::SinkExt;
+use futures_util::StreamExt;
+use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+use tokio::sync::mpsc;
+use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::ErrorResponse;
+use tokio_tungstenite::tungstenite::handshake::server::Request;
+use tokio_tungstenite::tungstenite::handshake::server::Response;
+
+/// The thread and run ids of the one synthetic run most tests drive.
+pub const SYNTHETIC_THREAD: &str = "thread-synthetic-1";
+pub const SYNTHETIC_RUN: &str = "run-synthetic-1";
+/// The worktree path the synthetic launch projection pins.
+pub const SYNTHETIC_WORKTREE: &str = "/repos/demo/.worktrees/run-1";
+
+/// One accepted WebSocket connection. `abort` kills the socket the way a
+/// crashed T3 process would: without an orderly close handshake.
+pub struct FakeConnection {
+    incoming: Mutex<mpsc::Receiver<String>>,
+    outgoing: mpsc::Sender<String>,
+    control: mpsc::Sender<()>,
+}
+
+impl FakeConnection {
+    /// Sends one JSON frame to the client.
+    pub async fn send(&self, frame: Value) {
+        let text = serde_json::to_string(&frame).expect("frame serializes");
+        self.send_text(&text).await;
+    }
+
+    /// Sends raw text, for malformed frames.
+    pub async fn send_text(&self, text: &str) {
+        let _ = self.outgoing.send(text.to_owned()).await;
+    }
+
+    /// The next client `Request` envelope, skipping Ack, Interrupt and
+    /// heartbeat frames. Panics when the client connection dies first.
+    pub async fn next_request(&self) -> Value {
+        let mut incoming = self.incoming.lock().await;
+        loop {
+            let text = incoming
+                .recv()
+                .await
+                .expect("client connection stayed open");
+            let value: Value = serde_json::from_str(&text).expect("client sends JSON");
+            if value.get("_tag").and_then(Value::as_str) == Some("Request") {
+                return value;
+            }
+        }
+    }
+
+    /// The next client `Request` envelope with a timeout, for asserting that
+    /// nothing arrives.
+    pub async fn next_request_within(&self, limit: Duration) -> Option<Value> {
+        tokio::time::timeout(limit, self.next_request()).await.ok()
+    }
+
+    pub async fn send_exit(&self, request_id: &str, value: Value) {
+        self.send(exit_success(request_id, value)).await;
+    }
+
+    pub async fn send_chunk(&self, request_id: &str, values: Vec<Value>) {
+        self.send(chunk(request_id, values)).await;
+    }
+
+    /// Tears the connection down without a close handshake.
+    pub async fn abort(&self) {
+        let _ = self.control.send(()).await;
+    }
+}
+
+/// Starts the fake server. Every accepted connection becomes one
+/// `FakeConnection`, taken in accept order. The handshake callback returns
+/// the tungstenite `Response` by value, which clippy sizes as a large error.
+#[allow(clippy::result_large_err)]
+pub async fn start_fake_server() -> FakeT3Server {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback");
+    let address = listener.local_addr().expect("local addr");
+    let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
+    let connections_tx = Arc::new(connections_tx);
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
+            let (outgoing_tx, mut outgoing_rx) = mpsc::channel::<String>(64);
+            let (control_tx, mut control_rx) = mpsc::channel::<()>(4);
+            let queued_tx = Arc::clone(&connections_tx);
+            tokio::spawn(async move {
+                let Ok(websocket) =
+                    accept_hdr_async(socket, move |_request: &Request, response: Response| {
+                        Ok::<Response, ErrorResponse>(response)
+                    })
+                    .await
+                else {
+                    return;
+                };
+                let (mut sink, mut source) = websocket.split();
+                let connection = FakeConnection {
+                    incoming: Mutex::new(incoming_rx),
+                    outgoing: outgoing_tx,
+                    control: control_tx,
+                };
+                if queued_tx.send(connection).await.is_err() {
+                    return;
+                }
+                loop {
+                    tokio::select! {
+                        outgoing = outgoing_rx.recv() => match outgoing {
+                            Some(text) => {
+                                if sink.send(Message::Text(text.into())).await.is_err() {
+                                    return;
+                                }
+                            }
+                            None => return,
+                        },
+                        _control = control_rx.recv() => return,
+                        incoming = source.next() => match incoming {
+                            Some(Ok(Message::Text(text))) => {
+                                if incoming_tx.send(text.to_string()).await.is_err() {
+                                    return;
+                                }
+                            }
+                            Some(Ok(_)) => continue,
+                            _ => return,
+                        },
+                    }
+                }
+            });
+        }
+    });
+    FakeT3Server {
+        url: format!("ws://{address}"),
+        connections: Mutex::new(connections_rx),
+    }
+}
+
+pub struct FakeT3Server {
+    pub url: String,
+    connections: Mutex<mpsc::Receiver<FakeConnection>>,
+}
+
+impl FakeT3Server {
+    /// The next accepted connection. The adapter reconnects with a new
+    /// client after a transport failure; tests take connections in order.
+    pub async fn next_connection(&self) -> FakeConnection {
+        self.connections
+            .lock()
+            .await
+            .recv()
+            .await
+            .expect("fake server accepts connections")
+    }
+}
+
+/// The terminal `Exit` `Success` of a unary RPC with `value` as payload.
+pub fn exit_success(request_id: &str, value: Value) -> Value {
+    serde_json::json!({
+        "_tag": "Exit",
+        "requestId": request_id,
+        "exit": {"_tag": "Success", "value": value}
+    })
+}
+
+pub fn chunk(request_id: &str, values: Vec<Value>) -> Value {
+    serde_json::json!({"_tag": "Chunk", "requestId": request_id, "values": values})
+}
+
+/// The `OrchestrationV2ThreadLaunchResult` of a synthetic launch.
+pub fn launch_result(thread_id: &str) -> Value {
+    serde_json::json!({
+        "threadId": thread_id,
+        "projection": {
+            "thread": {"id": thread_id, "worktreePath": SYNTHETIC_WORKTREE},
+            "runs": []
+        },
+        "resumed": false,
+        "sequence": 5
+    })
+}
+
+/// An `event` stream item with the synthetic thread and run in the header,
+/// as the pinned `OrchestrationV2EventBase` defines it.
+pub fn stream_event(sequence: u64, event_type: &str, payload: Value) -> Value {
+    stream_event_on(
+        sequence,
+        SYNTHETIC_THREAD,
+        SYNTHETIC_RUN,
+        event_type,
+        payload,
+    )
+}
+
+pub fn stream_event_on(
+    sequence: u64,
+    thread_id: &str,
+    run_id: &str,
+    event_type: &str,
+    payload: Value,
+) -> Value {
+    serde_json::json!({
+        "kind": "event",
+        "sequence": sequence,
+        "event": {
+            "id": format!("evt-{sequence}"),
+            "threadId": thread_id,
+            "runId": run_id,
+            "occurredAt": "2026-11-27T09:00:00.000Z",
+            "type": event_type,
+            "payload": payload
+        }
+    })
+}
+
+/// A pending `runtime-request.updated` payload with the detail fields the
+/// approval policy reads.
+pub fn runtime_request_event(
+    sequence: u64,
+    request_id: &str,
+    kind: &str,
+    command: Option<&str>,
+    paths: &[&str],
+) -> Value {
+    let mut payload = serde_json::json!({
+        "id": request_id,
+        "kind": kind,
+        "status": "pending",
+        "responseCapability": {"type": "live", "providerSessionId": "session-1"}
+    });
+    if let Some(command) = command {
+        payload["command"] = Value::String(command.to_owned());
+    }
+    if !paths.is_empty() {
+        payload["paths"] = serde_json::Value::Array(
+            paths
+                .iter()
+                .map(|path| Value::String((*path).to_owned()))
+                .collect(),
+        );
+    }
+    stream_event(sequence, "runtime-request.updated", payload)
+}
