@@ -24,11 +24,15 @@ export function snapshot(state: SignInState = { status: "idle" }, fields: Partia
 }
 
 export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
+  let current = snapshot();
   return {
-    signInState: async () => snapshot(),
+    signInState: async () => current,
     subscribeSignIn: async () => () => {},
     startSignIn: async () => ({ status: "waiting" }),
-    checkSignIn: async () => ({ status: "linked", identity }),
+    checkSignIn: async () => {
+      current = snapshot({ status: "linked", identity }, { revision: current.revision + 1 });
+      return current.state;
+    },
     cancelSignIn: async () => ({ status: "cancelled" }),
     signOut: async () => ({ status: "idle" }),
     restoreRelay: async () => ({ generation: 1, value: null }),

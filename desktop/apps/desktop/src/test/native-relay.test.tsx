@@ -8,7 +8,7 @@ import { catalogs } from "../strings/catalog";
 import { fixtureData, identity, meeting, relayConnection, snapshot } from "./fixtures";
 
 const labels = catalogs.en;
-const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, ...fields });
+const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, revision: generation, ...fields });
 
 function open(place: "library" | "profile") {
   fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));

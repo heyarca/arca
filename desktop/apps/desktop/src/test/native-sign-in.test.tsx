@@ -27,12 +27,12 @@ it("subscribes before reading the snapshot and reacts to native polling without 
   await screen.findByText(labels.signInWaiting);
   expect(order).toEqual(["subscribe", "read"]);
   await act(async () => {
-    currentSnapshot = snapshot({ status: "waiting" }, { error: { kind: "arca", error: { kind: "http", error: { kind: "requestFailed" } } } });
+    currentSnapshot = snapshot({ status: "waiting" }, { revision: 1, error: { kind: "arca", error: { kind: "http", error: { kind: "requestFailed" } } } });
     invalidate(currentSnapshot);
   });
   expect(screen.getByRole("alert").textContent).toBe(labels.checkSignInError);
   expect(screen.getByRole("button", { name: labels.checkAgain })).toBeTruthy();
-  await act(async () => { currentSnapshot = linked; invalidate(currentSnapshot); });
+  await act(async () => { currentSnapshot = { ...linked, revision: 2 }; invalidate(currentSnapshot); });
   expect(screen.getByText(identity.email)).toBeTruthy();
   expect(checkSignIn).not.toHaveBeenCalled();
   app.unmount();
@@ -48,7 +48,7 @@ it("does not show a late snapshot from before cancellation", async () => {
   render(<App data={fixtureData({ signInState: read, subscribeSignIn: async (callback) => { invalidate = callback; return () => {}; } })} />);
   openAccount();
   await screen.findByText(labels.signInWaiting);
-  await act(async () => invalidate(snapshot({ status: "waiting" })));
+  await act(async () => invalidate(snapshot({ status: "waiting" }, { revision: 1 })));
   fireEvent.click(screen.getByRole("button", { name: labels.cancel }));
   expect(await screen.findByText(labels.signInCancelled)).toBeTruthy();
   await act(async () => resolve(linked));
@@ -73,8 +73,8 @@ it.each([false, true])("retires the old identity while the invalidating snapshot
   let invalidate!: (value: SignInSnapshot) => void;
   let finish!: (value: SignInSnapshot) => void;
   const incoming = accountChanged
-    ? snapshot({ status: "idle" }, { relayGeneration: 3, error: { kind: "arca", error: { kind: "accountChanged" } } })
-    : snapshot({ status: "linked", identity: { ...identity, userId: "another-fixture", email: "replacement@example.invalid" } }, { relayGeneration: 3 });
+    ? snapshot({ status: "idle" }, { revision: 1, relayGeneration: 3, error: { kind: "arca", error: { kind: "accountChanged" } } })
+    : snapshot({ status: "linked", identity: { ...identity, userId: "another-fixture", email: "replacement@example.invalid" } }, { revision: 1, relayGeneration: 3 });
   let current = linked;
   let deferred = false;
   render(<App data={fixtureData({
@@ -89,5 +89,45 @@ it.each([false, true])("retires the old identity while the invalidating snapshot
   await act(async () => { deferred = false; current = incoming; finish(incoming); });
   if (incoming.state.status === "linked") expect(await screen.findByText(incoming.state.identity.email)).toBeTruthy();
   else expect(await screen.findByText(labels.accountChanged)).toBeTruthy();
+  expect(screen.queryByText(identity.email)).toBeNull();
+});
+
+it("rejects an old account event and an old snapshot even at the same relay generation", async () => {
+  const olderSnapshot = { ...linked, revision: 7 };
+  let notify!: (value: SignInSnapshot) => void;
+  const read = vi.fn(async () => olderSnapshot);
+  render(<App data={fixtureData({ signInState: read, subscribeSignIn: async (callback) => { notify = callback; return () => {}; } })} />);
+  openAccount();
+  await screen.findByText(identity.email);
+  const reads = read.mock.calls.length;
+  const invalidated = snapshot({ status: "idle" }, { revision: 8, error: { kind: "arca", error: { kind: "accountChanged" } } });
+  await act(async () => { notify({ ...invalidated, revision: 6 }); });
+  expect(read).toHaveBeenCalledTimes(reads);
+  expect(screen.getByText(identity.email)).toBeTruthy();
+  await act(async () => { notify(invalidated); });
+  expect(screen.queryByText(identity.email)).toBeNull();
+  expect(screen.getByText(labels.accountChanged)).toBeTruthy();
+});
+
+it("does not apply a linked command reply after native invalidation", async () => {
+  let current = snapshot({ status: "waiting" }, { revision: 1 });
+  let notify!: (value: SignInSnapshot) => void;
+  let finish!: (value: SignInSnapshot["state"]) => void;
+  const read = vi.fn(async () => current);
+  render(<App data={fixtureData({
+    signInState: read,
+    subscribeSignIn: async (callback) => { notify = callback; return () => {}; },
+    checkSignIn: () => new Promise((resolve) => { finish = resolve; }),
+  })} />);
+  openAccount();
+  fireEvent.click(await screen.findByRole("button", { name: labels.checkAgain }));
+  await act(async () => {
+    current = snapshot({ status: "idle" }, { revision: 2, error: { kind: "arca", error: { kind: "accountChanged" } } });
+    notify(current);
+  });
+  const reads = read.mock.calls.length;
+  await act(async () => finish(linked.state));
+  expect(read).toHaveBeenCalledTimes(reads);
+  expect(screen.getByText(labels.accountChanged)).toBeTruthy();
   expect(screen.queryByText(identity.email)).toBeNull();
 });
