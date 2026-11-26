@@ -1,0 +1,11 @@
+# Run from the repository root, using a Bash shell.
+set -e
+REPO=$(git rev-parse --show-toplevel)
+SCRATCH=$(mktemp -d)
+EVIDENCE="$REPO/docs/rust-rewrite/evidence/markdown/swift-probe"
+git -C "$REPO" show 553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift > "$SCRATCH/MarkdownParsing.swift"
+cp "$EVIDENCE/MarkdownProbe.swift" "$SCRATCH/MarkdownProbe.swift"
+cd "$SCRATCH"
+xcrun swiftc -O MarkdownParsing.swift MarkdownProbe.swift -o markdown-probe
+./markdown-probe > markdown-probe.log
+diff -u "$EVIDENCE/markdown-probe.log" markdown-probe.log

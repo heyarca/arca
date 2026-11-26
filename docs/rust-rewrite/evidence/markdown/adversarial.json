@@ -1,0 +1,34 @@
+[
+  {
+    "name": "raw-script",
+    "source": "<script>void 0</script>\n\nInline <b>mark</b> and <img src=x onerror=\"void 0\">."
+  },
+  {
+    "name": "javascript-data",
+    "source": "[js](javascript:alert) [data](data:text/plain,hello) [encoded](jav&#x61;script:alert) [local](file:///tmp/noop) [http](https://example.test) ![image](https://example.test/image.png)"
+  },
+  {
+    "name": "escaped-table-pipes",
+    "source": "| A | B |\n| --- | --- |\n| one \\| two | `foo\\|bar` |"
+  },
+  {
+    "name": "crlf-setext",
+    "source": "One\r\nTwo\r\n---\r\n\r\nAfter"
+  },
+  {
+    "name": "nested-fences",
+    "source": "- [x] Parent\n  - Child\n\n    ~~~js\n    - [x] is code\n    ~~~\n- Next\n\n# Outside"
+  },
+  {
+    "name": "unfinished-table-delimiter",
+    "source": "| 항목 | 안내 |\n| --- | --"
+  },
+  {
+    "name": "unfinished-table-row",
+    "source": "| 항목 | 안내 |\n| --- | --- |\n| 확인 | `진"
+  },
+  {
+    "name": "protocol-relative-and-control",
+    "source": "[relative](//example.test) [tabs](java&#x09;script:alert) [case](JaVaScRiPt:alert) [doc](arca://wiki/synthetic)"
+  }
+]

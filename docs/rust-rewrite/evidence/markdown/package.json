@@ -1,0 +1,20 @@
+{
+  "name": "arca-markdown-spike",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "markdown-it": "15.0.3",
+    "markdown-it-task-lists": "2.1.1",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark": "4.0.3",
+    "micromark-extension-gfm": "3.0.0",
+    "react": "19.2.0",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "shiki": "4.6.0",
+    "unified": "11.0.5"
+  }
+}
