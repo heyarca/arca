@@ -12,18 +12,22 @@ tauri-build = { version = "=2.7.6", features = [] }
 e2e = ["dep:serde_json", "dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
 
 [dependencies]
+arca-audio = { path = "../../../crates/arca-audio" }
 arca-core = { path = "../../../crates/arca-core", features = ["specta"] }
+arca-harness-api = { path = "../../../crates/arca-harness-api", features = ["specta"] }
 arca-store = { path = "../../../crates/arca-store", features = ["specta"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+thiserror = "2.0"
 percent-encoding = "2.3"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", optional = true }
 specta = "=2.0.0-rc.28"
 tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-clipboard-manager = "=2.5.0"
 tauri-plugin-opener = "=2.7.3"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+serde_json = { version = "1.0", optional = true }
 tempfile = "3.27"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
 unicode-general-category = "1.1"
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
@@ -32,11 +36,18 @@ tauri-plugin-wdio = { version = "=1.5.1", optional = true }
 tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = "=4.2.0"
+block2 = "0.6"
+objc2 = "0.6"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSWorkspace"] }
+objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSLocale", "NSString", "NSURL"] }
 
 [dev-dependencies]
+arca-harness = { path = "../../../crates/arca-harness" }
+arca-harness-http = { path = "../../../crates/arca-harness-http" }
 async-trait = "0.1"
 serde_json = "1.0"
 specta-typescript = "=0.0.15"
-tokio = { version = "1", features = ["macros", "test-util"] }
+time = "0.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "test-util"] }

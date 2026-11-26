@@ -1,0 +1,10 @@
+[package]
+name = "arca-hashline"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Hashline line edits addressed by hash-verified N#ID tags, ported from ArcaVoiceKit Hashline.swift."
+
+[dependencies]
+thiserror = "2.0"
+unicode-general-category = "1.1.0"
