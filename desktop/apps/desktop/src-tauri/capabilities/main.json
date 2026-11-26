@@ -11,6 +11,15 @@
     "allow-sign-out",
     "allow-open-external-link",
     "allow-copy-text",
+    "allow-relay-start-device-flow",
+    "allow-relay-poll-device-flow",
+    "allow-relay-cancel-device-flow",
+    "allow-relay-repositories",
+    "allow-relay-confirm-repository",
+    "allow-relay-restore-connection",
+    "allow-relay-disconnect",
+    "allow-relay-list-meetings",
+    "allow-relay-read-meeting",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
