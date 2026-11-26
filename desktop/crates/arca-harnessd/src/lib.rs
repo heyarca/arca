@@ -15,7 +15,7 @@ pub use config::DaemonConfig;
 pub use executor::DisabledExecutor;
 pub use policy::ConfigProjectPolicy;
 pub use secret::CallerSecret;
-pub use server::{build_project_map, serve_t3_with};
+pub use server::{build_project_map, serve_core_on_socket, serve_t3_with};
 pub use socket::prepare_socket_path;
 
 /// Every failure the daemon reports at startup or while serving.

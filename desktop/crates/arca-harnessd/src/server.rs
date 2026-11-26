@@ -55,6 +55,16 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
+    serve_core_on_socket(config, core).await
+}
+
+/// Spawns the delivery worker, prepares the per-user socket location, and serves the local
+/// router with the service identity until shutdown. Exposed for hosts that hold the core
+/// handle (for an adapter that attaches before serving, and for tests).
+pub async fn serve_core_on_socket(
+    config: DaemonConfig,
+    core: Arc<HarnessCore>,
+) -> Result<(), Error> {
     core.spawn_delivery_worker();
     prepare_socket_path(&config.socket_path)?;
     let listener = UnixListener::bind(&config.socket_path)?;
