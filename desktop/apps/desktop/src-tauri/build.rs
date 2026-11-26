@@ -16,6 +16,12 @@ const COMMANDS: &[&str] = &[
     "relay_disconnect",
     "relay_list_meetings",
     "relay_read_meeting",
+    "recording_status",
+    "recording_start",
+    "recording_pause",
+    "recording_resume",
+    "recording_stop",
+    "recording_recover",
     #[cfg(feature = "e2e")]
     "security_evidence",
 ];

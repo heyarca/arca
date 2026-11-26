@@ -9,7 +9,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 #[cfg(not(feature = "e2e"))]
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{links::is_external_link, relay, sign_in};
+use crate::{links::is_external_link, recording, relay, sign_in};
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -115,8 +115,17 @@ pub(crate) fn bindings() -> tauri_specta::Builder<Wry> {
             relay::relay_disconnect,
             relay::relay_list_meetings,
             relay::relay_read_meeting,
+            recording::recording_status,
+            recording::recording_start,
+            recording::recording_pause,
+            recording::recording_resume,
+            recording::recording_stop,
+            recording::recording_recover,
         ])
-        .events(tauri_specta::collect_events![sign_in::SignInStateChanged])
+        .events(tauri_specta::collect_events![
+            sign_in::SignInStateChanged,
+            recording::RecordingStateChanged
+        ])
 }
 
 #[test]
