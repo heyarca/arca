@@ -1,0 +1,5 @@
+.ime-harness-body { display: grid; gap: var(--space-lg); padding: var(--space-xxxl); }
+.ime-harness header p { margin-top: var(--space-sm); color: var(--dim); }
+.ime-harness li { font: var(--type-caption); overflow-wrap: anywhere; }
+.ime-harness pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ime-harness time { color: var(--mute); font-variant-numeric: tabular-nums; }
