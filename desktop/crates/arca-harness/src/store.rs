@@ -12,8 +12,8 @@ use time::OffsetDateTime;
 
 use arca_harness_api::{
     ApprovalAction, ApprovalId, ApprovalState, ApprovalSummary, EventsPage, HarnessError,
-    IdempotencyKey, ProjectId, RunEvent, RunEventKind, RunId, RunState, RunSummary, ThreadId,
-    UserId,
+    IdempotencyKey, ProjectId, RUN_LIST_LIMIT, RUN_TITLE_MAX_CHARS, RunEvent, RunEventKind, RunId,
+    RunListItem, RunState, RunSummary, ThreadId, UserId,
 };
 
 use crate::clock;
@@ -474,6 +474,32 @@ impl Store {
         Ok(rows)
     }
 
+    /// The caller's runs, newest by `updated_at`, at most `RUN_LIST_LIMIT`, each with the
+    /// first user message as title cut to `RUN_TITLE_MAX_CHARS` characters.
+    pub fn list_runs_for_user(&self, user: &UserId) -> Result<Vec<RunListItem>, HarnessError> {
+        let conn = self.lock_conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at
+                 FROM runs WHERE user_id = ?1 ORDER BY updated_at DESC LIMIT ?2",
+            )
+            .map_err(db)?;
+        let rows = statement
+            .query_map(params![user.0, RUN_LIST_LIMIT as i64], run_from_row)
+            .map_err(db)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db)?;
+        let mut items = Vec::with_capacity(rows.len());
+        for run in rows {
+            let title = first_user_message(&conn, &run.run_id)?;
+            items.push(RunListItem {
+                run: run.summary(),
+                title,
+            });
+        }
+        Ok(items)
+    }
+
     pub fn list_approvals(&self) -> Result<Vec<ApprovalRow>, HarnessError> {
         let conn = self.lock_conn();
         let mut statement = conn
@@ -686,6 +712,34 @@ impl Store {
             events: vec![event],
         })
     }
+}
+
+fn first_user_message(conn: &Connection, run_id: &RunId) -> Result<Option<String>, HarnessError> {
+    let kind_json: Option<String> = conn
+        .query_row(
+            "SELECT kind_json FROM events WHERE run_id = ?1 AND kind_json LIKE '%userMessage%'
+             ORDER BY sequence LIMIT 1",
+            params![run_id.0],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db)?;
+    let Some(kind_json) = kind_json else {
+        return Ok(None);
+    };
+    let kind: RunEventKind = serde_json::from_str(&kind_json)
+        .map_err(|error| internal(format!("stored event does not decode: {error}")))?;
+    let RunEventKind::UserMessage { text } = kind else {
+        return Ok(None);
+    };
+    Ok(Some(cut_to_char_limit(&text, RUN_TITLE_MAX_CHARS)))
+}
+
+fn cut_to_char_limit(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    text.chars().take(max_chars).collect()
 }
 
 fn read_run_tx_txless(conn: &Connection, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {

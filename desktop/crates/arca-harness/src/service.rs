@@ -15,8 +15,8 @@ use uuid::Uuid;
 use arca_harness_api::{
     ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState, ApprovalSummary,
     CreateRunRequest, EventCommitted, EventsPage, HarnessError, HarnessService, IdempotencyKey,
-    PostMessageRequest, ProjectId, RunEventKind, RunId, RunState, RunSummary, StopRunRequest,
-    UserId,
+    PostMessageRequest, ProjectId, RunEventKind, RunId, RunList, RunState, RunSummary,
+    StopRunRequest, UserId,
 };
 
 use crate::clock::{self, Clock};
@@ -481,6 +481,14 @@ impl HarnessService for HarnessCore {
                 .await?;
         }
         Ok((run, created))
+    }
+
+    async fn list_runs(&self, user: &UserId) -> Result<RunList, HarnessError> {
+        let store_user = user.clone();
+        let runs = self
+            .store_call(move |store| store.list_runs_for_user(&store_user))
+            .await?;
+        Ok(RunList { runs })
     }
 
     async fn get_run(&self, user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError> {

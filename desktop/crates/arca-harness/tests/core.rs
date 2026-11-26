@@ -13,7 +13,7 @@ use arca_harness::orchestrator::{
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest,
     EventsPage, HarnessError, HarnessService, IdempotencyKey, PostMessageRequest, ProjectId,
-    RunEventKind, RunId, RunState, StopRunRequest, UserId,
+    RUN_TITLE_MAX_CHARS, RunEventKind, RunId, RunState, StopRunRequest, UserId,
 };
 use time::Duration;
 use time::OffsetDateTime;
@@ -564,6 +564,43 @@ async fn consumed_approval_answers_by_key() {
         .unwrap();
     assert_eq!(first, again);
     assert_eq!(ctx.executor.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn run_lists_are_scoped_ordered_and_titles_are_cut() {
+    let ctx = setup().await;
+    let (old_run, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("first run text", "key-list-1"))
+        .await
+        .unwrap();
+    ctx.clock.advance(Duration::seconds(1));
+    let (b_run, _) = ctx
+        .core
+        .create_run(&user_b(), run_request("user b run", "key-list-b"))
+        .await
+        .unwrap();
+    ctx.clock.advance(Duration::seconds(1));
+    let long_title = "\u{ac00}".repeat(150);
+    let (new_run, _) = ctx
+        .core
+        .create_run(&user_a(), run_request(long_title.as_str(), "key-list-2"))
+        .await
+        .unwrap();
+
+    let list = ctx.core.list_runs(&user_a()).await.unwrap();
+    assert_eq!(list.runs.len(), 2);
+    assert_eq!(list.runs[0].run.run_id, new_run.run_id);
+    assert_eq!(list.runs[1].run.run_id, old_run.run_id);
+    let cut_title = list.runs[0].title.clone().unwrap();
+    assert_eq!(cut_title.chars().count(), RUN_TITLE_MAX_CHARS);
+    assert_eq!(cut_title, "\u{ac00}".repeat(RUN_TITLE_MAX_CHARS));
+    assert_eq!(list.runs[1].title.as_deref(), Some("first run text"));
+
+    let b_list = ctx.core.list_runs(&user_b()).await.unwrap();
+    assert_eq!(b_list.runs.len(), 1);
+    assert_eq!(b_list.runs[0].run.run_id, b_run.run_id);
+    assert_eq!(b_list.runs[0].title.as_deref(), Some("user b run"));
 }
 
 #[tokio::test]
