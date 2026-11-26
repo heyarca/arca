@@ -1,6 +1,7 @@
 //! Daemon tests: strict config validation, the local caller authenticator, Debug
-//! redaction, and an end-to-end pass over a real loopback socket with the fake orchestrator
-//! and a test-only secret.
+//! redaction, an end-to-end pass over a real loopback socket with the fake orchestrator,
+//! and an end-to-end pass through the real T3 adapter against an in-process fake T3
+//! WebSocket server. Every secret is test-only.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,11 +18,15 @@ use arca_harness_api::{
     RunState, RunSummary, ThreadId, UserId,
 };
 use arca_harnessd::auth::LocalAuthenticator;
-use arca_harnessd::config::DaemonConfig;
+use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
+use arca_harnessd::serve_t3_with;
 use arca_harnessd::{CallerSecret, bind_listener, serve_core};
+use arca_t3::T3Auth;
 use futures_util::StreamExt;
+mod support;
+
 use serde_json::{Value, json};
 
 fn config_json(dir: &std::path::Path, overrides: Value) -> String {
@@ -30,7 +35,6 @@ fn config_json(dir: &std::path::Path, overrides: Value) -> String {
         "userId": "user-1",
         "t3": Value::Null,
         "projects": [{"id": "p1", "repoPath": dir}],
-        "cursorsDir": dir,
     });
     let Value::Object(fields) = overrides else {
         panic!("overrides must be an object");
@@ -39,6 +43,35 @@ fn config_json(dir: &std::path::Path, overrides: Value) -> String {
         base[key] = value;
     }
     base.to_string()
+}
+
+/// The t3 section of a config file: defaults plus `overrides` merged in.
+fn t3_section(dir: &std::path::Path, overrides: Value) -> Value {
+    let mut base = json!({
+        "url": "ws://127.0.0.1:4734",
+        "auth": {"type": "bearer"},
+        "backendInstance": "t3-1",
+        "stateDir": dir.join("t3-state"),
+    });
+    let Value::Object(fields) = overrides else {
+        panic!("overrides must be an object");
+    };
+    for (key, value) in fields {
+        base[key] = value;
+    }
+    base
+}
+
+/// A project with every t3 field the adapter needs.
+fn complete_project(dir: &std::path::Path) -> Value {
+    json!({
+        "id": "p1",
+        "repoPath": dir,
+        "t3ProjectId": "t3-project-1",
+        "model": {"instanceId": "codex-default", "model": "gpt-6.2"},
+        "runtimeMode": "approval-required",
+        "testCommands": ["cargo test"],
+    })
 }
 
 fn valid_config(dir: &std::path::Path) -> String {
@@ -79,6 +112,155 @@ fn config_rejects_unknown_fields() {
     let raw = config_json(dir.path(), json!({ "extra": true }));
     let error = DaemonConfig::from_json(&raw).unwrap_err();
     assert!(error.to_string().contains("unknown field"), "{error}");
+}
+
+#[test]
+fn config_rejects_unknown_fields_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = config_json(dir.path(), json!({ "cursorsDir": dir.path() }));
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("unknown field"), "{error}");
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "projects": [{"id": "p1", "repoPath": dir.path(), "t3Extra": true}],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("unknown field"), "{error}");
+}
+
+#[test]
+fn config_null_t3_rejects_project_t3_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "projects": [{
+                "id": "p1",
+                "repoPath": dir.path(),
+                "t3ProjectId": "t3-project-1",
+            }],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("t3 section is null"), "{error}");
+}
+
+#[test]
+fn config_t3_requires_complete_project_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [{
+                "id": "p1",
+                "repoPath": dir.path(),
+                "t3ProjectId": "t3-project-1",
+            }],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("requires t3ProjectId, model and runtimeMode"),
+        "{error}"
+    );
+}
+
+#[test]
+fn config_validates_the_t3_section() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let raw = config_json(
+        dir.path(),
+        json!({ "t3": {"url": "ws://127.0.0.1:4734", "auth": {"type": "bearer"}, "backendInstance": "t3-1"} }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("missing field"), "{error}");
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({"backendInstance": ""})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("backendInstance must not be empty"),
+        "{error}"
+    );
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({"stateDir": "relative/state"})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("stateDir must be an absolute path"),
+        "{error}"
+    );
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({"url": "not a url"})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error.to_string().contains("t3.url is not a valid URL"),
+        "{error}"
+    );
+
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({"auth": {"type": "bogus"}})),
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("unknown variant"), "{error}");
+}
+
+#[test]
+fn config_accepts_a_complete_t3_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "t3": t3_section(dir.path(), json!({})),
+            "projects": [{
+                "id": "p1",
+                "repoPath": dir.path(),
+                "t3ProjectId": "t3-project-1",
+                "model": {"instanceId": "codex-default", "model": "gpt-6.2"},
+                "runtimeMode": "approval-required",
+                "testCommands": ["cargo test"],
+            }],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    let t3 = config.t3.as_ref().unwrap();
+    assert_eq!(t3.backend_instance, "t3-1");
+    assert_eq!(t3.auth.kind, T3AuthKind::Bearer);
+    assert_eq!(t3.state_dir, dir.path().join("t3-state"));
+    let project = &config.projects[0];
+    assert_eq!(project.t3_project_id.as_deref(), Some("t3-project-1"));
+    assert_eq!(project.test_commands, vec!["cargo test".to_owned()]);
 }
 
 #[test]
@@ -314,14 +496,16 @@ async fn daemon_serves_the_harness_api_end_to_end() {
 /// Polls the run until it reaches `target`; proves background delivery without any manual
 /// delivery call in the test.
 async fn wait_for_state(client: &HarnessClient, run_id: &RunId, target: RunState) -> RunSummary {
+    let mut last = None;
     for _ in 0..100 {
         let run = client.get_run(run_id).await.unwrap();
         if run.state == target {
             return run;
         }
+        last = Some(run.state);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("the run did not reach {target:?} through the delivery worker");
+    panic!("the run did not reach {target:?} through the delivery worker; last state was {last:?}");
 }
 
 /// Collects every item of one events stream; the stream ends only on the final `end`
@@ -359,4 +543,130 @@ fn policy_authorizes_only_the_configured_user_and_projects() {
         policy.authorize(&UserId("other".into()), &ProjectId("p1".into())),
         Err(HarnessError::Forbidden)
     ));
+}
+
+// ---------- end to end through the real T3 adapter ----------
+
+/// Drives one run from intake to `succeeded` through the real adapter, the delivery
+/// worker and the follow loop, against the in-process fake T3 server. No real T3
+/// installation is contacted.
+#[tokio::test]
+async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = "e2e-caller-secret";
+    let fake = support::start_fake_server().await;
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "bind": "127.0.0.1:0",
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(dir.path())],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let authenticator = Arc::new(LocalAuthenticator::new(
+        UserId("user-1".into()),
+        CallerSecret::new(secret.into()),
+    ));
+    let listener = bind_listener(&config).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(serve_t3_with(
+        config,
+        listener,
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+        authenticator,
+    ));
+
+    let responder = tokio::spawn(async move {
+        let connection = fake.next_connection().await;
+        let request = connection.next_request().await;
+        eprintln!("FIRST-REQUEST: {request}");
+        assert_eq!(request["tag"], "orchestration.launchThread");
+        connection
+            .send_exit(
+                request["id"].as_str().unwrap(),
+                support::launch_result("thread-t3-1"),
+            )
+            .await;
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.subscribeThread");
+        let request_id = request["id"].as_str().unwrap().to_owned();
+        connection
+            .send_chunk(
+                &request_id,
+                vec![
+                    support::stream_event(1, "run.updated", json!({"status": "running"})),
+                    support::stream_event(
+                        2,
+                        "message.updated",
+                        json!({"id": "m1", "role": "assistant", "text": "working", "streaming": false}),
+                    ),
+                    support::stream_event(3, "run.updated", json!({"status": "completed"})),
+                ],
+            )
+            .await;
+    });
+
+    let client = HarnessClient::new(
+        Url::parse(&format!("http://{address}")).unwrap(),
+        SecretToken::new(secret),
+    )
+    .unwrap();
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "fix the daemon".into(),
+            idempotency_key: IdempotencyKey("key-t3-1".into()),
+        })
+        .await
+        .unwrap();
+    let run_id = created.run_id.clone();
+    assert_eq!(created.state, RunState::Accepted);
+
+    // Delivery is local and fast: `queued` and `running` are transient between polls.
+    // The final summary carries the thread id, and the event assertions below prove the
+    // run passed through `queued` because the delivery worker dispatched it.
+    let run = wait_for_state(&client, &run_id, RunState::Succeeded).await;
+    assert_eq!(run.thread_id, Some(ThreadId("thread-t3-1".into())));
+
+    let items = tokio::time::timeout(
+        Duration::from_secs(10),
+        collect_stream_items(client.clone(), run_id.clone(), None),
+    )
+    .await
+    .expect("the event stream did not end");
+    let sequences: Vec<u64> = items
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => Some(event.sequence),
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
+    assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
+    let agent_texts: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => match &event.kind {
+                RunEventKind::AgentMessage { text } => Some(text.as_str()),
+                _ => None,
+            },
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
+    assert_eq!(agent_texts, vec!["working"]);
+
+    let list = client.list_runs().await.unwrap();
+    assert_eq!(list.runs.len(), 1);
+    assert_eq!(list.runs[0].run.state, RunState::Succeeded);
+    assert_eq!(list.runs[0].title.as_deref(), Some("fix the daemon"));
+
+    responder.abort();
+    server.abort();
 }

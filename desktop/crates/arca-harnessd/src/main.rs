@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use arca_harness::orchestrator::OrchestratorPort;
 use arca_harness_api::UserId;
 use arca_harnessd::auth::LocalAuthenticator;
-use arca_harnessd::config::DaemonConfig;
+use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
-use arca_harnessd::secret::load_or_create_caller_secret;
-use arca_harnessd::{Error, run_with};
+use arca_harnessd::secret::{load_or_create_caller_secret, load_or_create_t3_secret};
+use arca_harnessd::{Error, bind_listener, serve_t3_with};
+use arca_t3::T3Auth;
 
 fn config_path() -> Result<PathBuf, Error> {
     let mut args = std::env::args_os();
@@ -35,28 +35,26 @@ fn config_path() -> Result<PathBuf, Error> {
     path.ok_or_else(|| Error::Config("usage: arca-harnessd --config <path>".into()))
 }
 
-/// Resolves the orchestrator from the t3 section. The real wiring is
-/// `arca_harness_t3::T3Orchestrator::connect(t3.url, secret, projects, cursors)` followed by
-/// `attach(core)`; it lands with the arca-harness-t3 adapter.
-fn build_orchestrator(config: &DaemonConfig) -> Result<Arc<dyn OrchestratorPort>, Error> {
-    if config.t3.is_none() {
-        return Err(Error::T3NotConfigured);
-    }
-    Err(Error::T3AdapterNotBuilt)
-}
-
 async fn run() -> Result<(), Error> {
     let path = config_path()?;
     let config = DaemonConfig::load(&path)?;
-    let orchestrator = build_orchestrator(&config)?;
-    let secret = load_or_create_caller_secret(&config.user_id)?;
+    let Some(t3) = &config.t3 else {
+        return Err(Error::T3NotConfigured);
+    };
     let authenticator = Arc::new(LocalAuthenticator::new(
         UserId(config.user_id.clone()),
-        secret,
+        load_or_create_caller_secret(&config.user_id)?,
     ));
-    run_with(
+    let secret = load_or_create_t3_secret(&config.user_id)?;
+    let auth = match t3.auth.kind {
+        T3AuthKind::Bearer => T3Auth::Bearer(secret.expose().to_owned()),
+        T3AuthKind::WsTicket => T3Auth::WsTicket(secret.expose().to_owned()),
+    };
+    let listener = bind_listener(&config).await?;
+    serve_t3_with(
         config,
-        orchestrator,
+        listener,
+        auth,
         Arc::new(DisabledExecutor),
         authenticator,
     )

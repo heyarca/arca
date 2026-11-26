@@ -13,23 +13,41 @@ process per macOS user or host, loopback only, with its own SQLite WAL database.
   "bind": "127.0.0.1:4733",
   "userId": "the-arca-user-id",
   "t3": {
-    "url": "ws://127.0.0.1:4734/ws",
-    "auth": { "type": "bearer" }
+    "url": "ws://127.0.0.1:4734",
+    "auth": { "type": "bearer" },
+    "backendInstance": "t3-hostname-or-installation-id",
+    "stateDir": "/Users/name/Library/Application Support/Arca/harnessd/t3-state"
   },
   "projects": [
-    { "id": "arca-app", "repoPath": "/Users/name/src/arca-app" }
-  ],
-  "cursorsDir": "/Users/name/Library/Application Support/Arca/harnessd/cursors"
+    {
+      "id": "arca-app",
+      "repoPath": "/Users/name/src/arca-app",
+      "t3ProjectId": "t3-project-id",
+      "model": { "instanceId": "codex-default", "model": "gpt-6.2" },
+      "runtimeMode": "approval-required",
+      "testCommands": ["cargo test"]
+    }
+  ]
 }
 ```
 
 - `bind` defaults to `127.0.0.1:4733` and must be a loopback address.
-- `databasePath`, `userId`, `projects` and `cursorsDir` are required. Every `repoPath` must
-  be absolute and exist.
-- `t3` is either `null` or the orchestrator connection shown above. The daemon refuses to
-  start without a configured orchestrator; there is no fake orchestrator in production.
-  The T3 auth secret is not in the file: it is read from the macOS Keychain, service
-  `com.thezone.arca.harnessd.t3`, account = `userId` (created when missing).
+- `databasePath`, `userId`, `projects` and `t3` are required. Every `repoPath` must be
+  absolute and exist. Unknown keys are rejected at every level.
+- `t3.backendInstance` must stay stable across restarts against one `t3.stateDir` (the core
+  deduplicates adapter updates per instance). `t3.stateDir` must be absolute; the adapter
+  creates it and keeps its ledger (`registry.json`) there.
+- While `t3` is configured, every project must carry `t3ProjectId`, `model` and
+  `runtimeMode` (kebab case: `approval-required`, `auto-accept-edits`, `auto`,
+  `full-access`); `testCommands` defaults to empty. When `t3` is `null`, projects must not
+  carry any t3 field, and the daemon refuses to start: there is no orchestrator without T3.
+- The T3 auth secret is not in the file: it is read from the macOS Keychain, service
+  `com.thezone.arca.harnessd.t3`, account = `userId` (created when missing), and sent as
+  the configured auth type.
+
+The T3 adapter is under review; policy blockers (unknown request targets were
+allowed) are being fixed. Do not connect this daemon to a real T3 installation
+until the adapter review passes. Tests use an in-process fake T3 server only.
 
 ## Local caller secret
 
