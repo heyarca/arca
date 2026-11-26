@@ -1,9 +1,11 @@
 use std::{
-    sync::{Arc, Mutex, MutexGuard},
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex, MutexGuard, Weak},
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::{
     arca::{
@@ -35,6 +37,7 @@ pub struct SignIn {
     client: Arc<dyn ArcaServerClient>,
     secrets: Arc<dyn SecretStore>,
     account: String,
+    slot: Arc<DeviceSlot>,
     lifetime: Duration,
     inner: Arc<Mutex<Inner>>,
 }
@@ -62,6 +65,7 @@ impl SignIn {
         Self {
             client,
             secrets,
+            slot: device_slot(&account),
             account,
             lifetime,
             inner: Arc::default(),
@@ -94,7 +98,7 @@ impl SignIn {
         &self,
         operation: &InFlight<'_>,
     ) -> Result<Option<AccountIdentity>, ArcaError> {
-        let Some(record) = self.load_device().await? else {
+        let Some(record) = self.load_device(operation).await? else {
             return Ok(None);
         };
         if !lock_current(&self.inner).is_starting(operation.generation) {
@@ -140,7 +144,10 @@ impl SignIn {
         operation: &InFlight<'_>,
     ) -> Result<Option<(DeviceCredential, BrowserSignInUrl, Option<BoundOwner>)>, ArcaError> {
         self.client.check_browser_origin()?;
-        let bound_owner = self.load_device().await?.map(|record| record.owner);
+        let bound_owner = self
+            .load_device(operation)
+            .await?
+            .map(|record| record.owner);
         if !lock_current(&self.inner).is_starting(operation.generation) {
             return Ok(None);
         }
@@ -150,14 +157,19 @@ impl SignIn {
         Ok(Some((credential, url, bound_owner)))
     }
 
-    async fn load_device(&self) -> Result<Option<StoredDevice>, ArcaError> {
+    async fn load_device(
+        &self,
+        operation: &InFlight<'_>,
+    ) -> Result<Option<StoredDevice>, ArcaError> {
+        let _read = self.slot.lock().await;
+        if !lock_current(&self.inner).is_starting(operation.generation) {
+            return Ok(None);
+        }
         let (secrets, account) = (Arc::clone(&self.secrets), self.account.clone());
         let stored = tokio::task::spawn_blocking(move || secrets.get(&account))
             .await
             .map_err(|_| SecretStoreError::Unavailable)??;
-        stored
-            .map(|value| serde_json::from_str(&value).map_err(|_| ArcaError::InvalidCredential))
-            .transpose()
+        decode_device(stored)
     }
 
     /// Runs at most one automatic status check. The shell schedules calls at `POLL_INTERVAL`.
@@ -181,9 +193,43 @@ impl SignIn {
     }
 
     /// Retires an outgoing controller so no pending result can publish after a profile switch.
-    /// A write already in `Saving` can finish in its old profile and cannot target the new profile.
+    /// A write already in `Saving` can finish; reopening this profile waits for it.
     pub fn deactivate(&self) {
-        lock_current(&self.inner).phase = Phase::Inactive;
+        let mut inner = lock_current(&self.inner);
+        inner.phase = if inner.phase.is_saving() {
+            Phase::InactiveSaving
+        } else {
+            Phase::Inactive
+        };
+    }
+
+    /// Retires this controller before deleting its local credential. A verified save
+    /// already in progress wins; retry after it finishes. This does not revoke on the server.
+    pub async fn sign_out(&self) -> Result<(), ArcaError> {
+        {
+            let mut inner = lock_current(&self.inner);
+            if inner.phase.is_saving() {
+                return Err(ArcaError::SignOutWhileSaving);
+            }
+            inner.phase = Phase::Inactive;
+        }
+        let (slot, secrets, account) = (
+            Arc::clone(&self.slot),
+            Arc::clone(&self.secrets),
+            self.account.clone(),
+        );
+        tokio::spawn(async move {
+            let write = slot.lock_owned().await;
+            tokio::task::spawn_blocking(move || {
+                let _write = write;
+                secrets.delete(&account)
+            })
+            .await
+            .unwrap_or(Err(SecretStoreError::Unavailable))
+        })
+        .await
+        .unwrap_or(Err(SecretStoreError::Unavailable))?;
+        Ok(())
     }
 
     fn begin(&self, refreshing: bool) -> Option<InFlight<'_>> {
@@ -222,6 +268,11 @@ impl SignIn {
             )
         };
         let result = self.client.device_status(&credential).await;
+        let write = if matches!(result, Ok(DeviceStatus::Linked { .. })) {
+            Some(Arc::clone(&self.slot).lock_owned().await)
+        } else {
+            None
+        };
         let (attempt, identity) = {
             let mut inner = lock_current(&self.inner);
             operation.armed = false;
@@ -248,7 +299,8 @@ impl SignIn {
             };
             (attempt, identity)
         };
-        self.save_verified(operation.generation, attempt, identity)
+        let write = write.expect("Linked status reserved the credential slot");
+        self.save_verified(operation.generation, attempt, identity, write)
             .await
     }
 
@@ -257,6 +309,7 @@ impl SignIn {
         generation: u64,
         attempt: Attempt,
         identity: AccountIdentity,
+        write: OwnedMutexGuard<()>,
     ) -> Result<SignInState, ArcaError> {
         let record = StoredDevice {
             token: attempt.credential.token().to_owned(),
@@ -270,20 +323,37 @@ impl SignIn {
         // Once saving starts, finalization must happen even if the invoking task is dropped.
         tokio::spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
+                let _write = write;
+                if let Some(saved) = decode_device(secrets.get(&account)?)?
+                    && saved.owner != record.owner
+                {
+                    return Err(ArcaError::AccountChanged);
+                }
                 let value =
                     serde_json::to_string(&record).map_err(|_| SecretStoreError::Unavailable)?;
-                secrets.set(&account, &value)
+                secrets.set(&account, &value)?;
+                Ok(())
             })
             .await
-            .unwrap_or(Err(SecretStoreError::Unavailable));
+            .unwrap_or_else(|_| Err(SecretStoreError::Unavailable.into()));
             let mut inner = lock_current(&inner);
-            if inner.generation != generation || !matches!(inner.phase, Phase::Saving) {
+            if inner.generation != generation {
+                return Ok(inner.phase.view());
+            }
+            if matches!(inner.phase, Phase::InactiveSaving) {
+                inner.phase = Phase::Inactive;
+            }
+            if !matches!(inner.phase, Phase::Saving) {
                 return Ok(inner.phase.view());
             }
             if let Err(error) = result {
-                inner.phase = Phase::Pending(attempt);
+                inner.phase = if error == ArcaError::AccountChanged {
+                    Phase::Idle
+                } else {
+                    Phase::Pending(attempt)
+                };
                 inner.expire();
-                return Err(error.into());
+                return Err(error);
             }
             inner.phase = Phase::Linked(identity);
             Ok(inner.phase.view())
@@ -291,6 +361,29 @@ impl SignIn {
         .await
         .map_err(|_| SecretStoreError::Unavailable)?
     }
+}
+
+// Reserve the slot before entering Saving. The blocking task holds it until the
+// write finishes, even if the controller is retired or the caller is dropped.
+type DeviceSlot = tokio::sync::Mutex<()>;
+
+fn device_slot(account: &str) -> Arc<DeviceSlot> {
+    static SLOTS: LazyLock<Mutex<HashMap<String, Weak<DeviceSlot>>>> =
+        LazyLock::new(Mutex::default);
+    let mut slots = SLOTS.lock().expect("Device slot registry lock poisoned");
+    if let Some(slot) = slots.get(account).and_then(Weak::upgrade) {
+        return slot;
+    }
+    slots.retain(|_, slot| slot.strong_count() > 0);
+    let slot = Arc::new(DeviceSlot::default());
+    slots.insert(account.to_owned(), Arc::downgrade(&slot));
+    slot
+}
+
+fn decode_device(value: Option<String>) -> Result<Option<StoredDevice>, ArcaError> {
+    value
+        .map(|value| serde_json::from_str(&value).map_err(|_| ArcaError::InvalidCredential))
+        .transpose()
 }
 
 fn lock_current(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
@@ -373,9 +466,14 @@ enum Phase {
     Cancelled,
     Expired,
     Inactive,
+    InactiveSaving,
 }
 
 impl Phase {
+    fn is_saving(&self) -> bool {
+        matches!(self, Self::Saving | Self::InactiveSaving)
+    }
+
     fn view(&self) -> SignInState {
         match self {
             Self::Idle => SignInState::Idle,
@@ -385,7 +483,7 @@ impl Phase {
             Self::Linked(identity) => SignInState::Linked {
                 identity: identity.clone(),
             },
-            Self::Cancelled | Self::Inactive => SignInState::Cancelled,
+            Self::Cancelled | Self::Inactive | Self::InactiveSaving => SignInState::Cancelled,
             Self::Expired => SignInState::Expired,
         }
     }
@@ -405,7 +503,7 @@ struct StoredDevice {
     owner: BoundOwner,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 struct BoundOwner {
     user_id: String,
     organization_id: String,

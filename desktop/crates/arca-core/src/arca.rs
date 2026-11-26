@@ -49,6 +49,8 @@ pub enum ArcaError {
         "This device is linked to a different Arca account. Use a separate local profile for that account."
     )]
     AccountChanged,
+    #[error("Cannot sign out while Arca is saving the linked credential.")]
+    SignOutWhileSaving,
     #[error("{error}")]
     Http {
         #[from]
