@@ -317,19 +317,6 @@ fn capture_failed(operation: &str, error: io::Error) -> RecordingError {
     RecordingError::OperationFailed
 }
 
-/// The sign-in snapshot publishes only its wire form across modules, so the
-/// linked check reads the same shape the main window receives.
-fn is_linked(snapshot: &sign_in::SignInStateChanged) -> bool {
-    let Ok(value) = serde_json::to_value(snapshot) else {
-        return false;
-    };
-    value
-        .get("state")
-        .and_then(|state| state.get("status"))
-        .and_then(|status| status.as_str())
-        .is_some_and(|status| status == "linked")
-}
-
 /// A failed start never produced audio: its empty session directory can go.
 fn remove_failed_session(directory: &Path) {
     let _ = std::fs::remove_dir_all(directory);
@@ -548,7 +535,7 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
     let linked: LinkedGate = Arc::new(move || {
         handle
             .try_state::<sign_in::ProfileSignIn>()
-            .is_some_and(|sign_in| is_linked(&sign_in::sign_in_state(sign_in)))
+            .is_some_and(|sign_in| sign_in.linked_identity().is_some())
     });
     let (events, mut event_rx) = mpsc::unbounded_channel::<RecordingStateChanged>();
     let service = Arc::new(RecordingService::new(
