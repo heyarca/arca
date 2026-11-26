@@ -1,0 +1,61 @@
+{
+ "markdown_parsing_swift_lines": 777,
+ "markdown_tests_swift_lines": 622,
+ "markdown_test_functions": 48,
+ "tauri_min_phys_mib": 64.05,
+ "proposed_idle_ceiling_mib": 200,
+ "ratio_ceiling_over_min": 3.12,
+ "slack_phys_mib": 538.23,
+ "ceiling_share_of_slack_pct": 37.2,
+ "arca_app_bundle_mib": 41.92,
+ "hark_bundle_mib": 51.92,
+ "tauri_min_bundle_mib": 9.76,
+ "proposed_bundle_ceiling_mib": 60,
+ "phase_estimates_pw": {
+  "P0": [
+   1,
+   2
+  ],
+  "P1": [
+   3,
+   5
+  ],
+  "P2": [
+   4,
+   6
+  ],
+  "P3": [
+   5,
+   8
+  ],
+  "P4": [
+   8,
+   12
+  ],
+  "P5": [
+   4,
+   7
+  ],
+  "P6": [
+   2,
+   4
+  ]
+ },
+ "phase_total_pw": [
+  27,
+  44
+ ],
+ "claim_check_verdicts": {
+  "Supported": 5,
+  "Not supported": 5,
+  "Partly": 6,
+  "Unverifiable": 8
+ },
+ "claim_check_total": 24,
+ "markdown_verifier_spike": {
+  "swift": "6.3.2",
+  "compile_real_seconds": 3.19,
+  "blocks_returned": 3,
+  "driver": "@main struct, compiles under the published file name"
+ }
+}

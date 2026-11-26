@@ -1,0 +1,6 @@
+## Released crate sources checked for porting-plan.md (fetched 2026-11-26T16:17:43Z)
+https://static.crates.io/crates/libsqlite3-sys/libsqlite3-sys-0.40.0.crate bytes=2759453 sha256=b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215
+rusqlite 0.43.0 index row requires libsqlite3-sys ^0.40.0; latest stable libsqlite3-sys in the index: 0.40.0
+libsqlite3-sys-0.40.0/build.rs lines containing ENABLE_FTS5: [(177, '.flag("-DSQLITE_ENABLE_FTS5")')]
+https://static.crates.io/crates/keyring/keyring-4.2.0.crate bytes=49897 sha256=2270074a3d26bcac93c1dc5d2845eb4c089e8d761ccf6e0ea266a16004640627
+keyring-4.2.0/src/v1.rs lines naming the platform store: [(111, 'let store = apple_native_keyring_store::keychain::Store::new()?;'), (113, 'let store = windows_native_keyring_store::Store::new()?;')]

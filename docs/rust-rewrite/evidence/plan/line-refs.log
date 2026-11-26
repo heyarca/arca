@@ -1,0 +1,72 @@
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:6:    static func parse(_ source: String) -> AttributedString {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:58:    static func compact(_ source: String, allowsLinks: Bool = true) -> AttributedString {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:66:    private static func compactBlocks(_ blocks: [MarkdownBlockParser.Block]) -> AttributedString {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:112:    private static func compactParagraph(_ text: String) -> AttributedString {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:116:    static func taskListItem(_ source: String) -> (checked: Bool, text: String)? {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:232:    private static func repairKoreanBold(_ source: String, boundary: String) -> String {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:345:enum MarkdownBlockParser {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:356:        case heading(Int, String)
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:360:        case structuredList(start: Int?, items: [[Block]])
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:365:        case table(Table)
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:403:    static func parse(_ markdown: String) -> [Block] {
+553394c8:apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift:677:    private static func parseList(_ lines: [String], index: inout Int,
+553394c8:apps/arca/MarkdownTests/MarkdownParsingTests.swift:8:    func testKoreanPunctuationBoundary() {
+553394c8:apps/arca/MarkdownTests/MarkdownParsingTests.swift:39:    func testAuthorHTMLRemainsInertAndBoundaryNeverLeaks() {
+553394c8:apps/arca/MarkdownTests/MarkdownParsingTests.swift:46:    func testOnlySafeLinksAndNoRemoteImageAttributes() {
+553394c8:apps/arca/MarkdownTests/MarkdownParsingTests.swift:613:    func testStreamingPrefixesHaveNoInsertedTokens() {
+553394c8:apps/arca/project.yml:5:    macOS: "15.0"
+553394c8:apps/arca/project.yml:43:        LSMinimumSystemVersion: "15.0"
+553394c8:apps/arca/project.yml:51:        ENABLE_HARDENED_RUNTIME: true
+553394c8:apps/arca/project.yml:183:            CFBundleURLSchemes: [arca]
+553394c8:apps/arca/project.yml:193:        LSMinimumSystemVersion: "15.0"
+553394c8:apps/arca/project.yml:201:        ENABLE_HARDENED_RUNTIME: true
+553394c8:apps/arca/project.yml:242:            CFBundleURLSchemes: [arca-beta]
+553394c8:apps/arca/project.yml:243:        LSMinimumSystemVersion: "15.0"
+553394c8:apps/arca/project.yml:252:        ENABLE_HARDENED_RUNTIME: true
+553394c8:apps/arca/project.yml:292:            CFBundleURLSchemes: [arca-test]
+553394c8:docs/architecture/v3/README.md:83:  product_name: "Arca (not ARCA in user-facing copy)"
+553394c8:docs/architecture/v3/README.md:84:  accent_color: "#FF6000 ember (zero system blue)"
+553394c8:AGENTS.md:47
+553394c8:CLAUDE.md:11
+553394c8:REVIEW.md:18
+     1	# Agent notes for this repository
+     2
+     3	**Read this before classifying the project.** This repo contains TWO separate
+     4	products. Do not assume the whole repo is a web app because `package.json`
+     5	sits at the root, and do not call anything here Electron — nothing in this
+     6	repo uses Electron.
+     7
+     8	## 1. `apps/arca/` — ARCA companion (native Apple apps)
+     9
+    10	- Swift 6 / SwiftUI. Targets: `ARCA` (iOS + macOS), `ArcaVoiceWatch`
+    11	  (watchOS), `ArcaVoiceShare` (share extension), `ArcaVoiceWidgets`
+    12	  (widgets / Live Activity), `ARCA-Test` (isolated macOS test app).
+
+## url scheme handling
+553394c8:app/api/arca/auth/google/callback/route.ts:108:    // The in-app sheet closes on `arca://`; the device is already claimed
+553394c8:app/api/arca/auth/google/route.ts:42:  // `arca://linked` redirect to close itself.
+553394c8:app/api/arca/auth/google/route.ts:45:  // `arca-teams://` scheme so it never opens the ARCA Mac app instead.
+
+## relay scope
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:92:        guard access.permitsLegacyRelay else {
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:149:              let access = center.relayAccess(allowOffline: true), access.permitsLegacyRelay else { return }
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:287:                  access.permitsLegacyRelay else { return }
+553394c8:apps/arca/ArcaVoice/Features/Sync/SyncCenter.swift:59:        let permitsLegacyRelay: Bool
+553394c8:apps/arca/ArcaVoice/Features/Sync/SyncCenter.swift:156:        return RelayAccess(account: account, repo: connection.repo, permitsLegacyRelay: connection.permitsLegacyRelay,
+553394c8:apps/arca/ArcaVoice/Features/Sync/SyncCenter.swift:392:            verified.recordingsOnly = configuring || before?.permitsLegacyRelay == false
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/Store/GitHubRelay.swift:22:        guard let connection = store.connection(accountId: accountId), connection.permitsLegacyRelay,
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/Store/GitHubSync.swift:85:    public var permitsLegacyRelay: Bool {
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:184:    private func syncSessions(access: SyncCenter.RelayAccess, context: ModelContext) async -> Error? {
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:222:                let remote = try await relay.pull(SessionWire.self, path: "sessions/\(entry.name)")
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:260:                let newSha = try await relay.push(wire, path: "sessions/\(filename)", sha: remoteSha,
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:306:    private func syncChats(access: SyncCenter.RelayAccess, context: ModelContext) async -> Set<String>? {
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:317:        guard let listing = try? await relay.listDirectory(path: "chats"), center.isCurrent(access),
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:329:                guard let remote = try? await relay.pull(ChatWire.self, path: "chats/\(name)"),
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:366:                    guard let pulled = try? await relay.pull(ChatWire.self, path: "chats/\(filename)"),
+553394c8:apps/arca/ArcaVoice/App/RelaySync.swift:381:                let sha = try await relay.push(wire, path: "chats/\(filename)", sha: remoteSha,
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/ArcaVoiceCore/ArcaCloudAccount.swift:164:    /// Parses `GET /api/arca/me`. An unclaimed device gets `{linked: false}`;
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/ArcaVoiceCore/ArcaCloudAccount.swift:165:    /// a claimed one carries the account's email, plan, and lifetime stats.
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/Store/TaskModels.swift:119:@Model
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/Store/TaskModels.swift:269:@Model
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/Store/TaskModels.swift:270:public final class ChatLogEntry {
+553394c8:apps/arca/Packages/ArcaVoiceKit/Sources/Store/TaskModels.swift:307:@Model

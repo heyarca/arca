@@ -1,0 +1,13 @@
+## 2026-11-26T15:56:20Z local toolchain
+rustc 1.98.0 (88d9e12ae 2026-08-18)
+cargo 1.98.0 (797e8a9bc 2026-08-05)
+tauri-cli 2.11.4
+v26.5.0
+9.15.9
+1.4.0
+Xcode 26.5 Build version 17F42
+ProductName:		macOS ProductVersion:		26.2 BuildVersion:		25C56
+## PRs
+79	feat(markdown): render pipe tables, Setext headings and ordered checklists	MERGED	2026-11-25T05:09:03Z	324986e0dc8e408efeb2b0873a6406cef71cf4bb
+80	fix(markdown): retain nested lists and indented continuations	MERGED	2026-11-25T05:09:46Z	c7e19aceb8737f28273d7505c63dcb4be6752ea3
+82	docs(architecture): Arca v3 master architecture (Harness v3 + Memory/Relationship OS + Interactive Diagram)	MERGED	2026-11-26T15:37:21Z	553394c85676abd7fabd488a95e0f331e7a8f40d	https://github.com/heyarca/arca-app/pull/82
