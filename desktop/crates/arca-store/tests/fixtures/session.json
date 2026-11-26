@@ -1,0 +1,33 @@
+{
+  "actionItemsJSON": "W3siaWQiOiJCN0I1NkUxNC1CRUQzLTQ2RjMtQUMxMy1DQ0RFMjZGNzk3REMiLCJ0ZXh0IjoiUmV2aWV3IHRoZSBmaXh0dXJlLiIsImFzc2lnbmVlTmFtZSI6IlRlc3QgU3BlYWtlciIsImR1ZSI6NDIuNSwiZHVlVGV4dCI6IlRoaXMgRnJpZGF5IiwidG9kb1Rhc2tVSUQiOiJmaXh0dXJlLXRhc2siLCJjYWxlbmRhckV2ZW50SUQiOiJmaXh0dXJlLWV2ZW50In1d",
+  "createdAt": "2025-01-05T10:15:30Z",
+  "decisionsJSON": "WyJLZWVwIHRoZSBmaXh0dXJlIHByaXZhdGUuIiwiTGFiZWwgc3ludGhldGljIGNvbnRlbnQuIl0=",
+  "duration": 120.25,
+  "enhancedMarkdown": "## Notes\n\nThe fixture is ready.",
+  "meetingApp": "Demo Meeting",
+  "roughMarkdown": "## Draft\n\n- Check the fixture.",
+  "segments": [
+    {
+      "channelRaw": "systemAudio",
+      "end": 3.5,
+      "isFinal": false,
+      "speakerKey": "system:0",
+      "speakerName": "Test Speaker",
+      "start": 1.25,
+      "text": "First synthetic line."
+    },
+    {
+      "channelRaw": "microphone",
+      "end": 6.125,
+      "isFinal": true,
+      "start": 3.75,
+      "text": "Second synthetic line."
+    }
+  ],
+  "sourceRaw": "macMeeting",
+  "stateRaw": "ready",
+  "summaryMarkdown": "## Summary\n\nThis recording is synthetic.",
+  "title": "Synthetic relay meeting",
+  "uid": "C002BA38-6D90-4E4C-B12E-DBF47B9EC26F",
+  "updatedAt": "2025-01-06T11:16:31Z"
+}
