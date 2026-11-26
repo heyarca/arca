@@ -71,7 +71,7 @@ pub enum MeetingList {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MeetingRead {
-    Ready { meeting: Meeting },
+    Ready { meeting: Box<Meeting> },
     Missing,
     Offline,
 }

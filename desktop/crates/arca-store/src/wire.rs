@@ -90,3 +90,98 @@ pub(crate) fn valid_uid(uid: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_the_full_swift_encoder_shape() {
+        let body = include_bytes!("../tests/fixtures/session.json");
+        let uid = "C002BA38-6D90-4E4C-B12E-DBF47B9EC26F";
+        let meeting = decode_session(body, uid).unwrap();
+        assert_eq!(
+            meeting.summary,
+            MeetingSummary {
+                uid: uid.into(),
+                title: "Synthetic relay meeting".into(),
+                created_at: "2025-01-05T10:15:30Z".into(),
+                updated_at: "2025-01-06T11:16:31Z".into(),
+                state_raw: "ready".into(),
+                source_raw: "macMeeting".into(),
+                duration: 120.25,
+                meeting_app: Some("Demo Meeting".into()),
+            }
+        );
+        assert_eq!(
+            meeting.segments,
+            [
+                TranscriptSegment {
+                    text: "First synthetic line.".into(),
+                    start: 1.25,
+                    end: 3.5,
+                    channel_raw: "systemAudio".into(),
+                    speaker_key: Some("system:0".into()),
+                    speaker_name: Some("Test Speaker".into()),
+                    is_final: false,
+                },
+                TranscriptSegment {
+                    text: "Second synthetic line.".into(),
+                    start: 3.75,
+                    end: 6.125,
+                    channel_raw: "microphone".into(),
+                    speaker_key: None,
+                    speaker_name: None,
+                    is_final: true,
+                },
+            ]
+        );
+        assert_eq!(
+            meeting.rough_markdown.as_deref(),
+            Some("## Draft\n\n- Check the fixture.")
+        );
+        assert_eq!(
+            meeting.enhanced_markdown.as_deref(),
+            Some("## Notes\n\nThe fixture is ready.")
+        );
+        assert_eq!(
+            meeting.summary_markdown.as_deref(),
+            Some("## Summary\n\nThis recording is synthetic.")
+        );
+        assert_eq!(
+            meeting.decisions.unwrap(),
+            ["Keep the fixture private.", "Label synthetic content."]
+        );
+        assert_eq!(
+            meeting.action_items.unwrap(),
+            [MeetingActionItem {
+                id: Some("B7B56E14-BED3-46F3-AC13-CCDE26F797DC".into()),
+                text: "Review the fixture.".into(),
+                assignee_name: Some("Test Speaker".into()),
+                due: Some(42.5),
+                due_text: Some("This Friday".into()),
+                todo_task_uid: Some("fixture-task".into()),
+                calendar_event_id: Some("fixture-event".into()),
+            }]
+        );
+        assert_eq!(
+            decode_session(body, "mismatched-uid"),
+            Err(RelayError::InvalidMeeting)
+        );
+    }
+
+    #[test]
+    fn decodes_the_swift_wire_without_optional_fields() {
+        let body = include_bytes!("../tests/fixtures/session_without_optional_fields.json");
+        let meeting = decode_session(body, "watch-fixture_1").unwrap();
+        assert_eq!(meeting.summary.meeting_app, None);
+        assert_eq!(meeting.rough_markdown, None);
+        assert_eq!(meeting.enhanced_markdown, None);
+        assert_eq!(meeting.summary_markdown, None);
+        assert_eq!(meeting.decisions, None);
+        assert_eq!(meeting.action_items, None);
+        assert_eq!(meeting.segments[0].speaker_key, None);
+        assert_eq!(meeting.segments[0].speaker_name, None);
+        assert!(meeting.segments[0].is_final);
+    }
+}

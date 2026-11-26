@@ -48,7 +48,9 @@ impl RelayStore {
             return scope.scoped(MeetingRead::Missing);
         }
         match self.fetch_meeting(scope, &attached, uid).await {
-            Ok(Some(meeting)) => scope.scoped(MeetingRead::Ready { meeting }),
+            Ok(Some(meeting)) => scope.scoped(MeetingRead::Ready {
+                meeting: Box::new(meeting),
+            }),
             Ok(None) => scope.scoped(MeetingRead::Missing),
             Err(RelayError::Offline) => scope.scoped(MeetingRead::Offline),
             Err(error) => invalidate_cache(scope, error),
