@@ -1,0 +1,1 @@
+[js](javascript:alert) [data](data:text/plain,hello) [encoded](jav&#x61;script:alert) [local](file:///tmp/noop) [http](https://example.test) ![image](https://example.test/image.png)

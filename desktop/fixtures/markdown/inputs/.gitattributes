@@ -1,0 +1,2 @@
+*.md -text -whitespace
+t078-nested-blocks-keep-table-and-outer-setext-boundaries.md conflict-marker-size=8

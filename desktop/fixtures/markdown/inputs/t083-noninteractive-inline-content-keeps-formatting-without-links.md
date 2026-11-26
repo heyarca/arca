@@ -1,0 +1,1 @@
+**Ready** [document](https://example.test/draft) and `draft_v2`

@@ -1,0 +1,1 @@
+[web](https://example.test) [mail](mailto:hello@example.test) [bad](javascript:alert) [local](file:///tmp/example) [data](data:text/plain,hello) ![image](https://example.test/image.png)
