@@ -1,0 +1,3 @@
+# CommonMark examples
+
+`commonmark-0.31.2.json` reproduces the Markdown inputs of the numbered examples from [CommonMark Spec 0.31.2](https://spec.commonmark.org/0.31.2/), by John MacFarlane and the CommonMark contributors. The source is [commonmark-spec@0.31.2](https://registry.npmjs.org/commonmark-spec/-/commonmark-spec-0.31.2.tgz), `package/spec.txt`, from the npm release. The source examples are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The subset adds Arca AST kinds and visible text expectations instead of reproducing the HTML output. In particular, it does not use an HTML renderer and rejects relative destinations.

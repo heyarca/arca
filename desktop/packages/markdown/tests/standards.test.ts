@@ -1,12 +1,30 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { parse, toPlainText } from "../src/core/index.js";
+import { canonicalProjectionVersion, parse, projectCanonical, toPlainText } from "../src/core/index.js";
 
 // CommonMark 0.31.2: https://spec.commonmark.org/0.31.2/
 // GitHub Flavored Markdown 0.29-gfm: https://github.github.com/gfm/
 // Assert grammar/visible semantics rather than the specification's HTML output.
 const gfm = { profile: "gfm" } as const;
 
+interface SpecExample {
+  example: number;
+  markdown: string;
+  blocks: readonly string[];
+  text: string;
+}
+const specExamples = JSON.parse(readFileSync(new URL("spec/commonmark-0.31.2.json", import.meta.url), "utf8")) as SpecExample[];
+
 describe("CommonMark 0.31.2 subset", () => {
+  test.each(specExamples)("upstream example $example", ({ markdown, blocks, text }) => {
+    const document = parse(markdown, gfm);
+    expect(document.blocks.map(({ kind }) => kind)).toEqual(blocks);
+    expect(projectCanonical(document, {
+      profile: "test", collection: "c", thread: "t", message: "m", sourceRevision: "r",
+      projectionVersion: canonicalProjectionVersion,
+    }).text).toBe(text);
+  });
+
   test("ATX/Setext, block quotes, escaped markers and hard line breaks", () => {
     const doc = parse("# foo #\n\nFoo *bar*\n=========\n\n> # Foo\n> bar\n\n\\*foo*  \nbar", gfm);
     expect(doc.blocks).toMatchObject([
