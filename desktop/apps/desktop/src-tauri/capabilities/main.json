@@ -20,6 +20,15 @@
     "allow-relay-disconnect",
     "allow-relay-list-meetings",
     "allow-relay-read-meeting",
+    "allow-harness-status",
+    "allow-harness-list-runs",
+    "allow-harness-create-run",
+    "allow-harness-get-run",
+    "allow-harness-post-message",
+    "allow-harness-stop-run",
+    "allow-harness-respond-approval",
+    "allow-harness-subscribe",
+    "allow-harness-unsubscribe",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
