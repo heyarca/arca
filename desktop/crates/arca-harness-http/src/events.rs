@@ -162,7 +162,12 @@ async fn send_snapshot(
     run: arca_harness_api::RunSummary,
     events: Vec<RunEvent>,
 ) -> Result<(), ()> {
-    let data = serde_json::json!({ "run": run, "events": events }).to_string();
-    let item = Event::default().event("snapshot").data(data);
+    let last_sequence = run.last_event_sequence;
+    let page = EventsPage::Snapshot { run, events };
+    let data = serde_json::to_string(&page).map_err(|_| ())?;
+    let item = Event::default()
+        .id(last_sequence.to_string())
+        .event("snapshot")
+        .data(data);
     tx.send(Ok(item)).await.map_err(|_| ())
 }

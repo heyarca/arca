@@ -793,9 +793,10 @@ async fn sse_snapshot_when_cursor_is_beyond_the_run() {
             .unwrap(),
     );
 
-    assert_eq!(items[0].id, None);
+    assert_eq!(items[0].id, Some(2));
     assert_eq!(items[0].event.as_deref(), Some("snapshot"));
     let snapshot: Value = serde_json::from_str(&items[0].data).unwrap();
+    assert_eq!(snapshot["type"], "snapshot");
     assert_eq!(snapshot["run"]["runId"], "run-1");
     assert_eq!(snapshot["run"]["state"], "accepted");
     assert_eq!(snapshot["events"].as_array().unwrap().len(), 2);
