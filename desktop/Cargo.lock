@@ -234,6 +234,7 @@ dependencies = [
 name = "arca-harness-http"
 version = "0.1.0"
 dependencies = [
+ "arca-core",
  "arca-harness-api",
  "async-trait",
  "axum",
@@ -245,6 +246,53 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+ "url",
+]
+
+[[package]]
+name = "arca-harness-t3"
+version = "0.1.0"
+dependencies = [
+ "arca-harness",
+ "arca-harness-api",
+ "arca-t3",
+ "async-trait",
+ "futures-util",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+]
+
+[[package]]
+name = "arca-harnessd"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "arca-harness",
+ "arca-harness-api",
+ "arca-harness-http",
+ "arca-harness-t3",
+ "arca-t3",
+ "async-trait",
+ "axum",
+ "base64 0.21.7",
+ "futures-util",
+ "getrandom 0.2.17",
+ "keyring",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]
@@ -5749,6 +5797,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

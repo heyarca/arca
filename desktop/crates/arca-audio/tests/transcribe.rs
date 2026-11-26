@@ -12,6 +12,7 @@ use arca_audio::transcribe::{
     TRANSCRIBE_PATH, TranscribeClient, TranscribeError, TranscribeOptions, TranscriptionPolicy,
     encode_wav, transcribe_recording,
 };
+use arca_core::arca::DeviceCredential;
 use arca_core::transport::{
     HeaderMap, HttpError, HttpRequest, HttpResponse, InProcessTransport, StatusCode,
 };
@@ -20,6 +21,10 @@ use tempfile::tempdir;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
 const DEVICE_TOKEN: &str = "d1.mockdevice.signature";
+
+fn credential() -> DeviceCredential {
+    DeviceCredential::parse(DEVICE_TOKEN.to_owned()).unwrap()
+}
 
 /// Writes a finished 16 kHz mono PCM16 CAF part, byte layout as the crate's
 /// recorder emits it.
@@ -65,7 +70,7 @@ fn consented_policy(dir: &Path) -> TranscriptionPolicy {
 }
 
 async fn client_for(server: &MockServer) -> TranscribeClient {
-    TranscribeClient::new(
+    TranscribeClient::with_transport(
         &server.uri(),
         arca_core::transport::ReqwestTransport::new().unwrap(),
     )
@@ -86,7 +91,7 @@ fn success_body() -> serde_json::Value {
 #[tokio::test]
 async fn no_consent_starts_no_request() {
     let requests = Arc::new(AtomicUsize::new(0));
-    let client = TranscribeClient::new(
+    let client = TranscribeClient::with_transport(
         "https://arca.example",
         InProcessTransport::new({
             let requests = requests.clone();
@@ -102,7 +107,7 @@ async fn no_consent_starts_no_request() {
     let policy = TranscriptionPolicy::load(&dir.path().join("consent.json")).unwrap();
     let error = transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -124,7 +129,7 @@ async fn success_returns_typed_segments_and_completes_the_queue() {
     let client = client_for(&server).await;
     let result = client
         .transcribe(
-            DEVICE_TOKEN,
+            &credential(),
             &TranscribeOptions::default(),
             "clip-0.wav",
             &encode_wav(&[1, 2]).unwrap(),
@@ -147,7 +152,7 @@ async fn success_returns_typed_segments_and_completes_the_queue() {
     let queue_path = dir.path().join("queue.json");
     transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -173,7 +178,7 @@ async fn unauthorized_stops_the_queue_and_keeps_chunks() {
     let queue_path = dir.path().join("queue.json");
     let error = transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -201,7 +206,7 @@ async fn rate_limited_reports_the_retry_after_value() {
     let policy = consented_policy(dir.path());
     let error = transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -237,7 +242,7 @@ async fn too_large_splits_the_chunk_then_succeeds() {
     let queue_path = dir.path().join("queue.json");
     transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -275,7 +280,7 @@ async fn restart_resumes_without_reuploading_finished_chunks() {
     let client = client_for(&first).await;
     let error = transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -295,7 +300,7 @@ async fn restart_resumes_without_reuploading_finished_chunks() {
     let client = client_for(&second).await;
     transcribe_recording(
         &client,
-        DEVICE_TOKEN,
+        &credential(),
         &policy,
         &TranscribeOptions::default(),
         &recording,
@@ -325,7 +330,7 @@ async fn request_matches_the_route_format() {
     let wav = encode_wav(&samples).unwrap();
     client
         .transcribe(
-            DEVICE_TOKEN,
+            &credential(),
             &TranscribeOptions::default(),
             "clip-0.wav",
             &wav,
@@ -381,7 +386,7 @@ async fn request_matches_the_route_format() {
 async fn whisper_engine_sends_the_route_whisper_fields() {
     let captured: Arc<std::sync::Mutex<Option<HttpRequest>>> =
         Arc::new(std::sync::Mutex::new(None));
-    let client = TranscribeClient::new(
+    let client = TranscribeClient::with_transport(
         "https://arca.example",
         InProcessTransport::new({
             let captured = captured.clone();
@@ -411,7 +416,7 @@ async fn whisper_engine_sends_the_route_whisper_fields() {
     };
     client
         .transcribe(
-            DEVICE_TOKEN,
+            &credential(),
             &options,
             "clip-0.wav",
             &encode_wav(&[7]).unwrap(),
@@ -480,4 +485,61 @@ fn a_full_chunk_wav_stays_under_the_route_limit() {
     let samples = vec![0i16; SAMPLE_RATE as usize * CHUNK_SECONDS];
     let wav = encode_wav(&samples).unwrap();
     assert!(wav.len() <= MAX_AUDIO_UPLOAD_BYTES);
+}
+
+#[tokio::test]
+async fn timeout_maps_to_a_retryable_error_and_keeps_the_chunk_pending() {
+    let client = TranscribeClient::with_transport(
+        "https://arca.example",
+        InProcessTransport::new(|_| Err::<HttpResponse, HttpError>(HttpError::Timeout)),
+    )
+    .unwrap();
+    let dir = tempdir().unwrap();
+    let (_audio, recording) = recording_of(&seconds_of(1));
+    let policy = consented_policy(dir.path());
+    let queue_path = dir.path().join("queue.json");
+    let error = transcribe_recording(
+        &client,
+        &credential(),
+        &policy,
+        &TranscribeOptions::default(),
+        &recording,
+        &queue_path,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, TranscribeError::TimedOut));
+    assert!(!format!("{error:?}").contains(DEVICE_TOKEN));
+    let queue = PendingQueue::load(&queue_path).unwrap().unwrap();
+    assert_eq!(queue.total_chunks(), 1);
+    assert_eq!(queue.pending_chunks(), 1);
+}
+
+#[tokio::test]
+async fn client_and_error_debug_output_never_contain_the_device_token() {
+    let client = TranscribeClient::new("https://arca.example").unwrap();
+    assert!(!format!("{client:?}").contains(DEVICE_TOKEN));
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    let client = client_for(&server).await;
+    let dir = tempdir().unwrap();
+    let (_audio, recording) = recording_of(&seconds_of(1));
+    let policy = consented_policy(dir.path());
+    let error = transcribe_recording(
+        &client,
+        &credential(),
+        &policy,
+        &TranscribeOptions::default(),
+        &recording,
+        &dir.path().join("queue.json"),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, TranscribeError::Unauthorized));
+    assert!(!format!("{error:?}").contains(DEVICE_TOKEN));
+    assert!(!format!("{client:?}").contains(DEVICE_TOKEN));
 }

@@ -109,6 +109,19 @@ where
     assert!(ended.is_none(), "the stream kept yielding past its end");
 }
 
+fn end_frame(last_event_sequence: u64) -> Vec<u8> {
+    format!("event: end\ndata: {{\"lastEventSequence\":{last_event_sequence}}}\n\n").into_bytes()
+}
+
+async fn await_client_close(stream: &mut TcpStream) {
+    let mut byte = [0u8; 1];
+    let read = tokio::time::timeout(ITEM_TIMEOUT, stream.read(&mut byte))
+        .await
+        .expect("timed out waiting for the client to drop the connection")
+        .unwrap();
+    assert_eq!(read, 0, "the client kept the desynced connection open");
+}
+
 #[tokio::test]
 async fn create_run_accepts_created_and_replayed_runs() {
     let server = MockServer::start().await;
@@ -398,12 +411,11 @@ async fn non_loopback_http_bases_are_refused() {
 }
 
 #[tokio::test]
-async fn snapshot_stream_ignores_keepalives_and_stops_after_a_terminal_event() {
+async fn snapshot_stream_ignores_keepalives_and_ends_on_end() {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
-    let (send_terminal, terminal_requested) = oneshot::channel();
     let (release, held_open) = oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
@@ -453,21 +465,7 @@ async fn snapshot_stream_ignores_keepalives_and_stops_after_a_terminal_event() {
             ))
             .await
             .unwrap();
-        terminal_requested.await.unwrap();
-        stream
-            .write_all(&sse_frame(
-                "run-event",
-                &run_event_value(
-                    4,
-                    RunEventKind::StateChanged {
-                        from: RunState::Running,
-                        to: RunState::Stopped,
-                    },
-                ),
-                4,
-            ))
-            .await
-            .unwrap();
+        stream.write_all(&end_frame(3)).await.unwrap();
         let _ = held_open.await;
     });
 
@@ -483,16 +481,69 @@ async fn snapshot_stream_ignores_keepalives_and_stops_after_a_terminal_event() {
         next_item(&mut stream).await,
         StreamItem::Event(event) if event.sequence == 3
     ));
-    send_terminal.send(()).unwrap();
-    assert!(matches!(
-        next_item(&mut stream).await,
-        StreamItem::Event(event)
-            if event.sequence == 4
-                && matches!(event.kind, RunEventKind::StateChanged { to: RunState::Stopped, .. })
-    ));
-    // The run is terminal, so the stream ends while the server socket stays open.
+    // The stream ends on `end` while the server socket stays open.
     assert_stream_ends(&mut stream).await;
     drop(release);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn diagnostics_after_the_terminal_event_are_delivered_before_end() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert!(request_header(&head, "last-event-id").is_none());
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        for (sequence, kind) in [
+            (
+                1,
+                RunEventKind::UserMessage {
+                    text: "first".into(),
+                },
+            ),
+            (
+                2,
+                RunEventKind::StateChanged {
+                    from: RunState::Running,
+                    to: RunState::Stopped,
+                },
+            ),
+            (
+                3,
+                RunEventKind::Error {
+                    code: "cleanup".into(),
+                    message: "worktree archived".into(),
+                },
+            ),
+        ] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, kind),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        stream.write_all(&end_frame(3)).await.unwrap();
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), None);
+    for sequence in [1, 2, 3] {
+        assert!(
+            matches!(
+                next_item(&mut stream).await,
+                StreamItem::Event(event) if event.sequence == sequence
+            ),
+            "the diagnostic event {sequence} must be delivered"
+        );
+    }
+    assert_stream_ends(&mut stream).await;
     server.await.unwrap();
 }
 
@@ -564,6 +615,14 @@ async fn dropped_stream_resumes_with_last_event_id_without_duplicates() {
             ))
             .await
             .unwrap();
+        // The server closes without `end`: a dropped connection, not the end of the stream.
+        drop(stream);
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert_eq!(request_header(&head, "last-event-id"), Some("4"));
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        stream.write_all(&end_frame(4)).await.unwrap();
     });
 
     let client = client_at_addr(addr);
@@ -583,7 +642,10 @@ async fn dropped_stream_resumes_with_last_event_id_without_duplicates() {
         })
         .collect();
     assert_eq!(sequences, vec![1, 2, 3, 4]);
-    server.await.unwrap();
+    tokio::time::timeout(ITEM_TIMEOUT, server)
+        .await
+        .expect("the server task must see the client reconnect for `end`")
+        .unwrap();
 }
 
 #[tokio::test]
@@ -655,6 +717,7 @@ async fn pruned_cursor_resumes_from_a_snapshot() {
             ))
             .await
             .unwrap();
+        stream.write_all(&end_frame(5)).await.unwrap();
     });
 
     let client = client_at_addr(addr);
@@ -669,6 +732,329 @@ async fn pruned_cursor_resumes_from_a_snapshot() {
         StreamItem::Event(event) if event.sequence == 4
     ));
     next_item(&mut stream).await;
+    assert_stream_ends(&mut stream).await;
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn missing_middle_reconnects_from_the_last_contiguous_event() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert!(request_header(&head, "last-event-id").is_none());
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        for (sequence, text) in [(1, "first"), (2, "on it")] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, RunEventKind::UserMessage { text: text.into() }),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        // Event 3 is missing: a forward gap must never be discarded and skipped.
+        stream
+            .write_all(&sse_frame(
+                "run-event",
+                &run_event_value(
+                    4,
+                    RunEventKind::UserMessage {
+                        text: "skipped".into(),
+                    },
+                ),
+                4,
+            ))
+            .await
+            .unwrap();
+        stream.write_all(b": keepalive\n\n").await.unwrap();
+        await_client_close(&mut stream).await;
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert_eq!(request_header(&head, "last-event-id"), Some("2"));
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        stream
+            .write_all(&sse_frame(
+                "run-event",
+                &run_event_value(
+                    3,
+                    RunEventKind::UserMessage {
+                        text: "again".into(),
+                    },
+                ),
+                3,
+            ))
+            .await
+            .unwrap();
+        stream
+            .write_all(&sse_frame(
+                "run-event",
+                &run_event_value(
+                    4,
+                    RunEventKind::StateChanged {
+                        from: RunState::Running,
+                        to: RunState::Stopped,
+                    },
+                ),
+                4,
+            ))
+            .await
+            .unwrap();
+        stream.write_all(&end_frame(4)).await.unwrap();
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), None);
+    let mut delivered = Vec::new();
+    while let Some(item) = tokio::time::timeout(ITEM_TIMEOUT, stream.next())
+        .await
+        .expect("timed out waiting for a stream item")
+    {
+        delivered.push(item.unwrap());
+    }
+    let sequences: Vec<u64> = delivered
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => Some(event.sequence),
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
+    assert_eq!(sequences, vec![1, 2, 3, 4]);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn missing_prefix_without_a_snapshot_is_never_accepted() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert!(request_header(&head, "last-event-id").is_none());
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        // Events 1 and 2 are missing: a stream that starts mid-history without a snapshot
+        // must not be accepted.
+        for (sequence, text) in [(3, "late"), (4, "later")] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, RunEventKind::UserMessage { text: text.into() }),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        stream.write_all(b": keepalive\n\n").await.unwrap();
+        await_client_close(&mut stream).await;
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert_eq!(request_header(&head, "last-event-id"), None);
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        let run = run_summary(RunState::Stopped, 4);
+        stream
+            .write_all(&sse_frame(
+                "snapshot",
+                &snapshot_page(
+                    run,
+                    (1..=4)
+                        .map(|sequence| {
+                            run_event(
+                                sequence,
+                                RunEventKind::UserMessage {
+                                    text: format!("event {sequence}"),
+                                },
+                            )
+                        })
+                        .collect(),
+                ),
+                4,
+            ))
+            .await
+            .unwrap();
+        stream.write_all(&end_frame(4)).await.unwrap();
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), None);
+    let StreamItem::Snapshot { run, events } = next_item(&mut stream).await else {
+        panic!("a stream without a snapshot must start at sequence 1, not mid-history");
+    };
+    assert_eq!(events.len(), 4);
+    assert_eq!(run.state, RunState::Stopped);
+    assert_stream_ends(&mut stream).await;
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn end_ahead_of_the_delivered_events_is_a_gap() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert!(request_header(&head, "last-event-id").is_none());
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        for (sequence, text) in [(1, "first"), (2, "on it")] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, RunEventKind::UserMessage { text: text.into() }),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        // The flushed tail stops short of N: `end` ahead of the delivered events must
+        // reconnect, never jump the cursor.
+        stream.write_all(&end_frame(5)).await.unwrap();
+        await_client_close(&mut stream).await;
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert_eq!(request_header(&head, "last-event-id"), Some("2"));
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        for (sequence, text) in [(3, "again"), (4, "next")] {
+            stream
+                .write_all(&sse_frame(
+                    "run-event",
+                    &run_event_value(sequence, RunEventKind::UserMessage { text: text.into() }),
+                    sequence,
+                ))
+                .await
+                .unwrap();
+        }
+        stream
+            .write_all(&sse_frame(
+                "run-event",
+                &run_event_value(
+                    5,
+                    RunEventKind::StateChanged {
+                        from: RunState::Running,
+                        to: RunState::Stopped,
+                    },
+                ),
+                5,
+            ))
+            .await
+            .unwrap();
+        stream.write_all(&end_frame(5)).await.unwrap();
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), None);
+    let mut delivered = Vec::new();
+    while let Some(item) = tokio::time::timeout(ITEM_TIMEOUT, stream.next())
+        .await
+        .expect("timed out waiting for a stream item")
+    {
+        delivered.push(item.unwrap());
+    }
+    let sequences: Vec<u64> = delivered
+        .iter()
+        .filter_map(|item| match item {
+            StreamItem::Event(event) => Some(event.sequence),
+            StreamItem::Snapshot { .. } => None,
+        })
+        .collect();
+    assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn resume_at_the_tip_of_a_terminal_run_finishes_on_end() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (release, held_open) = oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert_eq!(request_header(&head, "last-event-id"), Some("4"));
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        stream.write_all(&end_frame(4)).await.unwrap();
+        let _ = held_open.await;
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), Some(4));
+    assert_stream_ends(&mut stream).await;
+    drop(release);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn snapshot_frame_is_the_tagged_shared_variant_with_an_id() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let head = read_request_head(&mut stream).await;
+        assert!(request_header(&head, "last-event-id").is_none());
+        stream.write_all(SSE_HEADERS).await.unwrap();
+        // The fixed server serializes the shared EventsPage variant and sets the SSE id to
+        // the run's last event sequence.
+        let payload = snapshot_page(
+            run_summary(RunState::Running, 2),
+            vec![
+                run_event(
+                    1,
+                    RunEventKind::UserMessage {
+                        text: "first".into(),
+                    },
+                ),
+                run_event(
+                    2,
+                    RunEventKind::AgentMessage {
+                        text: "on it".into(),
+                    },
+                ),
+            ],
+        );
+        assert_eq!(payload["type"], json!("snapshot"));
+        stream
+            .write_all(&sse_frame("snapshot", &payload, 2))
+            .await
+            .unwrap();
+        stream
+            .write_all(&sse_frame(
+                "run-event",
+                &run_event_value(
+                    3,
+                    RunEventKind::UserMessage {
+                        text: "again".into(),
+                    },
+                ),
+                3,
+            ))
+            .await
+            .unwrap();
+        stream.write_all(&end_frame(3)).await.unwrap();
+    });
+
+    let client = client_at_addr(addr);
+    let mut stream = client.events(RunId(RUN_ID.into()), None);
+    let StreamItem::Snapshot { run, events } = next_item(&mut stream).await else {
+        panic!("the tagged snapshot must decode");
+    };
+    assert_eq!(run.last_event_sequence, 2);
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        next_item(&mut stream).await,
+        StreamItem::Event(event) if event.sequence == 3
+    ));
     assert_stream_ends(&mut stream).await;
     server.await.unwrap();
 }

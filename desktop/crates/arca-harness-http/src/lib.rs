@@ -10,12 +10,14 @@ mod net;
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Json};
 use arca_harness_api::{
-    ApprovalRespondRequest, ApprovalSummary, Authenticator, CreateRunRequest, HarnessService,
-    PostMessageRequest, RunId, RunList, RunSummary, StopRunRequest,
+    ApprovalRespondRequest, ApprovalSummary, Authenticator, CreateRunRequest, ErrorBody,
+    HarnessService, PostMessageRequest, RunId, RunList, RunSummary, StopRunRequest,
 };
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, RawQuery, Request, State};
 use axum::http::HeaderMap;
+use axum::http::header::CONTENT_TYPE;
+use axum::middleware::Next;
 use axum::response::sse::Sse;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -45,7 +47,44 @@ pub fn router(service: Arc<dyn HarnessService>, auth: Arc<dyn Authenticator>) ->
             post(respond_approval),
         )
         .layer(DefaultBodyLimit::max(extract::MAX_BODY_BYTES))
+        .layer(axum::middleware::from_fn(map_framework_rejections))
         .with_state(ctx)
+}
+
+/// Rejections that never reach a handler (unknown routes, unsupported methods, extractor
+/// failures) return bare statuses; they become the same JSON `ErrorBody` as every other
+/// error. Handler-produced errors are already JSON and pass through untouched.
+async fn map_framework_rejections(req: Request, next: Next) -> Response {
+    let response = next.run(req).await;
+    let status = response.status();
+    if !(status.is_client_error() || status.is_server_error()) {
+        return response;
+    }
+    let is_json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(extract::is_json_media_type);
+    if is_json {
+        return response;
+    }
+    let (code, message) = match status.as_u16() {
+        404 => ("notFound", "no route for this path"),
+        405 => (
+            "methodNotAllowed",
+            "this method is not allowed on the route",
+        ),
+        500..=599 => ("internal", "the harness failed to handle the request"),
+        _ => ("badRequest", "the request was rejected"),
+    };
+    (
+        status,
+        Json(ErrorBody {
+            code: code.to_owned(),
+            message: message.to_owned(),
+        }),
+    )
+        .into_response()
 }
 
 async fn create_run(

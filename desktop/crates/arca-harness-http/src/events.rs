@@ -50,11 +50,15 @@ async fn stream_task(
             Some(last_sequence)
         }
     };
-    if reached_terminal(&service, &user, &run_id, &mut last_sent, &tx, &mut rx).await {
+    if reached_terminal(&service, &user, &run_id, &mut last_sent, &tx).await {
         return;
     }
     loop {
-        match rx.recv().await {
+        let next = tokio::select! {
+            item = rx.recv() => item,
+            _ = tx.closed() => return,
+        };
+        match next {
             Ok(committed) => {
                 if !is_pending(&committed, &run_id, last_sent) {
                     continue;
@@ -65,9 +69,6 @@ async fn stream_task(
                 {
                     return;
                 }
-                if reached_terminal(&service, &user, &run_id, &mut last_sent, &tx, &mut rx).await {
-                    return;
-                }
             }
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 if flush(&service, &user, &run_id, &mut last_sent, &tx)
@@ -76,11 +77,14 @@ async fn stream_task(
                 {
                     return;
                 }
-                if reached_terminal(&service, &user, &run_id, &mut last_sent, &tx, &mut rx).await {
-                    return;
-                }
             }
-            Err(broadcast::error::RecvError::Closed) => return,
+            Err(broadcast::error::RecvError::Closed) => {
+                reached_terminal(&service, &user, &run_id, &mut last_sent, &tx).await;
+                return;
+            }
+        }
+        if reached_terminal(&service, &user, &run_id, &mut last_sent, &tx).await {
+            return;
         }
     }
 }
@@ -118,15 +122,19 @@ async fn flush(
     Ok(())
 }
 
-/// Once the run is terminal, drains notifications that are already queued, then reports that
-/// the stream may end. A read error ends the stream for lack of state to report.
+/// Once the run is terminal, flushes every event up to the terminal summary's
+/// `lastEventSequence` straight from the service (notification hints are irrelevant here:
+/// commits can precede their broadcast and a receiver can be lagged or closed), then sends the
+/// final `end` event with that cursor and reports that the stream may close. The `end` event
+/// goes out only once the delivered cursor equals that sequence: a flush that stalls short of
+/// it, or a read error, closes the stream without `end` so the client reconnects from its
+/// cursor instead of treating a claimed cursor it never received as delivered.
 async fn reached_terminal(
     service: &Arc<dyn HarnessService>,
     user: &UserId,
     run_id: &RunId,
     last_sent: &mut Option<u64>,
     tx: &EventSender,
-    rx: &mut broadcast::Receiver<EventCommitted>,
 ) -> bool {
     let summary = match service.get_run(user, run_id).await {
         Ok(summary) => summary,
@@ -135,13 +143,23 @@ async fn reached_terminal(
     if !summary.state.is_terminal() {
         return false;
     }
-    while let Ok(committed) = rx.try_recv() {
-        if is_pending(&committed, run_id, *last_sent)
-            && flush(service, user, run_id, last_sent, tx).await.is_err()
-        {
+    let target = summary.last_event_sequence;
+    while last_sent.unwrap_or(0) < target {
+        let before = *last_sent;
+        if flush(service, user, run_id, last_sent, tx).await.is_err() {
+            return true;
+        }
+        if *last_sent == before {
             return true;
         }
     }
+    if *last_sent != Some(target) {
+        return true;
+    }
+    let end = Event::default()
+        .event("end")
+        .data(serde_json::json!({ "lastEventSequence": target }).to_string());
+    let _ = tx.send(Ok(end)).await;
     true
 }
 
@@ -162,7 +180,12 @@ async fn send_snapshot(
     run: arca_harness_api::RunSummary,
     events: Vec<RunEvent>,
 ) -> Result<(), ()> {
-    let data = serde_json::json!({ "run": run, "events": events }).to_string();
-    let item = Event::default().event("snapshot").data(data);
+    let last_sequence = run.last_event_sequence;
+    let page = EventsPage::Snapshot { run, events };
+    let data = serde_json::to_string(&page).map_err(|_| ())?;
+    let item = Event::default()
+        .id(last_sequence.to_string())
+        .event("snapshot")
+        .data(data);
     tx.send(Ok(item)).await.map_err(|_| ())
 }

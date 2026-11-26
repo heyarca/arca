@@ -1,14 +1,51 @@
 //! Orchestrator port. The Harness owns state and intake; the orchestrator (T3 V2 through a
 //! later adapter) owns thread execution. `OrchestratorUpdate` is the event feed the adapter
-//! forwards into `HarnessCore::apply_update`. `FakeOrchestrator` is the test double.
+//! forwards into `HarnessCore::apply_update`; every update carries its `SourcePosition` so
+//! replays deduplicate against the stored watermark. `FakeOrchestrator` is the test double.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use arca_harness_api::{
-    ApprovalAction, ApprovalSummary, DiffFile, RunSummary, StepStatus, ThreadId, WorkflowStep,
+    ApprovalAction, ApprovalSummary, DiffFile, RunSummary, StepStatus, ThreadId, UserId,
+    WorkflowStep,
 };
 use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::policy::AuthorizedProject;
+
+/// The authenticated principal and the authorized project pinned at intake, passed to every
+/// dispatch so the adapter never works from client-supplied identifiers alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionContext {
+    pub user: UserId,
+    pub project: AuthorizedProject,
+}
+
+/// Where an orchestrator update came from: one backend instance, one thread, one source
+/// sequence. Replays of the same position are dropped against the stored watermark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourcePosition {
+    pub backend_instance: String,
+    pub thread_id: ThreadId,
+    pub sequence: u64,
+}
+
+/// Stable command id for one keyed operation: each operation domain and every field is
+/// length-delimited, so separator-bearing fields cannot collide across domains or arities.
+pub fn command_id(domain: &str, fields: &[&str]) -> String {
+    const NS: Uuid = Uuid::from_bytes([
+        0x7a, 0x72, 0xc6, 0x4a, 0x53, 0xd4, 0x4c, 0x2e, 0x8b, 0x1f, 0x3a, 0x9d, 0xe0, 0x6c, 0x5b,
+        0x17,
+    ]);
+    let mut bytes = Vec::new();
+    for field in std::iter::once(domain).chain(fields.iter().copied()) {
+        bytes.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(field.as_bytes());
+    }
+    Uuid::new_v5(&NS, &bytes).to_string()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrchestratorError {
@@ -22,6 +59,11 @@ pub enum OrchestratorError {
 pub struct DispatchReceipt {
     pub thread_id: ThreadId,
 }
+
+/// Receipt of a delivered stop: the cancellation or interruption was accepted by the
+/// orchestrator. Terminal proof still arrives as an `OrchestratorUpdate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopReceipt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrchestratorUpdate {
@@ -49,6 +91,8 @@ pub enum OrchestratorUpdate {
         code: String,
         message: String,
     },
+    /// Terminal evidence that the orchestrator cancelled or interrupted the thread.
+    Stopped,
 }
 
 #[async_trait]
@@ -56,6 +100,7 @@ pub trait OrchestratorPort: Send + Sync + 'static {
     async fn dispatch(
         &self,
         command_id: &str,
+        execution: &ExecutionContext,
         run: &RunSummary,
         text: &str,
     ) -> Result<DispatchReceipt, OrchestratorError>;
@@ -65,7 +110,12 @@ pub trait OrchestratorPort: Send + Sync + 'static {
         thread_id: &ThreadId,
         text: &str,
     ) -> Result<(), OrchestratorError>;
-    async fn stop(&self, command_id: &str, thread_id: &ThreadId) -> Result<(), OrchestratorError>;
+    /// Cancels queued work or interrupts the active turn for the thread.
+    async fn stop(
+        &self,
+        command_id: &str,
+        thread_id: &ThreadId,
+    ) -> Result<StopReceipt, OrchestratorError>;
     async fn resolve_approval(&self, approval: &ApprovalSummary) -> Result<(), OrchestratorError>;
 }
 
@@ -83,6 +133,8 @@ const OUTAGE_MESSAGE: &str = "synthetic orchestrator outage";
 pub enum RecordedCall {
     Dispatch {
         command_id: String,
+        user: String,
+        project_id: String,
         run_id: String,
         text: String,
     },
@@ -142,6 +194,15 @@ impl FakeOrchestrator {
             .collect()
     }
 
+    pub fn stop_calls(&self) -> Vec<RecordedCall> {
+        self.lock()
+            .calls
+            .iter()
+            .filter(|call| matches!(call, RecordedCall::Stop { .. }))
+            .cloned()
+            .collect()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, FakeState> {
         match self.state.lock() {
             Ok(guard) => guard,
@@ -155,11 +216,14 @@ impl OrchestratorPort for FakeOrchestrator {
     async fn dispatch(
         &self,
         command_id: &str,
+        execution: &ExecutionContext,
         run: &RunSummary,
         text: &str,
     ) -> Result<DispatchReceipt, OrchestratorError> {
         self.lock().calls.push(RecordedCall::Dispatch {
             command_id: command_id.to_owned(),
+            user: execution.user.0.clone(),
+            project_id: execution.project.id.0.clone(),
             run_id: run.run_id.0.clone(),
             text: text.to_owned(),
         });
@@ -207,7 +271,11 @@ impl OrchestratorPort for FakeOrchestrator {
         Ok(())
     }
 
-    async fn stop(&self, command_id: &str, thread_id: &ThreadId) -> Result<(), OrchestratorError> {
+    async fn stop(
+        &self,
+        command_id: &str,
+        thread_id: &ThreadId,
+    ) -> Result<StopReceipt, OrchestratorError> {
         self.lock().calls.push(RecordedCall::Stop {
             command_id: command_id.to_owned(),
             thread_id: thread_id.0.clone(),
@@ -215,7 +283,7 @@ impl OrchestratorPort for FakeOrchestrator {
         let error = self.lock().stop_error.clone();
         match error {
             Some(message) => Err(OrchestratorError::Unavailable(message)),
-            None => Ok(()),
+            None => Ok(StopReceipt),
         }
     }
 
