@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use arca_harness_api::{
     ApprovalId, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest, ErrorBody, EventsPage,
-    PostMessageRequest, RunEvent, RunEventKind, RunId, RunList, RunSummary, StopRunRequest,
+    PostMessageRequest, RunEvent, RunId, RunList, RunSummary, StopRunRequest,
 };
 use futures_util::Stream;
 use futures_util::stream::unfold;
@@ -294,6 +294,14 @@ async fn read_bounded(mut response: reqwest::Response) -> Result<Vec<u8>, Harnes
     Ok(body)
 }
 
+/// The data of the final `end` event the server sends after flushing every event up to the
+/// terminal summary's last event sequence, right before closing the stream.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EndOfStream {
+    last_event_sequence: u64,
+}
+
 /// One delivered item of the events stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamItem {
@@ -399,6 +407,11 @@ struct EventStreamState {
 enum Step {
     Item(Box<StreamItem>),
     Ignored,
+    /// The stream cannot continue in order: drop the connection and the buffered frames and
+    /// reconnect from the last contiguous sequence.
+    Desync,
+    /// The final `end` event arrived: the stream is complete.
+    Finished,
     Fatal(HarnessClientError),
 }
 
@@ -446,34 +459,34 @@ impl EventStreamState {
                         .max(events.last().map_or(0, |event| event.sequence));
                     self.cursor = Some(last);
                     self.backoff = RECONNECT_BACKOFF_START;
-                    if run.state.is_terminal() {
-                        self.finished = true;
-                    }
                     Step::Item(Box::new(StreamItem::Snapshot { run, events }))
                 }
                 Ok(EventsPage::Events { .. }) | Err(_) => Step::Fatal(HarnessClientError::Decode),
+            },
+            "end" => match serde_json::from_str::<EndOfStream>(&frame.data) {
+                Ok(end) => {
+                    // `end` carries the final cursor: everything up to it was flushed.
+                    self.cursor = Some(self.cursor.map_or(end.last_event_sequence, |cursor| {
+                        cursor.max(end.last_event_sequence)
+                    }));
+                    Step::Finished
+                }
+                Err(_) => Step::Fatal(HarnessClientError::Decode),
             },
             _ => Step::Ignored,
         }
     }
 
     fn handle_run_event(&mut self, event: RunEvent) -> Step {
-        let acceptable = match self.cursor {
-            Some(cursor) => event.sequence == cursor + 1,
-            // Without a cursor the first event from the server establishes it.
-            None => true,
-        };
-        if !acceptable {
+        let expected = self.cursor.map_or(1, |cursor| cursor + 1);
+        if event.sequence < expected {
             return Step::Ignored;
+        }
+        if event.sequence > expected {
+            return Step::Desync;
         }
         self.cursor = Some(event.sequence);
         self.backoff = RECONNECT_BACKOFF_START;
-        if matches!(
-            &event.kind,
-            RunEventKind::StateChanged { to, .. } if to.is_terminal()
-        ) {
-            self.finished = true;
-        }
         Step::Item(Box::new(StreamItem::Event(event)))
     }
 }
@@ -481,7 +494,9 @@ impl EventStreamState {
 impl HarnessClient {
     /// Streams the events of a run in order. A dropped connection reconnects after a backoff
     /// with `Last-Event-ID` set to the last delivered sequence, a pruned cursor recovers
-    /// through a snapshot item, and the stream ends once the run reaches a terminal state.
+    /// through a snapshot item, a forward gap drops the connection and buffered frames and
+    /// resumes from the last contiguous sequence, and the stream ends only on the final
+    /// `end` event; a close without `end` is a dropped connection.
     pub fn events(
         &self,
         run_id: RunId,
@@ -502,16 +517,19 @@ impl HarnessClient {
                     return None;
                 }
                 loop {
-                    // Frames parsed from an earlier chunk are delivered before reading on.
-                    while let Some(frame) = state.pending.pop_front() {
-                        match state.handle_frame(frame) {
-                            Step::Ignored => {}
-                            Step::Fatal(error) => {
-                                state.finished = true;
-                                return Some((Err(error), state));
-                            }
-                            Step::Item(item) => return Some((Ok(*item), state)),
+                    match step_from_pending(&mut state) {
+                        Some(PendingStep::Yield(item)) => return Some((Ok(*item), state)),
+                        Some(PendingStep::YieldError(error)) => {
+                            state.finished = true;
+                            return Some((Err(error), state));
                         }
+                        Some(PendingStep::End) => return None,
+                        Some(PendingStep::Resume) => {
+                            tokio::time::sleep(state.backoff).await;
+                            state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
+                            continue;
+                        }
+                        None => {}
                     }
                     let (mut response, mut parser) = match state.connection.take() {
                         Some(connection) => connection,
@@ -528,7 +546,9 @@ impl HarnessClient {
                             }
                         },
                     };
-                    while let Ok(Some(bytes)) = response.chunk().await {
+                    // A desync, a clean end, and a read error all leave the loop with the
+                    // connection dropped; all three resume after a backoff.
+                    'read: while let Ok(Some(bytes)) = response.chunk().await {
                         match parser.feed(&bytes) {
                             Ok(frames) => state.pending.extend(frames),
                             Err(()) => {
@@ -539,10 +559,15 @@ impl HarnessClient {
                         while let Some(frame) = state.pending.pop_front() {
                             match state.handle_frame(frame) {
                                 Step::Ignored => {}
+                                Step::Desync => {
+                                    state.pending.clear();
+                                    break 'read;
+                                }
                                 Step::Fatal(error) => {
                                     state.finished = true;
                                     return Some((Err(error), state));
                                 }
+                                Step::Finished => return None,
                                 Step::Item(item) => {
                                     state.connection = Some((response, parser));
                                     return Some((Ok(*item), state));
@@ -550,11 +575,35 @@ impl HarnessClient {
                             }
                         }
                     }
-                    // A clean end or a read error drops the connection; resume after a backoff.
                     tokio::time::sleep(state.backoff).await;
                     state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
                 }
             },
         ))
     }
+}
+
+enum PendingStep {
+    Yield(Box<StreamItem>),
+    YieldError(HarnessClientError),
+    End,
+    Resume,
+}
+
+/// Delivers the frames parsed from an earlier chunk before the connection is read again.
+fn step_from_pending(state: &mut EventStreamState) -> Option<PendingStep> {
+    while let Some(frame) = state.pending.pop_front() {
+        match state.handle_frame(frame) {
+            Step::Ignored => {}
+            Step::Desync => {
+                state.pending.clear();
+                state.connection = None;
+                return Some(PendingStep::Resume);
+            }
+            Step::Fatal(error) => return Some(PendingStep::YieldError(error)),
+            Step::Finished => return Some(PendingStep::End),
+            Step::Item(item) => return Some(PendingStep::Yield(item)),
+        }
+    }
+    None
 }
