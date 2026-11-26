@@ -9,9 +9,11 @@ use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::executor::ActionExecutor;
 use arca_harness::policy::ProjectPolicy;
-use arca_harness_api::{ProjectId, UserId};
+use arca_harness_api::{HarnessService, ProjectId, ServiceIdentity, UserId};
+use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
+use tokio::net::UnixListener;
 
 use crate::Error;
 use crate::config::{DaemonConfig, ModelConfig};
@@ -55,9 +57,19 @@ pub async fn serve_t3_with(
     orchestrator.attach(core.clone());
     core.spawn_delivery_worker();
     prepare_socket_path(&config.socket_path)?;
-    // serve_unix(local_router(service, ServiceIdentity { issuer, user_id })) arrives
-    // with the arca-harness-http socket support.
-    Err(Error::LocalRouterNotBuilt)
+    let listener = UnixListener::bind(&config.socket_path)?;
+    eprintln!(
+        "arca-harnessd listening on {}",
+        config.socket_path.display()
+    );
+    let service: Arc<dyn HarnessService> = core;
+    let identity = ServiceIdentity {
+        issuer: config.issuer.clone(),
+        user_id: UserId(config.user_id.clone()),
+    };
+    let served = serve_unix(listener, local_router(service, identity)).await;
+    eprintln!("arca-harnessd shutting down");
+    Ok(served?)
 }
 
 pub fn build_project_map(config: &DaemonConfig) -> Result<ProjectMap, Error> {

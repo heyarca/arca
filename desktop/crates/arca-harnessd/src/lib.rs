@@ -27,10 +27,6 @@ pub enum Error {
     SecretSource(String),
     #[error("the per-user socket location is not safe: {0}")]
     Socket(String),
-    #[error(
-        "the local socket router is not built; wire arca-harness-http serve_unix before serving"
-    )]
-    LocalRouterNotBuilt,
     #[error("the t3 section is missing; the harness serves nothing without an orchestrator")]
     T3NotConfigured,
     #[error("the t3 adapter failed: {0}")]

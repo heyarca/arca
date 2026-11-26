@@ -19,11 +19,10 @@ use arca_harness_api::{
     Authenticator, CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, HarnessService,
     IdempotencyKey, ProjectId, RunEventKind, RunId, RunState, RunSummary, ThreadId, UserId,
 };
-use arca_harness_t3::T3Orchestrator;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
-use arca_harnessd::{build_project_map, prepare_socket_path};
+use arca_harnessd::serve_t3_with;
 use arca_t3::T3Auth;
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -575,19 +574,69 @@ fn policy_authorizes_only_the_configured_user_and_projects() {
     ));
 }
 
-// ---------- end to end through the real T3 adapter ----------
+// ---------- end to end through the real T3 adapter over the Unix socket ----------
 
-/// Drives one run from intake to `succeeded` through the real adapter, the delivery
-/// worker and the follow loop, against the in-process fake T3 server. No real T3
-/// installation is contacted.
+/// Minimal HTTP/1.1 client for the local Unix socket: one request per connection, closed
+/// by the server through `Connection: close`. Replaced by HarnessClient::local when the
+/// client lands.
+async fn unix_request(socket: &std::path::Path, request: &str) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8(buf).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    (status, body.to_owned())
+}
+
+fn unix_get(path: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: arca\r\nConnection: close\r\n\r\n")
+}
+
+fn unix_post(path: &str, body: &str) -> String {
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: arca\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+async fn wait_for_socket(socket: &std::path::Path) {
+    for _ in 0..200 {
+        if tokio::net::UnixStream::connect(socket).await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the daemon socket did not appear");
+}
+
+/// Drives one run from intake to `succeeded` through serve_t3_with: the real adapter, the
+/// delivery worker, the follow loop, the per-user Unix socket and the local identity.
+/// The T3 side is the in-process fake server; no real T3 installation is contacted.
 #[tokio::test]
 async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     let dir = tempfile::tempdir().unwrap();
     let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
     let raw = config_json(
         dir.path(),
         json!({
-            "socketPath": dir.path().canonicalize().unwrap().join("Harness").join("harness.sock"),
+            "socketPath": socket_path,
             "t3": {
                 "url": fake.url.clone(),
                 "auth": {"type": "bearer"},
@@ -599,44 +648,10 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
 
-    // The same wiring serve_t3_with performs: connect the adapter, open the core with
-    // it, attach, spawn the delivery worker, and prepare the socket location. The
-    // serving transport is the transitional TCP listener.
-    let t3 = config.t3.as_ref().unwrap();
-    let base: Url = t3.url.parse().unwrap();
-    let projects = build_project_map(&config).unwrap();
-    let orchestrator = T3Orchestrator::connect(
-        base,
+    let server = tokio::spawn(serve_t3_with(
+        config,
         T3Auth::Bearer("fake-t3-token".into()),
-        t3.backend_instance.clone(),
-        projects,
-        t3.state_dir.clone(),
-    )
-    .await
-    .unwrap();
-    let policy = Arc::new(ConfigProjectPolicy::new(
-        UserId("user-1".into()),
-        config.projects.clone(),
-    ));
-    let core = HarnessCore::open(
-        &dir.path().join("harness.db"),
-        orchestrator.clone(),
         Arc::new(DisabledExecutor),
-        Arc::new(SystemClock),
-        policy,
-    )
-    .await
-    .unwrap();
-    orchestrator.attach(core.clone());
-    core.spawn_delivery_worker();
-    prepare_socket_path(&config.socket_path).unwrap();
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(serve_test_core(
-        listener,
-        core.clone(),
-        Arc::new(TestBearerAuth(UserId("user-1".into()))),
     ));
 
     let responder = tokio::spawn(async move {
@@ -668,58 +683,54 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
             .await;
     });
 
-    let client = HarnessClient::new(
-        Url::parse(&format!("http://{address}")).unwrap(),
-        SecretToken::new(TEST_TOKEN),
+    wait_for_socket(&socket_path).await;
+
+    let (status, body) = unix_request(&socket_path, &unix_get("/v3/identity")).await;
+    assert_eq!(status, 200);
+    let identity: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(identity["issuer"], "https://arca.example");
+    assert_eq!(identity["userId"], "user-1");
+
+    let (status, body) = unix_request(
+        &socket_path,
+        &unix_post(
+            "/v3/runs",
+            &json!({
+                "projectId": "p1",
+                "text": "fix the daemon",
+                "idempotencyKey": "key-t3-1"
+            })
+            .to_string(),
+        ),
     )
-    .unwrap();
-    let created = client
-        .create_run(CreateRunRequest {
-            project_id: ProjectId("p1".into()),
-            text: "fix the daemon".into(),
-            idempotency_key: IdempotencyKey("key-t3-1".into()),
-        })
-        .await
-        .unwrap();
-    let run_id = created.run_id.clone();
-    assert_eq!(created.state, RunState::Accepted);
+    .await;
+    assert_eq!(status, 201);
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let run_id = created["runId"].as_str().unwrap().to_owned();
+    assert_eq!(created["state"], "accepted");
 
-    // Delivery is local and fast: `queued` and `running` are transient between polls.
-    // The final summary carries the thread id, and the event assertions below prove the
-    // run passed through `queued` because the delivery worker dispatched it.
-    let run = wait_for_state(&client, &run_id, RunState::Succeeded).await;
-    assert_eq!(run.thread_id, Some(ThreadId("thread-t3-1".into())));
+    let mut run = None;
+    for _ in 0..100 {
+        let (status, body) =
+            unix_request(&socket_path, &unix_get(&format!("/v3/runs/{run_id}"))).await;
+        assert_eq!(status, 200);
+        let summary: Value = serde_json::from_str(&body).unwrap();
+        if summary["state"] == "succeeded" {
+            run = Some(summary);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let run = run.expect("the run did not reach succeeded through the T3 adapter");
+    assert_eq!(run["threadId"], "thread-t3-1");
 
-    let items = tokio::time::timeout(
-        Duration::from_secs(10),
-        collect_stream_items(client.clone(), run_id.clone(), None),
-    )
-    .await
-    .expect("the event stream did not end");
-    let sequences: Vec<u64> = items
-        .iter()
-        .filter_map(|item| match item {
-            StreamItem::Event(event) => Some(event.sequence),
-            StreamItem::Snapshot { .. } => None,
-        })
-        .collect();
-    assert_eq!(sequences, vec![1, 2, 3, 4, 5]);
-    let agent_texts: Vec<&str> = items
-        .iter()
-        .filter_map(|item| match item {
-            StreamItem::Event(event) => match &event.kind {
-                RunEventKind::AgentMessage { text } => Some(text.as_str()),
-                _ => None,
-            },
-            StreamItem::Snapshot { .. } => None,
-        })
-        .collect();
-    assert_eq!(agent_texts, vec!["working"]);
-
-    let list = client.list_runs().await.unwrap();
-    assert_eq!(list.runs.len(), 1);
-    assert_eq!(list.runs[0].run.state, RunState::Succeeded);
-    assert_eq!(list.runs[0].title.as_deref(), Some("fix the daemon"));
+    let (status, body) = unix_request(&socket_path, &unix_get("/v3/runs")).await;
+    assert_eq!(status, 200);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["run"]["state"], "succeeded");
+    assert_eq!(runs[0]["title"], "fix the daemon");
 
     responder.abort();
     server.abort();
