@@ -2,6 +2,10 @@
 // (crates/arca-harness-api). Serde camelCase fields; tagged enums use a
 // "type" tag with camelCase variants; plain enums are camelCase strings.
 
+import { Channel } from "@tauri-apps/api/core";
+import { commands } from "../bindings";
+import type { HarnessStreamItem_Deserialize, HarnessStreamItem_Serialize } from "../bindings";
+
 export type RunState =
   | "accepted"
   | "queued"
@@ -118,18 +122,64 @@ export function asErrorBody(error: unknown): ErrorBody {
   return errorBodyOf(error) ?? { code: "internal", message: "" };
 }
 
-function notAvailable(): never {
-  throw { code: "notAvailable", message: "The native Harness bindings are not connected in this build." };
+function harnessErrorCode(error: unknown): string {
+  if (typeof error !== "object" || error === null || !("kind" in error)) return "internal";
+  const kind = (error as { kind: unknown }).kind;
+  if (kind === "harness") {
+    const cause = (error as { error?: unknown }).error;
+    if (typeof cause === "object" && cause !== null && "kind" in cause) {
+      const causeKind = (cause as { kind: unknown }).kind;
+      if (typeof causeKind === "string") return causeKind;
+    }
+    return "internal";
+  }
+  if (kind === "harnessUnavailable") return "unavailable";
+  if (kind === "harnessNotLinked") return "unauthorized";
+  if (kind === "harnessNotSetUp") return "notAvailable";
+  return "internal";
 }
 
-// Placeholder until the integrator wires the generated Tauri bindings; the
-// implementation lives here so no screen touches the native layer directly.
+// Screens consume ErrorBody codes, so every native harness failure is mapped once here.
+async function callHarness<T>(
+  command: () => Promise<{ status: "ok"; data: T } | { status: "error"; error: unknown }>,
+): Promise<T> {
+  const result = await command();
+  if (result.status === "error") throw { code: harnessErrorCode(result.error), message: "" };
+  return result.data;
+}
+
 export const nativeHarnessData: HarnessData = {
-  listRuns: async () => notAvailable(),
-  createRun: async () => notAvailable(),
-  getRun: async () => notAvailable(),
-  subscribe: async () => notAvailable(),
-  postMessage: async () => notAvailable(),
-  stopRun: async () => notAvailable(),
-  respondApproval: async () => notAvailable(),
+  listRuns: async () => (await callHarness(commands.harnessListRuns)).runs,
+  createRun: (projectId, text, idempotencyKey) =>
+    callHarness(() => commands.harnessCreateRun(projectId, text, idempotencyKey)),
+  getRun: (runId) => callHarness(() => commands.harnessGetRun(runId)),
+  subscribe: async (runId, lastEventId, onItem) => {
+    const channel = new Channel<HarnessStreamItem_Deserialize>();
+    let open = true;
+    channel.onmessage = (raw) => {
+      // The harness sends the serialized wire phase, so the deserialize-side optional
+      // fields are always present in channel payloads.
+      const item = raw as HarnessStreamItem_Serialize;
+      if (!open) return;
+      if (item.type === "event") onItem({ type: "events", events: [item.event] });
+      else if (item.type === "snapshot") onItem({ type: "snapshot", run: item.run, events: item.events });
+      else open = false;
+    };
+    const subscriptionId = await callHarness(() =>
+      commands.harnessSubscribe(runId, lastEventId, channel),
+    );
+    return () => {
+      if (!open) return;
+      open = false;
+      void commands.harnessUnsubscribe(subscriptionId);
+    };
+  },
+  postMessage: (runId, request) =>
+    callHarness(() => commands.harnessPostMessage(runId, request.text, request.idempotencyKey)),
+  stopRun: (runId, request) =>
+    callHarness(() => commands.harnessStopRun(runId, request.idempotencyKey)),
+  respondApproval: (approvalId, request) =>
+    callHarness(() =>
+      commands.harnessRespondApproval(approvalId, request.decision, request.idempotencyKey),
+    ),
 };
