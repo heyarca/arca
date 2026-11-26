@@ -1,0 +1,1069 @@
+use arca_harness_api::{
+    ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
+    ApprovalSummary, Authenticator, CreateRunRequest, EventCommitted, EventsPage, HarnessError,
+    HarnessService, IdempotencyKey, PostMessageRequest, ProjectId, RUN_LIST_LIMIT,
+    RUN_TITLE_MAX_CHARS, RunEvent, RunEventKind, RunId, RunList, RunListItem, RunState, RunSummary,
+    StopRunRequest, ThreadId, UserId,
+};
+use arca_harness_http::router;
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::Body;
+use http_body_util::BodyExt;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{broadcast, watch};
+use tower::ServiceExt;
+
+const NOW: &str = "2026-11-27T00:00:00Z";
+
+#[derive(Clone)]
+struct MockAuth;
+
+#[async_trait]
+impl Authenticator for MockAuth {
+    async fn authenticate(&self, bearer_token: &str) -> Result<UserId, HarnessError> {
+        if bearer_token == "good" {
+            Ok(UserId("u1".into()))
+        } else {
+            Err(HarnessError::Unauthorized)
+        }
+    }
+}
+
+struct RunRecord {
+    summary: RunSummary,
+    events: Vec<RunEvent>,
+    created_seq: u64,
+}
+
+#[derive(Default)]
+struct State {
+    runs: HashMap<RunId, RunRecord>,
+    approvals: HashMap<ApprovalId, ApprovalSummary>,
+    idempotency: HashMap<(UserId, IdempotencyKey), (String, RunId)>,
+    next_run: u64,
+}
+
+struct MockService {
+    state: Mutex<State>,
+    tx: broadcast::Sender<EventCommitted>,
+    gate_tx: watch::Sender<bool>,
+    gate_rx: watch::Receiver<bool>,
+    gate_enabled: AtomicBool,
+    park_gate: AtomicBool,
+    get_run_count: watch::Sender<usize>,
+    get_run_rx: watch::Receiver<usize>,
+    hold_enabled: AtomicBool,
+    hold_armed_tx: watch::Sender<bool>,
+    hold_armed_rx: watch::Receiver<bool>,
+    hold_release_tx: watch::Sender<bool>,
+    hold_release_rx: watch::Receiver<bool>,
+    after_calls: Mutex<Vec<Option<u64>>>,
+}
+
+impl MockService {
+    fn new(capacity: usize) -> Self {
+        let (tx, _) = broadcast::channel(capacity);
+        let (gate_tx, gate_rx) = watch::channel(false);
+        let (get_run_count, get_run_rx) = watch::channel(0usize);
+        let (hold_armed_tx, hold_armed_rx) = watch::channel(false);
+        let (hold_release_tx, hold_release_rx) = watch::channel(false);
+        Self {
+            state: Mutex::new(State::default()),
+            tx,
+            gate_tx,
+            gate_rx,
+            gate_enabled: AtomicBool::new(false),
+            park_gate: AtomicBool::new(false),
+            get_run_count,
+            get_run_rx,
+            hold_enabled: AtomicBool::new(false),
+            hold_armed_tx,
+            hold_armed_rx,
+            hold_release_tx,
+            hold_release_rx,
+            after_calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Commits wait until the stream under test has read its initial page.
+    fn with_gate(self) -> Self {
+        self.gate_enabled.store(true, Ordering::SeqCst);
+        self
+    }
+
+    /// Commits wait until the stream under task has parked after its first terminal check.
+    fn with_park_gate(self) -> Self {
+        self.park_gate.store(true, Ordering::SeqCst);
+        self
+    }
+
+    /// The first events_after call builds its page, then blocks until release_hold. A commit
+    /// made while it is blocked lands in the subscribe-to-read window of the stream.
+    fn with_hold(self) -> Self {
+        self.hold_enabled.store(true, Ordering::SeqCst);
+        self
+    }
+
+    async fn wait_hold_armed(&self) {
+        let mut armed = self.hold_armed_rx.clone();
+        armed.wait_for(|armed| *armed).await.unwrap();
+    }
+
+    fn release_hold(&self) {
+        self.hold_release_tx.send_replace(true);
+    }
+
+    fn seed_run(&self, run_id: &str, event_count: u64) {
+        let mut state = self.state.lock().unwrap();
+        state.next_run += 1;
+        let created_seq = state.next_run;
+        let run_id = RunId(run_id.to_string());
+        let summary = RunSummary {
+            run_id: run_id.clone(),
+            project_id: ProjectId("p1".into()),
+            thread_id: Some(ThreadId("t1".into())),
+            state: RunState::Accepted,
+            last_event_sequence: 0,
+            created_at: NOW.into(),
+            updated_at: NOW.into(),
+        };
+        let mut record = RunRecord {
+            summary,
+            events: Vec::new(),
+            created_seq,
+        };
+        for _ in 0..event_count {
+            push_event(
+                &mut record,
+                RunEventKind::UserMessage {
+                    text: "seed".into(),
+                },
+            );
+        }
+        state.runs.insert(run_id, record);
+    }
+
+    fn seed_terminal_run(&self, run_id: &str, event_count: u64) {
+        self.seed_run(run_id, event_count);
+        let mut state = self.state.lock().unwrap();
+        let record = state.runs.get_mut(&RunId(run_id.to_string())).unwrap();
+        push_event(
+            record,
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        );
+        record.summary.state = RunState::Succeeded;
+    }
+
+    fn seed_approval(&self, approval_id: &str, run_id: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.approvals.insert(
+            ApprovalId(approval_id.to_string()),
+            ApprovalSummary {
+                approval_id: ApprovalId(approval_id.to_string()),
+                run_id: RunId(run_id.to_string()),
+                state: ApprovalState::Pending,
+                action: ApprovalAction::GitPush {
+                    remote: "origin".into(),
+                    branch: "main".into(),
+                    commit: "9c0c8438".into(),
+                },
+                expires_at: NOW.into(),
+            },
+        );
+    }
+
+    async fn commit(&self, run_id: &str, kind: RunEventKind) {
+        if self.gate_enabled.load(Ordering::SeqCst) {
+            let mut gate = self.gate_rx.clone();
+            gate.wait_for(|open| *open).await.unwrap();
+        }
+        if self.park_gate.load(Ordering::SeqCst) {
+            let mut parked = self.get_run_rx.clone();
+            parked.wait_for(|count| *count >= 1).await.unwrap();
+        }
+        let mut state = self.state.lock().unwrap();
+        let record = state.runs.get_mut(&RunId(run_id.to_string())).unwrap();
+        push_event(record, kind);
+        let sequence = record.summary.last_event_sequence;
+        drop(state);
+        self.tx
+            .send(EventCommitted {
+                run_id: RunId(run_id.to_string()),
+                sequence,
+            })
+            .unwrap();
+    }
+
+    fn after_calls(&self) -> Vec<Option<u64>> {
+        self.after_calls.lock().unwrap().clone()
+    }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_owned()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
+}
+
+fn push_event(record: &mut RunRecord, kind: RunEventKind) {
+    let sequence = record.summary.last_event_sequence + 1;
+    if let RunEventKind::StateChanged { to, .. } = &kind {
+        record.summary.state = *to;
+        record.summary.updated_at = NOW.into();
+    }
+    record.summary.last_event_sequence = sequence;
+    record.events.push(RunEvent {
+        sequence,
+        run_id: record.summary.run_id.clone(),
+        at: NOW.into(),
+        kind,
+    });
+}
+
+#[async_trait]
+impl HarnessService for MockService {
+    async fn create_run(
+        &self,
+        user: &UserId,
+        request: CreateRunRequest,
+    ) -> Result<(RunSummary, bool), HarnessError> {
+        let body = serde_json::to_string(&request).unwrap();
+        let mut state = self.state.lock().unwrap();
+        let key = (user.clone(), request.idempotency_key.clone());
+        if let Some((known_body, run_id)) = state.idempotency.get(&key) {
+            if *known_body != body {
+                return Err(HarnessError::IdempotencyConflict);
+            }
+            let summary = state.runs[run_id].summary.clone();
+            return Ok((summary, false));
+        }
+        state.next_run += 1;
+        let run_id = RunId(format!("run-{}", state.next_run));
+        let summary = RunSummary {
+            run_id: run_id.clone(),
+            project_id: request.project_id,
+            thread_id: None,
+            state: RunState::Accepted,
+            last_event_sequence: 0,
+            created_at: NOW.into(),
+            updated_at: NOW.into(),
+        };
+        let created_seq = state.next_run;
+        state.runs.insert(
+            run_id.clone(),
+            RunRecord {
+                summary: summary.clone(),
+                events: Vec::new(),
+                created_seq,
+            },
+        );
+        state.idempotency.insert(key, (body, run_id.clone()));
+        Ok((summary, true))
+    }
+
+    async fn list_runs(&self, _user: &UserId) -> Result<RunList, HarnessError> {
+        let state = self.state.lock().unwrap();
+        let mut rows: Vec<&RunRecord> = state.runs.values().collect();
+        rows.sort_by_key(|record| std::cmp::Reverse(record.created_seq));
+        rows.truncate(RUN_LIST_LIMIT);
+        let runs = rows
+            .iter()
+            .map(|record| RunListItem {
+                run: record.summary.clone(),
+                title: record.events.iter().find_map(|event| match &event.kind {
+                    RunEventKind::UserMessage { text } => {
+                        Some(truncate_chars(text, RUN_TITLE_MAX_CHARS))
+                    }
+                    _ => None,
+                }),
+            })
+            .collect();
+        Ok(RunList { runs })
+    }
+
+    async fn get_run(&self, _user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError> {
+        self.get_run_count.send_modify(|count| *count += 1);
+        let state = self.state.lock().unwrap();
+        state
+            .runs
+            .get(run_id)
+            .map(|record| record.summary.clone())
+            .ok_or(HarnessError::NotFound)
+    }
+
+    async fn events_after(
+        &self,
+        _user: &UserId,
+        run_id: &RunId,
+        after: Option<u64>,
+    ) -> Result<EventsPage, HarnessError> {
+        self.after_calls.lock().unwrap().push(after);
+        self.gate_tx.send_replace(true);
+        let page = {
+            let state = self.state.lock().unwrap();
+            let record = state.runs.get(run_id).ok_or(HarnessError::NotFound)?;
+            if after.is_some_and(|cursor| cursor > record.summary.last_event_sequence) {
+                EventsPage::Snapshot {
+                    run: record.summary.clone(),
+                    events: record.events.clone(),
+                }
+            } else {
+                let events = record
+                    .events
+                    .iter()
+                    .filter(|event| after.is_none_or(|cursor| event.sequence > cursor))
+                    .cloned()
+                    .collect();
+                EventsPage::Events { events }
+            }
+        };
+        if self.hold_enabled.load(Ordering::SeqCst) {
+            self.hold_armed_tx.send_replace(true);
+            let mut release = self.hold_release_rx.clone();
+            release.wait_for(|released| *released).await.unwrap();
+        }
+        Ok(page)
+    }
+
+    async fn post_message(
+        &self,
+        _user: &UserId,
+        run_id: &RunId,
+        request: PostMessageRequest,
+    ) -> Result<RunSummary, HarnessError> {
+        let mut state = self.state.lock().unwrap();
+        let record = state.runs.get_mut(run_id).ok_or(HarnessError::NotFound)?;
+        push_event(record, RunEventKind::UserMessage { text: request.text });
+        Ok(record.summary.clone())
+    }
+
+    async fn stop_run(
+        &self,
+        _user: &UserId,
+        run_id: &RunId,
+        _request: StopRunRequest,
+    ) -> Result<RunSummary, HarnessError> {
+        let mut state = self.state.lock().unwrap();
+        let record = state.runs.get_mut(run_id).ok_or(HarnessError::NotFound)?;
+        let from = record.summary.state;
+        push_event(
+            record,
+            RunEventKind::StateChanged {
+                from,
+                to: RunState::Stopped,
+            },
+        );
+        Ok(record.summary.clone())
+    }
+
+    async fn respond_approval(
+        &self,
+        _user: &UserId,
+        approval_id: &ApprovalId,
+        request: ApprovalRespondRequest,
+    ) -> Result<ApprovalSummary, HarnessError> {
+        let mut state = self.state.lock().unwrap();
+        let approval = state
+            .approvals
+            .get_mut(approval_id)
+            .ok_or(HarnessError::NotFound)?;
+        if request.decision == ApprovalDecision::Approve {
+            approval.state = ApprovalState::Approved;
+        } else {
+            approval.state = ApprovalState::Rejected;
+        }
+        Ok(approval.clone())
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<EventCommitted> {
+        self.tx.subscribe()
+    }
+}
+
+fn app(service: &Arc<MockService>) -> Router {
+    router(
+        service.clone() as Arc<dyn HarnessService>,
+        Arc::new(MockAuth),
+    )
+}
+
+fn post_json(uri: &str, body: Value) -> axum::http::Request<Body> {
+    axum::http::Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn get_request(uri: &str) -> axum::http::Request<Body> {
+    axum::http::Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+async fn body_text(response: axum::response::Response) -> String {
+    let bytes = tokio::time::timeout(Duration::from_secs(5), response.into_body().collect())
+        .await
+        .expect("body did not complete within 5s")
+        .expect("body collect failed")
+        .to_bytes();
+    String::from_utf8(bytes.to_vec()).expect("body was not UTF-8")
+}
+
+async fn body_json<T: DeserializeOwned>(response: axum::response::Response) -> T {
+    let text = body_text(response).await;
+    serde_json::from_str(&text).expect("body was not the expected JSON shape")
+}
+
+fn create_body(idempotency_key: &str, text: &str) -> Value {
+    json!({ "projectId": "p1", "text": text, "idempotencyKey": idempotency_key })
+}
+
+// ---------- plain HTTP routes ----------
+
+#[tokio::test]
+async fn create_run_returns_201_then_200() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let body = create_body("k1", "hi");
+    let response = app
+        .clone()
+        .oneshot(authorized(post_json("/v3/runs", body.clone()), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    let summary: Value = body_json(response).await;
+    assert_eq!(summary["runId"], "run-1");
+    assert_eq!(summary["state"], "accepted");
+    assert_eq!(summary["projectId"], "p1");
+
+    let response = app
+        .oneshot(authorized(post_json("/v3/runs", body), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let summary: Value = body_json(response).await;
+    assert_eq!(summary["runId"], "run-1");
+}
+
+#[tokio::test]
+async fn idempotency_conflict_maps_to_409() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let first = authorized(post_json("/v3/runs", create_body("k1", "hi")), "good");
+    app.clone().oneshot(first).await.unwrap();
+    let repeat = authorized(
+        post_json("/v3/runs", create_body("k1", "different text")),
+        "good",
+    );
+    let response = app.oneshot(repeat).await.unwrap();
+    assert_eq!(response.status(), 409);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "idempotencyConflict");
+}
+
+fn authorized(mut request: axum::http::Request<Body>, token: &str) -> axum::http::Request<Body> {
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn auth_failures_map_to_401() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+
+    let no_header = get_request("/v3/runs/run-1");
+    let response = app.clone().oneshot(no_header).await.unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+
+    let wrong_token = authorized(get_request("/v3/runs/run-1"), "bad");
+    let response = app.clone().oneshot(wrong_token).await.unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+
+    let malformed = axum::http::Request::builder()
+        .method("GET")
+        .uri("/v3/runs/run-1")
+        .header("authorization", "Token good")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(malformed).await.unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+}
+
+#[tokio::test]
+async fn unknown_run_maps_to_404() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let response = app
+        .clone()
+        .oneshot(authorized(get_request("/v3/runs/run-9"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "notFound");
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs/run-9/events"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "notFound");
+}
+
+#[tokio::test]
+async fn oversized_body_maps_to_413() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let large = format!(
+        "{{\"projectId\":\"p1\",\"text\":\"{}\",\"idempotencyKey\":\"k1\"}}",
+        "x".repeat(70_000)
+    );
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v3/runs")
+        .header("content-type", "application/json")
+        .header("authorization", "Bearer good")
+        .body(Body::from(large))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 413);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "payloadTooLarge");
+}
+
+#[tokio::test]
+async fn invalid_json_and_wrong_content_type_map_to_400() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v3/runs")
+        .header("content-type", "application/json")
+        .header("authorization", "Bearer good")
+        .body(Body::from("{not json"))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 400);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "badRequest");
+
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v3/runs")
+        .header("content-type", "text/plain")
+        .header("authorization", "Bearer good")
+        .body(Body::from(create_body("k1", "hi").to_string()))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 400);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "badRequest");
+}
+
+#[tokio::test]
+async fn post_message_and_stop_run_return_summaries() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    app.clone()
+        .oneshot(authorized(
+            post_json("/v3/runs", create_body("k1", "hi")),
+            "good",
+        ))
+        .await
+        .unwrap();
+
+    let message = post_json(
+        "/v3/runs/run-1/messages",
+        json!({ "text": "go", "idempotencyKey": "m1" }),
+    );
+    let request = authorized(message, "good");
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let summary: Value = body_json(response).await;
+    assert_eq!(summary["runId"], "run-1");
+    assert_eq!(summary["lastEventSequence"], 1);
+
+    let stop = post_json("/v3/runs/run-1/stop", json!({ "idempotencyKey": "s1" }));
+    let response = app.oneshot(authorized(stop, "good")).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let summary: Value = body_json(response).await;
+    assert_eq!(summary["state"], "stopped");
+}
+
+#[tokio::test]
+async fn respond_approval_returns_summary() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_approval("a-1", "run-1");
+    let app = app(&service);
+    let respond = post_json(
+        "/v3/approvals/a-1/respond",
+        json!({ "decision": "approve", "idempotencyKey": "r1" }),
+    );
+    let response = app.oneshot(authorized(respond, "good")).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let summary: Value = body_json(response).await;
+    assert_eq!(summary["approvalId"], "a-1");
+    assert_eq!(summary["state"], "approved");
+}
+
+// ---------- SSE ----------
+
+#[derive(Debug)]
+struct SseItem {
+    id: Option<u64>,
+    event: Option<String>,
+    data: String,
+}
+
+fn parse_sse(text: &str) -> Vec<SseItem> {
+    text.split("\n\n")
+        .filter_map(|block| {
+            let mut item = SseItem {
+                id: None,
+                event: None,
+                data: String::new(),
+            };
+            for line in block.lines() {
+                if let Some(rest) = line.strip_prefix("id:") {
+                    item.id = rest.trim_start().parse::<u64>().ok();
+                } else if let Some(rest) = line.strip_prefix("event:") {
+                    item.event = Some(rest.trim_start().to_string());
+                } else if let Some(rest) = line.strip_prefix("data:") {
+                    if !item.data.is_empty() {
+                        item.data.push('\n');
+                    }
+                    item.data.push_str(rest.trim_start());
+                }
+            }
+            (item.id.is_some() || item.event.is_some() || !item.data.is_empty()).then_some(item)
+        })
+        .collect()
+}
+
+fn events_request(uri: &str, last_event_id: Option<u64>) -> axum::http::Request<Body> {
+    let mut builder = axum::http::Request::builder().method("GET").uri(uri);
+    if let Some(sequence) = last_event_id {
+        builder = builder.header("last-event-id", sequence.to_string());
+    }
+    builder
+        .header("authorization", "Bearer good")
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sse_initial_events_carry_ids_and_run_event_names() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 2);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    assert!(
+        items
+            .iter()
+            .all(|item| item.event.as_deref() == Some("run-event"))
+    );
+    for (index, item) in items.iter().enumerate() {
+        let payload: Value = serde_json::from_str(&item.data).unwrap();
+        assert_eq!(payload["sequence"], index as u64 + 1);
+        assert_eq!(payload["runId"], "run-1");
+        let expected_kind = if index < 2 {
+            "userMessage"
+        } else {
+            "stateChanged"
+        };
+        assert_eq!(payload["kind"]["type"], expected_kind);
+    }
+}
+
+#[tokio::test]
+async fn sse_resumes_from_last_event_id_header() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 3);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", Some(1)))
+        .await
+        .unwrap();
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(2), Some(3), Some(4)]
+    );
+}
+
+#[tokio::test]
+async fn sse_after_query_and_header_precedence() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 3);
+    let app = app(&service);
+
+    let response = app
+        .clone()
+        .oneshot(events_request("/v3/runs/run-1/events?after=1", None))
+        .await
+        .unwrap();
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(2), Some(3), Some(4)]
+    );
+
+    let response = app
+        .clone()
+        .oneshot(events_request("/v3/runs/run-1/events?after=0", None))
+        .await
+        .unwrap();
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3), Some(4)]
+    );
+
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events?after=0", Some(1)))
+        .await
+        .unwrap();
+    let items = parse_sse(&body_text(response).await);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(2), Some(3), Some(4)]
+    );
+}
+
+#[tokio::test]
+async fn sse_snapshot_when_cursor_is_beyond_the_run() {
+    let service = Arc::new(MockService::with_gate(MockService::new(16)));
+    service.seed_run("run-1", 2);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events?after=999", None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let collector = tokio::spawn(body_text(response));
+    service
+        .commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+    let items = parse_sse(
+        &tokio::time::timeout(Duration::from_secs(5), collector)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+
+    assert_eq!(items[0].id, None);
+    assert_eq!(items[0].event.as_deref(), Some("snapshot"));
+    let snapshot: Value = serde_json::from_str(&items[0].data).unwrap();
+    assert_eq!(snapshot["run"]["runId"], "run-1");
+    assert_eq!(snapshot["run"]["state"], "accepted");
+    assert_eq!(snapshot["events"].as_array().unwrap().len(), 2);
+    assert_eq!(items[1].id, Some(3));
+    assert_eq!(items[1].event.as_deref(), Some("run-event"));
+    assert_eq!(items.len(), 2);
+    assert_eq!(service.after_calls(), vec![Some(999), Some(2)]);
+}
+
+#[tokio::test]
+async fn sse_delivers_live_events_after_commit_notifications() {
+    let service = Arc::new(MockService::with_gate(MockService::new(16)));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    let collector = tokio::spawn(body_text(response));
+
+    service
+        .commit(
+            "run-1",
+            RunEventKind::UserMessage {
+                text: "second".into(),
+            },
+        )
+        .await;
+    service
+        .commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+
+    let text = tokio::time::timeout(Duration::from_secs(5), collector)
+        .await
+        .unwrap()
+        .unwrap();
+    let items = parse_sse(&text);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    let second: Value = serde_json::from_str(&items[1].data).unwrap();
+    assert_eq!(second["kind"]["type"], "userMessage");
+    assert_eq!(second["kind"]["text"], "second");
+    let calls = service.after_calls();
+    assert_eq!(calls.first(), Some(&None));
+    assert!(
+        calls.len() >= 2,
+        "a flush driven by commit notifications must run: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn sse_recovers_from_lagged_broadcast() {
+    let service = Arc::new(MockService::with_park_gate(MockService::new(1)));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    let collector = tokio::spawn(body_text(response));
+
+    for _ in 0..4 {
+        service
+            .commit(
+                "run-1",
+                RunEventKind::UserMessage {
+                    text: "burst".into(),
+                },
+            )
+            .await;
+    }
+    service
+        .commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+
+    let text = tokio::time::timeout(Duration::from_secs(5), collector)
+        .await
+        .unwrap()
+        .unwrap();
+    let items = parse_sse(&text);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3), Some(4), Some(5), Some(6)]
+    );
+    assert_eq!(service.after_calls(), vec![None, Some(1)]);
+}
+
+#[tokio::test]
+async fn sse_ends_once_the_run_is_terminal() {
+    let service = Arc::new(MockService::new(16));
+    service.seed_terminal_run("run-1", 2);
+    let app = app(&service);
+    let response = app
+        .oneshot(events_request("/v3/runs/run-1/events", None))
+        .await
+        .unwrap();
+    let text = body_text(response).await;
+    let items = parse_sse(&text);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    let last: Value = serde_json::from_str(&items[2].data).unwrap();
+    assert_eq!(last["kind"]["type"], "stateChanged");
+    assert_eq!(last["kind"]["to"], "succeeded");
+}
+
+// ---------- loopback policy ----------
+
+#[test]
+fn ensure_loopback_refuses_non_loopback_addresses() {
+    let err = arca_harness_http::ensure_loopback("0.0.0.0:8080".parse().unwrap()).unwrap_err();
+    assert_eq!(err.addr, "0.0.0.0:8080".parse().unwrap());
+    assert!(arca_harness_http::ensure_loopback("192.168.1.5:8080".parse().unwrap()).is_err());
+}
+
+#[test]
+fn ensure_loopback_accepts_loopback_addresses() {
+    assert!(arca_harness_http::ensure_loopback("127.0.0.1:8080".parse().unwrap()).is_ok());
+    assert!(arca_harness_http::ensure_loopback("[::1]:8080".parse().unwrap()).is_ok());
+}
+
+// ---------- run list ----------
+
+#[tokio::test]
+async fn list_runs_returns_newest_first_with_titles() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let first = authorized(post_json("/v3/runs", create_body("k1", "hi")), "good");
+    app.clone().oneshot(first).await.unwrap();
+    let second = authorized(post_json("/v3/runs", create_body("k2", "again")), "good");
+    app.clone().oneshot(second).await.unwrap();
+    let message = authorized(
+        post_json(
+            "/v3/runs/run-1/messages",
+            json!({ "text": "first message", "idempotencyKey": "m1" }),
+        ),
+        "good",
+    );
+    app.clone().oneshot(message).await.unwrap();
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let list: Value = body_json(response).await;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0]["run"]["runId"], "run-2");
+    assert_eq!(runs[0]["run"]["state"], "accepted");
+    assert!(runs[0]["title"].is_null());
+    assert_eq!(runs[1]["run"]["runId"], "run-1");
+    assert_eq!(runs[1]["title"], "first message");
+}
+
+#[tokio::test]
+async fn list_runs_truncates_long_titles() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let create = authorized(post_json("/v3/runs", create_body("k1", "hi")), "good");
+    app.clone().oneshot(create).await.unwrap();
+    let long = "a".repeat(RUN_TITLE_MAX_CHARS + 10);
+    let message = authorized(
+        post_json(
+            "/v3/runs/run-1/messages",
+            json!({ "text": long, "idempotencyKey": "m1" }),
+        ),
+        "good",
+    );
+    app.clone().oneshot(message).await.unwrap();
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "good"))
+        .await
+        .unwrap();
+    let list: Value = body_json(response).await;
+    let title = list["runs"][0]["title"].as_str().unwrap();
+    assert_eq!(title.chars().count(), RUN_TITLE_MAX_CHARS);
+}
+
+#[tokio::test]
+async fn list_runs_caps_at_the_contract_limit() {
+    let service = Arc::new(MockService::new(16));
+    for index in 0..=RUN_LIST_LIMIT {
+        service.seed_run(&format!("r-{index}"), 0);
+    }
+    let app = app(&service);
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "good"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let list: Value = body_json(response).await;
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), RUN_LIST_LIMIT);
+    assert_eq!(runs[0]["run"]["runId"], format!("r-{}", RUN_LIST_LIMIT));
+    assert_eq!(runs.last().unwrap()["run"]["runId"], "r-1");
+    assert!(runs.iter().all(|row| row["run"]["runId"] != "r-0"));
+}
+
+#[tokio::test]
+async fn list_runs_requires_auth() {
+    let service = Arc::new(MockService::new(16));
+    let app = app(&service);
+    let response = app.clone().oneshot(get_request("/v3/runs")).await.unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+
+    let response = app
+        .oneshot(authorized(get_request("/v3/runs"), "bad"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+    let error: Value = body_json(response).await;
+    assert_eq!(error["code"], "unauthorized");
+}
+
+// ---------- subscribe-before-read window ----------
+
+#[tokio::test]
+async fn sse_delivers_event_committed_during_the_initial_read() {
+    let service = Arc::new(MockService::with_hold(MockService::new(16)));
+    service.seed_run("run-1", 1);
+    let app = app(&service);
+
+    let response_task = tokio::spawn(app.oneshot(events_request("/v3/runs/run-1/events", None)));
+    service.wait_hold_armed().await;
+    service
+        .commit(
+            "run-1",
+            RunEventKind::StateChanged {
+                from: RunState::Accepted,
+                to: RunState::Succeeded,
+            },
+        )
+        .await;
+    service.release_hold();
+
+    let response = tokio::time::timeout(Duration::from_secs(5), response_task)
+        .await
+        .expect("handler did not finish within 5s")
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let text = body_text(response).await;
+    let items = parse_sse(&text);
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2)]
+    );
+    let second: Value = serde_json::from_str(&items[1].data).unwrap();
+    assert_eq!(second["kind"]["type"], "stateChanged");
+    assert_eq!(second["kind"]["to"], "succeeded");
+    assert_eq!(service.after_calls(), vec![None, Some(1)]);
+}
