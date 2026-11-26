@@ -128,6 +128,7 @@ dependencies = [
 name = "arca-audio"
 version = "0.1.0"
 dependencies = [
+ "arca-core",
  "block2",
  "cap-fs-ext",
  "cap-std",
@@ -139,14 +140,21 @@ dependencies = [
  "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-foundation",
+ "serde",
+ "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]
 name = "arca-core"
 version = "0.1.0"
 dependencies = [
+ "arca-harness-api",
  "async-trait",
+ "futures-util",
  "http",
  "keyring",
  "reqwest",
@@ -252,6 +260,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "arca-hashline"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "unicode-general-category",
 ]
 
 [[package]]

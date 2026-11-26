@@ -1,0 +1,52 @@
+import { useState } from "react";
+import { Composer } from "../../components/Composer";
+import { asErrorBody, newIdempotencyKey } from "../../data/harness";
+import type { HarnessData, RunSummary } from "../../data/harness";
+import type { StringKey } from "../../strings/catalog";
+import { useLanguage } from "../../strings/language";
+import { errorKey } from "../../components/runs/labels";
+
+export function NewRunForm({ data, onCreated }: {
+  data: HarnessData;
+  onCreated: (run: RunSummary, text: string) => void;
+}) {
+  const { t } = useLanguage();
+  const [project, setProject] = useState("");
+  const [missingProject, setMissingProject] = useState(false);
+  const [error, setError] = useState<StringKey | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function send(text: string) {
+    const projectId = project.trim();
+    if (!projectId) {
+      setMissingProject(true);
+      return;
+    }
+    setMissingProject(false);
+    setError(null);
+    setBusy(true);
+    try {
+      onCreated(await data.createRun(projectId, text, newIdempotencyKey()), text);
+    } catch (cause) {
+      setError(errorKey(asErrorBody(cause).code));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card new-run">
+      <h2>{t("newRun")}</h2>
+      <label className="project-field">
+        <span>{t("project")}</span>
+        <input type="text" value={project} placeholder={t("projectPlaceholder")}
+          onChange={(event) => { setProject(event.target.value); setMissingProject(false); }} />
+      </label>
+      {missingProject && <p role="alert">{t("projectRequired")}</p>}
+      {error && <p role="alert">{t(error)}</p>}
+      <fieldset className="composer-locked" disabled={busy}>
+        <Composer onSend={send} />
+      </fieldset>
+    </div>
+  );
+}
