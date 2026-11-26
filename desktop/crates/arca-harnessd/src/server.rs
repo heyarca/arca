@@ -54,6 +54,7 @@ pub async fn serve_with(
         policy,
     )
     .await?;
+    core.spawn_delivery_worker();
     serve_core(listener, core, authenticator).await
 }
 

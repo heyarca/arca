@@ -11,16 +11,16 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use arca_harness_api::{
-    ApprovalAction, ApprovalId, ApprovalState, ApprovalSummary, EventsPage, HarnessError,
-    IdempotencyKey, ProjectId, RUN_LIST_LIMIT, RUN_TITLE_MAX_CHARS, RunEvent, RunEventKind, RunId,
-    RunListItem, RunState, RunSummary, ThreadId, UserId,
+    ApprovalAction, ApprovalDecision, ApprovalId, ApprovalState, ApprovalSummary, EventsPage,
+    HarnessError, IdempotencyKey, ProjectId, RUN_LIST_LIMIT, RUN_TITLE_MAX_CHARS, RunEvent,
+    RunEventKind, RunId, RunListItem, RunState, RunSummary, ThreadId, UserId,
 };
 
 use crate::clock;
 use crate::orchestrator::SourcePosition;
 use crate::policy::AuthorizedProject;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS runs (
@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS approvals (
     action_json TEXT NOT NULL,
     action_hash TEXT NOT NULL,
     expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outbox (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    outbox_seq INTEGER NOT NULL,
+    domain TEXT NOT NULL,
+    command_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, outbox_seq)
 );
 
 CREATE INDEX IF NOT EXISTS idx_intake_run ON intake(run_id);
@@ -155,17 +165,50 @@ pub struct StoreMutation {
     pub events: Vec<RunEvent>,
 }
 
-#[derive(Debug, Clone)]
-pub struct DispatchInfo {
-    pub t3_command_id: String,
-    pub text: String,
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum StoredApprovalResponse {
     Summary(ApprovalSummary),
+    /// The claim reserved this key; the executor outcome finalizes it.
+    Reserved(ApprovalSummary),
     Expired,
+}
+
+/// One keyed outbound intent written with the mutation that caused it and delivered by the
+/// worker in per-run order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(crate) enum OutboxPayload {
+    Dispatch { text: String },
+    Message { thread_id: ThreadId, text: String },
+    Stop { thread_id: ThreadId },
+    ResolveApproval { approval: ApprovalSummary },
+}
+
+impl OutboxPayload {
+    fn domain(&self) -> &'static str {
+        match self {
+            Self::Dispatch { .. } => "dispatch",
+            Self::Message { .. } => "message",
+            Self::Stop { .. } => "stop",
+            Self::ResolveApproval { .. } => "approval-resolution",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct OutboxIntent {
+    pub run_id: RunId,
+    pub outbox_seq: i64,
+    pub command_id: String,
+    pub payload: OutboxPayload,
+}
+
+/// What to record when an intent's receipt arrives (or the orchestrator rejects it).
+pub(crate) enum OutboxCompletion {
+    Receipt,
+    DispatchReceipt { thread_id: ThreadId },
+    DispatchRejected { message: String },
 }
 
 pub(crate) struct NewRun<'a> {
@@ -178,6 +221,7 @@ pub(crate) struct NewRun<'a> {
     pub body_hash: &'a str,
     pub run_id: &'a RunId,
     pub t3_command_id: &'a str,
+    pub dispatch_command_id: &'a str,
     pub now: &'a str,
 }
 
@@ -189,6 +233,27 @@ pub(crate) enum RunOutcome {
     Applied(StoreMutation),
 }
 
+pub(crate) struct MessageRequest<'a> {
+    pub user: &'a UserId,
+    pub run_id: &'a RunId,
+    pub key: &'a IdempotencyKey,
+    pub body_hash: &'a str,
+    pub command_id: &'a str,
+    pub text: &'a str,
+    pub now: &'a str,
+}
+
+pub(crate) struct ApprovalClaimRequest<'a> {
+    pub user: &'a UserId,
+    pub approval_id: &'a ApprovalId,
+    pub key: &'a IdempotencyKey,
+    pub body_hash: &'a str,
+    pub decision: ApprovalDecision,
+    pub resolution_command_id: &'a str,
+    pub now: OffsetDateTime,
+    pub now_str: &'a str,
+}
+
 pub(crate) enum CreateRunOutcome {
     Created(StoreMutation),
     Existing(RunSummary),
@@ -198,10 +263,7 @@ pub(crate) enum CreateRunOutcome {
 pub(crate) enum MessageOutcome {
     Stored(RunSummary),
     Conflict,
-    Appended {
-        mutation: StoreMutation,
-        thread_id: ThreadId,
-    },
+    Appended(StoreMutation),
 }
 
 pub(crate) enum StopLookup {
@@ -209,29 +271,37 @@ pub(crate) enum StopLookup {
     Conflict,
     Completed(RunSummary),
     AlreadyStopping(RunSummary),
-    NeedsStop {
-        state: RunState,
-        thread_id: ThreadId,
-    },
+    NeedsStop,
 }
 
-pub(crate) enum ApprovalLookup {
+pub(crate) enum ApprovalClaimOutcome {
     Stored(StoredApprovalResponse),
     Conflict,
     Consumed,
+    /// A fresh key arrived after the deadline had already passed.
     Expired,
-    Fresh,
+    /// The deadline crossed while the claim ran; the expiry and its events committed here.
+    ExpiredWithEvents(StoreMutation),
+    /// The run bars approvals: it is stopping or held for reconciliation.
+    RunClosed(RunState),
+    /// A reject, fully resolved inside the claim transaction.
+    Rejected {
+        approval: ApprovalSummary,
+        mutation: StoreMutation,
+    },
+    /// An approve: claim reserved, the executor runs next.
+    Claimed(Box<ClaimedApproval>),
+}
+
+pub(crate) struct ClaimedApproval {
+    pub approval: ApprovalSummary,
+    pub action_digest: String,
+    pub project: AuthorizedProject,
+    pub mutation: StoreMutation,
 }
 
 pub(crate) struct ApprovalResolution {
     pub approval: ApprovalSummary,
-    pub mutation: StoreMutation,
-}
-
-pub(crate) struct BeginExecution {
-    pub approval: ApprovalSummary,
-    pub action_digest: String,
-    pub project: AuthorizedProject,
     pub mutation: StoreMutation,
 }
 
@@ -368,6 +438,36 @@ fn read_request_tx(
     .map_err(db)
 }
 
+fn insert_outbox_tx(
+    tx: &Transaction<'_>,
+    run_id: &RunId,
+    command_id: &str,
+    payload: &OutboxPayload,
+    now: &str,
+) -> Result<(), HarnessError> {
+    let next_seq: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(outbox_seq), 0) + 1 FROM outbox WHERE run_id = ?1",
+            params![run_id.0],
+            |row| row.get(0),
+        )
+        .map_err(db)?;
+    tx.execute(
+        "INSERT INTO outbox (run_id, outbox_seq, domain, command_id, payload_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            run_id.0,
+            next_seq,
+            payload.domain(),
+            command_id,
+            serde_json::to_string(payload).map_err(json_error)?,
+            now,
+        ],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
 fn insert_request_tx(
     tx: &Transaction<'_>,
     user: &UserId,
@@ -461,6 +561,19 @@ impl Store {
                      PRAGMA user_version = 2;",
                 )
                 .map_err(db)?;
+                conn.execute_batch(&format!(
+                    "CREATE TABLE IF NOT EXISTS outbox (
+                        run_id TEXT NOT NULL REFERENCES runs(run_id),
+                        outbox_seq INTEGER NOT NULL,
+                        domain TEXT NOT NULL,
+                        command_id TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY (run_id, outbox_seq)
+                    );
+                     PRAGMA user_version = {SCHEMA_VERSION};"
+                ))
+                .map_err(db)?;
             }
             SCHEMA_VERSION => {}
             other => {
@@ -479,6 +592,145 @@ impl Store {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    /// The oldest undelivered intent of every run (head-of-line only), oldest first.
+    pub(crate) fn next_outbox_intents(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<OutboxIntent>, HarnessError> {
+        let conn = self.lock_conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT o.run_id, o.outbox_seq, o.command_id, o.payload_json
+             FROM outbox o
+             WHERE o.outbox_seq = (SELECT MIN(outbox_seq) FROM outbox WHERE run_id = o.run_id)
+             ORDER BY o.created_at ASC, o.run_id ASC
+             LIMIT ?1",
+            )
+            .map_err(db)?;
+        let rows = statement
+            .query_map(params![limit as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(db)?;
+        let mut intents = Vec::new();
+        for row in rows {
+            let (run_id, outbox_seq, command_id, payload_json) = row.map_err(db)?;
+            let payload: OutboxPayload = serde_json::from_str(&payload_json)
+                .map_err(|error| internal(format!("outbox payload does not decode: {error}")))?;
+            intents.push(OutboxIntent {
+                run_id: RunId(run_id),
+                outbox_seq,
+                command_id,
+                payload,
+            });
+        }
+        Ok(intents)
+    }
+
+    /// Records a receipt (or a rejection) for an intent and removes it from the outbox. The
+    /// dispatch side effects commit in the same transaction as the removal.
+    pub(crate) fn complete_outbox(
+        &self,
+        run_id: &RunId,
+        outbox_seq: i64,
+        completion: OutboxCompletion,
+        now: &str,
+    ) -> Result<StoreMutation, HarnessError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        let mut run = match read_run_tx(&tx, run_id)? {
+            Some(run) => run,
+            None => {
+                // The run row is gone; drop the orphaned intent.
+                tx.execute(
+                    "DELETE FROM outbox WHERE run_id = ?1 AND outbox_seq = ?2",
+                    params![run_id.0, outbox_seq],
+                )
+                .map_err(db)?;
+                tx.commit().map_err(db)?;
+                return Ok(StoreMutation {
+                    run: RunSummary {
+                        run_id: run_id.clone(),
+                        project_id: ProjectId(String::new()),
+                        thread_id: None,
+                        state: RunState::Failed,
+                        last_event_sequence: 0,
+                        created_at: now.to_owned(),
+                        updated_at: now.to_owned(),
+                    },
+                    events: Vec::new(),
+                });
+            }
+        };
+        let mut events = Vec::new();
+        run.updated_at = now.to_owned();
+        match completion {
+            OutboxCompletion::Receipt => {}
+            OutboxCompletion::DispatchReceipt { thread_id } => {
+                if run.state == RunState::Accepted {
+                    run.thread_id = Some(thread_id);
+                    run.state = RunState::Queued;
+                    events.push(append_event_tx(
+                        &tx,
+                        &mut run,
+                        &RunEventKind::StateChanged {
+                            from: RunState::Accepted,
+                            to: RunState::Queued,
+                        },
+                        now,
+                    )?);
+                }
+            }
+            OutboxCompletion::DispatchRejected { message } => {
+                if run.state == RunState::Accepted {
+                    run.state = RunState::Failed;
+                    events.push(append_event_tx(
+                        &tx,
+                        &mut run,
+                        &RunEventKind::Error {
+                            code: "orchestratorRejected".into(),
+                            message,
+                        },
+                        now,
+                    )?);
+                    events.push(append_event_tx(
+                        &tx,
+                        &mut run,
+                        &RunEventKind::StateChanged {
+                            from: RunState::Accepted,
+                            to: RunState::Failed,
+                        },
+                        now,
+                    )?);
+                }
+            }
+        }
+        write_run_tx(&tx, &run)?;
+        tx.execute(
+            "DELETE FROM outbox WHERE run_id = ?1 AND outbox_seq = ?2",
+            params![run_id.0, outbox_seq],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(StoreMutation {
+            run: run.summary(),
+            events,
+        })
+    }
+
+    pub(crate) fn outbox_pending(&self) -> Result<usize, HarnessError> {
+        let conn = self.lock_conn();
+        let pending: i64 = conn
+            .query_row("SELECT COUNT(*) FROM outbox", [], |row| row.get(0))
+            .map_err(db)?;
+        Ok(pending.max(0) as usize)
     }
 
     /// `None` when the run does not exist or belongs to another user; both are NotFound to
@@ -501,8 +753,14 @@ impl Store {
             return Err(HarnessError::NotFound);
         }
         let events = read_events_tx_txless(&conn, run_id)?;
+        let first_retained: u64 = events.first().map(|event| event.sequence).unwrap_or(1);
         match after {
             None => Ok(EventsPage::Events { events }),
+            Some(cursor) if cursor + 1 < first_retained => Ok(EventsPage::Snapshot {
+                // The client's next expected event predates retention: replay a snapshot.
+                run: run.summary(),
+                events,
+            }),
             Some(cursor) if cursor <= run.last_event_sequence => Ok(EventsPage::Events {
                 events: events
                     .into_iter()
@@ -541,7 +799,9 @@ impl Store {
             .prepare(
                 "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
                         repo_path, base_ref, stop_requested, reconciliation_hold, backend_instance, backend_thread_id, backend_sequence
-                 FROM runs WHERE user_id = ?1 ORDER BY updated_at DESC LIMIT ?2",
+                 FROM runs WHERE user_id = ?1
+                 ORDER BY updated_at DESC, created_at DESC, run_id DESC
+                 LIMIT ?2",
             )
             .map_err(db)?;
         let rows = statement
@@ -574,39 +834,6 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
         Ok(rows)
-    }
-
-    pub fn dispatch_info(&self, run_id: &RunId) -> Result<Option<DispatchInfo>, HarnessError> {
-        let conn = self.lock_conn();
-        let t3_command_id: Option<String> = conn
-            .query_row(
-                "SELECT t3_command_id FROM intake WHERE run_id = ?1",
-                params![run_id.0],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db)?;
-        let Some(t3_command_id) = t3_command_id else {
-            return Ok(None);
-        };
-        let kind_json: String = conn
-            .query_row(
-                "SELECT kind_json FROM events WHERE run_id = ?1 AND sequence = 1",
-                params![run_id.0],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db)?
-            .ok_or_else(|| internal("accepted run has no intake event"))?;
-        let kind: RunEventKind = serde_json::from_str(&kind_json)
-            .map_err(|error| internal(format!("stored event does not decode: {error}")))?;
-        let RunEventKind::UserMessage { text } = kind else {
-            return Err(internal("first event of a run is not a user message"));
-        };
-        Ok(Some(DispatchInfo {
-            t3_command_id,
-            text,
-        }))
     }
 
     pub fn create_run(&self, new: NewRun<'_>) -> Result<CreateRunOutcome, HarnessError> {
@@ -675,46 +902,20 @@ impl Store {
             params![new.user.0, new.key.0, new.body_hash, new.run_id.0, new.t3_command_id, new.now],
         )
         .map_err(db)?;
+        insert_outbox_tx(
+            &tx,
+            new.run_id,
+            new.dispatch_command_id,
+            &OutboxPayload::Dispatch {
+                text: new.text.to_owned(),
+            },
+            new.now,
+        )?;
         tx.commit().map_err(db)?;
         Ok(CreateRunOutcome::Created(StoreMutation {
             run: run.summary(),
             events: vec![event],
         }))
-    }
-
-    pub fn accept_dispatch(
-        &self,
-        run_id: &RunId,
-        thread_id: &ThreadId,
-        now: &str,
-    ) -> Result<StoreMutation, HarnessError> {
-        let mut conn = self.lock_conn();
-        let tx = conn.transaction().map_err(db)?;
-        let mut run = read_run_tx(&tx, run_id)?.ok_or(HarnessError::NotFound)?;
-        if run.state != RunState::Accepted {
-            return Err(internal(format!(
-                "run {} is in state {:?} when accepting a dispatch",
-                run_id.0, run.state
-            )));
-        }
-        run.thread_id = Some(thread_id.clone());
-        run.state = RunState::Queued;
-        run.updated_at = now.to_owned();
-        let event = append_event_tx(
-            &tx,
-            &mut run,
-            &RunEventKind::StateChanged {
-                from: RunState::Accepted,
-                to: RunState::Queued,
-            },
-            now,
-        )?;
-        write_run_tx(&tx, &run)?;
-        tx.commit().map_err(db)?;
-        Ok(StoreMutation {
-            run: run.summary(),
-            events: vec![event],
-        })
     }
 
     /// One state transition plus its StateChanged event and one optional extra event (an
@@ -903,13 +1104,17 @@ fn read_events_tx_txless(conn: &Connection, run_id: &RunId) -> Result<Vec<RunEve
 impl Store {
     pub fn record_message(
         &self,
-        user: &UserId,
-        run_id: &RunId,
-        key: &IdempotencyKey,
-        body_hash: &str,
-        text: &str,
-        now: &str,
+        request: MessageRequest<'_>,
     ) -> Result<MessageOutcome, HarnessError> {
+        let MessageRequest {
+            user,
+            run_id,
+            key,
+            body_hash,
+            command_id: message_command_id,
+            text,
+            now,
+        } = request;
         let scope = format!("message:{}", run_id.0);
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
@@ -950,14 +1155,21 @@ impl Store {
         let summary = run.summary();
         let response = serde_json::to_string(&summary).map_err(json_error)?;
         insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
-        tx.commit().map_err(db)?;
-        Ok(MessageOutcome::Appended {
-            mutation: StoreMutation {
-                run: summary,
-                events: vec![event],
+        insert_outbox_tx(
+            &tx,
+            run_id,
+            message_command_id,
+            &OutboxPayload::Message {
+                thread_id,
+                text: text.to_owned(),
             },
-            thread_id,
-        })
+            now,
+        )?;
+        tx.commit().map_err(db)?;
+        Ok(MessageOutcome::Appended(StoreMutation {
+            run: summary,
+            events: vec![event],
+        }))
     }
 
     pub fn stop_lookup(
@@ -966,6 +1178,7 @@ impl Store {
         run_id: &RunId,
         key: &IdempotencyKey,
         body_hash: &str,
+        stop_command_id: &str,
         now: &str,
     ) -> Result<StopLookup, HarnessError> {
         let scope = format!("stop:{}", run_id.0);
@@ -1003,11 +1216,18 @@ impl Store {
                 run.updated_at = now.to_owned();
                 write_run_tx(&tx, &run)?;
                 insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+                insert_outbox_tx(
+                    &tx,
+                    run_id,
+                    stop_command_id,
+                    &OutboxPayload::Stop {
+                        thread_id: thread_id.clone(),
+                    },
+                    now,
+                )?;
+                let _ = thread_id;
                 tx.commit().map_err(db)?;
-                Ok(StopLookup::NeedsStop {
-                    state: run.state,
-                    thread_id,
-                })
+                Ok(StopLookup::NeedsStop)
             }
             other => Err(HarnessError::InvalidTransition {
                 from: other,
@@ -1114,48 +1334,10 @@ impl Store {
         }))
     }
 
-    pub fn approval_lookup(
-        &self,
-        user: &UserId,
-        approval_id: &ApprovalId,
-        key: &IdempotencyKey,
-        body_hash: &str,
-        now: OffsetDateTime,
-    ) -> Result<ApprovalLookup, HarnessError> {
-        let scope = format!("approval:{}", approval_id.0);
-        let mut conn = self.lock_conn();
-        let tx = conn.transaction().map_err(db)?;
-        let approval = read_approval_tx(&tx, approval_id)?.ok_or(HarnessError::NotFound)?;
-        let run = read_run_tx(&tx, &approval.run_id)?
-            .ok_or_else(|| internal("approval row references a missing run"))?;
-        if &run.user_id != user {
-            return Err(HarnessError::NotFound);
-        }
-        if let Some(existing) = read_request_tx(&tx, user, &scope, key)? {
-            if existing.body_hash != body_hash {
-                return Ok(ApprovalLookup::Conflict);
-            }
-            let response: StoredApprovalResponse = serde_json::from_str(&existing.response_json)
-                .map_err(|error| internal(format!("stored response does not decode: {error}")))?;
-            return Ok(ApprovalLookup::Stored(response));
-        }
-        if approval.state != ApprovalState::Pending {
-            return Ok(ApprovalLookup::Consumed);
-        }
-        let expires_at = clock::parse_timestamp(&approval.expires_at)
-            .map_err(|error| internal(format!("stored expiry does not decode: {error}")))?;
-        if expires_at <= now {
-            return Ok(ApprovalLookup::Expired);
-        }
-        if run.state.is_terminal() {
-            return Ok(ApprovalLookup::Consumed);
-        }
-        Ok(ApprovalLookup::Fresh)
-    }
-
     /// Moves the approval to `next` with its ApprovalResolved event. With `resume_run`, a
     /// run in `awaiting_approval` also returns to `running`; the intermediate approved and
-    /// executing states keep the run waiting.
+    /// executing states keep the run waiting. A terminal run keeps its terminal transition
+    /// as the last event: the approval state still moves, but nothing is appended.
     fn resolve_approval_tx(
         tx: &Transaction<'_>,
         approval: &mut ApprovalRow,
@@ -1164,6 +1346,7 @@ impl Store {
         now: &str,
         resume_run: bool,
     ) -> Result<Vec<RunEvent>, HarnessError> {
+        let mut events = Vec::new();
         let updated = tx
             .execute(
                 "UPDATE approvals SET state = ?2 WHERE approval_id = ?1 AND state = ?3",
@@ -1178,7 +1361,10 @@ impl Store {
             return Err(internal("approval state changed while being resolved"));
         }
         approval.state = next;
-        let mut events = Vec::with_capacity(2);
+        if run.state.is_terminal() {
+            write_run_tx(tx, run)?;
+            return Ok(events);
+        }
         events.push(append_event_tx(
             tx,
             run,
@@ -1188,9 +1374,9 @@ impl Store {
             },
             now,
         )?);
-        run.updated_at = now.to_owned();
         if resume_run && run.state == RunState::AwaitingApproval {
             run.state = RunState::Running;
+            run.updated_at = now.to_owned();
             events.push(append_event_tx(
                 tx,
                 run,
@@ -1205,14 +1391,24 @@ impl Store {
         Ok(events)
     }
 
-    pub fn expire_approval(
+    /// The single write transaction that claims an approval: authenticated owner, pending
+    /// state, the actual current time against the expiry, an active run, and the request
+    /// key/hash binding all settle here. Approve reserves the key and hands the executor
+    /// outcome to `finish_approval_execution`; reject completes inside this transaction.
+    pub fn claim_approval(
         &self,
-        user: &UserId,
-        approval_id: &ApprovalId,
-        key: &IdempotencyKey,
-        body_hash: &str,
-        now: &str,
-    ) -> Result<Option<ApprovalResolution>, HarnessError> {
+        request: ApprovalClaimRequest<'_>,
+    ) -> Result<ApprovalClaimOutcome, HarnessError> {
+        let ApprovalClaimRequest {
+            user,
+            approval_id,
+            key,
+            body_hash,
+            decision,
+            resolution_command_id,
+            now,
+            now_str,
+        } = request;
         let scope = format!("approval:{}", approval_id.0);
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
@@ -1222,126 +1418,147 @@ impl Store {
         if &run.user_id != user {
             return Err(HarnessError::NotFound);
         }
+        if let Some(existing) = read_request_tx(&tx, user, &scope, key)? {
+            if existing.body_hash != body_hash {
+                return Ok(ApprovalClaimOutcome::Conflict);
+            }
+            let response: StoredApprovalResponse = serde_json::from_str(&existing.response_json)
+                .map_err(|error| internal(format!("stored response does not decode: {error}")))?;
+            return Ok(ApprovalClaimOutcome::Stored(response));
+        }
+        let response_for =
+            |approval: &ApprovalRow, state: ApprovalState| -> Result<String, HarnessError> {
+                let mut summary = approval.summary();
+                summary.state = state;
+                serde_json::to_string(&StoredApprovalResponse::Summary(summary)).map_err(json_error)
+            };
         if approval.state != ApprovalState::Pending {
-            return Ok(None);
+            if approval.state == ApprovalState::Expired {
+                let response =
+                    serde_json::to_string(&StoredApprovalResponse::Expired).map_err(json_error)?;
+                insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+                tx.commit().map_err(db)?;
+                return Ok(ApprovalClaimOutcome::Expired);
+            }
+            return Ok(ApprovalClaimOutcome::Consumed);
         }
-        let events = Self::resolve_approval_tx(
-            &tx,
-            &mut approval,
-            ApprovalState::Expired,
-            &mut run,
-            now,
-            true,
-        )?;
-        let response =
-            serde_json::to_string(&StoredApprovalResponse::Expired).map_err(json_error)?;
-        insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
-        tx.commit().map_err(db)?;
-        Ok(Some(ApprovalResolution {
-            approval: approval.summary(),
-            mutation: StoreMutation {
+        let expires_at = clock::parse_timestamp(&approval.expires_at)
+            .map_err(|error| internal(format!("stored expiry does not decode: {error}")))?;
+        if expires_at <= now {
+            let events = Self::resolve_approval_tx(
+                &tx,
+                &mut approval,
+                ApprovalState::Expired,
+                &mut run,
+                now_str,
+                true,
+            )?;
+            let response =
+                serde_json::to_string(&StoredApprovalResponse::Expired).map_err(json_error)?;
+            insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+            insert_outbox_tx(
+                &tx,
+                &approval.run_id,
+                resolution_command_id,
+                &OutboxPayload::ResolveApproval {
+                    approval: approval.summary(),
+                },
+                now_str,
+            )?;
+            tx.commit().map_err(db)?;
+            return Ok(ApprovalClaimOutcome::ExpiredWithEvents(StoreMutation {
                 run: run.summary(),
                 events,
-            },
-        }))
+            }));
+        }
+        if run.state.is_terminal() {
+            return Ok(ApprovalClaimOutcome::Consumed);
+        }
+        if decision == ApprovalDecision::Approve && (run.stop_requested || run.reconciliation_hold)
+        {
+            return Ok(ApprovalClaimOutcome::RunClosed(run.state));
+        }
+        match decision {
+            ApprovalDecision::Reject => {
+                let events = Self::resolve_approval_tx(
+                    &tx,
+                    &mut approval,
+                    ApprovalState::Rejected,
+                    &mut run,
+                    now_str,
+                    true,
+                )?;
+                let response = response_for(&approval, ApprovalState::Rejected)?;
+                insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+                insert_outbox_tx(
+                    &tx,
+                    &approval.run_id,
+                    resolution_command_id,
+                    &OutboxPayload::ResolveApproval {
+                        approval: approval.summary(),
+                    },
+                    now_str,
+                )?;
+                tx.commit().map_err(db)?;
+                Ok(ApprovalClaimOutcome::Rejected {
+                    approval: approval.summary(),
+                    mutation: StoreMutation {
+                        run: run.summary(),
+                        events,
+                    },
+                })
+            }
+            ApprovalDecision::Approve => {
+                let mut events = Vec::with_capacity(2);
+                for state in [ApprovalState::Approved, ApprovalState::Executing] {
+                    let step_events = Self::resolve_approval_tx(
+                        &tx,
+                        &mut approval,
+                        state,
+                        &mut run,
+                        now_str,
+                        false,
+                    )?;
+                    events.extend(step_events);
+                }
+                let claimed_summary = {
+                    let mut summary = approval.summary();
+                    summary.state = ApprovalState::Executing;
+                    summary
+                };
+                let response = serde_json::to_string(&StoredApprovalResponse::Reserved(
+                    claimed_summary.clone(),
+                ))
+                .map_err(json_error)?;
+                insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+                tx.commit().map_err(db)?;
+                let project = AuthorizedProject {
+                    id: run.project_id.clone(),
+                    repo_path: run.repo_path.clone().into(),
+                    base_ref: run.base_ref.clone(),
+                };
+                Ok(ApprovalClaimOutcome::Claimed(Box::new(ClaimedApproval {
+                    approval: claimed_summary,
+                    action_digest: approval.action_hash.clone(),
+                    project,
+                    mutation: StoreMutation {
+                        run: run.summary(),
+                        events,
+                    },
+                })))
+            }
+        }
     }
 
-    pub fn reject_approval(
-        &self,
-        user: &UserId,
-        approval_id: &ApprovalId,
-        key: &IdempotencyKey,
-        body_hash: &str,
-        now: &str,
-    ) -> Result<Option<ApprovalResolution>, HarnessError> {
-        let scope = format!("approval:{}", approval_id.0);
-        let mut conn = self.lock_conn();
-        let tx = conn.transaction().map_err(db)?;
-        let mut approval = read_approval_tx(&tx, approval_id)?.ok_or(HarnessError::NotFound)?;
-        let mut run = read_run_tx(&tx, &approval.run_id)?
-            .ok_or_else(|| internal("approval row references a missing run"))?;
-        if &run.user_id != user {
-            return Err(HarnessError::NotFound);
-        }
-        if approval.state != ApprovalState::Pending {
-            return Ok(None);
-        }
-        let events = Self::resolve_approval_tx(
-            &tx,
-            &mut approval,
-            ApprovalState::Rejected,
-            &mut run,
-            now,
-            true,
-        )?;
-        let summary = approval.summary();
-        let response = serde_json::to_string(&StoredApprovalResponse::Summary(summary.clone()))
-            .map_err(json_error)?;
-        insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
-        tx.commit().map_err(db)?;
-        Ok(Some(ApprovalResolution {
-            approval: summary,
-            mutation: StoreMutation {
-                run: run.summary(),
-                events,
-            },
-        }))
-    }
-}
-
-impl Store {
-    /// Marks an approval as approved and then executing; the executor runs after this
-    /// commits. Returns `None` when the approval left `Pending` meanwhile.
-    pub fn begin_approval_execution(
-        &self,
-        user: &UserId,
-        approval_id: &ApprovalId,
-        now: &str,
-    ) -> Result<Option<BeginExecution>, HarnessError> {
-        let mut conn = self.lock_conn();
-        let tx = conn.transaction().map_err(db)?;
-        let mut approval = read_approval_tx(&tx, approval_id)?.ok_or(HarnessError::NotFound)?;
-        let mut run = read_run_tx(&tx, &approval.run_id)?
-            .ok_or_else(|| internal("approval row references a missing run"))?;
-        if &run.user_id != user {
-            return Err(HarnessError::NotFound);
-        }
-        if approval.state != ApprovalState::Pending || run.state.is_terminal() {
-            return Ok(None);
-        }
-        let mut events = Vec::with_capacity(2);
-        for state in [ApprovalState::Approved, ApprovalState::Executing] {
-            let step_events =
-                Self::resolve_approval_tx(&tx, &mut approval, state, &mut run, now, false)?;
-            events.extend(step_events);
-        }
-        tx.commit().map_err(db)?;
-        let project = AuthorizedProject {
-            id: run.project_id.clone(),
-            repo_path: run.repo_path.clone().into(),
-            base_ref: run.base_ref.clone(),
-        };
-        Ok(Some(BeginExecution {
-            approval: approval.summary(),
-            action_digest: approval.action_hash.clone(),
-            project,
-            mutation: StoreMutation {
-                run: run.summary(),
-                events,
-            },
-        }))
-    }
-
-    /// Records the executor outcome and returns the approval to the run. Returns `None`
-    /// when the approval is no longer `Executing` (recovery moved it meanwhile); the
-    /// observed summary is stored as the response either way.
+    /// Records the executor outcome and lifts or holds the run. The reserved request key is
+    /// finalized here; the resolution notification goes out through the outbox.
     pub fn finish_approval_execution(
         &self,
         user: &UserId,
         approval_id: &ApprovalId,
         outcome: ApprovalState,
         key: &IdempotencyKey,
-        body_hash: &str,
+        resolution_command_id: &str,
         now: &str,
     ) -> Result<Option<ApprovalResolution>, HarnessError> {
         let scope = format!("approval:{}", approval_id.0);
@@ -1355,12 +1572,43 @@ impl Store {
         }
         let mut events = Vec::new();
         if approval.state == ApprovalState::Executing {
-            events = Self::resolve_approval_tx(&tx, &mut approval, outcome, &mut run, now, true)?;
+            // An unknown outcome puts the run on a reconciliation hold instead of resuming
+            // it; trusted outcomes return the run to running.
+            let resume = outcome != ApprovalState::NeedsReconciliation;
+            events = Self::resolve_approval_tx(&tx, &mut approval, outcome, &mut run, now, resume)?;
+            if outcome == ApprovalState::NeedsReconciliation && !run.state.is_terminal() {
+                run.reconciliation_hold = true;
+                run.updated_at = now.to_owned();
+                events.push(append_event_tx(
+                    &tx,
+                    &mut run,
+                    &RunEventKind::Error {
+                        code: "executionOutcomeUnknown".into(),
+                        message: "the approved action finished with an unknown outcome; the run is on a reconciliation hold".into(),
+                    },
+                    now,
+                )?);
+                write_run_tx(&tx, &run)?;
+            }
         }
         let summary = approval.summary();
         let response = serde_json::to_string(&StoredApprovalResponse::Summary(summary.clone()))
             .map_err(json_error)?;
-        insert_request_tx(&tx, user, &scope, key, body_hash, &response)?;
+        tx.execute(
+            "UPDATE requests SET response_json = ?4
+             WHERE user_id = ?1 AND scope = ?2 AND idempotency_key = ?3",
+            params![user.0, scope, key.0, response],
+        )
+        .map_err(db)?;
+        insert_outbox_tx(
+            &tx,
+            &approval.run_id,
+            resolution_command_id,
+            &OutboxPayload::ResolveApproval {
+                approval: summary.clone(),
+            },
+            now,
+        )?;
         tx.commit().map_err(db)?;
         Ok(Some(ApprovalResolution {
             approval: summary,
@@ -1372,7 +1620,10 @@ impl Store {
     }
 
     /// Recovery transition for one approval (`executing -> needs reconciliation` or
-    /// `pending -> expired` at reopen). Returns `None` when the approval moved on.
+    /// `pending -> expired` at reopen). A reconciled execution puts the run on a
+    /// reconciliation hold, finalizes any reserved request key to the recovered outcome,
+    /// and never resumes the run; an expired pending approval returns the run to running.
+    /// Returns `None` when the approval moved on.
     pub fn recover_approval(
         &self,
         approval_id: &ApprovalId,
@@ -1380,6 +1631,8 @@ impl Store {
         to: ApprovalState,
         now: &str,
     ) -> Result<Option<StoreMutation>, HarnessError> {
+        let scope = format!("approval:{}", approval_id.0);
+        let hold = to == ApprovalState::NeedsReconciliation;
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
         let approval = read_approval_tx(&tx, approval_id)?;
@@ -1391,7 +1644,34 @@ impl Store {
         }
         let mut run = read_run_tx(&tx, &approval.run_id)?
             .ok_or_else(|| internal("approval row references a missing run"))?;
-        let events = Self::resolve_approval_tx(&tx, &mut approval, to, &mut run, now, true)?;
+        let resume = !hold;
+        let mut events = Self::resolve_approval_tx(&tx, &mut approval, to, &mut run, now, resume)?;
+        if hold && !run.state.is_terminal() {
+            run.reconciliation_hold = true;
+            run.updated_at = now.to_owned();
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::Error {
+                    code: "executionOutcomeUnknown".into(),
+                    message: "the harness restarted while the approved action was executing; the run is on a reconciliation hold".into(),
+                },
+                now,
+            )?);
+        }
+        if hold {
+            let mut summary = approval.summary();
+            summary.state = to;
+            let response = serde_json::to_string(&StoredApprovalResponse::Summary(summary))
+                .map_err(json_error)?;
+            tx.execute(
+                "UPDATE requests SET response_json = ?2
+                 WHERE scope = ?1 AND response_json LIKE '%Reserved%'",
+                params![scope, response],
+            )
+            .map_err(db)?;
+        }
+        write_run_tx(&tx, &run)?;
         tx.commit().map_err(db)?;
         Ok(Some(StoreMutation {
             run: run.summary(),

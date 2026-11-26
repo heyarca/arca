@@ -45,7 +45,9 @@ appears in logs, errors or Debug output.
 cargo run -p arca-harnessd -- --config /path/to/harnessd.json
 ```
 
-Startup lines go to stderr. SIGTERM and SIGINT stop the accept loop and let in-flight
+Startup lines go to stderr. The daemon spawns the core's delivery worker after open:
+dispatch, messages, stops and approval resolutions are delivered from the outbox,
+independent of any API request. SIGTERM and SIGINT stop the accept loop and let in-flight
 requests finish. External actions (the approved git push and draft pull request) are not
 enabled in this build: the executor rejects every action with
 "external actions are not enabled in this build". Until the `arca-harness-t3` adapter is
