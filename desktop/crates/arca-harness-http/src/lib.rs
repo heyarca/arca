@@ -5,13 +5,16 @@
 mod error;
 mod events;
 mod extract;
+#[cfg(unix)]
+mod local;
 mod net;
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Json};
 use arca_harness_api::{
     ApprovalRespondRequest, ApprovalSummary, Authenticator, CreateRunRequest, ErrorBody,
-    HarnessService, PostMessageRequest, RunId, RunList, RunSummary, StopRunRequest,
+    HarnessService, PostMessageRequest, RunId, RunList, RunSummary, ServiceIdentity,
+    StopRunRequest,
 };
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, RawQuery, Request, State};
@@ -23,20 +26,54 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use std::sync::Arc;
 
+#[cfg(unix)]
+pub use local::serve_unix;
 pub use net::{BindError, ensure_loopback, serve};
+
+/// How a request's user is established.
+#[derive(Clone)]
+enum RequestIdentity {
+    /// The `Authorization: Bearer` header through an [`Authenticator`] (remote listeners).
+    Bearer(Arc<dyn Authenticator>),
+    /// The per-user Unix socket: the peer credential validated the caller, so every request
+    /// carries the provisioned identity and no Authorization header is read.
+    Local(ServiceIdentity),
+}
 
 /// Shared state of the router.
 #[derive(Clone)]
 struct Ctx {
     service: Arc<dyn HarnessService>,
-    auth: Arc<dyn Authenticator>,
+    identity: RequestIdentity,
 }
 
-/// The Harness v3 router. Request and response bodies are the JSON forms of the
-/// arca-harness-api types; every error is an `ErrorBody` JSON document.
+/// The Harness v3 router for remote listeners. Request and response bodies are the JSON forms
+/// of the arca-harness-api types; every error is an `ErrorBody` JSON document.
 pub fn router(service: Arc<dyn HarnessService>, auth: Arc<dyn Authenticator>) -> Router {
-    let ctx = Arc::new(Ctx { service, auth });
-    Router::new()
+    local_routes(
+        Arc::new(Ctx {
+            service,
+            identity: RequestIdentity::Bearer(auth),
+        }),
+        false,
+    )
+}
+
+/// The Harness v3 router for the per-user Unix socket. No Authorization header is read;
+/// every request is attributed to `identity.user_id`, and `GET /v3/identity` reports the
+/// provisioned [`ServiceIdentity`].
+pub fn local_router(service: Arc<dyn HarnessService>, identity: ServiceIdentity) -> Router {
+    local_routes(
+        Arc::new(Ctx {
+            service,
+            identity: RequestIdentity::Local(identity),
+        }),
+        true,
+    )
+}
+
+fn local_routes(ctx: Arc<Ctx>, with_identity_route: bool) -> Router {
+    let mut router = Router::new()
         .route("/v3/runs", post(create_run).get(list_runs))
         .route("/v3/runs/{run_id}", get(get_run))
         .route("/v3/runs/{run_id}/events", get(run_events))
@@ -45,10 +82,21 @@ pub fn router(service: Arc<dyn HarnessService>, auth: Arc<dyn Authenticator>) ->
         .route(
             "/v3/approvals/{approval_id}/respond",
             post(respond_approval),
-        )
+        );
+    if with_identity_route {
+        router = router.route("/v3/identity", get(get_identity));
+    }
+    router
         .layer(DefaultBodyLimit::max(extract::MAX_BODY_BYTES))
         .layer(axum::middleware::from_fn(map_framework_rejections))
         .with_state(ctx)
+}
+
+async fn get_identity(State(ctx): State<Arc<Ctx>>) -> Result<Json<ServiceIdentity>, HttpError> {
+    match &ctx.identity {
+        RequestIdentity::Local(identity) => Ok(Json(identity.clone())),
+        RequestIdentity::Bearer(_) => Err(HttpError::not_found()),
+    }
 }
 
 /// Rejections that never reach a handler (unknown routes, unsupported methods, extractor
