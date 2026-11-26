@@ -2859,7 +2859,9 @@ async fn caller_cancellation_completes_the_execution() {
     responder.abort();
     executor.release();
     core.wait_for_outbox().await.unwrap();
-    let replayed = core
+    // The owned task completes the whole flow; the replay converges on the final state
+    // once it lands (poll past the transient Executing reservation).
+    let mut replayed = core
         .respond_approval(
             &user_a(),
             &approval.approval_id,
@@ -2867,6 +2869,20 @@ async fn caller_cancellation_completes_the_execution() {
         )
         .await
         .unwrap();
+    for _ in 0..100 {
+        if replayed.state != ApprovalState::Executing {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        replayed = core
+            .respond_approval(
+                &user_a(),
+                &approval.approval_id,
+                approve_request("key-cancel"),
+            )
+            .await
+            .unwrap();
+    }
     assert_eq!(replayed.state, ApprovalState::Succeeded);
     assert_eq!(executor.calls(), 1);
 }
@@ -3510,19 +3526,22 @@ async fn predecessor_v4_database_migrates_and_reopens_unchanged() {
         .unwrap();
     assert_eq!(held.state, RunState::Queued);
     assert!(held.thread_id.is_some());
-    // The mapped-thread held row lifts to running, never accepted.
-    core.lift_reconciliation_hold(
-        &user_a(),
-        &RunId("legacy-held-mapped".into()),
-        "reconciled against the backend",
-    )
-    .await
-    .unwrap();
+    // The mapped-thread held row has no verified pinned target: the lift refuses and the
+    // row stays held (never accepted, never released threadless).
+    let error = core
+        .lift_reconciliation_hold(
+            &user_a(),
+            &RunId("legacy-held-mapped".into()),
+            "reconciled against the backend",
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
     let mapped = core
         .get_run(&user_a(), &RunId("legacy-held-mapped".into()))
         .await
         .unwrap();
-    assert_eq!(mapped.state, RunState::Running);
+    assert_eq!(mapped.state, RunState::NeedsReconciliation);
     let held_before = reopened_events_count(&core, &RunId("legacy-held".into())).await;
     let accepted_before = reopened_events_count(&core, &RunId("legacy-accepted".into())).await;
     drop(core);
@@ -3648,15 +3667,18 @@ async fn lift_persists_target_and_never_accepts_without_intent() {
     )
     .await
     .unwrap();
-    core2
+    // A mapped run with no verified pinned target cannot be released: the lift refuses
+    // until its existing thread has been verified against a target.
+    let error = core2
         .lift_reconciliation_hold(&user_a(), &RunId("legacy-running".into()), "reconciled")
         .await
-        .unwrap();
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
     let running = core2
         .get_run(&user_a(), &RunId("legacy-running".into()))
         .await
         .unwrap();
-    assert_eq!(running.state, RunState::Running);
+    assert_eq!(running.state, RunState::NeedsReconciliation);
 }
 
 /// N2: on one run, a transient failure of message A must not let message B overtake it.
@@ -3765,12 +3787,25 @@ async fn lift_keeps_the_pinned_target_of_mapped_runs() {
         reopened.get_run(&user_a(), &run_id).await.unwrap().state,
         RunState::NeedsReconciliation
     );
+    // A remapped repository must not authorize another effect in the pinned one: the lift
+    // is refused and the run stays held.
     policy.switch_to("/tmp/switched-repo", "hotfix");
-    reopened
+    let error = reopened
         .lift_reconciliation_hold(&user_a(), &run_id, "reconciled")
         .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
+    assert_eq!(
+        reopened.get_run(&user_a(), &run_id).await.unwrap().state,
+        RunState::NeedsReconciliation
+    );
+    // Same-repository re-authorization (even at a different commit) releases the hold and
+    // keeps the pinned SHA: a fresh approval cycle exercises the ORIGINAL binding.
+    policy.switch_to("/tmp/synthetic-repo", "release-candidate");
+    reopened
+        .lift_reconciliation_hold(&user_a(), &run_id, "same repo re-authorized")
+        .await
         .unwrap();
-    // The run resumes running; a new approval cycle now exercises the stored binding.
     apply(
         &reopened,
         &user_a(),
@@ -3796,7 +3831,8 @@ async fn lift_keeps_the_pinned_target_of_mapped_runs() {
     assert_eq!(summary.state, ApprovalState::Succeeded);
     let calls = executor.calls();
     assert_eq!(calls.len(), 1);
-    // The ORIGINAL pinned binding reached the executor, not the switched one.
+    // The ORIGINAL pinned binding reached the executor: same repo, pinned SHA, not the
+    // policy's newer commit.
     assert_eq!(calls[0].project.repo_path, Path::new("/tmp/synthetic-repo"));
     assert_eq!(calls[0].project.base_ref, Some("main".into()));
 }
