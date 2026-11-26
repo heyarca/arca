@@ -55,6 +55,13 @@ impl DatabaseLock {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Releases the lock explicitly before the file handle closes. Closing the handle
+    /// also unlocks, but macOS can delay that implicit release by seconds, which would
+    /// make an immediate restart refuse on a lock nobody holds anymore.
+    pub fn release(self) {
+        let _ = unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) };
+    }
 }
 
 /// The configured path with its directory resolved: an alias directory names the same

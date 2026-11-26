@@ -7,7 +7,7 @@ use std::sync::Arc;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::secret::load_or_create_t3_secret;
-use arca_harnessd::{Error, serve_t3_with};
+use arca_harnessd::{Error, ShutdownSignal, serve_t3_with, shutdown_signal};
 use arca_t3::T3Auth;
 
 fn config_path() -> Result<PathBuf, Error> {
@@ -44,7 +44,8 @@ async fn run() -> Result<(), Error> {
         T3AuthKind::Bearer => T3Auth::Bearer(secret.expose().to_owned()),
         T3AuthKind::WsTicket => T3Auth::WsTicket(secret.expose().to_owned()),
     };
-    serve_t3_with(config, auth, Arc::new(DisabledExecutor)).await
+    let shutdown: ShutdownSignal = Box::pin(shutdown_signal());
+    serve_t3_with(config, auth, Arc::new(DisabledExecutor), shutdown).await
 }
 
 #[tokio::main]

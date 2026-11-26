@@ -412,11 +412,16 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     .await
     .unwrap();
     let socket_path = config.socket_path.clone();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(serve_core_on_socket(
         config,
         core.clone(),
         None,
         database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
     ));
 
     wait_for_socket(&socket_path).await;
@@ -565,7 +570,13 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     let tip = collect_stream_items(client, run_id, Some(5)).await;
     assert!(tip.is_empty());
 
-    server.abort();
+    // Graceful shutdown: the signal stops accepting, the ordered stop drains and joins
+    // the worker while the lock is held, and only then the lock guard drops.
+    shutdown_tx.send(()).unwrap();
+    let result = server.await.unwrap();
+    assert!(result.is_ok());
+    assert_eq!(core.deliver_pending().await.unwrap(), 0);
+    DatabaseLock::acquire(&database_path).unwrap();
 }
 
 /// Polls the run until it reaches `target`; proves background delivery without any manual
@@ -672,10 +683,14 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     );
     let config = DaemonConfig::from_json(&raw).unwrap();
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(serve_t3_with(
         config,
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
     ));
 
     let worktree = repo.join(".worktrees").join("run-1");
@@ -733,7 +748,9 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
     assert_eq!(list.runs[0].title.as_deref(), Some("fix the daemon"));
 
     responder.abort();
-    server.abort();
+    shutdown_tx.send(()).unwrap();
+    let result = server.await.unwrap();
+    assert!(result.is_ok());
 }
 
 // ---------- base ref pinning ----------
@@ -915,6 +932,7 @@ async fn a_second_daemon_refuses_while_the_first_serves() {
         DaemonConfig::from_json(&raw).unwrap(),
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
+        Box::pin(std::future::pending()),
     ));
     wait_for_socket(&socket_path).await;
     let digest_before = database_digest(&db_path);
@@ -923,6 +941,7 @@ async fn a_second_daemon_refuses_while_the_first_serves() {
         DaemonConfig::from_json(&raw).unwrap(),
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
+        Box::pin(std::future::pending()),
     )
     .await;
     let error = second.unwrap_err();
@@ -984,6 +1003,7 @@ async fn a_daemon_refuses_when_another_process_holds_the_database_lock() {
         DaemonConfig::from_json(&raw).unwrap(),
         T3Auth::Bearer("fake-t3-token".into()),
         Arc::new(DisabledExecutor),
+        Box::pin(std::future::pending()),
     )
     .await;
     let error = refused.unwrap_err();
@@ -1004,6 +1024,7 @@ async fn a_daemon_refuses_when_another_process_holds_the_database_lock() {
             DaemonConfig::from_json(&raw).unwrap(),
             T3Auth::Bearer("fake-t3-token".into()),
             Arc::new(DisabledExecutor),
+            Box::pin(std::future::pending()),
         ));
         let mut bound = false;
         for _ in 0..40 {
@@ -1084,4 +1105,97 @@ async fn shutdown_drains_the_outbox_and_joins_the_worker() {
     // The outbox is fully drained: another pass has nothing to deliver.
     assert_eq!(core.deliver_pending().await.unwrap(), 0);
     drop(database_lock);
+}
+
+/// A shutdown signal that races an in-flight delivery: the ordered stop drains the
+/// outbox (the run reaches `queued`), joins the worker, and releases the lock only
+/// afterwards.
+#[tokio::test]
+async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path: PathBuf = dir.path().join("harness.db");
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let raw = config_json(dir.path(), json!({ "socketPath": socket_path }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let database_path = config.database_path.clone();
+    // Production order: the socket check and the database lock precede the core open.
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let policy = Arc::new(ConfigProjectPolicy::new(
+        UserId("user-1".into()),
+        config.projects.clone(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        policy,
+    )
+    .await
+    .unwrap();
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+    ));
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+
+    // Commit the intake and fire the shutdown while the delivery worker is handling it.
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "in flight".into(),
+            idempotency_key: IdempotencyKey("shutdown-2".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.state, RunState::Accepted);
+    shutdown_tx.send(()).unwrap();
+
+    let result = server.await.unwrap();
+    assert!(result.is_ok());
+
+    // The ordered stop drained the in-flight delivery before the lock guard dropped.
+    // The socket is closed now, so the state is read through the core handle.
+    let run = core
+        .get_run(&UserId("user-1".into()), &created.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.thread_id, Some(ThreadId("thread-1".into())));
+    assert_eq!(core.deliver_pending().await.unwrap(), 0);
+    let mut reacquired = None;
+    for _ in 0..40 {
+        match DatabaseLock::acquire(&database_path) {
+            Ok(lock) => {
+                reacquired = Some(lock);
+                break;
+            }
+            Err(error) => {
+                eprintln!("REACQUIRE: {error}");
+                let holders = std::process::Command::new("lsof")
+                    .arg(database_path.with_extension("lock"))
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                    .unwrap_or_default();
+                eprintln!("HOLDERS: {holders}");
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    assert!(reacquired.is_some(), "the lock was never released");
 }
