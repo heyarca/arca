@@ -16,6 +16,10 @@ const appCommands = [
   "open_external_link", "copy_text", "relay_start_device_flow", "relay_poll_device_flow",
   "relay_cancel_device_flow", "relay_repositories", "relay_confirm_repository",
   "relay_restore_connection", "relay_disconnect", "relay_list_meetings", "relay_read_meeting",
+  "harness_status", "harness_list_runs", "harness_create_run", "harness_get_run",
+  "harness_post_message", "harness_stop_run", "harness_respond_approval",
+  "harness_subscribe", "harness_unsubscribe", "recording_status", "recording_start",
+  "recording_pause", "recording_resume", "recording_stop", "recording_recover",
 ];
 const eventPermissions = ["core:event:allow-listen", "core:event:allow-unlisten"];
 const testCommands = [

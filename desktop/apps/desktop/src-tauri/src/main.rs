@@ -9,6 +9,7 @@ mod instance;
 mod links;
 mod navigation;
 mod profile;
+mod recording;
 mod relay;
 #[cfg(feature = "e2e")]
 mod security;
@@ -41,6 +42,7 @@ fn main() {
             app.manage(lock);
             bindings.mount_events(app);
             sign_in::initialize(app.handle())?;
+            recording::initialize(app.handle())?;
             navigation::create_main_window(app.handle())?;
             Ok(())
         });

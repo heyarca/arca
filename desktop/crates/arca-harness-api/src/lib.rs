@@ -317,6 +317,22 @@ pub enum EventsPage {
     },
 }
 
+/// `GET /v3/identity`: the account this Harness serves. A client refuses a service that is
+/// provisioned for a different issuer or user than the one it is signed in as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceIdentity {
+    /// Canonical origin of the Arca deployment that issued the user id.
+    pub issuer: String,
+    pub user_id: UserId,
+}
+
+/// The per-user Harness socket, relative to the user's home directory. Local clients connect only
+/// through this Unix socket; its parent directory must be owned by the user with mode 0700, and
+/// both ends check that the peer runs as the same user id. No bearer secret is used locally.
+pub const DEFAULT_SOCKET_PATH: &str = "Library/Application Support/Arca/Harness/harness.sock";
+
 /// The JSON error body of every non-2xx response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

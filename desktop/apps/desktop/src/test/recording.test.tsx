@@ -1,0 +1,125 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { RecordControl } from "../components/RecordControl";
+import type { RecordingStatus } from "../data/recording";
+import { catalogs } from "../strings/catalog";
+
+const labels = catalogs.en;
+
+const mocks = vi.hoisted(() => ({
+  status: vi.fn(),
+  start: vi.fn(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  stop: vi.fn(),
+  listen: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({}) }));
+
+vi.mock("../bindings", () => ({
+  commands: {
+    recordingStatus: mocks.status,
+    recordingStart: mocks.start,
+    recordingPause: mocks.pause,
+    recordingResume: mocks.resume,
+    recordingStop: mocks.stop,
+  },
+  events: {
+    recordingStateChanged: () => ({ listen: mocks.listen }),
+  },
+}));
+
+let deliver: ((event: { payload: RecordingStatus }) => void) | undefined;
+// The mocked listener receives the Tauri event envelope, like the real one.
+const emit = (state: RecordingStatus) => deliver?.({ payload: state });
+const idle: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null };
+const recording = (elapsedMs = 3200): RecordingStatus => ({ phase: "recording", elapsedMs, sessionId: "session-1" });
+
+beforeEach(() => {
+  deliver = undefined;
+  mocks.status.mockReset().mockResolvedValue(idle);
+  mocks.start.mockReset().mockResolvedValue(recording());
+  mocks.pause.mockReset().mockResolvedValue(recording());
+  mocks.resume.mockReset().mockResolvedValue(recording());
+  mocks.stop.mockReset().mockResolvedValue("session-1");
+  mocks.listen.mockReset().mockImplementation(async (callback: typeof deliver) => {
+    deliver = callback;
+    return () => {};
+  });
+});
+
+it("offers record when idle and starts with microphone and system audio", async () => {
+  render(<RecordControl />);
+  expect(await screen.findByRole("button", { name: labels.record })).toBeTruthy();
+  expect(screen.getByRole("timer").textContent).toBe("0:00");
+  expect(screen.getByText(labels.recordBadgeIdle)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: labels.record }));
+  await waitFor(() => expect(mocks.start).toHaveBeenCalledWith(true));
+});
+
+it("shows elapsed time and the phase badge from the native events", async () => {
+  render(<RecordControl />);
+  await screen.findByRole("button", { name: labels.record });
+  await act(async () => emit(recording(3200)));
+  expect(screen.getByRole("timer").textContent).toBe("0:03");
+  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
+  await act(async () => emit({ ...recording(6500), phase: "paused" }));
+  expect(screen.getByRole("timer").textContent).toBe("0:06");
+  expect(screen.getByText(labels.recordBadgePaused)).toBeTruthy();
+});
+
+it("swaps the buttons per phase: pause and stop while recording, resume after pausing", async () => {
+  render(<RecordControl />);
+  await screen.findByRole("button", { name: labels.record });
+  await act(async () => emit(recording()));
+  expect(screen.queryByRole("button", { name: labels.record })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: labels.recordPause }));
+  await waitFor(() => expect(mocks.pause).toHaveBeenCalled());
+  await act(async () => emit({ ...recording(), phase: "paused" }));
+  fireEvent.click(screen.getByRole("button", { name: labels.recordResume }));
+  await waitFor(() => expect(mocks.resume).toHaveBeenCalled());
+  expect(screen.getByRole("button", { name: labels.recordStop })).toBeTruthy();
+});
+
+it("reports a dropped system audio tap and keeps the microphone recording", async () => {
+  mocks.start.mockRejectedValueOnce({ kind: "systemAudioUnavailable" });
+  render(<RecordControl />);
+  fireEvent.click(await screen.findByRole("button", { name: labels.record }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(labels.recordErrorSystemAudio);
+  await act(async () => emit(recording(1600)));
+  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
+});
+
+it("maps microphone denial to the system settings guidance", async () => {
+  mocks.start.mockRejectedValueOnce({ kind: "microphoneDenied" });
+  render(<RecordControl />);
+  fireEvent.click(await screen.findByRole("button", { name: labels.record }));
+  expect((await screen.findByRole("alert")).textContent).toBe(labels.recordErrorMicrophoneDenied);
+  expect(screen.queryByText(labels.recordBadgeRecording)).toBeNull();
+});
+
+it("reports a refused start without a linked sign-in", async () => {
+  mocks.start.mockRejectedValueOnce({ kind: "notLinked" });
+  render(<RecordControl />);
+  fireEvent.click(await screen.findByRole("button", { name: labels.record }));
+  expect((await screen.findByRole("alert")).textContent).toBe(labels.recordErrorNotLinked);
+});
+
+it("finishes through the stop button and offers a new recording", async () => {
+  render(<RecordControl />);
+  await act(async () => emit(recording(9600)));
+  fireEvent.click(screen.getByRole("button", { name: labels.recordStop }));
+  await waitFor(() => expect(mocks.stop).toHaveBeenCalled());
+  await act(async () => emit({ ...recording(9600), phase: "finished" }));
+  expect(screen.getByText(labels.recordBadgeFinished)).toBeTruthy();
+  expect(await screen.findByRole("button", { name: labels.record })).toBeTruthy();
+});
+
+it("offers resume while a capture source is recovering", async () => {
+  render(<RecordControl />);
+  await act(async () => emit({ ...recording(6400), phase: "recovering" }));
+  expect(screen.getByText(labels.recordBadgeRecovering)).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.recordResume })).toBeTruthy();
+});

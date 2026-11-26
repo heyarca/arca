@@ -12,10 +12,12 @@ tauri-build = { version = "=2.7.6", features = [] }
 e2e = ["dep:serde_json", "dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
 
 [dependencies]
+arca-audio = { path = "../../../crates/arca-audio" }
 arca-core = { path = "../../../crates/arca-core", features = ["specta"] }
 arca-harness-api = { path = "../../../crates/arca-harness-api", features = ["specta"] }
 arca-store = { path = "../../../crates/arca-store", features = ["specta"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+thiserror = "2.0"
 percent-encoding = "2.3"
 serde = { version = "1.0", features = ["derive"] }
 specta = "=2.0.0-rc.28"
@@ -35,7 +37,10 @@ tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = "=4.2.0"
+block2 = "0.6"
+objc2 = "0.6"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSWorkspace"] }
+objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSLocale", "NSString", "NSURL"] }
 
 [dev-dependencies]
