@@ -234,6 +234,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arca-harness-t3"
+version = "0.1.0"
+dependencies = [
+ "arca-harness",
+ "arca-harness-api",
+ "arca-t3",
+ "async-trait",
+ "futures-util",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+]
+
+[[package]]
 name = "arca-store"
 version = "0.1.0"
 dependencies = [
