@@ -3,13 +3,14 @@
 //! open. Blocking SQLite work runs on `spawn_blocking`; the state machine rules live in the
 //! store transactions.
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
 use arca_harness_api::{
@@ -23,24 +24,20 @@ use crate::clock::{self, Clock};
 use crate::executor::{ActionExecutor, ApprovedExecution, ExecuteError};
 use crate::orchestrator::{
     ExecutionContext, OrchestratorError, OrchestratorPort, OrchestratorUpdate, SourcePosition,
+    command_id,
 };
 use crate::policy::{AuthorizedProject, ProjectPolicy};
 use crate::store::{
-    ApprovalLookup, ApprovalResolution, CreateRunOutcome, MessageOutcome, NewRun, RunOutcome,
-    StopLookup, Store, StoreMutation, StoredApprovalResponse,
+    ApprovalClaimOutcome, ApprovalClaimRequest, CreateRunOutcome, MessageOutcome, MessageRequest,
+    NewRun, OutboxCompletion, OutboxIntent, RunOutcome, StopLookup, Store, StoreMutation,
+    StoredApprovalResponse,
 };
 
 /// How long a pending approval stays actionable.
 pub const APPROVAL_TTL: time::Duration = time::Duration::seconds(600);
 
-/// Fixed UUID namespace for every T3 command id this service derives.
-const COMMAND_NAMESPACE: Uuid = Uuid::from_bytes([
-    0x7a, 0x72, 0xc6, 0x4a, 0x53, 0xd4, 0x4c, 0x2e, 0x8b, 0x1f, 0x3a, 0x9d, 0xe0, 0x6c, 0x5b, 0x17,
-]);
-
 const RESTARTED_ERROR_CODE: &str = "processRestarted";
 const RESTARTED_ERROR_MESSAGE: &str = "the harness restarted while the run was in progress";
-const REJECTED_ERROR_CODE: &str = "orchestratorRejected";
 
 #[derive(Serialize)]
 struct CreateRunBody<'a> {
@@ -72,30 +69,6 @@ fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn intake_command_id(user: &UserId, key: &IdempotencyKey) -> String {
-    Uuid::new_v5(
-        &COMMAND_NAMESPACE,
-        format!("{}\n{}", user.0, key.0).as_bytes(),
-    )
-    .to_string()
-}
-
-fn operation_command_id(user: &UserId, scope: &str, key: &IdempotencyKey) -> String {
-    Uuid::new_v5(
-        &COMMAND_NAMESPACE,
-        format!("{}\n{}\n{}", user.0, scope, key.0).as_bytes(),
-    )
-    .to_string()
-}
-
-fn orchestrator_unavailable(error: OrchestratorError) -> HarnessError {
-    match error {
-        OrchestratorError::Rejected(message) | OrchestratorError::Unavailable(message) => {
-            HarnessError::Unavailable(message)
-        }
-    }
-}
-
 pub struct HarnessCore {
     store: Store,
     orchestrator: Arc<dyn OrchestratorPort>,
@@ -103,6 +76,8 @@ pub struct HarnessCore {
     clock: Arc<dyn Clock>,
     policy: Arc<dyn ProjectPolicy>,
     events_tx: broadcast::Sender<EventCommitted>,
+    delivery_notify: Notify,
+    in_flight: Mutex<HashSet<(String, i64)>>,
 }
 
 impl HarnessCore {
@@ -122,9 +97,192 @@ impl HarnessCore {
             clock,
             policy,
             events_tx: broadcast::channel(1024).0,
+            delivery_notify: Notify::new(),
+            in_flight: Mutex::new(HashSet::new()),
         });
         core.recover().await?;
         Ok(core)
+    }
+
+    /// Spawns the delivery worker: it drains the outbox in per-run order, retries pending
+    /// intents until a receipt, and runs independently of any HTTP request lifetime. The
+    /// service host calls this once at startup; tests drive `deliver_pending` directly.
+    pub fn spawn_delivery_worker(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                let delivered = core.deliver_pending().await.unwrap_or(0);
+                if delivered == 0 {
+                    tokio::select! {
+                        _ = core.delivery_notify.notified() => {}
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
+                    }
+                } else {
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+    }
+
+    /// One delivery pass over the outbox: per run only the oldest pending intent is
+    /// eligible, intents are delivered one at a time, and failures keep them pending for
+    /// the next pass.
+    pub async fn deliver_pending(&self) -> Result<usize, HarnessError> {
+        let mut delivered = 0;
+        let mut failing = HashSet::new();
+        loop {
+            let candidates = self
+                .store_call(|store| store.next_outbox_intents(16))
+                .await?;
+            let key_of = |intent: &OutboxIntent| (intent.run_id.0.clone(), intent.outbox_seq);
+            let in_flight = self
+                .in_flight
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default();
+            let intent = candidates.into_iter().find(|intent| {
+                let key = key_of(intent);
+                !in_flight.contains(&key) && !failing.contains(&key)
+            });
+            let Some(intent) = intent else {
+                break;
+            };
+            let key = key_of(&intent);
+            self.in_flight
+                .lock()
+                .map(|mut guard| guard.insert(key.clone()))
+                .unwrap_or_default();
+            let outcome = self.deliver_intent(&intent).await;
+            self.in_flight
+                .lock()
+                .map(|mut guard| guard.remove(&key))
+                .unwrap_or_default();
+            match outcome {
+                Ok(true) => delivered += 1,
+                _ => {
+                    failing.insert(key);
+                }
+            }
+        }
+        Ok(delivered)
+    }
+
+    /// Drives delivery passes until the outbox is fully delivered; used by tests and
+    /// graceful shutdown.
+    pub async fn wait_for_outbox(&self) -> Result<(), HarnessError> {
+        for _ in 0..250 {
+            self.deliver_pending().await?;
+            if self.store_call(|store| store.outbox_pending()).await? == 0 {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        Err(HarnessError::Internal(
+            "outbox delivery did not settle".into(),
+        ))
+    }
+
+    async fn deliver_intent(&self, intent: &OutboxIntent) -> Result<bool, HarnessError> {
+        match &intent.payload {
+            crate::store::OutboxPayload::Dispatch { text } => {
+                let Some(run_row) = self.run_row(&intent.run_id).await? else {
+                    return Ok(true);
+                };
+                let execution = ExecutionContext {
+                    user: run_row.user_id.clone(),
+                    project: AuthorizedProject {
+                        id: run_row.project_id.clone(),
+                        repo_path: run_row.repo_path.clone().into(),
+                        base_ref: run_row.base_ref.clone(),
+                    },
+                };
+                let summary = run_row.summary();
+                match self
+                    .orchestrator
+                    .dispatch(&intent.command_id, &execution, &summary, text)
+                    .await
+                {
+                    Ok(receipt) => {
+                        self.complete_outbox(
+                            intent,
+                            OutboxCompletion::DispatchReceipt {
+                                thread_id: receipt.thread_id,
+                            },
+                        )
+                        .await?;
+                        Ok(true)
+                    }
+                    Err(OrchestratorError::Rejected(message)) => {
+                        self.complete_outbox(
+                            intent,
+                            OutboxCompletion::DispatchRejected { message },
+                        )
+                        .await?;
+                        Ok(true)
+                    }
+                    Err(OrchestratorError::Unavailable(_)) => Ok(false),
+                }
+            }
+            crate::store::OutboxPayload::Message { thread_id, text } => {
+                match self
+                    .orchestrator
+                    .post_message(&intent.command_id, thread_id, text)
+                    .await
+                {
+                    Ok(()) => {
+                        self.complete_outbox(intent, OutboxCompletion::Receipt)
+                            .await?;
+                        Ok(true)
+                    }
+                    Err(_) => Ok(false),
+                }
+            }
+            crate::store::OutboxPayload::Stop { thread_id } => {
+                match self.orchestrator.stop(&intent.command_id, thread_id).await {
+                    Ok(_) => {
+                        self.complete_outbox(intent, OutboxCompletion::Receipt)
+                            .await?;
+                        Ok(true)
+                    }
+                    Err(_) => Ok(false),
+                }
+            }
+            crate::store::OutboxPayload::ResolveApproval { approval } => {
+                match self.orchestrator.resolve_approval(approval).await {
+                    Ok(()) => {
+                        self.complete_outbox(intent, OutboxCompletion::Receipt)
+                            .await?;
+                        Ok(true)
+                    }
+                    Err(_) => Ok(false),
+                }
+            }
+        }
+    }
+
+    async fn complete_outbox(
+        &self,
+        intent: &OutboxIntent,
+        completion: OutboxCompletion,
+    ) -> Result<(), HarnessError> {
+        let (_, now) = self.now_parts().await?;
+        let store_run_id = intent.run_id.clone();
+        let seq = intent.outbox_seq;
+        let mutation = self
+            .store_call(move |store| store.complete_outbox(&store_run_id, seq, completion, &now))
+            .await?;
+        self.broadcast(&mutation);
+        Ok(())
+    }
+
+    fn notify_delivery(&self) {
+        self.delivery_notify.notify_one();
+    }
+
+    async fn run_row(&self, run_id: &RunId) -> Result<Option<crate::store::RunRow>, HarnessError> {
+        let store_run_id = run_id.clone();
+        self.store_call(move |store| store.run_state_of(&store_run_id))
+            .await
     }
 
     /// The last applied orchestrator position for a run, if any. The adapter resumes its
@@ -423,36 +581,12 @@ impl HarnessCore {
             }
             let run_id = row.run_id.clone();
             match row.state {
-                RunState::Accepted => {
-                    let info_run_id = run_id.clone();
-                    let info = self
-                        .store_call(move |store| store.dispatch_info(&info_run_id))
-                        .await?
-                        .ok_or_else(|| {
-                            HarnessError::Internal(format!(
-                                "accepted run {} has no intake row",
-                                run_id.0
-                            ))
-                        })?;
-                    let summary = row.summary();
-                    let execution = ExecutionContext {
-                        user: row.user_id.clone(),
-                        project: AuthorizedProject {
-                            id: row.project_id.clone(),
-                            repo_path: row.repo_path.clone().into(),
-                            base_ref: row.base_ref.clone(),
-                        },
-                    };
-                    self.dispatch_intake(
-                        &run_id,
-                        &summary,
-                        &info.t3_command_id,
-                        &execution,
-                        &info.text,
-                    )
-                    .await?;
-                }
-                RunState::Running => {
+                // Accepted runs keep their pending dispatch intent; the delivery worker
+                // retries it with the same command id.
+                RunState::Accepted => {}
+                // A run that was queued or running at restart has unknown backend state;
+                // stop automatic execution until it is reconciled.
+                RunState::Queued | RunState::Running => {
                     let (_, now) = self.now_parts().await?;
                     let error = RunEventKind::Error {
                         code: RESTARTED_ERROR_CODE.into(),
@@ -462,7 +596,7 @@ impl HarnessCore {
                         .store_call(move |store| {
                             store.run_transition(
                                 &run_id,
-                                RunState::Running,
+                                row.state,
                                 RunState::NeedsReconciliation,
                                 Some(error),
                                 None,
@@ -510,73 +644,6 @@ impl HarnessCore {
         }
         Ok(())
     }
-
-    /// Dispatches an intake to the orchestrator and commits the outcome. An unavailable
-    /// orchestrator leaves the run in `accepted`; recovery re-dispatches with the same
-    /// command id.
-    async fn dispatch_intake(
-        &self,
-        run_id: &RunId,
-        run: &RunSummary,
-        command_id: &str,
-        execution: &ExecutionContext,
-        text: &str,
-    ) -> Result<RunSummary, HarnessError> {
-        match self
-            .orchestrator
-            .dispatch(command_id, execution, run, text)
-            .await
-        {
-            Ok(receipt) => {
-                let (_, now) = self.now_parts().await?;
-                let store_run_id = run_id.clone();
-                let thread_id = receipt.thread_id.clone();
-                let mutation = self
-                    .store_call(move |store| store.accept_dispatch(&store_run_id, &thread_id, &now))
-                    .await?;
-                self.broadcast(&mutation);
-                Ok(mutation.run)
-            }
-            Err(OrchestratorError::Rejected(message)) => {
-                let (_, now) = self.now_parts().await?;
-                let error = RunEventKind::Error {
-                    code: REJECTED_ERROR_CODE.into(),
-                    message,
-                };
-                let store_run_id = run_id.clone();
-                let outcome = self
-                    .store_call(move |store| {
-                        store.run_transition(
-                            &store_run_id,
-                            RunState::Accepted,
-                            RunState::Failed,
-                            Some(error),
-                            None,
-                            &now,
-                        )
-                    })
-                    .await?;
-                let mutation = match outcome {
-                    RunOutcome::Applied(mutation) => mutation,
-                    RunOutcome::Missing => return Err(HarnessError::NotFound),
-                    RunOutcome::Duplicate => return Ok(run.clone()),
-                };
-                self.broadcast(&mutation);
-                Ok(mutation.run)
-            }
-            Err(OrchestratorError::Unavailable(_)) => Ok(run.clone()),
-        }
-    }
-
-    /// Notifies the orchestrator that a decision was applied. The decision is already
-    /// committed, so a failed notification surfaces as `Unavailable` while the stored
-    /// response stays authoritative for same-key retries.
-    async fn notify_resolution(&self, approval: &ApprovalSummary) -> Result<(), HarnessError> {
-        self.orchestrator
-            .resolve_approval(approval)
-            .await
-            .map_err(orchestrator_unavailable)
-    }
 }
 
 #[async_trait]
@@ -594,7 +661,10 @@ impl HarnessService for HarnessCore {
             text: &request.text,
         })?;
         let run_id = RunId(Uuid::new_v4().to_string());
-        let command_id = intake_command_id(user, &request.idempotency_key);
+        let command_id = command_id(
+            "dispatch",
+            &[user.0.as_str(), request.idempotency_key.0.as_str()],
+        );
         let (_, now) = self.now_parts().await?;
         let store_user = user.clone();
         let store_run_id = run_id.clone();
@@ -616,27 +686,20 @@ impl HarnessService for HarnessCore {
                     body_hash: &hash,
                     run_id: &store_run_id,
                     t3_command_id: &store_command_id,
+                    dispatch_command_id: &store_command_id,
                     now: &now,
                 })
             })
             .await?;
-        let (mut run, created) = match outcome {
+        let (run, created) = match outcome {
             CreateRunOutcome::Existing(run) => (run, false),
             CreateRunOutcome::Conflict => return Err(HarnessError::IdempotencyConflict),
             CreateRunOutcome::Created(mutation) => {
                 self.broadcast(&mutation);
+                self.notify_delivery();
                 (mutation.run, true)
             }
         };
-        if created {
-            let execution = ExecutionContext {
-                user: user.clone(),
-                project,
-            };
-            run = self
-                .dispatch_intake(&run.run_id, &run, &command_id, &execution, &request.text)
-                .await?;
-        }
         Ok((run, created))
     }
 
@@ -679,8 +742,14 @@ impl HarnessService for HarnessCore {
         let hash = body_hash(&PostMessageBody {
             text: &request.text,
         })?;
-        let scope = format!("message:{}", run_id.0);
-        let command_id = operation_command_id(user, &scope, &request.idempotency_key);
+        let message_command_id = command_id(
+            "message",
+            &[
+                user.0.as_str(),
+                run_id.0.as_str(),
+                request.idempotency_key.0.as_str(),
+            ],
+        );
         let (_, now) = self.now_parts().await?;
         let store_user = user.clone();
         let store_run_id = run_id.clone();
@@ -688,28 +757,23 @@ impl HarnessService for HarnessCore {
         let store_text = request.text.clone();
         let outcome = self
             .store_call(move |store| {
-                store.record_message(
-                    &store_user,
-                    &store_run_id,
-                    &store_key,
-                    &hash,
-                    &store_text,
-                    &now,
-                )
+                store.record_message(MessageRequest {
+                    user: &store_user,
+                    run_id: &store_run_id,
+                    key: &store_key,
+                    body_hash: &hash,
+                    command_id: &message_command_id,
+                    text: &store_text,
+                    now: &now,
+                })
             })
             .await?;
         match outcome {
             MessageOutcome::Stored(summary) => Ok(summary),
             MessageOutcome::Conflict => Err(HarnessError::IdempotencyConflict),
-            MessageOutcome::Appended {
-                mutation,
-                thread_id,
-            } => {
+            MessageOutcome::Appended(mutation) => {
                 self.broadcast(&mutation);
-                self.orchestrator
-                    .post_message(&command_id, &thread_id, &request.text)
-                    .await
-                    .map_err(orchestrator_unavailable)?;
+                self.notify_delivery();
                 Ok(mutation.run)
             }
         }
@@ -722,7 +786,14 @@ impl HarnessService for HarnessCore {
         request: StopRunRequest,
     ) -> Result<RunSummary, HarnessError> {
         let hash = body_hash(&StopRunBody {})?;
-        let scope = format!("stop:{}", run_id.0);
+        let stop_command_id = command_id(
+            "stop",
+            &[
+                user.0.as_str(),
+                run_id.0.as_str(),
+                request.idempotency_key.0.as_str(),
+            ],
+        );
         let (_, now) = self.now_parts().await?;
         let store_user = user.clone();
         let store_run_id = run_id.clone();
@@ -730,20 +801,22 @@ impl HarnessService for HarnessCore {
         let store_hash = hash.clone();
         let lookup = self
             .store_call(move |store| {
-                store.stop_lookup(&store_user, &store_run_id, &store_key, &store_hash, &now)
+                store.stop_lookup(
+                    &store_user,
+                    &store_run_id,
+                    &store_key,
+                    &store_hash,
+                    &stop_command_id,
+                    &now,
+                )
             })
             .await?;
         match lookup {
             StopLookup::Conflict => Err(HarnessError::IdempotencyConflict),
             StopLookup::Stored(summary) | StopLookup::Completed(summary) => Ok(summary),
             StopLookup::AlreadyStopping(summary) => Ok(summary),
-            StopLookup::NeedsStop { state, thread_id } => {
-                let command_id = operation_command_id(user, &scope, &request.idempotency_key);
-                self.orchestrator
-                    .stop(&command_id, &thread_id)
-                    .await
-                    .map_err(orchestrator_unavailable)?;
-                let _ = state;
+            StopLookup::NeedsStop => {
+                self.notify_delivery();
                 let run = self.get_run(user, run_id).await?;
                 Ok(run)
             }
@@ -759,51 +832,62 @@ impl HarnessService for HarnessCore {
         let hash = body_hash(&ApprovalRespondBody {
             decision: &request.decision,
         })?;
-        let lookup_now = self.clock.now();
+        let claim_now = self.clock.now();
+        let (_, now_string) = self.now_parts().await?;
+        let resolution_command_id = command_id(
+            "approval-resolution",
+            &[
+                user.0.as_str(),
+                approval_id.0.as_str(),
+                request.idempotency_key.0.as_str(),
+            ],
+        );
         let store_user = user.clone();
         let store_approval_id = approval_id.clone();
         let store_key = request.idempotency_key.clone();
-        let store_hash = hash.clone();
-        let lookup = self
+        let store_decision = request.decision;
+        let claim = self
             .store_call(move |store| {
-                store.approval_lookup(
-                    &store_user,
-                    &store_approval_id,
-                    &store_key,
-                    &store_hash,
-                    lookup_now,
-                )
+                store.claim_approval(ApprovalClaimRequest {
+                    user: &store_user,
+                    approval_id: &store_approval_id,
+                    key: &store_key,
+                    body_hash: &hash,
+                    decision: store_decision,
+                    resolution_command_id: &resolution_command_id,
+                    now: claim_now,
+                    now_str: &now_string,
+                })
             })
             .await?;
-        match lookup {
-            ApprovalLookup::Conflict => Err(HarnessError::IdempotencyConflict),
-            ApprovalLookup::Consumed => Err(HarnessError::ApprovalConsumed),
-            ApprovalLookup::Stored(response) => match response {
+        match claim {
+            ApprovalClaimOutcome::Conflict => Err(HarnessError::IdempotencyConflict),
+            ApprovalClaimOutcome::Consumed => Err(HarnessError::ApprovalConsumed),
+            ApprovalClaimOutcome::Expired => Err(HarnessError::ApprovalExpired),
+            ApprovalClaimOutcome::RunClosed(state) => Err(HarnessError::InvalidTransition {
+                from: state,
+                to: state,
+            }),
+            ApprovalClaimOutcome::Stored(response) => match response {
                 StoredApprovalResponse::Summary(summary) => Ok(summary),
+                StoredApprovalResponse::Reserved(summary) => Ok(summary),
                 StoredApprovalResponse::Expired => Err(HarnessError::ApprovalExpired),
             },
-            ApprovalLookup::Expired => {
-                let resolution = self
-                    .expire(user, approval_id, &request.idempotency_key, &hash)
-                    .await?;
-                self.broadcast(&resolution.mutation);
-                self.notify_resolution(&resolution.approval).await?;
+            ApprovalClaimOutcome::ExpiredWithEvents(mutation) => {
+                self.broadcast(&mutation);
+                self.notify_delivery();
                 Err(HarnessError::ApprovalExpired)
             }
-            ApprovalLookup::Fresh => match request.decision {
-                ApprovalDecision::Reject => {
-                    let resolution = self
-                        .reject(user, approval_id, &request.idempotency_key, &hash)
-                        .await?;
-                    self.broadcast(&resolution.mutation);
-                    self.notify_resolution(&resolution.approval).await?;
-                    Ok(resolution.approval)
-                }
-                ApprovalDecision::Approve => {
-                    self.approve(user, approval_id, &request.idempotency_key, &hash)
-                        .await
-                }
-            },
+            ApprovalClaimOutcome::Rejected { approval, mutation } => {
+                self.broadcast(&mutation);
+                self.notify_delivery();
+                Ok(approval)
+            }
+            ApprovalClaimOutcome::Claimed(claimed) => {
+                self.broadcast(&claimed.mutation);
+                let key = request.idempotency_key.clone();
+                self.approve(user, approval_id, &key, claimed).await
+            }
         }
     }
 
@@ -813,80 +897,18 @@ impl HarnessService for HarnessCore {
 }
 
 impl HarnessCore {
-    async fn expire(
-        &self,
-        user: &UserId,
-        approval_id: &ApprovalId,
-        key: &IdempotencyKey,
-        hash: &str,
-    ) -> Result<ApprovalResolution, HarnessError> {
-        let (_, now) = self.now_parts().await?;
-        let store_user = user.clone();
-        let store_approval_id = approval_id.clone();
-        let store_key = key.clone();
-        let store_hash = hash.to_owned();
-        self.store_call(move |store| {
-            store.expire_approval(
-                &store_user,
-                &store_approval_id,
-                &store_key,
-                &store_hash,
-                &now,
-            )
-        })
-        .await?
-        .ok_or(HarnessError::ApprovalConsumed)
-    }
-
-    async fn reject(
-        &self,
-        user: &UserId,
-        approval_id: &ApprovalId,
-        key: &IdempotencyKey,
-        hash: &str,
-    ) -> Result<ApprovalResolution, HarnessError> {
-        let (_, now) = self.now_parts().await?;
-        let store_user = user.clone();
-        let store_approval_id = approval_id.clone();
-        let store_key = key.clone();
-        let store_hash = hash.to_owned();
-        self.store_call(move |store| {
-            store.reject_approval(
-                &store_user,
-                &store_approval_id,
-                &store_key,
-                &store_hash,
-                &now,
-            )
-        })
-        .await?
-        .ok_or(HarnessError::ApprovalConsumed)
-    }
-
     async fn approve(
         &self,
         user: &UserId,
         approval_id: &ApprovalId,
         key: &IdempotencyKey,
-        hash: &str,
+        claimed: Box<crate::store::ClaimedApproval>,
     ) -> Result<ApprovalSummary, HarnessError> {
-        let (_, now) = self.now_parts().await?;
-        let store_user = user.clone();
-        let store_approval_id = approval_id.clone();
-        let began = self
-            .store_call(move |store| {
-                store.begin_approval_execution(&store_user, &store_approval_id, &now)
-            })
-            .await?;
-        let Some(began) = began else {
-            return Err(HarnessError::ApprovalConsumed);
-        };
-        self.broadcast(&began.mutation);
         let execution = ApprovedExecution {
-            run_id: began.approval.run_id.clone(),
-            project: began.project,
-            action: began.approval.action.clone(),
-            action_digest: began.action_digest,
+            run_id: claimed.approval.run_id.clone(),
+            project: claimed.project,
+            action: claimed.approval.action.clone(),
+            action_digest: claimed.action_digest,
             approver: user.clone(),
         };
         let outcome = match self.executor.execute(&execution).await {
@@ -894,11 +916,14 @@ impl HarnessCore {
             Err(ExecuteError::Failed(_)) => ApprovalState::Failed,
             Err(ExecuteError::Unknown(_)) => ApprovalState::NeedsReconciliation,
         };
+        let resolution_command_id = command_id(
+            "approval-resolution",
+            &[user.0.as_str(), approval_id.0.as_str(), key.0.as_str()],
+        );
         let (_, now) = self.now_parts().await?;
         let store_user = user.clone();
         let store_approval_id = approval_id.clone();
         let store_key = key.clone();
-        let store_hash = hash.to_owned();
         let resolution = self
             .store_call(move |store| {
                 store.finish_approval_execution(
@@ -906,14 +931,14 @@ impl HarnessCore {
                     &store_approval_id,
                     outcome,
                     &store_key,
-                    &store_hash,
+                    &resolution_command_id,
                     &now,
                 )
             })
             .await?
             .ok_or(HarnessError::ApprovalConsumed)?;
         self.broadcast(&resolution.mutation);
-        self.notify_resolution(&resolution.approval).await?;
+        self.notify_delivery();
         Ok(resolution.approval)
     }
 }
