@@ -35,6 +35,7 @@ export function useSignIn(data: DesktopData) {
   const reads = useRef(0);
   const revision = useRef(-1);
   const ownerGeneration = useRef(0);
+  const [appliedOwnerGeneration, setAppliedOwnerGeneration] = useState(0);
   const signingOut = useRef(false);
 
   const advanceRelay = useCallback((generation: number, configured = relayScopeRef.current.configured) => {
@@ -55,6 +56,7 @@ export function useSignIn(data: DesktopData) {
     if (snapshot.revision < revision.current) return false;
     revision.current = snapshot.revision;
     ownerGeneration.current = snapshot.ownerGeneration;
+    setAppliedOwnerGeneration(snapshot.ownerGeneration);
     advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured);
     return true;
   }, [advanceRelay]);
@@ -150,6 +152,7 @@ export function useSignIn(data: DesktopData) {
 
   return {
     state, checkFailed, signOutRelayError, relayScope, advanceRelay, relayGeneration,
+    ownerGeneration: appliedOwnerGeneration,
     start: () => run(data.startSignIn, { status: "starting" }),
     check: () => run(data.checkSignIn),
     signOut: () => run(data.signOut, { status: "loading" }, true),

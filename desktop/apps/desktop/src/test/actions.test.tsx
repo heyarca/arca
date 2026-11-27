@@ -6,6 +6,7 @@ import type {
   RunEvent, RunListItem, RunState, RunSummary,
 } from "../data/harness";
 import { Actions } from "../screens/actions/ActionsScreen";
+import { OwnerGenerationContext } from "../data/ownerGeneration";
 import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
 
@@ -264,6 +265,37 @@ describe("Run detail", () => {
     expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
     expect(within(article).queryByRole("button", { name: labels.send })).toBeNull();
     expect(within(article).queryByRole("list", { name: labels.activity })).toBeNull();
+  });
+
+  it("drops pages enqueued by a superseded owner generation", async () => {
+    let deliver: ((page: EventsPage) => void) | null = null;
+    const fx = harnessFixture({
+      runs: [{ run: summary("running"), title }],
+      subscribe: (id, _lastEventId, onItem) => {
+        deliver = onItem;
+        onItem({ type: "snapshot", ownerGeneration: 2, run: { ...summary("running", id), lastEventSequence: 3 }, events: baseEvents() });
+        return Promise.resolve(() => {});
+      },
+    });
+    render(
+      <OwnerGenerationContext.Provider value={2}>
+        <LanguageProvider><Actions harness={fx.data} desktop={desktop} /></LanguageProvider>
+      </OwnerGenerationContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+
+    // A page the daemon enqueued before the owner switch is dropped.
+    await act(async () => {
+      deliver?.({ type: "snapshot", ownerGeneration: 1, run: { ...summary("stopped"), lastEventSequence: 3 }, events: [] });
+    });
+    expect(within(article).getByText(labels.stateRunning)).toBeTruthy();
+
+    // The current owner's page applies.
+    await act(async () => {
+      deliver?.({ type: "events", ownerGeneration: 2, events: [event(4, { type: "stateChanged", from: "running", to: "succeeded" })] });
+    });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
   });
 
   it("ignores a snapshot older than the applied sequence", async () => {

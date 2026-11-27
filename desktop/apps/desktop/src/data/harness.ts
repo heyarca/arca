@@ -69,10 +69,12 @@ export type RunSummary = {
   updatedAt: string;
 };
 
+// Every native page carries the owner generation it was enqueued under, so the run view
+// can discard pages from a superseded owner against the current sign-in generation.
 export type EventsPage =
-  | { type: "events"; events: RunEvent[] }
-  | { type: "snapshot"; run: RunSummary; events: RunEvent[] }
-  | { type: "error"; code: string };
+  | { type: "events"; ownerGeneration?: number; events: RunEvent[] }
+  | { type: "snapshot"; ownerGeneration?: number; run: RunSummary; events: RunEvent[] }
+  | { type: "error"; ownerGeneration?: number; code: string };
 
 export type ErrorBody = { code: string; message: string };
 
@@ -175,21 +177,18 @@ export const nativeHarnessData: HarnessData = {
   subscribe: async (runId, lastEventId, onItem) => {
     const channel = new Channel<HarnessStreamFrame_Deserialize>();
     let open = true;
-    let ownerGeneration: number | null = null;
     channel.onmessage = (raw) => {
       // The harness sends the serialized wire phase, so the deserialize-side optional
-      // fields are always present in channel payloads. A frame enqueued by a superseded
-      // owner is discarded at this last step.
+      // fields are always present in channel payloads. Every page carries the owner
+      // generation it was enqueued under for the run view to fence against.
       const frame = raw as HarnessStreamFrame_Serialize;
       if (!open) return;
-      if (ownerGeneration === null) ownerGeneration = frame.ownerGeneration;
-      else if (frame.ownerGeneration !== ownerGeneration) return;
       const item = frame.item;
-      if (item.type === "event") onItem({ type: "events", events: [item.event] });
-      else if (item.type === "snapshot") onItem({ type: "snapshot", run: item.run, events: item.events });
+      if (item.type === "event") onItem({ type: "events", ownerGeneration: frame.ownerGeneration, events: [item.event] });
+      else if (item.type === "snapshot") onItem({ type: "snapshot", ownerGeneration: frame.ownerGeneration, run: item.run, events: item.events });
       else if (item.type === "error") {
         open = false;
-        onItem({ type: "error", code: harnessErrorCode({ kind: "harness", error: item.error }) });
+        onItem({ type: "error", ownerGeneration: frame.ownerGeneration, code: harnessErrorCode({ kind: "harness", error: item.error }) });
       }
       else open = false;
     };

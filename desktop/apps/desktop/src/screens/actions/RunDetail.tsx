@@ -15,6 +15,7 @@ import { DiffViewer } from "../../components/runs/DiffViewer";
 import { RunTimeline } from "../../components/runs/RunTimeline";
 import { WorkflowGraph } from "../../components/runs/WorkflowGraph";
 import { errorKey, runStateKey } from "../../components/runs/labels";
+import { useCurrentOwnerGeneration } from "../../data/ownerGeneration";
 
 type Desktop = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
 
@@ -137,6 +138,8 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   const { t } = useLanguage();
   const [view, dispatch] = useReducer(runViewReducer, null, emptyRunView);
   const [attempt, setAttempt] = useState(0);
+  // The run view fences every page against the sign-in owner generation it holds.
+  const ownerGeneration = useCurrentOwnerGeneration();
   const epoch = useRef(0);
   const keys = useRef(new Map<string, string>());
   const keyFor = (action: string) => {
@@ -163,6 +166,11 @@ export function RunDetail({ data, desktop, runId, onBack }: {
     };
     const onItem = (page: EventsPage) => {
       if (stale()) return;
+      // A page enqueued by a superseded owner is dropped before it reaches the view.
+      // Untagged pages only come from test fixtures.
+      if (ownerGeneration !== null && page.ownerGeneration !== undefined && page.ownerGeneration !== ownerGeneration) {
+        return;
+      }
       if (page.type === "error") retire({ code: page.code, message: "" });
       else dispatch(page.type === "snapshot" ? { type: "snapshot", page } : { type: "events", page });
     };
@@ -181,7 +189,7 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       current = false;
       unsubscribe?.();
     };
-  }, [data, runId, attempt]);
+  }, [data, runId, attempt, ownerGeneration]);
 
   const derived = useMemo(() => {
     const steps = new Map<WorkflowStep, StepStatus>();

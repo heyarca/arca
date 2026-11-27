@@ -93,6 +93,9 @@ pub(crate) struct ProfileSignIn {
     sign_out_gate: tokio::sync::Mutex<()>,
     events: mpsc::UnboundedSender<SignInStateChanged>,
     owner_generations: watch::Sender<u64>,
+    /// Admits native work: sign-out holds the write side while it retires an owner, so
+    /// operations hold a read side only while their requests may still be written.
+    admission: Arc<tokio::sync::RwLock<()>>,
 }
 
 struct LiveSignIn {
@@ -180,6 +183,7 @@ impl ProfileSignIn {
             secrets,
             events,
             sign_out_gate: tokio::sync::Mutex::new(()),
+            admission: Arc::default(),
             owner_generations,
             live: Mutex::new(LiveSignIn {
                 controller,
@@ -299,6 +303,11 @@ impl ProfileSignIn {
         self.owner_generations.subscribe()
     }
 
+    /// The admission lock the native bridge reads per operation.
+    pub(crate) fn admission(&self) -> Arc<tokio::sync::RwLock<()>> {
+        Arc::clone(&self.admission)
+    }
+
     fn snapshot(&self) -> SignInStateChanged {
         let mut live = self
             .live
@@ -309,6 +318,13 @@ impl ProfileSignIn {
     }
 
     async fn drive(&self, operation: Operation) -> Result<SignInState, DesktopError> {
+        // Sign-out fences native work before it advances anything: in-flight operations
+        // finish their requests first, and nothing new is admitted until it completes.
+        let _admission = if matches!(operation, Operation::SignOut) {
+            Some(self.admission.write().await)
+        } else {
+            None
+        };
         let (controller, relay_retired, verified_owner) = {
             let mut live = self
                 .live
