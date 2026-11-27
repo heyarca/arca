@@ -158,20 +158,18 @@ pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> DeliveryWorker {
     DeliveryWorker { handle, stop }
 }
 
-/// Stops delivery after the current pass: drains the outbox, waits for the adapter
-/// followers, and joins the worker once its in-flight RPC and receipt transaction have
-/// finished. Runs while the caller still holds the database lock. A worker whose pass
-/// exceeds the deadline is left running with its claim for lease recovery (the same
-/// stable command id re-dispatches idempotently on the next start) instead of being
-/// aborted mid-RPC.
-/// Stops delivery in order inside one deadline: the producers first (the outbox drains
-/// and the delivery worker finishes its current pass - an in-flight RPC and its receipt
-/// transaction always commit - and is joined), then the adapter followers. The worker is
-/// never aborted mid-RPC; if the deadline passes or the followers cannot confirm they
-/// stopped, [`Error::ShutdownDeadlineExceeded`] is returned: the caller must exit the
-/// process without releasing the database lock (the kernel drops the flock only after
-/// every thread is gone), and the claim recovers by lease on the next start, where the
-/// same stable command id re-dispatches idempotently.
+/// Stops delivery in order inside one deadline: the producers first (the admission gate
+/// closes, in-flight admitted mutations and core-spawned mutation tasks settle, and the
+/// outbox drains), then the delivery worker finishes its current pass - an in-flight RPC
+/// and its receipt transaction always commit - and is joined, then the adapter followers
+/// confirm they stopped. Every step runs even after an earlier step failed, and the
+/// first error is kept: an outbox drain error does not return before the worker is
+/// joined and the followers are checked. The worker is never aborted mid-RPC. When the
+/// deadline passes or the followers cannot confirm they stopped,
+/// [`Error::ShutdownDeadlineExceeded`] is returned. On any error the caller must exit
+/// the process without releasing the database lock (the kernel drops the flock only
+/// after every thread is gone), and a claim left in flight recovers by lease on the
+/// next start, where the same stable command id re-dispatches idempotently.
 pub async fn stop_delivery(
     core: &Arc<HarnessCore>,
     adapter: Option<&Arc<T3Orchestrator>>,
@@ -182,29 +180,39 @@ pub async fn stop_delivery(
     worker.signal_stop();
     let DeliveryWorker { handle, stop } = worker;
     drop(stop);
-    let mut followers_confirmed = adapter.is_none();
     let stop = async {
         if let Some(gate) = gate {
             gate.close();
             gate.wait_quiet().await;
         }
-        let _ = core.wait_for_outbox().await;
-        let _ = handle.await;
-        if let Some(adapter) = adapter {
-            followers_confirmed = adapter.wait_idle().await;
-            if !followers_confirmed {
-                eprintln!(
-                    "arca-harnessd: adapter followers did not stop within the shutdown budget"
-                );
+        // Mutations detached from their HTTP callers (approval claims and executions)
+        // keep a core-tracked slot until their final commit; none of them may survive
+        // the lock hand-over.
+        core.wait_for_tasks().await;
+        let mut first_error: Option<Error> = None;
+        if let Err(error) = core.wait_for_outbox().await {
+            first_error = Some(error.into());
+        }
+        if let Err(join_error) = handle.await
+            && first_error.is_none()
+        {
+            first_error = Some(Error::Core(HarnessError::Internal(format!(
+                "delivery worker join failed: {join_error}"
+            ))));
+        }
+        if let Some(adapter) = adapter
+            && !adapter.wait_idle().await
+        {
+            eprintln!("arca-harnessd: adapter followers did not confirm shutdown; failing closed");
+            if first_error.is_none() {
+                first_error = Some(Error::ShutdownDeadlineExceeded);
             }
         }
+        first_error
     };
     match tokio::time::timeout(deadline, stop).await {
-        Ok(()) if followers_confirmed => Ok(()),
-        Ok(()) => {
-            eprintln!("arca-harnessd: adapter followers did not confirm shutdown; failing closed");
-            Err(Error::ShutdownDeadlineExceeded)
-        }
+        Ok(None) => Ok(()),
+        Ok(Some(error)) => Err(error),
         Err(_) => {
             eprintln!(
                 "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
@@ -416,17 +424,13 @@ pub async fn serve_core_on_socket(
             database_lock.release();
             serve_result
         }
-        Err(error @ Error::ShutdownDeadlineExceeded) => {
-            // The database lock must stay held past this point: keep the lock file
-            // handle open (the kernel drops the flock only when the process and all of
-            // its threads are gone) and hand the typed error to the caller, which must
-            // exit the process immediately.
+        Err(error) => {
+            // Fail closed: a deadline, an unconfirmed follower, or any step error leaves
+            // writer quiescence unproven, so the lock file handle stays open (the kernel
+            // drops the flock only when the process and all of its threads are gone) and
+            // the caller must exit the process immediately.
             std::mem::forget(database_lock);
             eprintln!("arca-harnessd: {error}");
-            Err(error)
-        }
-        Err(error) => {
-            database_lock.release();
             Err(error)
         }
     }

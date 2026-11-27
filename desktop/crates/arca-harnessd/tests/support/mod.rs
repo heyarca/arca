@@ -173,7 +173,11 @@ pub fn launch_result(thread_id: &str, worktree_path: &std::path::Path) -> Value 
     serde_json::json!({
         "threadId": thread_id,
         "projection": {
-            "thread": {"id": thread_id, "worktreePath": worktree_path},
+            "thread": {
+                "id": thread_id,
+                "projectId": "t3-project-1",
+                "worktreePath": worktree_path,
+            },
             "runs": []
         },
         "resumed": false,
@@ -181,19 +185,31 @@ pub fn launch_result(thread_id: &str, worktree_path: &std::path::Path) -> Value 
     })
 }
 
-/// An `event` stream item with the synthetic thread and run in the header,
-/// as the pinned `OrchestrationV2EventBase` defines it.
-pub fn stream_event(sequence: u64, event_type: &str, payload: Value) -> Value {
+/// An `event` stream item with an explicit synthetic thread and run in the
+/// header, as the pinned `OrchestrationV2EventBase` defines it.
+pub fn stream_event_on(
+    sequence: u64,
+    thread_id: &str,
+    run_id: &str,
+    event_type: &str,
+    payload: Value,
+) -> Value {
     serde_json::json!({
         "kind": "event",
         "sequence": sequence,
         "event": {
             "id": format!("evt-{sequence}"),
-            "threadId": "thread-t3-1",
-            "runId": "run-t3-1",
+            "threadId": thread_id,
+            "runId": run_id,
             "occurredAt": "2026-11-27T09:00:00.000Z",
             "type": event_type,
             "payload": payload
         }
     })
+}
+
+/// An `event` stream item with the synthetic thread and run in the header,
+/// as the pinned `OrchestrationV2EventBase` defines it.
+pub fn stream_event(sequence: u64, event_type: &str, payload: Value) -> Value {
+    stream_event_on(sequence, "thread-t3-1", "run-t3-1", event_type, payload)
 }
