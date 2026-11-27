@@ -743,7 +743,7 @@ async fn m5_terminal_first_snapshot_reconciles_a_queued_run() {
         vec![snapshot_frame(
             9,
             serde_json::json!({
-                "thread": {"id": SYNTHETIC_THREAD, "worktreePath": SYNTHETIC_WORKTREE},
+                "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
                 "runs": [
                     {"id": "run-synthetic-1", "ordinal": 1, "status": "completed", "userMessageId": "msg-b1"}
                 ],
@@ -752,24 +752,32 @@ async fn m5_terminal_first_snapshot_reconciles_a_queued_run() {
         )],
     )
     .await;
-    // The core consumes one harness update per source position, so a
-    // terminal snapshot can move a queued run only through running; the
-    // terminal step itself duplicates at the same position and needs the
-    // core-side snapshot transaction (reported to the orchestrator). What
-    // this test pins is the reachable contract: the run must not sit in
-    // queued under a terminal snapshot, and the mapping must record the
-    // terminal proof.
+    // The core applies snapshots atomically: a terminal snapshot over a
+    // queued run reconciles through running to terminal in one transaction,
+    // so the run reaches succeeded and the mapping reads finished.
     until(
         async || {
             ctx.core
                 .get_run(&user(), &run_id)
                 .await
                 .ok()
-                .filter(|summary| summary.state == RunState::Running)
+                .filter(|summary| summary.state == RunState::Succeeded)
         },
-        "terminal snapshot reconciles the queued run out of queued",
+        "terminal snapshot reconciles the queued run to succeeded",
     )
     .await;
+    let entry = ctx
+        .adapter
+        .run_entry(&run_id.0)
+        .expect("the ledger entry exists");
+    assert!(
+        entry.terminal,
+        "the core committed the terminal snapshot; the mapping reads finished"
+    );
+    assert!(
+        !entry.needs_reconciliation,
+        "no reconciliation is needed once the atomic snapshot committed"
+    );
 }
 
 /// Major 6: snapshot reconciliation answers pending runtime requests and
@@ -783,7 +791,7 @@ async fn m6_snapshot_reconciliation_answers_pending_requests() {
         vec![snapshot_frame(
             40,
             serde_json::json!({
-                "thread": {"id": SYNTHETIC_THREAD, "worktreePath": SYNTHETIC_WORKTREE},
+                "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
                 "runs": [
                     {"id": "run-synthetic-1", "ordinal": 1, "status": "running", "userMessageId": "msg-b1"}
                 ],
@@ -1247,7 +1255,7 @@ async fn m11_multi_file_change_lists_every_changed_file() {
         "every changed path is enumerated"
     );
     assert_eq!(
-        files[0].additions, 0,
+        files[0].additions, None,
         "no counts arrive without a diff body"
     );
 }
@@ -1578,7 +1586,7 @@ async fn r4_stop_wins_stale_target_races() {
 /// reconciliation instead of marking it finished while the core is still
 /// running. (Fails before: the entry read terminal on a Running run.)
 #[tokio::test]
-async fn r5_terminal_snapshot_marks_reconciliation_not_finished() {
+async fn r5_terminal_snapshot_reconciles_atomically() {
     let ctx = setup().await;
     let run_id = create_and_deliver(&ctx, "r5", SYNTHETIC_THREAD).await;
     serve_subscription(
@@ -1593,30 +1601,27 @@ async fn r5_terminal_snapshot_marks_reconciliation_not_finished() {
         )],
     )
     .await;
+    // The core applies snapshots atomically: a terminal snapshot over a
+    // queued run reconciles to terminal in one transaction, and the mapping
+    // reads finished with no reconciliation hold.
     until(
         async || {
             ctx.core
                 .get_run(&user(), &run_id)
                 .await
                 .ok()
-                .filter(|summary| summary.state == RunState::Running)
+                .filter(|summary| summary.state == RunState::Succeeded)
                 .map(|_| ())
         },
-        "the run reconciles out of queued",
+        "the terminal snapshot reconciles the queued run to succeeded",
     )
     .await;
     let entry = ctx
         .adapter
         .run_entry(&run_id.0)
         .expect("the ledger entry exists");
-    assert!(
-        !entry.terminal,
-        "the core is still running; the mapping must not read finished"
-    );
-    assert!(
-        entry.needs_reconciliation,
-        "the unreconciled terminal state must be recorded"
-    );
+    assert!(entry.terminal, "the mapping reads finished");
+    assert!(!entry.needs_reconciliation, "nothing needs reconciliation");
 }
 
 /// Re-review 6: an idle follower releases the core and its connection once
@@ -2118,11 +2123,13 @@ async fn rr1_stored_accept_is_never_sent() {
             "legacy-run": {
                 "threadId": SYNTHETIC_THREAD,
                 "projectId": "project-1",
+                "backendInstance": "t3-synthetic-1",
                 "t3ProjectId": "t3-project-1",
                 "repoRoot": dir.path().join("repo"),
                 "runs": [],
                 "terminal": false,
                 "quarantined": false,
+                "outstandingFollowups": 0,
                 "pendingResponses": [
                     {"requestId": "req-legacy", "decision": "accept",
                      "session": "session-1", "settled": false}
@@ -2373,15 +2380,29 @@ async fn rr4_delta_replay_keeps_the_retry_obligation() {
     ctx.connection.abort().await;
     // The fresh connection replays a world that says nothing about the
     // request (delta only): the intent must be re-sent, not settled.
-    let reconnect = ctx._server.next_connection().await;
-    let request = reconnect.next_request().await;
-    assert_eq!(request["tag"], "orchestration.subscribeThread");
-    let request_id = request["id"].as_str().expect("request id").to_owned();
+    // Both the response retry and the follow loop reconnect; whichever
+    // lands first, respond frames are answered (settling the intent) until
+    // the subscription shows up.
+    let reconnect;
+    let request_id;
+    loop {
+        let connection = ctx._server.next_connection().await;
+        let request = connection.next_request().await;
+        if request["tag"] == "orchestration.subscribeThread" {
+            reconnect = connection;
+            request_id = request["id"].as_str().expect("request id").to_owned();
+            break;
+        }
+        assert_eq!(request["payload"]["type"], "runtime-request.respond");
+        // Leaving this retry unanswered keeps the intent unsettled, which is
+        // exactly the state under test.
+        connection.abort().await;
+    }
     reconnect
         .send_chunk(&request_id, vec![synchronized(request_id.as_str())])
         .await;
     let replayed = reconnect
-        .next_request_within(Duration::from_secs(6))
+        .next_request_within(Duration::from_secs(20))
         .await
         .expect("a delta replay must not drop the pending response");
     assert_eq!(replayed["payload"]["type"], "runtime-request.respond");

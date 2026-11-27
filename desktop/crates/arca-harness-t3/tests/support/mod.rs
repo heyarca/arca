@@ -195,7 +195,7 @@ pub fn launch_result(thread_id: &str) -> Value {
     serde_json::json!({
         "threadId": thread_id,
         "projection": {
-            "thread": {"id": thread_id, "worktreePath": SYNTHETIC_WORKTREE},
+            "thread": {"id": thread_id, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
             "runs": []
         },
         "resumed": false,

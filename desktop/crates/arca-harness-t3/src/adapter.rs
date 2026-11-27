@@ -24,6 +24,7 @@ use arca_harness::orchestrator::DispatchReceipt;
 use arca_harness::orchestrator::ExecutionContext;
 use arca_harness::orchestrator::OrchestratorError;
 use arca_harness::orchestrator::OrchestratorPort;
+use arca_harness::orchestrator::OrchestratorSnapshotState;
 use arca_harness::orchestrator::OrchestratorUpdate;
 use arca_harness::orchestrator::SourcePosition;
 use arca_harness::orchestrator::StopReceipt;
@@ -311,7 +312,7 @@ impl T3Orchestrator {
         drop(followers);
         tokio::spawn(async move {
             let runner = Arc::clone(&adapter);
-            runner.follow_run(run_id.clone(), allow_terminal).await;
+            runner.follow_run(run_id.clone()).await;
             adapter
                 .followers
                 .lock()
@@ -400,7 +401,7 @@ impl T3Orchestrator {
     /// terminal, the core dies, or the credential is refused. The loop holds
     /// only a `Weak` to the core across stream waits, so an owner dropping
     /// the core always ends the follower; each item upgrades briefly.
-    async fn follow_run(self: Arc<Self>, run_id: HarnessRunId, allow_terminal: bool) {
+    async fn follow_run(self: Arc<Self>, run_id: HarnessRunId) {
         let mut backoff = INITIAL_RECONNECT_BACKOFF;
         loop {
             let core_weak = self
@@ -411,9 +412,7 @@ impl T3Orchestrator {
             let Some(entry) = self.ledger.get(&run_id.0) else {
                 return;
             };
-            if entry.quarantined
-                || (entry.terminal && !allow_terminal && entry.outstanding_followups == 0)
-            {
+            if entry.quarantined || (entry.terminal && entry.outstanding_followups == 0) {
                 return;
             }
             let thread_id = T3ThreadId::new(entry.thread_id.clone());
@@ -448,8 +447,7 @@ impl T3Orchestrator {
                                 let entry = self.ledger.get(&run_id.0);
                                 let entry_live = entry.is_some_and(|entry| {
                                     !entry.quarantined
-                                        && (!entry.terminal || allow_terminal)
-                                        && (entry.outstanding_followups == 0 || allow_terminal)
+                                        && (!entry.terminal || entry.outstanding_followups > 0)
                                 });
                                 if !core_alive || !entry_live {
                                     return;
@@ -466,7 +464,9 @@ impl T3Orchestrator {
                             }
                         };
                         match next {
-                            None | Some(Err(_)) => break,
+                            None | Some(Err(_)) => {
+                                break;
+                            }
                             Some(Ok(item)) => {
                                 let Some(core) = core_weak.upgrade() else {
                                     return;
@@ -564,19 +564,6 @@ impl T3Orchestrator {
         })
     }
 
-    fn test_commands_for(&self, run_id: &HarnessRunId) -> Vec<String> {
-        self.ledger
-            .get(&run_id.0)
-            .map(|entry| {
-                let project = arca_harness_api::ProjectId(entry.project_id.clone());
-                self.projects
-                    .get(&project)
-                    .map(|project| project.test_commands.clone())
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default()
-    }
-
     /// Processes one subscription item: identity checks, registry
     /// bookkeeping, runtime requests, event mapping and watermark-committed
     /// applies. Snapshot and synchronized items establish the authoritative
@@ -650,9 +637,10 @@ impl T3Orchestrator {
             return Flow::Stop;
         }
         if event.event_type == "runtime-request.updated" {
-            return self
+            let flow = self
                 .handle_runtime_request(run_id, thread_id, &event.payload, live_requests)
                 .await;
+            return flow;
         }
         if let Some(worktree) = events::worktree_from_value(&event.payload)
             && (self.accept_worktree(&run_id.0, worktree).await).is_err()
@@ -663,7 +651,7 @@ impl T3Orchestrator {
         let t3_run_status = events::t3_run_status(&event);
         if self
             .ledger
-            .record_run_event(&run_id.0, t3_run_id, t3_run_status)
+            .record_run_event(&run_id.0, t3_run_id.clone(), t3_run_status)
             .is_err()
         {
             log::warn!(
@@ -673,9 +661,23 @@ impl T3Orchestrator {
             return Flow::Reconcile;
         }
         let position = self.position(thread_id, sequence);
-        let test_commands = self.test_commands_for(run_id);
-        let worktree = self.ledger.get(&run_id.0).and_then(|entry| entry.worktree);
-        let updates = events::map_event(&event, &test_commands, worktree.as_deref());
+        let (test_commands, worktree, message_command_id) = self
+            .ledger
+            .get(&run_id.0)
+            .map(|entry| {
+                let project = arca_harness_api::ProjectId(entry.project_id.clone());
+                (
+                    self.projects
+                        .get(&project)
+                        .map(|project| project.test_commands.clone())
+                        .unwrap_or_default(),
+                    entry.worktree,
+                    entry.message_command_id,
+                )
+            })
+            .unwrap_or_default();
+        let turn = message_command_id.zip(t3_run_id.clone());
+        let updates = events::map_event(&event, &test_commands, worktree.as_deref(), turn);
         self.apply(core, run_id, position, updates).await
     }
 
@@ -774,8 +776,52 @@ impl T3Orchestrator {
             live_requests.insert(request_id, session);
         }
         let position = self.position(thread_id, snapshot_sequence);
-        self.apply(core, run_id, position, reconciliation.updates)
-            .await
+        let snapshot_state = reconciliation.snapshot.as_ref().map(|s| s.state);
+        let Some(snapshot) = reconciliation.snapshot else {
+            // No target state in the projection: only the position matters.
+            return self.apply(core, run_id, position, Vec::new()).await;
+        };
+        // The snapshot is applied atomically: deduplicated by the watermark,
+        // replacement content recorded before any terminal edge, and a
+        // rolled-back or stale state landing on needs-reconciliation by the
+        // core itself.
+        let before = core.source_watermark(run_id).await.ok().flatten();
+        let outcome = core.apply_snapshot(run_id, position.clone(), snapshot);
+        match outcome.await {
+            Ok(()) => {
+                let after = core.source_watermark(run_id).await.ok().flatten();
+                let advanced = match (before.as_ref(), after.as_ref()) {
+                    (Some(before), Some(after)) => after.sequence > before.sequence,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+                if advanced {
+                    // The snapshot's terminal state committed: durable proof.
+                    let terminal =
+                        !matches!(snapshot_state, Some(OrchestratorSnapshotState::Running));
+                    if terminal {
+                        let _ = self.ledger.mark_terminal(&run_id.0);
+                        let _ = self.ledger.clear_outstanding_followups(&run_id.0);
+                    }
+                }
+                Flow::Continue
+            }
+            Err(HarnessError::InvalidTransition { .. } | HarnessError::NotFound) => {
+                log::debug!(
+                    "snapshot for run {} at sequence {} did not apply and is skipped",
+                    run_id.0,
+                    snapshot_sequence
+                );
+                Flow::Continue
+            }
+            Err(error) => {
+                log::warn!(
+                    "applying the snapshot for run {} failed, the stream stops at this position: {error}",
+                    run_id.0
+                );
+                Flow::Reconcile
+            }
+        }
     }
 
     /// Applies mapped updates at one source position. A terminal update
@@ -817,6 +863,21 @@ impl T3Orchestrator {
                     // The core returned Ok without consuming the position
                     // (a duplicate at the same sequence): no terminal proof.
                     let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+                    if let Err(error) = core
+                        .hold_for_reconciliation(
+                            run_id,
+                            &format!(
+                                "terminal evidence at sequence {} did not advance the core",
+                                position.sequence
+                            ),
+                        )
+                        .await
+                    {
+                        log::warn!(
+                            "the reconciliation hold for run {} could not be recorded: {error}",
+                            run_id.0
+                        );
+                    }
                     log::warn!(
                         "terminal evidence for run {} at sequence {} did not advance the core; the mapping needs reconciliation",
                         run_id.0,
@@ -827,6 +888,21 @@ impl T3Orchestrator {
                 ApplyOutcome::Skipped => {
                     if terminal {
                         let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+                        if let Err(error) = core
+                            .hold_for_reconciliation(
+                                run_id,
+                                &format!(
+                                    "terminal evidence at sequence {} could not be applied",
+                                    position.sequence
+                                ),
+                            )
+                            .await
+                        {
+                            log::warn!(
+                                "the reconciliation hold for run {} could not be recorded: {error}",
+                                run_id.0
+                            );
+                        }
                         log::warn!(
                             "terminal evidence for run {} at sequence {} could not be applied to the core; the mapping needs reconciliation",
                             run_id.0,
@@ -1100,15 +1176,25 @@ impl T3Orchestrator {
                     let _ = self.ledger.settle_response(&run_id.0, &intent.request_id);
                     continue;
                 }
+            } else if !live_requests.is_empty() {
+                // An authoritative live set that no longer carries this
+                // request means the request resolved elsewhere.
                 log::info!(
-                    "replaying the unconfirmed response for request {} on run {}",
-                    intent.request_id,
-                    run_id.0
+                    "response intent for request {} settles without a send: the request is no longer live",
+                    intent.request_id
                 );
-                self.send_response(run_id, thread_id, &intent.request_id);
+                let _ = self.ledger.settle_response(&run_id.0, &intent.request_id);
+                continue;
             }
-            // Without an authoritative live set (delta replay), the intent
-            // keeps its retry obligation; the bounded worker retries it.
+            // With no authoritative live set (delta replay) the request is
+            // simply unknown: the intent keeps its retry obligation and is
+            // re-sent by this pass.
+            log::info!(
+                "replaying the unconfirmed response for request {} on run {}",
+                intent.request_id,
+                run_id.0
+            );
+            self.send_response(run_id, thread_id, &intent.request_id);
         }
         Flow::Continue
     }
@@ -1231,6 +1317,7 @@ impl OrchestratorPort for T3Orchestrator {
                 launching: true,
                 needs_reconciliation: false,
                 outstanding_followups: 0,
+                message_command_id: None,
                 pending_responses: Vec::new(),
             };
             self.ledger.stage_launch(&run.run_id.0, staged).map_err(|error| {
@@ -1310,6 +1397,11 @@ impl OrchestratorPort for T3Orchestrator {
                     .to_owned(),
             ));
         }
+        // The intake message's stable command id binds the first backend
+        // turn to the run's turn lineage.
+        let _ = self
+            .ledger
+            .record_message_command_id(&run.run_id.0, command_id);
         self.spawn_follower(run.run_id.clone(), false);
         Ok(DispatchReceipt {
             thread_id: HarnessThreadId(thread_id.0),
@@ -1353,8 +1445,10 @@ impl OrchestratorPort for T3Orchestrator {
         .await
         .map(|_| ())?;
         // A delivered follow-up keeps its observer until its own run turns
-        // terminal, across restarts: the outstanding count persists.
+        // terminal, across restarts: the outstanding count persists. The
+        // message's stable command id binds its backend turn lineage.
         let _ = self.ledger.record_outstanding_followup(&run_id);
+        let _ = self.ledger.record_message_command_id(&run_id, command_id);
         self.spawn_follower(HarnessRunId(run_id), true);
         Ok(())
     }

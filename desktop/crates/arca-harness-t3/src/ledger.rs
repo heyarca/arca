@@ -56,6 +56,10 @@ pub struct FollowEntry {
     /// turned terminal: an observer stays until this is zero.
     #[serde(default)]
     pub outstanding_followups: u32,
+    /// The stable Arca message command id of the thread's latest admitted
+    /// message: TurnStarted lineage binds backend turns to it.
+    #[serde(default)]
+    pub message_command_id: Option<String>,
     /// The backend instance that performed the launch. A ledger entry only
     /// authorizes work against this instance; a changed instance quarantines
     /// the entry instead of reusing it.
@@ -367,6 +371,20 @@ impl Ledger {
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
                 entry.terminal = true;
+            }
+        })
+    }
+
+    /// Records the stable Arca message command id of the latest admitted
+    /// message on the thread.
+    pub fn record_message_command_id(
+        &self,
+        run_id: &str,
+        message_command_id: &str,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            if let Some(entry) = state.runs.get_mut(run_id) {
+                entry.message_command_id = Some(message_command_id.to_owned());
             }
         })
     }

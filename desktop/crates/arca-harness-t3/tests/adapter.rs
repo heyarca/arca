@@ -381,8 +381,9 @@ async fn scripted_events_drive_the_run_from_running_to_succeeded_in_order() {
         RunEventKind::DiffAvailable {
             files: vec![arca_harness_api::DiffFile {
                 path: "src/lib.rs".to_owned(),
-                additions: 4,
-                deletions: 1,
+                old_path: None,
+                additions: Some(4),
+                deletions: Some(1),
                 patch: Some("@@ -1 +1 @@".to_owned()),
             }],
         },
