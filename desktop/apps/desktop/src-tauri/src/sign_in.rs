@@ -37,6 +37,7 @@ pub(crate) struct SignInStateChanged {
     error: Option<DesktopError>,
     relay_generation: u32,
     relay_configured: bool,
+    owner_generation: u64,
 }
 
 impl SignInStateChanged {
@@ -188,6 +189,7 @@ impl ProfileSignIn {
                     error: None,
                     relay_generation: relay.generation(),
                     relay_configured: relay::configured(),
+                    owner_generation: 0,
                 },
                 restoring: true,
                 relay_suspended: false,
@@ -229,6 +231,7 @@ impl ProfileSignIn {
             error,
             relay_generation,
             relay_configured: relay::configured(),
+            owner_generation: 0,
         };
         let fenced_owner = match (&next.state, live.relay_suspended || live.owner_conflict) {
             (SignInState::Linked { identity }, false) => Some((
@@ -237,6 +240,15 @@ impl ProfileSignIn {
             )),
             _ => None,
         };
+        // The fence drops and the generation advances synchronously with suspension, conflict
+        // and owner transitions, strictly before any account event is queued for the webview;
+        // u64 wraps long before any realistic session count.
+        if fenced_owner != live.fenced_owner {
+            live.fenced_owner = fenced_owner;
+            live.owner_generation = live.owner_generation.wrapping_add(1);
+            self.owner_generations.send_replace(live.owner_generation);
+        }
+        next.owner_generation = live.owner_generation;
         if next != live.snapshot {
             next.revision = next
                 .revision
@@ -245,13 +257,6 @@ impl ProfileSignIn {
             live.snapshot = next.clone();
             // Queue under the state lock to preserve order without evaluating JavaScript under it.
             let _ = self.events.send(next);
-        }
-        // The fence drops and the generation advances synchronously with suspension, conflict
-        // and owner transitions; u64 wraps long before any realistic session count.
-        if fenced_owner != live.fenced_owner {
-            live.fenced_owner = fenced_owner;
-            live.owner_generation = live.owner_generation.wrapping_add(1);
-            self.owner_generations.send_replace(live.owner_generation);
         }
     }
 
@@ -465,7 +470,13 @@ mod owner_fence_tests {
     use std::sync::Arc;
 
     /// A manager whose published state is Linked for the synthetic user.
-    async fn linked_manager(profile: &str, vault: &Arc<InspectableSecrets>) -> Arc<ProfileSignIn> {
+    async fn linked_manager(
+        profile: &str,
+        vault: &Arc<InspectableSecrets>,
+    ) -> (
+        Arc<ProfileSignIn>,
+        mpsc::UnboundedReceiver<SignInStateChanged>,
+    ) {
         let issuer = Arc::new(ArcaClient::with_transport(ARCA_A, ArcaTransport("a")).unwrap());
         let source = SignIn::new(profile, issuer.clone(), vault.clone());
         assert!(source.start().await.unwrap().is_some());
@@ -474,7 +485,7 @@ mod owner_fence_tests {
             InspectableSecrets::default(),
             MemoryAttachmentStore::default(),
         ));
-        let (events, _event_rx) = mpsc::unbounded_channel();
+        let (events, event_rx) = mpsc::unbounded_channel();
         let manager = Arc::new(ProfileSignIn::new(
             profile.to_owned(),
             issuer,
@@ -483,13 +494,31 @@ mod owner_fence_tests {
             events,
         ));
         manager.drive(Operation::Restore).await.unwrap();
-        manager
+        (manager, event_rx)
+    }
+
+    #[tokio::test]
+    async fn queued_events_carry_the_advanced_owner_generation() {
+        let vault = Arc::new(InspectableSecrets::default());
+        let (manager, mut event_rx) = linked_manager("fence-queue", &vault).await;
+        let generation = manager.owner_fence().unwrap().generation;
+        while let Ok(event) = event_rx.try_recv() {
+            assert_eq!(event.owner_generation, generation);
+        }
+
+        // Every event queued after the fence advanced carries the advanced generation.
+        assert!(manager.drive(Operation::SignOut).await.is_ok());
+        let advanced = manager.owner_changes();
+        assert!(*advanced.borrow() > generation);
+        while let Ok(event) = event_rx.try_recv() {
+            assert!(event.owner_generation > generation);
+        }
     }
 
     #[tokio::test]
     async fn fence_tracks_suspension_without_a_clock() {
         let vault = Arc::new(InspectableSecrets::default());
-        let manager = linked_manager("fence-suspension", &vault).await;
+        let (manager, _event_rx) = linked_manager("fence-suspension", &vault).await;
         let fence = manager.owner_fence().unwrap();
         assert_eq!(fence.user, "a");
         assert_eq!(fence.issuer, ARCA_A);
@@ -514,7 +543,7 @@ mod owner_fence_tests {
     #[tokio::test]
     async fn fence_drops_on_an_owner_conflict() {
         let vault = Arc::new(InspectableSecrets::default());
-        let manager = linked_manager("fence-conflict", &vault).await;
+        let (manager, _event_rx) = linked_manager("fence-conflict", &vault).await;
         let generation = manager.owner_fence().unwrap().generation;
         for record in vault.0.lock().unwrap().values_mut() {
             let mut value = serde_json::from_str::<serde_json::Value>(record).unwrap();
