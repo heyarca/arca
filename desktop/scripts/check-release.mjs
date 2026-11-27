@@ -26,27 +26,26 @@ const binaryMarkers = [
 class Finding extends Error {}
 
 // The macOS usage descriptions and entitlements the recording feature relies
-// on, checked against the built bundle: microphone and system audio capture
-// must be declared, speech recognition must not be requested, and the
-// entitlement set must match exactly. Derived from src-tauri/Info.plist and
-// src-tauri/entitlements.plist as of 2026-11-27. The expectations live here,
-// never in the files under test.
+// on, checked against the built bundle: every NS*UsageDescription key must be
+// one of the permitted set (microphone and system audio capture) and present,
+// and the entitlement set must match exactly. Derived from
+// src-tauri/Info.plist and src-tauri/entitlements.plist as of 2026-11-27.
+// The expectations live here, never in the files under test.
 export const usageExpectations = {
-  required: ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"],
-  forbidden: ["NSSpeechRecognitionUsageDescription"],
+  permitted: ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"],
 };
 
 export function checkInfoPlist(plist) {
   if (!isObject(plist)) throw new Error("Info.plist is not a dictionary");
-  for (const key of usageExpectations.required) {
+  const described = Object.keys(plist).filter((key) => /^NS.*UsageDescription$/.test(key));
+  const unexpected = described.filter((key) => !usageExpectations.permitted.includes(key));
+  if (unexpected.length > 0) {
+    throw new Finding(`Info.plist: unexpected usage descriptions: ${unexpected.join(", ")}`);
+  }
+  for (const key of usageExpectations.permitted) {
     const value = plist[key];
     if (typeof value !== "string" || value.trim() === "") {
       throw new Finding(`Info.plist: ${key} is missing or empty`);
-    }
-  }
-  for (const key of usageExpectations.forbidden) {
-    if (plist[key] !== undefined) {
-      throw new Finding(`Info.plist: ${key} must not be requested`);
     }
   }
 }
@@ -66,6 +65,101 @@ export function checkEntitlements(entitlements, mode = "release") {
       `entitlements: ${JSON.stringify(entitlements)} differ from the expected ${JSON.stringify(expected)}`,
     );
   }
+}
+
+// Local release and e2e builds are bundle-signed ad hoc through
+// bundle.macOS.signingIdentity "-", so the signature carries
+// entitlements.plist and the hardened runtime. A distribution build replaces
+// the identity with Developer ID and keeps the same entitlement set.
+export function expectedSignature(mode) {
+  return mode === "distribution" ? "developer-id" : "adhoc";
+}
+
+export function parseCodesignDisplay(output) {
+  const line = (prefix) =>
+    output
+      .split("\n")
+      .map((entry) => entry.trim())
+      .find((entry) => entry.startsWith(prefix));
+  const flags = line("CodeDirectory")?.match(/flags=0x[0-9a-fA-F]+\(([^)]*)\)/)?.[1] ?? "";
+  const names = flags.split(",").map((name) => name.trim());
+  const infoPlist = (line("Info.plist=") ?? "").slice("Info.plist=".length);
+  // codesign writes "Sealed Resources version=2 ..." or "Sealed Resources=none".
+  const sealed = (line("Sealed Resources") ?? "")
+    .slice("Sealed Resources".length)
+    .replace(/^=\s*/, "")
+    .trim();
+  return {
+    adhoc: names.includes("adhoc"),
+    linkerSigned: names.includes("linker-signed"),
+    infoPlistBound: infoPlist !== "" && infoPlist !== "not bound",
+    sealedResources: sealed !== "" && sealed !== "none",
+    developerId: (line("Authority=") ?? "").includes("Developer ID Application"),
+    teamIdentifier: (line("TeamIdentifier=") ?? "").slice("TeamIdentifier=".length).trim(),
+  };
+}
+
+export function checkBundleSignature(signature, expected = "adhoc") {
+  if (signature.linkerSigned) {
+    throw new Finding(
+      "signature: the bundle is only linker-signed, so entitlements.plist was never embedded; set bundle.macOS.signingIdentity (\"-\" signs ad hoc with entitlements.plist and the hardened runtime)",
+    );
+  }
+  if (!signature.infoPlistBound) {
+    throw new Finding(
+      "signature: the bundle Info.plist is not bound to the signature; set bundle.macOS.signingIdentity",
+    );
+  }
+  if (!signature.sealedResources) {
+    throw new Finding(
+      "signature: the bundle has no sealed resources; set bundle.macOS.signingIdentity",
+    );
+  }
+  if (expected === "adhoc" && !signature.adhoc) {
+    throw new Finding("signature: expected an ad-hoc signature for a local build");
+  }
+  if (expected === "developer-id") {
+    if (!signature.developerId) {
+      throw new Finding(
+        "signature: expected a Developer ID Application authority for distribution",
+      );
+    }
+    if (signature.teamIdentifier === "" || signature.teamIdentifier === "not set") {
+      throw new Finding(
+        "signature: expected a team identifier on the distribution signature",
+      );
+    }
+  }
+}
+
+// An empty entitlements payload means the signature carries no entitlements
+// at all; that is a missing-signing finding, not a parse error.
+export function checkRawEntitlements(xml) {
+  if (typeof xml !== "string" || xml.trim() === "") {
+    throw new Finding(
+      "entitlements: the signature carries no entitlements; set bundle.macOS.signingIdentity (\"-\" signs ad hoc with entitlements.plist)",
+    );
+  }
+}
+
+export async function runReleaseChecks({
+  mode,
+  checkDependencies,
+  checkConfiguration,
+  checkFrontend,
+  checkReleaseAcl,
+  checkBinary,
+  checkSignedBundle,
+  checkListener,
+}) {
+  checkDependencies(mode === "e2e");
+  const frontend = checkConfiguration();
+  checkFrontend(frontend);
+  checkReleaseAcl();
+  const executable = checkBinary();
+  checkSignedBundle(executable, mode);
+  await checkListener(executable);
+  return executable;
 }
 
 function run(executable, args, { requireSilent = false } = {}) {
@@ -242,11 +336,18 @@ function checkSignedBundle(appPath, mode) {
   } catch (error) {
     throw new Finding(error.message);
   }
-  const raw = run("/usr/bin/codesign", ["-d", "--entitlements", ":-", appPath]);
+  const display = run("/usr/bin/codesign", ["-dvv", appPath]);
+  try {
+    checkBundleSignature(parseCodesignDisplay(display), expectedSignature(mode));
+  } catch (error) {
+    throw new Finding(error.message);
+  }
+  const xml = run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", appPath]);
   const directory = mkdtempSync(join(desktop, "target/release-entitlements-"));
   try {
+    checkRawEntitlements(xml);
     const plistPath = join(directory, "entitlements.plist");
-    writeFileSync(plistPath, raw);
+    writeFileSync(plistPath, xml);
     const entitlements = JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath]));
     try {
       checkEntitlements(entitlements, mode);
@@ -300,11 +401,16 @@ async function main() {
     if (process.platform !== "darwin" || process.env.TAURI_CONFIG !== undefined) {
       throw new Error("Run the macOS release check without a TAURI_CONFIG override");
     }
-    checkDependencies(values.e2e);
-    const frontend = checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri")));
-    checkFrontend(frontend);
-    checkReleaseAcl();
-    await checkListener(checkSignedBundle(checkBinary(), values.e2e ? "e2e" : "release"));
+    await runReleaseChecks({
+      mode: values.e2e ? "e2e" : "release",
+      checkDependencies: (e2e) => checkDependencies(e2e),
+      checkConfiguration: () => checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri"))),
+      checkFrontend,
+      checkReleaseAcl,
+      checkBinary,
+      checkSignedBundle,
+      checkListener,
+    });
     console.log("Release check passed: no test dependencies, permissions, binary or frontend markers, unexpected entitlements or usage descriptions, or listeners.");
   } catch (error) {
     console.error(error.message);
