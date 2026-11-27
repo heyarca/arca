@@ -157,13 +157,15 @@ pub struct Ledger {
 
 impl Drop for Ledger {
     fn drop(&mut self) {
+        // The lock file is NEVER unlinked: closing the descriptor releases
+        // the kernel lock; unlinking first would let a new opener lock a new
+        // inode while another process still holds the old one.
         drop(
             self._lock
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take(),
         );
-        let _ = std::fs::remove_file(&self.lock_path);
     }
 }
 
@@ -192,8 +194,8 @@ impl Ledger {
             ))),
         };
         if let Err(error) = parsed {
-            // Never strand the lock over a failed open.
-            let _ = std::fs::remove_file(&lock_path);
+            // A failed parse must not unlink the lock: the holder still owns
+            // the directory's exclusivity while the error surfaces.
             return Err(error);
         }
         Ok(Self {

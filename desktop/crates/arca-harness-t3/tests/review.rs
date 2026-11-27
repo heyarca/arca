@@ -2655,6 +2655,76 @@ async fn rr6_outstanding_followups_keep_the_observer() {
     .await;
 }
 
+/// Re-review 4: the registry lock is never unlinked — a clean handover and a
+/// failed parse both keep the next opener locking the SAME inode. (Fails
+/// before: Drop and the parse-error path removed registry.lock, so a new
+/// opener could lock a fresh inode while another process held the old one.)
+#[tokio::test]
+async fn rr15_registry_lock_survives_drop_and_failed_parse() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state = dir.path().join("t3-state");
+    // First owner: lock held.
+    let first = arca_harness_t3::ledger::Ledger::open(&state).expect("first open");
+    // A second open in the same process cannot hold the lock concurrently.
+    assert!(
+        arca_harness_t3::ledger::Ledger::open(&state).is_err(),
+        "the second open must not acquire while the first holds"
+    );
+    // A failed parse does not unlink the lock: corrupt the registry, drop
+    // the first owner, reopen — the lock file is the same path and the
+    // second opener still cannot take it while the first is alive.
+    let registry = state.join("registry.json");
+    std::fs::write(&registry, "{not json").expect("corrupt registry written");
+    drop(first);
+    // The lock FILE still exists after drop (never unlinked).
+    assert!(
+        state.join("registry.lock").exists(),
+        "the lock file must survive Drop"
+    );
+    // After the drop the lock is released by the kernel; a fresh open works
+    // and the corrupt parse surfaces typed instead of unlinking anything.
+    let reopened = arca_harness_t3::ledger::Ledger::open(&state);
+    assert!(
+        reopened.is_err(),
+        "the corrupt registry must surface, not be silently replaced"
+    );
+    assert!(state.join("registry.lock").exists(), "still never unlinked");
+    std::fs::write(&registry, serde_json::json!({"runs": {}}).to_string()).expect("rewrite");
+    let second = arca_harness_t3::ledger::Ledger::open(&state).expect("reopen after repair");
+    drop(second);
+    assert!(state.join("registry.lock").exists(), "survives every drop");
+}
+
+/// Re-review 4: a subscribe that fails with a server rejection re-subscribes
+/// on the SAME connection — a server rejection is not a transport failure and
+/// must not swap the client. (Fails before: the client refreshed, dialing a
+/// new connection and leaving this one silent.)
+#[tokio::test]
+async fn rr14_server_rejection_resubscribes_on_the_same_connection() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr14", SYNTHETIC_THREAD).await;
+    let first = ctx.connection.next_request().await;
+    assert_eq!(first["tag"], "orchestration.subscribeThread");
+    ctx.connection
+        .send_failed(
+            first["id"].as_str().expect("request id"),
+            "server rejected the subscribe",
+        )
+        .await;
+    // The retry rides the same connection.
+    let second = tokio::time::timeout(Duration::from_secs(10), ctx.connection.next_request())
+        .await
+        .expect("the re-subscribe arrives");
+    assert_eq!(
+        second["tag"], "orchestration.subscribeThread",
+        "a server rejection must not swap the client"
+    );
+    ctx.connection
+        .send_chunk(second["id"].as_str().expect("request id"), vec![])
+        .await;
+    let _ = ctx.core.get_run(&user(), &run_id).await;
+}
+
 /// Re-review 2 minor: digit substrings of unrelated transport text are not
 /// auth refusals. (Fails before: "14019" matched "401".)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2909,12 +2979,16 @@ async fn rr13_populated_snapshot_content_reaches_the_core() {
     let run_id = create_and_deliver(&ctx, "rr13", SYNTHETIC_THREAD).await;
     serve_subscription(
         &ctx.connection,
-        vec![snapshot_frame(
-            40,
-            serde_json::json!({
-                "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
-                "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}],
-                "messages": [
+        vec![
+            // The backend names the run running first so TurnStarted binds
+            // the intake turn; the terminal snapshot then names that id.
+            stream_event(39, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            snapshot_frame(
+                40,
+                serde_json::json!({
+                    "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                    "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}],
+                    "messages": [
                     {"id": "m1", "role": "user", "text": "do it", "streaming": false},
                     {"id": "m2", "role": "assistant", "text": "replacement summary", "streaming": false}
                 ],
@@ -2925,9 +2999,10 @@ async fn rr13_populated_snapshot_content_reaches_the_core() {
                     {"type": "command_execution", "status": "completed",
                      "input": "cargo test", "output": "ok", "exitCode": 0}
                 ],
-                "runtimeRequests": []
-            }),
-        )],
+                    "runtimeRequests": []
+                }),
+            ),
+        ],
     )
     .await;
     until(

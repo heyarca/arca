@@ -479,7 +479,10 @@ impl T3Orchestrator {
                                 break;
                             }
                             Some(Err(error)) => {
-                                transport_failed = true;
+                                // Decoding, protocol and server rejections are
+                                // not transport failures: the connection stays.
+                                transport_failed =
+                                    matches!(error, T3Error::Closed(_) | T3Error::Connection(_));
                                 break;
                             }
                             Some(Ok(item)) => {

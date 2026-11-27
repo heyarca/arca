@@ -644,15 +644,14 @@ mod tests {
     fn empty_diff_text_carries_no_patch() {
         let mapped = map_event(
             &event(
-                "t3.file_change.completed",
-                serde_json::json!({
-                    "runId": "run-1",
-                    "status": "completed",
-                    "changes": [{"path": "src/lib.rs", "diffStr": ""}]
+                "turn-item.updated",
+                json!({
+                    "type": "file_change", "status": "completed",
+                    "fileName": "src/lib.rs", "diffStr": ""
                 }),
             ),
             &[],
-            None,
+            Some(Path::new("/repo")),
             None,
         );
         let OrchestratorUpdate::Diff { files } = mapped.into_iter().next().expect("diff") else {

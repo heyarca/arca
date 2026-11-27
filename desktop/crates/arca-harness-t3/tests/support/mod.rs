@@ -74,6 +74,25 @@ impl FakeConnection {
         self.send(exit_success(request_id, value)).await;
     }
 
+    /// Completes a request with a server-side rejection (an Exit::Failure),
+    /// which is a refused RPC, not a transport failure.
+    pub async fn send_failed(&self, request_id: &str, message: &str) {
+        let frame = serde_json::json!({
+            "_tag": "Exit",
+            "requestId": request_id,
+            "exit": {
+                "_tag": "Failure",
+                "cause": [
+                    {
+                        "_tag": "Fail",
+                        "error": {"_tag": "Rejected", "message": message}
+                    }
+                ]
+            }
+        });
+        self.send(frame).await;
+    }
+
     pub async fn send_chunk(&self, request_id: &str, values: Vec<Value>) {
         self.send(chunk(request_id, values)).await;
     }
