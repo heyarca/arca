@@ -4,7 +4,7 @@
 
 import { Channel } from "@tauri-apps/api/core";
 import { commands } from "../bindings";
-import type { HarnessStreamItem_Deserialize, HarnessStreamItem_Serialize } from "../bindings";
+import type { HarnessStreamFrame_Deserialize, HarnessStreamFrame_Serialize } from "../bindings";
 
 export type RunState =
   | "accepted"
@@ -111,6 +111,22 @@ export function mergeEvents(existing: RunEvent[], incoming: RunEvent[]): RunEven
   return [...bySequence.values()].sort((first, second) => first.sequence - second.sequence);
 }
 
+// The run view model: the last accepted summary plus the state advanced by
+// events. The applied sequence lives once, in the view state, not here.
+export type LiveRun = { summary: RunSummary; state: RunState };
+
+// Lifecycle rank per the PR #82 approval contract: pending -> approved ->
+// executing -> a final state; pending can also become rejected or expired.
+// Sources may only move an approval forward.
+export function approvalRank(state: ApprovalState): number {
+  switch (state) {
+    case "pending": return 0;
+    case "approved": return 1;
+    case "executing": return 2;
+    default: return 3;
+  }
+}
+
 export function errorBodyOf(error: unknown): ErrorBody | null {
   if (typeof error !== "object" || error === null) return null;
   const fields = error as Record<string, unknown>;
@@ -157,13 +173,18 @@ export const nativeHarnessData: HarnessData = {
     callHarness(() => commands.harnessCreateRun(projectId, text, idempotencyKey)),
   getRun: (runId) => callHarness(() => commands.harnessGetRun(runId)),
   subscribe: async (runId, lastEventId, onItem) => {
-    const channel = new Channel<HarnessStreamItem_Deserialize>();
+    const channel = new Channel<HarnessStreamFrame_Deserialize>();
     let open = true;
+    let ownerGeneration: number | null = null;
     channel.onmessage = (raw) => {
       // The harness sends the serialized wire phase, so the deserialize-side optional
-      // fields are always present in channel payloads.
-      const item = raw as HarnessStreamItem_Serialize;
+      // fields are always present in channel payloads. A frame enqueued by a superseded
+      // owner is discarded at this last step.
+      const frame = raw as HarnessStreamFrame_Serialize;
       if (!open) return;
+      if (ownerGeneration === null) ownerGeneration = frame.ownerGeneration;
+      else if (frame.ownerGeneration !== ownerGeneration) return;
+      const item = frame.item;
       if (item.type === "event") onItem({ type: "events", events: [item.event] });
       else if (item.type === "snapshot") onItem({ type: "snapshot", run: item.run, events: item.events });
       else if (item.type === "error") {

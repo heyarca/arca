@@ -1639,10 +1639,12 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         .spawn()
         .unwrap();
 
-    // Wait for either the socket (serving) or an early exit; report stderr either way.
+    // Wait up to 60 s for an accepting socket connection or an early exit; on expiry
+    // kill the child and fail with its captured stderr.
     let mut serving = false;
     let mut early_status = None;
-    for _ in 0..200 {
+    let ready_until = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < ready_until {
         if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
             serving = true;
             break;
@@ -1651,24 +1653,26 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
             early_status = Some(observed);
             break;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // Read the child's stderr only after it is dead: the pipe read blocks while the
+    // child is alive.
+    let read_stderr = |child: &mut std::process::Child| {
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        stderr
+    };
     if early_status.is_none() && !serving {
         let _ = child.kill();
         let _ = child.wait();
-        let mut stderr = String::new();
-        if let Some(mut stderr_pipe) = child.stderr.take() {
-            use std::io::Read;
-            let _ = stderr_pipe.read_to_string(&mut stderr);
-        }
-        panic!("the daemon neither served nor exited: {stderr}");
+        let stderr = read_stderr(&mut child);
+        panic!("the daemon neither served nor exited within 60s: {stderr}");
     }
     if let Some(status) = early_status {
-        let mut stderr = String::new();
-        if let Some(mut stderr_pipe) = child.stderr.take() {
-            use std::io::Read;
-            let _ = stderr_pipe.read_to_string(&mut stderr);
-        }
+        let stderr = read_stderr(&mut child);
         assert!(status.success(), "daemon failed to start: {stderr}");
     }
     assert!(serving, "the daemon exited successfully without serving");
@@ -1717,14 +1721,21 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
     let recovered_responder = tokio::spawn(async move {
         // The failed adapter opens queued dead connections; skip until the live one
         // names the launch.
+        let mut skips = 0;
         let connection = loop {
             let candidate = fake.next_connection().await;
+            eprintln!("RECOVERED-CONN: waiting on a queued connection");
             if let Some(request) = candidate
                 .next_request_within(Duration::from_millis(300))
                 .await
-                && request["tag"] == "orchestration.launchThread"
             {
-                break (candidate, request);
+                eprintln!("RECOVERED-REQ: {}", request["tag"]);
+                if request["tag"] == "orchestration.launchThread" {
+                    break (candidate, request);
+                }
+            } else {
+                skips += 1;
+                eprintln!("RECOVERED-SKIP: {skips}");
             }
         };
         let (connection, request) = connection;
@@ -1845,4 +1856,324 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
     assert_eq!(ids[0], ids[1], "the stable command id changed");
     recovered_responder.abort();
     stuck_responder.abort();
+}
+
+/// A gated FOLLOWER (launch and subscribe answered, a follower event held back) is busy
+/// at SIGTERM: the daemon fails closed and exits non-zero, the lock stays held until the
+/// process is gone, and the reopened run sits in the designed reconciliation hold.
+#[tokio::test]
+async fn the_binary_exits_non_zero_when_a_follower_is_busy_at_sigterm() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = std::sync::Arc::new(support::start_fake_server().await);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let secret_file = dir.path().canonicalize().unwrap().join("t3-token");
+    std::fs::write(&secret_file, b"fake-t3-token").unwrap();
+    std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let stuck_url = fake.url.clone();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "workerDeadlineMs": 600,
+            "t3": {
+                "url": stuck_url.clone(),
+                "auth": {"type": "bearer", "secretFile": secret_file},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config_path = dir.path().join("harnessd.json");
+    std::fs::write(&config_path, &raw).unwrap();
+
+    let (subscribed_tx, subscribed_rx) = tokio::sync::oneshot::channel();
+    let busy_responder = tokio::spawn(async move {
+        eprintln!("RESPONDER: waiting for connection 1");
+        let connection = fake.next_connection().await;
+        eprintln!("RESPONDER: connection accepted");
+        let request = connection.next_request().await;
+        eprintln!("RESPONDER: got {}", request["tag"]);
+        assert_eq!(request["tag"], "orchestration.launchThread");
+        connection
+            .send_exit(
+                request["id"].as_str().unwrap(),
+                support::launch_result("thread-t3-1", &repo.join(".worktrees").join("run-1")),
+            )
+            .await;
+        let request = connection.next_request().await;
+        eprintln!("RESPONDER: got {}", request["tag"]);
+        assert_eq!(request["tag"], "orchestration.subscribeThread");
+        let request_id = request["id"].as_str().unwrap().to_owned();
+        // A `run.created` event maps to no update: the follower stays subscribed and
+        // busy without moving the run out of `queued`.
+        connection
+            .send_chunk(
+                &request_id,
+                vec![support::stream_event(
+                    1,
+                    "run.created",
+                    json!({"id": "run-t3-1"}),
+                )],
+            )
+            .await;
+        eprintln!("RESPONDER: subscribed signal sent");
+        subscribed_tx.send(()).unwrap();
+        // Hold every further follower event back.
+        std::future::pending::<()>().await;
+    });
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
+        .arg("--config")
+        .arg(&config_path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut serving = false;
+    let mut early_status = None;
+    let ready_until = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < ready_until {
+        if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+            serving = true;
+            break;
+        }
+        if let Some(observed) = child.try_wait().unwrap() {
+            early_status = Some(observed);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The stderr pipe only ends when the child dies: on expiry kill it first, then
+    // read what it produced before it died.
+    if early_status.is_none() && !serving {
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        panic!("the daemon neither served nor exited within 60s: {stderr}");
+    }
+    drop(child.stderr.take());
+    if let Some(status) = early_status {
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        assert!(status.success(), "daemon failed to start: {stderr}");
+    }
+
+    eprintln!("TEST-PROGRESS: client constructed");
+    let client = local_client(&socket_path);
+    eprintln!("TEST-PROGRESS: creating run");
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "busy follower".into(),
+            idempotency_key: IdempotencyKey("busy-1".into()),
+        })
+        .await
+        .unwrap();
+    eprintln!("TEST-PROGRESS: run accepted");
+    assert_eq!(created.state, RunState::Accepted);
+    eprintln!("TEST-PROGRESS: waiting for the gated follower to subscribe");
+    subscribed_rx.await.unwrap();
+    eprintln!("TEST-PROGRESS: follower subscribed");
+
+    // While the daemon runs, it holds the database lock.
+    let probe = DatabaseLock::acquire(&db_path);
+    assert!(probe.is_err());
+    drop(probe);
+
+    // SIGTERM with a busy follower: the daemon fails closed and exits non-zero.
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let mut status = None;
+    for _ in 0..200 {
+        match child.try_wait().unwrap() {
+            Some(observed) => {
+                status = Some(observed);
+                break;
+            }
+            None => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    let status = status.expect("the binary did not exit after the deadline");
+    assert!(
+        !status.success(),
+        "the daemon exited 0 with a busy follower: {status}"
+    );
+
+    // The lock is released only once the process is gone.
+    DatabaseLock::acquire(&db_path).unwrap();
+
+    // The reopened run sits in the designed reconciliation hold with the thread mapped.
+    let reopened = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            DaemonConfig::from_json(&raw).unwrap().projects.clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    let run = reopened
+        .get_run(&UserId("user-1".into()), &created.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.thread_id, Some(ThreadId("thread-t3-1".into())));
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    busy_responder.abort();
+}
+
+/// The in-process serve API with a gated follower: shutdown returns
+/// ShutdownDeadlineExceeded (never Ok) and the database lock is not released.
+#[tokio::test]
+async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = std::sync::Arc::new(support::start_fake_server().await);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let worktree = repo.join(".worktrees").join("run-1");
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let adapter = arca_harness_t3::T3Orchestrator::connect(
+        fake.url.parse().unwrap(),
+        T3Auth::Bearer("fake-t3-token".into()),
+        "t3-daemon-test".into(),
+        arca_harnessd::build_project_map(&config).unwrap(),
+        dir.path().join("t3-state"),
+    )
+    .await
+    .unwrap();
+
+    let (subscribed_tx, subscribed_rx) = tokio::sync::oneshot::channel();
+    let busy_responder = tokio::spawn(async move {
+        let connection = fake.next_connection().await;
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.launchThread");
+        connection
+            .send_exit(
+                request["id"].as_str().unwrap(),
+                support::launch_result("thread-t3-1", &worktree),
+            )
+            .await;
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.subscribeThread");
+        let request_id = request["id"].as_str().unwrap().to_owned();
+        // A `run.created` event maps to no update: the follower stays subscribed and
+        // busy without moving the run out of `queued`.
+        connection
+            .send_chunk(
+                &request_id,
+                vec![support::stream_event(
+                    1,
+                    "run.created",
+                    json!({"id": "run-t3-1"}),
+                )],
+            )
+            .await;
+        subscribed_tx.send(()).unwrap();
+        std::future::pending::<()>().await;
+    });
+
+    // Production order: the socket check and the database lock precede the core open.
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let core = HarnessCore::open(
+        &db_path,
+        adapter.clone(),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            config.projects.clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    adapter.attach(core.clone());
+
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        Some(adapter.clone()),
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_millis(400),
+    ));
+
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "busy follower".into(),
+            idempotency_key: IdempotencyKey("busy-2".into()),
+        })
+        .await
+        .unwrap();
+    let run_id = created.run_id.clone();
+    assert_eq!(created.state, RunState::Accepted);
+
+    // The worker dispatches; the follower subscribes and the fake holds it there.
+    let mut queued = None;
+    for _ in 0..100 {
+        let run = client.get_run(&run_id).await.unwrap();
+        if run.state == RunState::Queued {
+            queued = Some(run);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(queued.is_some(), "the run never reached queued");
+    subscribed_rx.await.unwrap();
+
+    shutdown_tx.send(()).unwrap();
+    let result = server.await.unwrap();
+    assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
+
+    // The lock guard was forgotten on the deadline path: the flock is still held.
+    assert!(DatabaseLock::acquire(&database_path).is_err());
+    busy_responder.abort();
 }

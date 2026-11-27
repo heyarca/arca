@@ -221,6 +221,9 @@ mod local_socket {
             ("POST", "/v3/runs") => {
                 json_response(201, &serde_json::to_value(identity_of_run).unwrap())
             }
+            ("GET", "/v3/runs/run-1") => {
+                json_response(200, &serde_json::to_value(identity_of_run).unwrap())
+            }
             ("GET", "/v3/runs/run-1/events") => {
                 let connection = events_connections.fetch_add(1, Ordering::Relaxed);
                 if connection == 0 {
@@ -291,14 +294,17 @@ mod local_socket {
     async fn spawn_local_harness(
         socket_path: &std::path::Path,
         identity: ServiceIdentity,
-    ) -> Recorded {
+    ) -> (Recorded, Arc<AtomicUsize>) {
         let listener = tokio::net::UnixListener::bind(socket_path).unwrap();
         let recorded: Recorded = Arc::default();
         let events_connections = Arc::new(AtomicUsize::new(0));
+        let connections = Arc::new(AtomicUsize::new(0));
         let recorded_task = recorded.clone();
+        let connections_task = connections.clone();
         tokio::spawn(async move {
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
+                connections_task.fetch_add(1, Ordering::Relaxed);
                 let recorded = recorded_task.clone();
                 let identity = identity.clone();
                 let events_connections = events_connections.clone();
@@ -319,7 +325,7 @@ mod local_socket {
                 });
             }
         });
-        recorded
+        (recorded, connections)
     }
 
     fn delivered_sequences(items: Vec<StreamItem>) -> Vec<u64> {
@@ -330,6 +336,67 @@ mod local_socket {
                 StreamItem::Snapshot { .. } => None,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn operations_never_reach_a_replaced_daemon() {
+        let dir = temp_harness_dir("replace");
+        let socket = dir.join("harness.sock");
+        let (recorded_a, _connections_a) =
+            spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        // The first operation verifies daemon A and warms nothing.
+        client.list_runs().await.unwrap();
+
+        // Daemon A is replaced at the same path by a same-uid daemon provisioned for
+        // another account.
+        std::fs::remove_file(&socket).unwrap();
+        let (recorded_b, _connections_b) =
+            spawn_local_harness(&socket, local_identity("someone-else")).await;
+
+        let error = client.list_runs().await.unwrap_err();
+        assert_eq!(error, HarnessClientError::IdentityMismatch);
+
+        let b = recorded_b.lock().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].path, "/v3/identity");
+        let a = recorded_a.lock().unwrap();
+        assert_eq!(a.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn sse_reconnect_after_replacement_verifies_again() {
+        let dir = temp_harness_dir("reconnect");
+        let socket = dir.join("harness.sock");
+        let (recorded_a, _connections_a) =
+            spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        let mut stream = client.events(RunId(RUN_ID.into()), None);
+        assert!(matches!(
+            next_item(&mut stream).await,
+            StreamItem::Event(event) if event.sequence == 1
+        ));
+        next_item(&mut stream).await;
+
+        // Daemon A closes the stream and is replaced before the client reconnects.
+        std::fs::remove_file(&socket).unwrap();
+        let (recorded_b, _connections_b) =
+            spawn_local_harness(&socket, local_identity("someone-else")).await;
+
+        match tokio::time::timeout(ITEM_TIMEOUT, stream.next())
+            .await
+            .expect("timed out waiting for the reconnect")
+        {
+            None => panic!("the stream must end with the refusal, not silently"),
+            Some(Err(HarnessClientError::IdentityMismatch)) => {}
+            Some(other) => panic!("the replaced daemon must not be subscribed to: {other:?}"),
+        }
+        let b = recorded_b.lock().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].path, "/v3/identity");
+        let _ = recorded_a;
     }
 
     fn local_client(socket: &std::path::Path) -> HarnessClient {
@@ -353,7 +420,7 @@ mod local_socket {
         let dir = temp_harness_dir("auth");
         let socket = dir.join("harness.sock");
         let identity = local_identity("user-1");
-        let recorded = spawn_local_harness(&socket, identity.clone()).await;
+        let (recorded, _connections) = spawn_local_harness(&socket, identity.clone()).await;
         let client = local_client(&socket);
 
         client.list_runs().await.unwrap();
@@ -368,15 +435,22 @@ mod local_socket {
 
         let requests = recorded.lock().unwrap();
         assert_no_authorization(&requests);
-        assert!(requests.iter().any(|r| r.path == "/v3/identity"));
-        assert_eq!(requests.len(), 3);
+        // Every operation opens a verified connection: identity, list, identity, create.
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["/v3/identity", "/v3/runs", "/v3/identity", "/v3/runs"]
+        );
     }
 
     #[tokio::test]
     async fn local_identity_mismatch_is_refused_before_any_api_call() {
         let dir = temp_harness_dir("mismatch");
         let socket = dir.join("harness.sock");
-        let recorded = spawn_local_harness(&socket, local_identity("someone-else")).await;
+        let (recorded, _connections) =
+            spawn_local_harness(&socket, local_identity("someone-else")).await;
         let client = local_client(&socket);
 
         let error = client.list_runs().await.unwrap_err();
@@ -385,6 +459,42 @@ mod local_socket {
         let requests = recorded.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].path, "/v3/identity");
+    }
+
+    #[tokio::test]
+    async fn session_operations_share_one_verified_connection() {
+        let dir = temp_harness_dir("session");
+        let socket = dir.join("harness.sock");
+        let (recorded_a, connections_a) =
+            spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        {
+            let session = client.connect().await.unwrap();
+            session.list_runs().await.unwrap();
+            session.get_run(&RunId(RUN_ID.into())).await.unwrap();
+        }
+
+        // Identity, list and get ran over one keep-alive connection to daemon A.
+        assert_eq!(connections_a.load(Ordering::Relaxed), 1);
+        {
+            let a = recorded_a.lock().unwrap();
+            assert_eq!(
+                a.iter()
+                    .map(|request| request.path.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["/v3/identity", "/v3/runs", "/v3/runs/run-1"]
+            );
+        }
+
+        // A session opened after the replacement refuses the new daemon.
+        std::fs::remove_file(&socket).unwrap();
+        let (recorded_b, _) = spawn_local_harness(&socket, local_identity("someone-else")).await;
+        let error = client.connect().await.unwrap_err();
+        assert_eq!(error, HarnessClientError::IdentityMismatch);
+        let b = recorded_b.lock().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].path, "/v3/identity");
     }
 
     #[tokio::test]
@@ -419,7 +529,7 @@ mod local_socket {
     async fn local_socket_stream_resumes_and_ends() {
         let dir = temp_harness_dir("stream");
         let socket = dir.join("harness.sock");
-        let recorded = spawn_local_harness(&socket, local_identity("user-1")).await;
+        let (recorded, _connections) = spawn_local_harness(&socket, local_identity("user-1")).await;
         let client = local_client(&socket);
 
         let mut stream = client.events(RunId(RUN_ID.into()), None);

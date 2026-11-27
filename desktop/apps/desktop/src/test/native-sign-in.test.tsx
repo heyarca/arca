@@ -109,6 +109,40 @@ it("rejects an old account event and an old snapshot even at the same relay gene
   expect(screen.getByText(labels.accountChanged)).toBeTruthy();
 });
 
+it("ignores a sign-in event from an older owner generation", async () => {
+  const identityB = { ...identity, userId: "owner-b", email: "b@example.invalid" };
+  let latest = snapshot({ status: "idle" }, { ownerGeneration: 5, revision: 10 });
+  const read = vi.fn(async () => latest);
+  let notify!: (event: SignInSnapshot) => void;
+  render(<App data={fixtureData({
+    signInState: read,
+    subscribeSignIn: async (callback) => { notify = callback; return () => {}; },
+  })} />);
+  openAccount();
+
+  // The current owner 6 links and the read confirms it.
+  await act(async () => {
+    latest = snapshot({ status: "linked", identity: identityB }, { ownerGeneration: 6, revision: 11 });
+    notify(latest);
+  });
+  expect(await screen.findByText(identityB.email)).toBeTruthy();
+  const reads = read.mock.calls.length;
+
+  // An event queued by the superseded owner 5 never applies, even when it is newer.
+  await act(async () => {
+    notify(snapshot({ status: "linked", identity }, { ownerGeneration: 5, revision: 12 }));
+  });
+  expect(screen.queryByText(identity.email)).toBeNull();
+  expect(read.mock.calls.length).toBe(reads);
+
+  // The next event from the current owner applies.
+  await act(async () => {
+    latest = snapshot({ status: "linked", identity }, { ownerGeneration: 7, revision: 13 });
+    notify(latest);
+  });
+  expect(await screen.findByText(identity.email)).toBeTruthy();
+});
+
 it("does not apply a linked command reply after native invalidation", async () => {
   let current = snapshot({ status: "waiting" }, { revision: 1 });
   let notify!: (value: SignInSnapshot) => void;
