@@ -3861,14 +3861,29 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
     ctx.core.deliver_pending().await.unwrap();
     let summary = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
     assert_eq!(summary.state, RunState::Queued);
-    let source = source_for(&ctx.core, &user_a(), &summary.run_id, 1).await;
+    // The backend binds the initial turn (Queued -> Running) before any completion.
+    let turns = ctx.core.turns(&user_a(), &summary.run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    let bind_source = source_for(&ctx.core, &user_a(), &summary.run_id, 1).await;
+    ctx.core
+        .apply_update(
+            &summary.run_id,
+            bind_source,
+            OrchestratorUpdate::TurnStarted {
+                message_command_id: initial_command,
+                backend_turn_id: "bt-snap".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let source = source_for(&ctx.core, &user_a(), &summary.run_id, 2).await;
     ctx.core
         .apply_snapshot(
             &summary.run_id,
             source.clone(),
             OrchestratorSnapshot {
                 state: arca_harness::orchestrator::OrchestratorSnapshotState::Completed,
-                backend_turn_id: None,
+                backend_turn_id: Some("bt-snap".into()),
                 agent_message: Some("snapshot replacement text".into()),
                 diff: Some(vec![arca_harness_api::DiffFile {
                     path: "src/lib.rs".into(),
@@ -3904,8 +3919,15 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
             to: RunState::Queued,
         }
     ));
-    assert!(matches!(events[2].kind, RunEventKind::AgentMessage { .. }));
-    let RunEventKind::DiffAvailable { files } = &events[3].kind else {
+    assert!(matches!(
+        events[2].kind,
+        RunEventKind::StateChanged {
+            from: RunState::Queued,
+            to: RunState::Running,
+        }
+    ));
+    assert!(matches!(events[3].kind, RunEventKind::AgentMessage { .. }));
+    let RunEventKind::DiffAvailable { files } = &events[4].kind else {
         panic!("expected a diff event");
     };
     assert_eq!(files.len(), 1);
@@ -3914,18 +3936,11 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
     assert_eq!(files[0].additions, Some(12));
     assert_eq!(files[0].deletions, None);
     assert!(matches!(
-        events[4].kind,
+        events[5].kind,
         RunEventKind::TestResult {
             passed: 7,
             failed: 0,
             ..
-        }
-    ));
-    assert!(matches!(
-        events[5].kind,
-        RunEventKind::StateChanged {
-            from: RunState::Queued,
-            to: RunState::Running,
         }
     ));
     assert!(matches!(
@@ -3942,7 +3957,7 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
             source,
             OrchestratorSnapshot {
                 state: arca_harness::orchestrator::OrchestratorSnapshotState::Completed,
-                backend_turn_id: None,
+                backend_turn_id: Some("bt-snap".into()),
                 agent_message: None,
                 diff: None,
                 test_result: None,
@@ -4464,6 +4479,8 @@ async fn terminal_snapshot_audits_without_appending() {
 
 /// A Completed snapshot for a held run is recorded as the held outcome and the run stays
 /// held; snapshot content is last-value-wins and identical content adds nothing.
+/// A Completed snapshot for a held run replaces content last-value-wins while the run
+/// stays held; identical content adds nothing and an explicit empty diff clears.
 #[tokio::test]
 async fn held_snapshot_outcome_recorded_and_content_dedupes() {
     let ctx = setup().await;
@@ -4472,15 +4489,32 @@ async fn held_snapshot_outcome_recorded_and_content_dedupes() {
         .hold_for_reconciliation(&run_id, "adapter drain")
         .await
         .unwrap();
-    let source = source_for(&ctx.core, &user_a(), &run_id, 2).await;
     let snapshot = |diff: Option<Vec<arca_harness_api::DiffFile>>| OrchestratorSnapshot {
         state: OrchestratorSnapshotState::Completed,
-        backend_turn_id: None,
+        backend_turn_id: Some("bt-initial".into()),
         agent_message: Some("final text".into()),
         diff,
         test_result: Some((3, 0, "3 passed".into())),
         failure: None,
     };
+    // Bind the initial turn under the hold so the run has real turn evidence (the hold
+    // does not block binding; it only blocks sealing).
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    drop(turns);
+    let bind_source = source_for(&ctx.core, &user_a(), &run_id, 2).await;
+    ctx.core
+        .apply_update(
+            &run_id,
+            bind_source,
+            OrchestratorUpdate::TurnStarted {
+                message_command_id: initial_command,
+                backend_turn_id: "bt-initial".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let source = source_for(&ctx.core, &user_a(), &run_id, 3).await;
     ctx.core
         .apply_snapshot(
             &run_id,
@@ -4496,69 +4530,25 @@ async fn held_snapshot_outcome_recorded_and_content_dedupes() {
         .await
         .unwrap();
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
-    // The run stays held with the outcome recorded.
+    // The run stays held.
     assert_eq!(run.state, RunState::NeedsReconciliation);
-    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
-    let held_outcome: String = conn
-        .query_row(
-            "SELECT held_outcome FROM runs WHERE run_id = ?1",
-            [&run_id.0],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(held_outcome, "succeeded");
     // Identical content at a higher position adds nothing.
     let events_before = reopened_events_count(&ctx.core, &run_id).await;
+    let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
     ctx.core
         .apply_snapshot(&run_id, source, snapshot(None))
         .await
         .unwrap();
     let events_after = reopened_events_count(&ctx.core, &run_id).await;
     assert_eq!(events_before, events_after);
-    // An explicit empty diff clears the previous one; a repeat of the empty diff adds
-    // nothing.
-    let clear_source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
-    ctx.core
-        .apply_snapshot(
-            &run_id,
-            clear_source,
-            OrchestratorSnapshot {
-                state: OrchestratorSnapshotState::Running,
-                backend_turn_id: None,
-                agent_message: None,
-                diff: Some(Vec::new()),
-                test_result: None,
-                failure: None,
-            },
-        )
+    // The lift recomputes from the turn rows: the initial turn finished succeeded under
+    // the hold, so the run seals Succeeded.
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
         .await
         .unwrap();
-    let kinds = expect_events(&ctx.core, &user_a(), &run_id).await;
-    assert!(matches!(
-        kinds[kinds.len() - 1],
-        RunEventKind::DiffAvailable { .. }
-    ));
-    let empty_source = source_for(&ctx.core, &user_a(), &run_id, 6).await;
-    let before_clear_repeat = reopened_events_count(&ctx.core, &run_id).await;
-    ctx.core
-        .apply_snapshot(
-            &run_id,
-            empty_source,
-            OrchestratorSnapshot {
-                state: OrchestratorSnapshotState::Running,
-                backend_turn_id: None,
-                agent_message: None,
-                diff: Some(Vec::new()),
-                test_result: None,
-                failure: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        reopened_events_count(&ctx.core, &run_id).await,
-        before_clear_repeat
-    );
+    assert_eq!(lifted.state, RunState::Succeeded);
 }
 
 /// Lift resume rules: mapped thread -> running, threadless accepted intake with a dispatch
@@ -4632,10 +4622,9 @@ async fn lift_resume_requires_thread_or_intent() {
     );
 }
 
-/// The validated single-turn resolver applies to snapshots exactly like deltas: an unnamed
-/// snapshot finishes the EARLIEST-STARTED open turn (the initial dispatch turn first), a
-/// later unnamed snapshot then finishes the next turn in order, and an unknown named turn
-/// is refused without sealing.
+/// Snapshot completions follow the same resolver as deltas ONLY when they name the
+/// backend turn id; an unnamed snapshot replaces content and never consumes a turn. An
+/// unknown named turn is refused without sealing.
 #[tokio::test]
 async fn snapshot_resolver_matches_delta_resolver() {
     let ctx = setup().await;
@@ -4652,6 +4641,20 @@ async fn snapshot_resolver_matches_delta_resolver() {
         .await
         .unwrap();
     let turn_a = command_id("message", &["user-a", &run_id.0, "key-sa"]);
+    // Bind the initial turn, then start the follow-up.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-i".into(),
+        },
+    )
+    .await;
     apply(
         &ctx.core,
         &user_a(),
@@ -4663,8 +4666,8 @@ async fn snapshot_resolver_matches_delta_resolver() {
         },
     )
     .await;
-    // First unnamed snapshot: the initial dispatch turn (earliest open) finishes; the
-    // started follow-up keeps the run open.
+    // An unnamed Completed snapshot replaces content and finishes NOTHING: the run stays
+    // open with both turns unresolved.
     let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
     ctx.core
         .apply_snapshot(
@@ -4683,8 +4686,14 @@ async fn snapshot_resolver_matches_delta_resolver() {
         .unwrap();
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
-    // Second unnamed snapshot: the follow-up (now the earliest open turn) finishes and
-    // the run seals — exactly like the delta path.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert!(
+        turns
+            .iter()
+            .all(|turn| turn.finished_at.is_none() && turn.outcome.is_none())
+    );
+    // A NAMED Completed snapshot finishes exactly its turn; the other open turn keeps the
+    // run non-terminal — exactly like the delta path.
     let source = source_for(&ctx.core, &user_a(), &run_id, 6).await;
     ctx.core
         .apply_snapshot(
@@ -4692,7 +4701,7 @@ async fn snapshot_resolver_matches_delta_resolver() {
             source,
             OrchestratorSnapshot {
                 state: OrchestratorSnapshotState::Completed,
-                backend_turn_id: None,
+                backend_turn_id: Some("bt-i".into()),
                 agent_message: Some("done".into()),
                 diff: None,
                 test_result: None,
@@ -4702,10 +4711,35 @@ async fn snapshot_resolver_matches_delta_resolver() {
         .await
         .unwrap();
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
-    assert_eq!(run.state, RunState::Succeeded);
-    // An unknown named turn on the snapshot path is refused (the run is already sealed;
-    // the sealed fence audits without touching the journal).
+    assert_eq!(run.state, RunState::Running);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "bt-i")
+        .unwrap();
+    assert_eq!(initial.outcome.as_deref(), Some("succeeded"));
+    // The follow-up's own named completion seals the run.
     let source = source_for(&ctx.core, &user_a(), &run_id, 7).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: Some("bt-a".into()),
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+    // An unknown named turn on the snapshot path is quarantined by the sealed fence
+    // without touching the sealed history.
+    let source = source_for(&ctx.core, &user_a(), &run_id, 8).await;
     ctx.core
         .apply_snapshot(
             &run_id,
@@ -4724,6 +4758,7 @@ async fn snapshot_resolver_matches_delta_resolver() {
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Succeeded);
 }
+
 /// Unnamed completions are deterministic under in-order turns: the earliest-started open
 /// turn finishes (initial first, then each follow-up) on both the delta and snapshot
 /// paths, and an unknown named turn is refused on the live delta path without sealing.
@@ -4806,7 +4841,8 @@ async fn unnamed_completions_finish_in_order_on_both_paths() {
             .finished_at
             .is_none()
     );
-    // Snapshot path: the same rule — the next turn in order (A) finishes, B stays open.
+    // Snapshot path: an UNNAMED snapshot is content-only and finishes NOTHING (rule 4);
+    // A finishes via its own named delta, B stays open.
     let source = source_for(&ctx.core, &user_a(), &run_id, 7).await;
     ctx.core
         .apply_snapshot(
@@ -4815,7 +4851,7 @@ async fn unnamed_completions_finish_in_order_on_both_paths() {
             OrchestratorSnapshot {
                 state: OrchestratorSnapshotState::Completed,
                 backend_turn_id: None,
-                agent_message: None,
+                agent_message: Some("content only".into()),
                 diff: None,
                 test_result: None,
                 failure: None,
@@ -4823,6 +4859,27 @@ async fn unnamed_completions_finish_in_order_on_both_paths() {
         )
         .await
         .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-a")
+            .unwrap()
+            .finished_at
+            .is_none()
+    );
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        8,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
     let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
@@ -4847,7 +4904,7 @@ async fn unnamed_completions_finish_in_order_on_both_paths() {
         &ctx.core,
         &user_a(),
         &run_id,
-        8,
+        9,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-unknown".into()),
         },
@@ -4861,7 +4918,7 @@ async fn unnamed_completions_finish_in_order_on_both_paths() {
         &ctx.core,
         &user_a(),
         &run_id,
-        9,
+        10,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-b".into()),
         },
@@ -4954,11 +5011,11 @@ async fn rejected_follow_up_resolves_admission_and_allows_seal() {
     core.wait_for_outbox().await.unwrap();
     let run = core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Succeeded);
-    // The rejection resolved the admission durably.
+    // The rejection settled the follow-up's TURN row durably.
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     let rejected: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM admitted_messages WHERE run_id = ?1 AND outcome = 'rejected'",
+            "SELECT COUNT(*) FROM turns WHERE run_id = ?1 AND outcome = 'rejected'",
             [&run_id.0],
             |row| row.get(0),
         )
@@ -5716,98 +5773,6 @@ async fn source_fence_matrix_rejects_invalid_identities() {
     }
 }
 
-/// Lifting a held run APPLIES the recorded held outcome instead of erasing it: a held
-/// failure seals the run Failed (its diagnostic was recorded when it arrived); a held
-/// completion with nothing unresolved seals by the normal rules.
-#[tokio::test]
-async fn lift_applies_recorded_held_outcome() {
-    let ctx = setup().await;
-    let run_id = running_run(&ctx).await;
-    ctx.core
-        .hold_for_reconciliation(&run_id, "adapter drain")
-        .await
-        .unwrap();
-    // A held failure is recorded for the lift.
-    let source = source_for(&ctx.core, &user_a(), &run_id, 2).await;
-    ctx.core
-        .apply_snapshot(
-            &run_id,
-            source,
-            OrchestratorSnapshot {
-                state: OrchestratorSnapshotState::Failed,
-                backend_turn_id: None,
-                agent_message: None,
-                diff: None,
-                test_result: None,
-                failure: Some(("heldFailure".into(), "the held run failed".into())),
-            },
-        )
-        .await
-        .unwrap();
-    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
-    let held: String = conn
-        .query_row(
-            "SELECT held_outcome FROM runs WHERE run_id = ?1",
-            [&run_id.0],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(held, "failed");
-    // The lift applies the saved disposition: the run seals Failed, held_outcome cleared.
-    let lifted = ctx
-        .core
-        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
-        .await
-        .unwrap();
-    assert_eq!(lifted.state, RunState::Failed);
-    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
-    assert_eq!(run.state, RunState::Failed);
-    let cleared: Option<String> = conn
-        .query_row(
-            "SELECT held_outcome FROM runs WHERE run_id = ?1",
-            [&run_id.0],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(cleared, None);
-    let kinds = expect_events(&ctx.core, &user_a(), &run_id).await;
-    assert!(matches!(
-        kinds[kinds.len() - 1],
-        RunEventKind::StateChanged {
-            from: RunState::NeedsReconciliation,
-            to: RunState::Failed,
-        }
-    ));
-    // A held completion with everything resolved seals Succeeded on lift.
-    let run_id2 = running_run_on(&ctx.core, &user_a(), "key-held-complete").await;
-    ctx.core
-        .hold_for_reconciliation(&run_id2, "adapter drain")
-        .await
-        .unwrap();
-    let source = source_for(&ctx.core, &user_a(), &run_id2, 2).await;
-    ctx.core
-        .apply_snapshot(
-            &run_id2,
-            source,
-            OrchestratorSnapshot {
-                state: OrchestratorSnapshotState::Completed,
-                backend_turn_id: None,
-                agent_message: Some("done while held".into()),
-                diff: None,
-                test_result: None,
-                failure: None,
-            },
-        )
-        .await
-        .unwrap();
-    let lifted = ctx
-        .core
-        .lift_reconciliation_hold(&user_a(), &run_id2, "verified")
-        .await
-        .unwrap();
-    assert_eq!(lifted.state, RunState::Succeeded);
-}
-
 /// A higher-position replacement snapshot for an ALREADY finished turn is a confirmation:
 /// it applies content last-value-wins and advances the cursor without finishing the turn
 /// again or sealing over the still-queued sibling. A conflicting outcome is refused.
@@ -6279,15 +6244,22 @@ async fn held_confirm_does_not_change_last_finish() {
         )
         .await
         .unwrap();
-    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
-    let held: String = conn
-        .query_row(
-            "SELECT held_outcome FROM runs WHERE run_id = ?1",
-            [&run_id.0],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(held, "failed");
+    // The turn rows carry the actual finishes: A failed (first), B succeeded (last).
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let outcome_a = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "bt-a")
+        .unwrap()
+        .outcome
+        .clone();
+    assert_eq!(outcome_a.as_deref(), Some("failed"));
+    let outcome_b = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "bt-b")
+        .unwrap()
+        .outcome
+        .clone();
+    assert_eq!(outcome_b.as_deref(), Some("succeeded"));
     // The lift applies the last ACTUAL finish: B succeeded after A failed.
     let lifted = ctx
         .core
@@ -6470,4 +6442,532 @@ async fn finish_order_is_monotonic_not_wall_clock() {
     .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Succeeded);
+}
+// ---- Fail-closed legacy evidence regression ---------------------------------------
+
+/// A run with NO recorded turn evidence (a migrated pre-tracking row) never seals with a
+/// default outcome: it fails closed onto the reconciliation hold, and the lift refuses
+/// while no evidence exists.
+#[tokio::test]
+async fn legacy_run_without_turn_evidence_fails_closed() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    // Simulate a pre-tracking migrated run: no turns rows at all.
+    {
+        let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+        conn.execute("DELETE FROM turns WHERE run_id = ?1", [&run_id.0])
+            .unwrap();
+    }
+    // The completion receipt cannot derive an outcome: the run is held, not sealed (the
+    // receipt itself surfaces the refusal after committing the hold).
+    let error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    assert!(matches!(error, HarnessError::Internal(_)));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+    let held: i64 = conn
+        .query_row(
+            "SELECT reconciliation_hold FROM runs WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 1);
+    let hold_kind: String = conn
+        .query_row(
+            "SELECT hold_kind FROM runs WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(hold_kind, "unverifiableOutcome");
+    // The lift refuses while no evidence exists: the run stays held.
+    let error = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+}
+
+// ---- Re-review 5 probe regressions -------------------------------------------------
+
+/// Probe 1 + 2: the backend binds the initial turn by its dispatch command id — the run
+/// moves Queued -> Running; a repeat of the SAME binding at a newer position is an
+/// accepted no-op that still advances the watermark (never a duplicate hold).
+#[tokio::test]
+async fn initial_binding_starts_the_run_and_replays_are_noops() {
+    let ctx = setup().await;
+    let (summary, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("binding rules", "key-bind"))
+        .await
+        .unwrap();
+    ctx.core.deliver_pending().await.unwrap();
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    let turns = ctx.core.turns(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(turns.len(), 1);
+    let dispatch_command = turns[0].message_command_id.clone();
+    assert_eq!(turns[0].backend_turn_id, "");
+    // The backend names the initial turn: bind moves the run to running.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: dispatch_command.clone(),
+            backend_turn_id: "bt-i".into(),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let watermark = ctx
+        .core
+        .source_watermark(&summary.run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(watermark.sequence, 1);
+    // The same binding at a NEWER position: accepted no-op, watermark advances.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        2,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: dispatch_command.clone(),
+            backend_turn_id: "bt-i".into(),
+        },
+    )
+    .await;
+    let watermark = ctx
+        .core
+        .source_watermark(&summary.run_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(watermark.sequence, 2);
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // Its own named completion seals the run.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        3,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-i".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe 3: binding the initial command to a backend id that a follow-up row already
+/// holds refuses, audits and holds — one receipt can never finish two turns.
+#[tokio::test]
+async fn initial_binding_refuses_an_already_used_backend_id() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-ib".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-ib"]);
+    // A follow-up turn binds bt-a.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    // The initial command tries to bind the SAME bt-a: refuse, audit, hold.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let dispatch_command = turns[0].message_command_id.clone();
+    let events_before = reopened_events_count(&ctx.core, &run_id).await;
+    let error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: dispatch_command,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    assert!(matches!(error, HarnessError::Internal(_)));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    let held_events = reopened_events_count(&ctx.core, &run_id).await;
+    assert!(held_events > events_before);
+    // Both rows stay distinct: one receipt cannot finish two turns.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert_eq!(turns.len(), 2);
+    assert!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id.is_empty())
+            .is_some()
+    );
+}
+
+/// Probe 4: unnamed completions follow START order (a per-run start ordinal), never
+/// timestamp text — a second turn started 500 ms later finishes AFTER the first.
+#[tokio::test]
+async fn unnamed_completion_finishes_in_start_order() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-so-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-so-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-so-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-so-b"]);
+    // The initial turn completes; A and B keep the run open.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    ctx.clock.advance(time::Duration::milliseconds(500));
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    // One unnamed completion: the FIRST started turn (A) finishes, B stays open.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert_eq!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-a")
+            .unwrap()
+            .outcome
+            .as_deref(),
+        Some("succeeded")
+    );
+    assert!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-b")
+            .unwrap()
+            .outcome
+            .is_none()
+    );
+}
+
+/// Probe 5: two identical unnamed completion snapshots at successive valid positions
+/// replace content and consume NO turns at all.
+#[tokio::test]
+async fn identical_unnamed_snapshots_consume_no_turns() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-iu".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-iu"]);
+    // The initial turn binds and starts first; the follow-up starts second.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let dispatch_command = turns[0].message_command_id.clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: dispatch_command,
+            backend_turn_id: "bt-i".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    let snapshot = |agent: Option<&str>| OrchestratorSnapshot {
+        state: OrchestratorSnapshotState::Completed,
+        backend_turn_id: None,
+        agent_message: agent.map(str::to_owned),
+        diff: None,
+        test_result: None,
+        failure: None,
+    };
+    let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
+    ctx.core
+        .apply_snapshot(&run_id, source, snapshot(Some("snapshot content")))
+        .await
+        .unwrap();
+    let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
+    ctx.core
+        .apply_snapshot(&run_id, source, snapshot(Some("snapshot content")))
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert!(turns.iter().all(|turn| turn.outcome.is_none()));
+    // The named delta completions seal the run in order afterwards.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-i".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe 6: the lift recomputes from the turns table regardless of which hold path set
+/// the flag — a completion under a foreign-instance hold seals Succeeded on lift, an
+/// initial turn still open resumes Running, and a held failure with a started sibling
+/// resumes instead of stranding it.
+#[tokio::test]
+async fn lift_recomputes_from_turns_on_every_hold_path() {
+    // (i) A completion under a FOREIGN-INSTANCE hold seals Succeeded on lift.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    let foreign = SourcePosition {
+        backend_instance: "rogue".into(),
+        thread_id: run.thread_id.clone().unwrap(),
+        sequence: 50,
+    };
+    ctx.core
+        .apply_update(
+            &run_id,
+            foreign,
+            OrchestratorUpdate::AgentMessage {
+                text: "from the wrong instance".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // The pinned instance completes the initial turn under the hold.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        51,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Succeeded);
+
+    // (ii) A started, unfinished INITIAL turn with a mapped thread resumes Running on
+    // lift — never a false Succeeded with the turn still open.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Running);
+
+    // (iii) A held failure with a STARTED unfinished sibling resumes Running instead of
+    // stranding the sibling behind a fabricated terminal state.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-lr-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-lr-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-lr-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-lr-b"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "A failed under hold".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Running);
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
 }

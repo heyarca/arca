@@ -448,15 +448,23 @@ impl HarnessCore {
         let (_, now) = self.now_parts().await?;
         match update {
             OrchestratorUpdate::Started => {
-                self.transition(
-                    run_id,
-                    RunState::Queued,
-                    RunState::Running,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                let store_run_id = run_id.clone();
+                let outcome = self
+                    .store_call(move |store| {
+                        store.initial_turn_started(&store_run_id, Some(&source), &now)
+                    })
+                    .await?;
+                match outcome {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(
+                            "update refused; the run is held".into(),
+                        ));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
             OrchestratorUpdate::AgentMessage { text } => {
                 self.append(
@@ -723,36 +731,6 @@ impl HarnessCore {
         self.store_call(move |store| store.turns_for_user(&store_user, &store_run_id))
             .await?
             .ok_or(HarnessError::NotFound)
-    }
-
-    async fn transition(
-        &self,
-        run_id: &RunId,
-        expected: RunState,
-        next: RunState,
-        extra: Option<RunEventKind>,
-        source: Option<SourcePosition>,
-        now: String,
-    ) -> Result<(), HarnessError> {
-        let store_run_id = run_id.clone();
-        let outcome = self
-            .store_call(move |store| {
-                store.run_transition(&store_run_id, expected, next, extra, source.as_ref(), &now)
-            })
-            .await?;
-        match outcome {
-            RunOutcome::Applied(mutation) => self.broadcast(&mutation),
-            RunOutcome::Refused(mutation) => {
-                self.broadcast(&mutation);
-                return Err(HarnessError::Internal(format!(
-                    "update refused; the run is held ({:?})",
-                    mutation.run.state
-                )));
-            }
-            RunOutcome::Missing => return Err(HarnessError::NotFound),
-            RunOutcome::Duplicate => {}
-        }
-        Ok(())
     }
 
     async fn append(
