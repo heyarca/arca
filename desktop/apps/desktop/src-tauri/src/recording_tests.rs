@@ -154,12 +154,14 @@ struct FlipGateOnPrepare {
     switch: GateSwitch,
     opens: Arc<AtomicUsize>,
     pending: VecDeque<SourceEvent>,
+    refill: Arc<Vec<SourceEvent>>,
 }
 
 #[derive(Clone, Copy)]
 enum GateSwitch {
     SwitchAccount,
     SignOut,
+    RelinkOwner,
 }
 
 impl FlipGateOnPrepare {
@@ -169,6 +171,17 @@ impl FlipGateOnPrepare {
             switch,
             opens: Arc::new(AtomicUsize::new(0)),
             pending: packets(32).into(),
+            refill: Arc::new(Vec::new()),
+        }
+    }
+
+    fn switch_to_serving(gate: GateCell, switch: GateSwitch, refill: Vec<SourceEvent>) -> Self {
+        Self {
+            gate,
+            switch,
+            opens: Arc::new(AtomicUsize::new(0)),
+            pending: packets(32).into(),
+            refill: Arc::new(refill),
         }
     }
 }
@@ -182,6 +195,13 @@ impl AudioSource for FlipGateOnPrepare {
             match self.switch {
                 GateSwitch::SwitchAccount => self.gate.link(OTHER_OWNER),
                 GateSwitch::SignOut => self.gate.unlink(),
+                GateSwitch::RelinkOwner => {
+                    self.gate.unlink();
+                    self.gate.link(OWNER);
+                }
+            }
+            for event in self.refill.iter().cloned() {
+                self.pending.push_back(event);
             }
         }
         Ok(())
@@ -1946,4 +1966,115 @@ async fn a_resume_reply_is_masked_after_a_sign_out_during_rearm() {
         .unwrap()
         .path();
     assert!(session_dir.join("finished").is_file());
+}
+
+#[tokio::test]
+async fn a_stale_resume_with_a_failing_seal_retires_the_slot() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    // The re-armed tap flips the account during its prepare and serves an
+    // invalid PCM packet, so the rollback's seal fails with a PCM error.
+    let tap = FlipGateOnPrepare::switch_to_serving(
+        gate.clone(),
+        GateSwitch::SwitchAccount,
+        vec![SourceEvent::Pcm(PcmPacket {
+            sample_rate: 16_000,
+            channels: 2,
+            samples: vec![0.5],
+        })],
+    );
+    let opens = Arc::clone(&tap.opens);
+    let factories = factories(
+        move || Box::new(tap.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (events_tx, _events_rx) = mpsc::unbounded_channel();
+    let service = Arc::new(RecordingService::new(
+        root.path().to_path_buf(),
+        factories,
+        gate.gate(),
+        events_tx,
+    ));
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert_eq!(service.pause().await.unwrap().phase, RecordingPhase::Paused);
+    let session_dir = std::fs::read_dir(sessions_dir(root.path()))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+
+    // The account switches during resume's re-arm and the rollback seal
+    // fails: the reply is masked and the active slot retires without
+    // deleting any audio.
+    let resumed = service.resume().await.unwrap();
+    assert_eq!(resumed.session_id, None, "masked reply");
+    assert_eq!(resumed.generation, 12);
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    // The failed seal retired the slot: the recording is no longer active.
+    assert_eq!(resumed.phase, RecordingPhase::Idle);
+
+    // The retired session keeps its audio and is a recovery candidate again:
+    // recovery works (once the original owner is linked again) and nothing
+    // was deleted.
+    assert!(session_dir.join("microphone.caf").is_file());
+    gate.link(OWNER);
+    let recovered = service.recover().await.unwrap();
+    assert_eq!(
+        recovered,
+        session_dir.file_name().unwrap().to_string_lossy()
+    );
+
+    // And the slot is free for new capture.
+    let (events_tx2, _events_rx2) = mpsc::unbounded_channel();
+    let service2 = Arc::new(RecordingService::new(
+        root.path().to_path_buf(),
+        speech_clock_and_factories(true, vec![packets(32)]).1,
+        gate.gate(),
+        events_tx2,
+    ));
+    assert!(service2.start(false).await.is_ok(), "new capture works");
+}
+
+#[tokio::test]
+async fn a_stale_resume_reply_is_masked_for_a_relinked_owner() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    // The re-armed tap relinks the SAME owner under a new generation during
+    // its prepare: the reply stays masked even though the owner matches.
+    let tap =
+        FlipGateOnPrepare::switch_to_serving(gate.clone(), GateSwitch::RelinkOwner, packets(32));
+    let factories = factories(
+        move || Box::new(tap.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert_eq!(service.pause().await.unwrap().phase, RecordingPhase::Paused);
+    let old_session = service.status().session_id.expect("paused under A");
+
+    let resumed = service.resume().await.unwrap();
+    assert_eq!(
+        resumed.session_id, None,
+        "the revoked lease never yields its id"
+    );
+    assert_eq!(resumed.generation, 13);
+    assert_eq!(resumed.phase, RecordingPhase::Paused);
+
+    // The recording itself is intact for the relinked owner.
+    let stopped = service.stop().await.unwrap();
+    assert_eq!(stopped, Some(old_session));
+    assert_eq!(service.status().phase, RecordingPhase::Finished);
 }
