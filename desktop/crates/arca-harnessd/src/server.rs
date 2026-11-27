@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arca_harness::HarnessCore;
@@ -222,13 +222,23 @@ pub async fn stop_delivery(
     }
 }
 
+/// The gate state: whether the gate is closed and how many admitted mutations are in
+/// flight change together under one mutex, so a close and a concurrent admission
+/// cannot miss each other.
+#[derive(Default)]
+struct AdmissionState {
+    closed: bool,
+    in_flight: usize,
+}
+
 /// Wraps the core handed to the router. Reads pass through; mutating calls are counted
 /// as in flight until they return and are refused with `Unavailable` once shutdown has
 /// closed the gate, so no database write can begin after the shutdown deadline starts.
 pub struct AdmissionGate {
     inner: Arc<HarnessCore>,
-    closed: AtomicBool,
-    in_flight: AtomicUsize,
+    state: std::sync::Mutex<AdmissionState>,
+    /// Notified whenever the in-flight count reaches zero.
+    quiet: tokio::sync::Notify,
     pause: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
@@ -238,55 +248,57 @@ impl AdmissionGate {
     pub fn new(inner: Arc<HarnessCore>) -> Self {
         Self {
             inner,
-            closed: AtomicBool::new(false),
-            in_flight: AtomicUsize::new(0),
+            state: std::sync::Mutex::new(AdmissionState::default()),
+            quiet: tokio::sync::Notify::new(),
             pause: std::sync::Mutex::new(None),
         }
     }
 }
 
-/// Decrements the in-flight counter on drop, so every admitted mutation is counted
+/// Decrements the in-flight count on drop, so every admitted mutation is counted
 /// exactly until its future returns.
 struct InFlightGuard<'a> {
-    counter: &'a AtomicUsize,
+    gate: &'a AdmissionGate,
 }
 
 impl Drop for InFlightGuard<'_> {
     fn drop(&mut self) {
-        self.counter.fetch_sub(1, Ordering::AcqRel);
+        let mut state = self.gate.state.lock().unwrap();
+        state.in_flight -= 1;
+        if state.in_flight == 0 {
+            self.gate.quiet.notify_waiters();
+        }
     }
 }
 
 impl AdmissionGate {
-    async fn admit(&self) -> Result<InFlightGuard<'_>, HarnessError> {
-        if self.closed.load(Ordering::Acquire) {
+    /// Registers one admitted mutation unless the gate is closed. The check and the
+    /// increment are one step under the state mutex, so a mutation admitted in a race
+    /// with [`AdmissionGate::close`] is counted and waited for at shutdown instead of
+    /// being missed.
+    fn admit(&self) -> Result<InFlightGuard<'_>, HarnessError> {
+        let mut state = self.state.lock().unwrap();
+        if state.closed {
             return Err(HarnessError::Unavailable(
                 "the daemon is shutting down".into(),
             ));
         }
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
-        // The gate is one-shot: re-check after registering so a mutation that raced the
-        // close is refused instead of being waited for. The guard unregisters on drop,
-        // so the in-flight count always returns to zero.
-        if self.closed.load(Ordering::Acquire) {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
-            return Err(HarnessError::Unavailable(
-                "the daemon is shutting down".into(),
-            ));
-        }
-        Ok(InFlightGuard {
-            counter: &self.in_flight,
-        })
+        state.in_flight += 1;
+        Ok(InFlightGuard { gate: self })
     }
 
     pub fn close(&self) {
-        self.closed.store(true, Ordering::Release);
+        self.state.lock().unwrap().closed = true;
     }
 
     /// Resolves once no admitted mutation is in flight.
     pub async fn wait_quiet(&self) {
-        while self.in_flight.load(Ordering::Acquire) > 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        loop {
+            let notified = self.quiet.notified();
+            if self.state.lock().unwrap().in_flight == 0 {
+                return;
+            }
+            notified.await;
         }
     }
 }
@@ -298,7 +310,7 @@ impl HarnessService for AdmissionGate {
         user: &UserId,
         request: CreateRunRequest,
     ) -> Result<(RunSummary, bool), HarnessError> {
-        let _guard = self.admit().await?;
+        let _guard = self.admit()?;
         let pause = self.pause.lock().unwrap().take();
         if let Some(pause) = pause {
             let _ = pause.await;
@@ -329,7 +341,7 @@ impl HarnessService for AdmissionGate {
         run_id: &RunId,
         request: PostMessageRequest,
     ) -> Result<RunSummary, HarnessError> {
-        let _guard = self.admit().await?;
+        let _guard = self.admit()?;
         self.inner.post_message(user, run_id, request).await
     }
 
@@ -339,7 +351,7 @@ impl HarnessService for AdmissionGate {
         run_id: &RunId,
         request: StopRunRequest,
     ) -> Result<RunSummary, HarnessError> {
-        let _guard = self.admit().await?;
+        let _guard = self.admit()?;
         self.inner.stop_run(user, run_id, request).await
     }
 
@@ -349,7 +361,7 @@ impl HarnessService for AdmissionGate {
         approval_id: &ApprovalId,
         request: ApprovalRespondRequest,
     ) -> Result<ApprovalSummary, HarnessError> {
-        let _guard = self.admit().await?;
+        let _guard = self.admit()?;
         self.inner
             .respond_approval(user, approval_id, request)
             .await
@@ -386,8 +398,8 @@ pub async fn serve_core_on_socket(
     // mutation admitted before the gate closed is waited for at shutdown.
     let gate = Arc::new(AdmissionGate {
         inner: core.clone(),
-        closed: AtomicBool::new(false),
-        in_flight: AtomicUsize::new(0),
+        state: std::sync::Mutex::new(AdmissionState::default()),
+        quiet: tokio::sync::Notify::new(),
         pause: std::sync::Mutex::new(None),
     });
     let service: Arc<dyn HarnessService> = gate.clone();
@@ -475,5 +487,86 @@ fn model_selection(model: &ModelConfig) -> ModelSelection {
         instance_id: ProviderInstanceId::new(model.instance_id.clone()),
         model: model.model.clone(),
         options: model.options.clone(),
+    }
+}
+
+#[cfg(test)]
+mod admission_gate_tests {
+    use super::*;
+
+    use arca_harness::clock::SystemClock;
+    use arca_harness::orchestrator::FakeOrchestrator;
+    use arca_harness_api::IdempotencyKey;
+
+    use crate::executor::DisabledExecutor;
+
+    fn test_policy(repo: &std::path::Path) -> Arc<ConfigProjectPolicy> {
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            vec![crate::config::ProjectConfig {
+                id: "p1".into(),
+                repo_path: repo.to_path_buf(),
+                t3_project_id: None,
+                model: None,
+                runtime_mode: None,
+                base_ref: None,
+                test_commands: Vec::new(),
+            }],
+        ))
+    }
+
+    /// An admitted mutation parked inside its handler keeps wait_quiet pending, and
+    /// quiet is reported only after its guard dropped. The park uses the gate's own
+    /// pause hook, so the parked mutation is observed through the state mutex.
+    #[tokio::test]
+    async fn wait_quiet_waits_for_an_admitted_mutation_parked_in_its_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = HarnessCore::open(
+            &dir.path().join("harness.db"),
+            Arc::new(FakeOrchestrator::new()),
+            Arc::new(DisabledExecutor),
+            Arc::new(SystemClock),
+            test_policy(dir.path()),
+        )
+        .await
+        .unwrap();
+        let (pause_tx, pause_rx) = tokio::sync::oneshot::channel();
+        let gate = Arc::new(AdmissionGate {
+            inner: core.clone(),
+            state: std::sync::Mutex::new(AdmissionState::default()),
+            quiet: tokio::sync::Notify::new(),
+            pause: std::sync::Mutex::new(Some(pause_rx)),
+        });
+        let handler = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            async move {
+                gate.create_run(
+                    &UserId("user-1".into()),
+                    CreateRunRequest {
+                        project_id: ProjectId("p1".into()),
+                        text: "parked in the gate".into(),
+                        idempotency_key: IdempotencyKey("gate-parked-1".into()),
+                    },
+                )
+                .await
+            }
+        });
+        loop {
+            if gate.state.lock().unwrap().in_flight == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        gate.close();
+        let quiet = tokio::time::timeout(Duration::from_millis(300), gate.wait_quiet()).await;
+        assert!(
+            quiet.is_err(),
+            "quiet was reported while an admitted mutation was parked"
+        );
+        pause_tx.send(()).unwrap();
+        handler.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), gate.wait_quiet())
+            .await
+            .expect("quiet never settled after the admitted mutation returned");
     }
 }
