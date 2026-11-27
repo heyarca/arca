@@ -4071,7 +4071,22 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
         .await
         .unwrap();
     ctx.core.wait_for_outbox().await.unwrap();
+    // The initial turn completes before the follow-up starts (turns run in order); the
+    // admitted follow-up keeps the run open.
     let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
+    ctx.core
+        .apply_update(
+            &run_id,
+            source,
+            OrchestratorUpdate::Completed {
+                backend_turn_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
     ctx.core
         .apply_update(
             &run_id,
@@ -4084,9 +4099,19 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
         .await
         .unwrap();
     let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].message_command_id, message_a);
-    assert_eq!(turns[0].backend_turn_id, "backend-turn-1");
+    // The initial dispatch turn is first-class: it was created at intake and precedes the
+    // follow-up (now finished), while the follow-up is bound and open.
+    assert_eq!(turns.len(), 2);
+    let initial = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id.is_empty())
+        .expect("the initial dispatch turn is recorded");
+    assert!(initial.finished_at.is_some());
+    let turn_a_row = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "backend-turn-1")
+        .expect("the started follow-up turn is recorded");
+    assert_eq!(turn_a_row.message_command_id, message_a);
     // A follow-up turn starts while the run stays non-terminal.
     let message_b = command_id("message", &["user-a", &run_id.0, "turn-b-key"]);
     ctx.core
@@ -4100,7 +4125,7 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
         )
         .await
         .unwrap();
-    let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
+    let source = source_for(&ctx.core, &user_a(), &run_id, 6).await;
     ctx.core
         .apply_update(
             &run_id,
@@ -4116,7 +4141,7 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
     // The follow-up turn keeps the run non-terminal until its own completion.
     assert_eq!(run.state, RunState::Running);
     let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
-    assert_eq!(turns.len(), 2);
+    assert_eq!(turns.len(), 3);
     let turn_b = turns
         .iter()
         .find(|turn| turn.backend_turn_id == "backend-turn-2")
@@ -4127,7 +4152,7 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("backend-turn-1".into()),
         },
@@ -4140,7 +4165,7 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
         &ctx.core,
         &user_a(),
         &run_id,
-        7,
+        8,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("backend-turn-2".into()),
         },
@@ -4182,11 +4207,25 @@ async fn named_completion_finishes_only_its_turn() {
         .unwrap();
     let turn_a = command_id("message", &["user-a", &run_id.0, "key-ra"]);
     let turn_b = command_id("message", &["user-a", &run_id.0, "key-rb"]);
+    // The initial turn completes first (turns run in order); the admitted follow-ups
+    // keep the run open.
     apply(
         &ctx.core,
         &user_a(),
         &run_id,
         4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_a.clone(),
             backend_turn_id: "bt-a".into(),
@@ -4197,7 +4236,7 @@ async fn named_completion_finishes_only_its_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        5,
+        6,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_b.clone(),
             backend_turn_id: "bt-b".into(),
@@ -4209,7 +4248,7 @@ async fn named_completion_finishes_only_its_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-a".into()),
         },
@@ -4233,7 +4272,7 @@ async fn named_completion_finishes_only_its_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        7,
+        8,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-b".into()),
         },
@@ -4246,7 +4285,7 @@ async fn named_completion_finishes_only_its_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        8,
+        9,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-unknown".into()),
         },
@@ -4467,7 +4506,7 @@ async fn held_snapshot_outcome_recorded_and_content_dedupes() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(held_outcome, "completed");
+    assert_eq!(held_outcome, "succeeded");
     // Identical content at a higher position adds nothing.
     let events_before = reopened_events_count(&ctx.core, &run_id).await;
     ctx.core
@@ -4594,8 +4633,9 @@ async fn lift_resume_requires_thread_or_intent() {
 }
 
 /// The validated single-turn resolver applies to snapshots exactly like deltas: an unnamed
-/// snapshot completes the sole open turn, an unknown named turn is refused without sealing,
-/// and an ambiguous unnamed completion (two open turns) is refused on both paths.
+/// snapshot finishes the EARLIEST-STARTED open turn (the initial dispatch turn first), a
+/// later unnamed snapshot then finishes the next turn in order, and an unknown named turn
+/// is refused without sealing.
 #[tokio::test]
 async fn snapshot_resolver_matches_delta_resolver() {
     let ctx = setup().await;
@@ -4623,8 +4663,29 @@ async fn snapshot_resolver_matches_delta_resolver() {
         },
     )
     .await;
-    // Sole open turn: an unnamed Completed snapshot finishes it and seals.
+    // First unnamed snapshot: the initial dispatch turn (earliest open) finishes; the
+    // started follow-up keeps the run open.
     let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: None,
+                agent_message: Some("initial done".into()),
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // Second unnamed snapshot: the follow-up (now the earliest open turn) finishes and
+    // the run seals — exactly like the delta path.
+    let source = source_for(&ctx.core, &user_a(), &run_id, 6).await;
     ctx.core
         .apply_snapshot(
             &run_id,
@@ -4642,10 +4703,32 @@ async fn snapshot_resolver_matches_delta_resolver() {
         .unwrap();
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Succeeded);
+    // An unknown named turn on the snapshot path is refused (the run is already sealed;
+    // the sealed fence audits without touching the journal).
+    let source = source_for(&ctx.core, &user_a(), &run_id, 7).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: Some("bt-unknown".into()),
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
 }
-
+/// Unnamed completions are deterministic under in-order turns: the earliest-started open
+/// turn finishes (initial first, then each follow-up) on both the delta and snapshot
+/// paths, and an unknown named turn is refused on the live delta path without sealing.
 #[tokio::test]
-async fn ambiguous_unnamed_completion_refused_on_both_paths() {
+async fn unnamed_completions_finish_in_order_on_both_paths() {
     let ctx = setup().await;
     let run_id = running_run(&ctx).await;
     ctx.core
@@ -4689,13 +4772,14 @@ async fn ambiguous_unnamed_completion_refused_on_both_paths() {
         &run_id,
         5,
         OrchestratorUpdate::TurnStarted {
-            message_command_id: turn_b,
+            message_command_id: turn_b.clone(),
             backend_turn_id: "bt-b".into(),
         },
     )
     .await;
-    // Delta path: an unnamed completion with two open turns is refused, run stays open.
-    let error = apply_err(
+    // Delta path: the unnamed completion finishes the INITIAL turn (earliest open), not
+    // an arbitrary follow-up; the run stays open.
+    apply(
         &ctx.core,
         &user_a(),
         &run_id,
@@ -4705,13 +4789,26 @@ async fn ambiguous_unnamed_completion_refused_on_both_paths() {
         },
     )
     .await;
-    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
-    // Snapshot path: the same refusal.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id.is_empty())
+        .expect("the initial dispatch turn is recorded");
+    assert_eq!(initial.outcome.as_deref(), Some("succeeded"));
+    assert!(initial.finished_at.is_some());
+    assert!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-a")
+            .unwrap()
+            .finished_at
+            .is_none()
+    );
+    // Snapshot path: the same rule — the next turn in order (A) finishes, B stays open.
     let source = source_for(&ctx.core, &user_a(), &run_id, 7).await;
-    let error = ctx
-        .core
+    ctx.core
         .apply_snapshot(
             &run_id,
             source,
@@ -4725,36 +4822,55 @@ async fn ambiguous_unnamed_completion_refused_on_both_paths() {
             },
         )
         .await
-        .unwrap_err();
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-a")
+            .unwrap()
+            .finished_at
+            .is_some()
+    );
+    assert!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-b")
+            .unwrap()
+            .finished_at
+            .is_none()
+    );
+    // An unknown named turn on the live delta path is refused without sealing.
+    let error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        8,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-unknown".into()),
+        },
+    )
+    .await;
     assert!(matches!(error, HarnessError::InvalidTransition { .. }));
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
-    // Unknown named turn on the snapshot path is refused without sealing.
-    let source = source_for(&ctx.core, &user_a(), &run_id, 8).await;
-    let error = ctx
-        .core
-        .apply_snapshot(
-            &run_id,
-            source,
-            OrchestratorSnapshot {
-                state: OrchestratorSnapshotState::Completed,
-                backend_turn_id: Some("bt-unknown".into()),
-                agent_message: None,
-                diff: None,
-                test_result: None,
-                failure: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    // B's own completion seals the run.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        9,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
-    assert_eq!(run.state, RunState::Running);
+    assert_eq!(run.state, RunState::Succeeded);
 }
 
-/// A permanently rejected follow-up resolves its admission in the same transaction that
-/// removes the outbox row, and resolving the LAST admission runs the same seal decision as
-/// a turn finish: A completing before B's rejection still seals at the rejection.
 #[tokio::test]
 async fn rejected_follow_up_resolves_admission_and_allows_seal() {
     let dir = tempfile::tempdir().unwrap();
@@ -4795,12 +4911,25 @@ async fn rejected_follow_up_resolves_admission_and_allows_seal() {
     )
     .await
     .unwrap();
-    let turn_a = command_id("message", &["user-a", &run_id.0, "message-lasts"]);
+    // The initial turn completes while A is admitted and B still pending: no seal yet.
     apply(
         &core,
         &user_a(),
         &run_id,
         4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let turn_a = command_id("message", &["user-a", &run_id.0, "message-lasts"]);
+    apply(
+        &core,
+        &user_a(),
+        &run_id,
+        5,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_a,
             backend_turn_id: "bt-a".into(),
@@ -4812,9 +4941,9 @@ async fn rejected_follow_up_resolves_admission_and_allows_seal() {
         &core,
         &user_a(),
         &run_id,
-        5,
+        6,
         OrchestratorUpdate::Completed {
-            backend_turn_id: None,
+            backend_turn_id: Some("bt-a".into()),
         },
     )
     .await;
@@ -4849,7 +4978,7 @@ async fn rejected_follow_up_resolves_admission_and_allows_seal() {
         &core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_b,
             backend_turn_id: "bt-b".into(),
@@ -4899,11 +5028,22 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
         .unwrap();
     let turn_a = command_id("message", &["user-a", &run_id.0, "key-fa"]);
     let turn_b = command_id("message", &["user-a", &run_id.0, "key-fb"]);
+    // The initial turn completes first; the admitted follow-ups keep the run open.
     apply(
         &ctx.core,
         &user_a(),
         &run_id,
         4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_a,
             backend_turn_id: "bt-a".into(),
@@ -4914,7 +5054,7 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
         &ctx.core,
         &user_a(),
         &run_id,
-        5,
+        6,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_b,
             backend_turn_id: "bt-b".into(),
@@ -4927,7 +5067,7 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Failed {
             code: "turnExploded".into(),
             message: "the turn failed mid-flight".into(),
@@ -4962,7 +5102,7 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Failed {
             code: "turnExploded".into(),
             message: "the turn failed mid-flight".into(),
@@ -4995,7 +5135,7 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
         &ctx.core,
         &user_a(),
         &run_id,
-        7,
+        8,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-b".into()),
         },
@@ -5054,6 +5194,16 @@ async fn last_turn_outcome_decides_final_state() {
         &user_a(),
         &run_id,
         4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_a,
             backend_turn_id: "bt-a".into(),
@@ -5064,7 +5214,7 @@ async fn last_turn_outcome_decides_final_state() {
         &ctx.core,
         &user_a(),
         &run_id,
-        5,
+        6,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_b,
             backend_turn_id: "bt-b".into(),
@@ -5075,7 +5225,7 @@ async fn last_turn_outcome_decides_final_state() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-a".into()),
         },
@@ -5085,7 +5235,7 @@ async fn last_turn_outcome_decides_final_state() {
         &ctx.core,
         &user_a(),
         &run_id,
-        7,
+        8,
         OrchestratorUpdate::Failed {
             code: "turnExploded".into(),
             message: "the follow-up failed".into(),
@@ -5128,6 +5278,16 @@ async fn last_turn_outcome_decides_final_state() {
         &user_a(),
         &run_id,
         4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_a,
             backend_turn_id: "bt-a".into(),
@@ -5138,7 +5298,7 @@ async fn last_turn_outcome_decides_final_state() {
         &ctx.core,
         &user_a(),
         &run_id,
-        5,
+        6,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_b,
             backend_turn_id: "bt-b".into(),
@@ -5149,7 +5309,7 @@ async fn last_turn_outcome_decides_final_state() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Failed {
             code: "turnExploded".into(),
             message: "the first attempt failed".into(),
@@ -5161,7 +5321,7 @@ async fn last_turn_outcome_decides_final_state() {
         &ctx.core,
         &user_a(),
         &run_id,
-        7,
+        8,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-b".into()),
         },
@@ -5679,11 +5839,22 @@ async fn replacement_snapshot_confirms_finished_turn() {
         .unwrap();
     let turn_a = command_id("message", &["user-a", &run_id.0, "key-pa"]);
     let turn_b = command_id("message", &["user-a", &run_id.0, "key-pb"]);
+    // The initial turn completes first; the admitted follow-ups keep the run open.
     apply(
         &ctx.core,
         &user_a(),
         &run_id,
         4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_a,
             backend_turn_id: "bt-a".into(),
@@ -5694,7 +5865,7 @@ async fn replacement_snapshot_confirms_finished_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        5,
+        6,
         OrchestratorUpdate::TurnStarted {
             message_command_id: turn_b,
             backend_turn_id: "bt-b".into(),
@@ -5706,7 +5877,7 @@ async fn replacement_snapshot_confirms_finished_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        6,
+        7,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-a".into()),
         },
@@ -5714,7 +5885,7 @@ async fn replacement_snapshot_confirms_finished_turn() {
     .await;
     // A replacement Completed snapshot naming A (same outcome, newer position) is a
     // confirmation: accepted, cursor advances, the run stays open for B.
-    let source = source_for(&ctx.core, &user_a(), &run_id, 7).await;
+    let source = source_for(&ctx.core, &user_a(), &run_id, 8).await;
     ctx.core
         .apply_snapshot(
             &run_id,
@@ -5737,7 +5908,7 @@ async fn replacement_snapshot_confirms_finished_turn() {
         .await
         .unwrap();
     let watermark = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
-    assert_eq!(watermark.sequence, 7);
+    assert_eq!(watermark.sequence, 8);
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
     let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
@@ -5769,7 +5940,7 @@ async fn replacement_snapshot_confirms_finished_turn() {
     // finished succeeded, so a Failed snapshot naming A cannot confirm. The refusal
     // changes nothing (state, journal, cursor).
     let watermark_before = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
-    let source = source_for(&ctx.core, &user_a(), &run_id, 8).await;
+    let source = source_for(&ctx.core, &user_a(), &run_id, 9).await;
     let error = ctx
         .core
         .apply_snapshot(
@@ -5794,7 +5965,7 @@ async fn replacement_snapshot_confirms_finished_turn() {
         &ctx.core,
         &user_a(),
         &run_id,
-        9,
+        10,
         OrchestratorUpdate::Completed {
             backend_turn_id: Some("bt-b".into()),
         },
@@ -5874,4 +6045,429 @@ async fn foreign_instance_hold_is_idempotent_and_broadcast() {
         .await
         .unwrap_err();
     assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+}
+
+// ---- Re-review 6 regression tests -------------------------------------------------
+
+/// Probe (a): the initial dispatch turn is a first-class turn. An initial Failed with no
+/// turn id fails the run — success is never the default for missing evidence.
+#[tokio::test]
+async fn initial_turn_failure_fails_the_run() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Failed {
+            code: "initialExploded".into(),
+            message: "the initial turn failed".into(),
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Failed);
+    let page = ctx
+        .core
+        .events_after(&user_a(), &run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        RunEventKind::Error { code, .. } if code == "initialExploded"
+    )));
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id.is_empty())
+        .expect("the initial dispatch turn is recorded");
+    assert_eq!(initial.outcome.as_deref(), Some("failed"));
+}
+
+/// Probe (b): rejecting the only follow-up must NOT seal a run whose initial turn has not
+/// finished; the run seals only after the initial turn's own completion.
+#[tokio::test]
+async fn rejection_cannot_seal_an_open_initial_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    orchestrator.reject_messages_with_text("doomed follow-up");
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let run_id = running_run_on(&core, &user_a(), "key-open-initial").await;
+    core.post_message(
+        &user_a(),
+        &run_id,
+        PostMessageRequest {
+            text: "doomed follow-up".into(),
+            idempotency_key: IdempotencyKey("message-doomed-3".into()),
+        },
+    )
+    .await
+    .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    // The rejection settled the follow-up admission, but the initial turn is still open.
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // The initial turn's completion is what seals the run.
+    apply(
+        &core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe (c): a live completion recorded under a hold lifts to Succeeded — the typed held
+/// disposition ("succeeded") is recognized, not just the legacy snapshot alias.
+#[tokio::test]
+async fn held_live_completion_lifts_succeeded() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Succeeded);
+}
+
+/// Probe (d): a confirming snapshot for an already finished turn never changes which turn
+/// finished last. A failed, B succeeded, then a Failed confirmation of A: the lift applies
+/// the last ACTUAL finish and seals Succeeded.
+#[tokio::test]
+async fn held_confirm_does_not_change_last_finish() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-hc-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-hc-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-hc-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-hc-b"]);
+    // The initial turn completes; A and B run.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    // A fails, then B succeeds, both under the hold.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "A failed".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        8,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    // A stale-position Failed confirmation of A must not change the recorded finish.
+    let source = source_for(&ctx.core, &user_a(), &run_id, 9).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Failed,
+                backend_turn_id: Some("bt-a".into()),
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: Some(("lateFailure".into(), "confirming A".into())),
+            },
+        )
+        .await
+        .unwrap();
+    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+    let held: String = conn
+        .query_row(
+            "SELECT held_outcome FROM runs WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, "failed");
+    // The lift applies the last ACTUAL finish: B succeeded after A failed.
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Succeeded);
+}
+
+/// Probes (e)+(f): finish order comes from a per-run monotonic finish sequence, never from
+/// timestamp text or insertion order. B succeeding after A failed seals Succeeded — with
+/// identical timestamps and with a 500 ms gap.
+#[tokio::test]
+async fn finish_order_is_monotonic_not_wall_clock() {
+    // Identical timestamps: A fails, then B succeeds in the same recorded second.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-fo-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-fo-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-fo-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-fo-b"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "A failed".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        8,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+
+    // A 500 ms gap changes nothing: the finish sequence still picks B.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-fp-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-fp-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-fp-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-fp-b"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "A failed".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    ctx.clock.advance(time::Duration::milliseconds(500));
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        8,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
 }
