@@ -14,7 +14,7 @@ use arca_core::harness::{HarnessClient, HarnessClientError, StreamItem};
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
-use arca_harness::policy::ProjectPolicy;
+use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
     CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, HarnessService, IdempotencyKey, ProjectId,
     RunEvent, RunEventKind, RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
@@ -23,7 +23,7 @@ use arca_harnessd::Error;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
-use arca_harnessd::server::{spawn_delivery_worker, stop_delivery};
+use arca_harnessd::server::{AdmissionGate, spawn_delivery_worker, stop_delivery};
 use arca_harnessd::{
     DatabaseLock, WORKER_DEADLINE, prepare_socket_path, serve_core_on_socket, serve_t3_with,
 };
@@ -1218,7 +1218,7 @@ async fn shutdown_drains_the_outbox_and_joins_the_worker() {
     assert_eq!(delivered.unwrap().state, RunState::Queued);
 
     // Shutdown while the lock is held: the worker is joined before the call returns.
-    stop_delivery(&core, None, worker, Duration::from_millis(500))
+    stop_delivery(&core, None, worker, None, Duration::from_millis(500))
         .await
         .unwrap();
 
@@ -1567,9 +1567,235 @@ async fn shutdown_past_the_deadline_leaves_a_recoverable_claim() {
     assert_eq!(run.thread_id, Some(ThreadId("thread-1".into())));
     responder.abort();
 }
-#[tokio::test]
-async fn probe_reopen_state_unused() {}
+// ---------- admission gate at shutdown ----------
 
+/// A policy whose authorization blocks until the test releases it, holding an admitted
+/// mutation in flight.
+struct GatedPolicy {
+    repo: std::path::PathBuf,
+    permit_rx: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl ProjectPolicy for GatedPolicy {
+    fn authorize(
+        &self,
+        _user: &UserId,
+        project: &ProjectId,
+    ) -> Result<AuthorizedProject, HarnessError> {
+        // A synchronous wait is deliberate: the paused mutation must stay in flight
+        // while the runtime keeps running. The cap is longer than every shutdown
+        // deadline in the tests, so a permit that never arrives cannot wedge the
+        // runtime's own drop; a dropped sender does not release the policy.
+        let waited = std::time::Instant::now();
+        while waited.elapsed() < std::time::Duration::from_secs(1) {
+            if self.permit_rx.lock().unwrap().try_recv().is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Ok(AuthorizedProject {
+            id: project.clone(),
+            repo_path: self.repo.clone(),
+            base_ref: None,
+        })
+    }
+}
+
+/// A create_run paused inside policy authorization when the shutdown fires is waited
+/// for: it commits while the lock is held, the serving future returns Ok, and the lock
+/// is released only afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_waits_for_a_create_paused_in_policy_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let raw = config_json(dir.path(), json!({ "socketPath": socket_path }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let (permit_tx, permit_rx) = std::sync::mpsc::channel();
+    let core = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(GatedPolicy {
+            repo: repo.clone(),
+            permit_rx: std::sync::Mutex::new(permit_rx),
+        }),
+    )
+    .await
+    .unwrap();
+
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_secs(5),
+    ));
+
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let paused_client = client.clone();
+
+    let client_call = tokio::spawn(async move {
+        paused_client
+            .create_run(CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "paused in authorize".into(),
+                idempotency_key: IdempotencyKey("gate-1".into()),
+            })
+            .await
+    });
+
+    // The mutation is admitted and parked inside authorize before the shutdown fires.
+    // std pacing keeps the runtime's timer wheel out of the test's critical path.
+    std::thread::sleep(Duration::from_millis(300));
+    shutdown_tx.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !server.is_finished(),
+        "serve returned while a mutation was in flight"
+    );
+
+    permit_tx.send(()).unwrap();
+    // The client's HTTP response may be lost when the listener drops mid-shutdown;
+    // the commit itself is guaranteed by the ordered stop.
+    let _ = client_call.await;
+    let serve_result = server.await.unwrap();
+    assert!(serve_result.is_ok());
+    DatabaseLock::acquire(&database_path).unwrap();
+
+    // The committed run is visible after the lock was released, and the drained outbox
+    // delivered it to the orchestrator: the reopened run is held for reconciliation
+    // because it was queued at restart.
+    let reopened = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            DaemonConfig::from_json(&config_json(dir.path(), json!({})))
+                .unwrap()
+                .projects
+                .clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    let run = reopened
+        .list_runs(&UserId("user-1".into()))
+        .await
+        .unwrap()
+        .runs
+        .into_iter()
+        .next()
+        .expect("the committed run is missing");
+    assert_eq!(run.run.state, RunState::NeedsReconciliation);
+    assert_eq!(run.run.thread_id, Some(ThreadId("thread-1".into())));
+}
+
+/// A policy that is never released drives the fail-closed path with the lock still
+/// held, and a mutation arriving after the gate closed is refused with Unavailable.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_fail_closed_when_the_gate_stays_shut() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let raw = config_json(dir.path(), json!({ "socketPath": socket_path }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    // The sender is held for the whole test: the policy is never released.
+    let (permit_tx, permit_rx) = std::sync::mpsc::channel();
+    let core = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(GatedPolicy {
+            repo: repo.clone(),
+            permit_rx: std::sync::Mutex::new(permit_rx),
+        }),
+    )
+    .await
+    .unwrap();
+
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_millis(400),
+    ));
+
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let paused_client = client.clone();
+    let client_call = tokio::spawn(async move {
+        paused_client
+            .create_run(CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "paused forever".into(),
+                idempotency_key: IdempotencyKey("gate-2".into()),
+            })
+            .await
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    // A mutation arriving after the gate closed is refused with Unavailable.
+    let probe_gate = AdmissionGate::new(core.clone());
+    probe_gate.close();
+    let refused = probe_gate
+        .create_run(
+            &UserId("user-1".into()),
+            CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "arrives late".into(),
+                idempotency_key: IdempotencyKey("gate-3".into()),
+            },
+        )
+        .await;
+    assert!(matches!(refused, Err(HarnessError::Unavailable(_))));
+
+    // The admitted mutation never completes: the deadline expires with the lock
+    // still held.
+    shutdown_tx.send(()).unwrap();
+    let result = server.await.unwrap();
+    assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
+    assert!(DatabaseLock::acquire(&database_path).is_err());
+    client_call.abort();
+    drop(permit_tx);
+}
 // ---------- the real binary in a subprocess ----------
 
 /// The real binary against a stuck T3 RPC with a short configured deadline: it exits
@@ -1847,9 +2073,15 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         RunState::Queued | RunState::Running | RunState::Succeeded
     ));
 
-    stop_delivery(&reopened, Some(&adapter), worker, Duration::from_secs(5))
-        .await
-        .unwrap();
+    stop_delivery(
+        &reopened,
+        Some(&adapter),
+        worker,
+        None,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
 
     let ids = command_ids.lock().unwrap().clone();
     assert_eq!(ids.len(), 2, "{ids:?}");

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use arca_harness::HarnessCore;
@@ -14,7 +14,11 @@ use arca_harness::policy::ProjectPolicy;
 use std::future::Future;
 use std::pin::Pin;
 
-use arca_harness_api::{HarnessService, ProjectId, ServiceIdentity, UserId};
+use arca_harness_api::{
+    ApprovalId, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest, EventCommitted,
+    EventsPage, HarnessError, HarnessService, PostMessageRequest, ProjectId, RunId, RunList,
+    RunSummary, ServiceIdentity, StopRunRequest, UserId,
+};
 use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
@@ -172,6 +176,7 @@ pub async fn stop_delivery(
     core: &Arc<HarnessCore>,
     adapter: Option<&Arc<T3Orchestrator>>,
     worker: DeliveryWorker,
+    gate: Option<&AdmissionGate>,
     deadline: Duration,
 ) -> Result<(), Error> {
     worker.signal_stop();
@@ -179,6 +184,10 @@ pub async fn stop_delivery(
     drop(stop);
     let mut followers_confirmed = adapter.is_none();
     let stop = async {
+        if let Some(gate) = gate {
+            gate.close();
+            gate.wait_quiet().await;
+        }
         let _ = core.wait_for_outbox().await;
         let _ = handle.await;
         if let Some(adapter) = adapter {
@@ -205,6 +214,144 @@ pub async fn stop_delivery(
     }
 }
 
+/// Wraps the core handed to the router. Reads pass through; mutating calls are counted
+/// as in flight until they return and are refused with `Unavailable` once shutdown has
+/// closed the gate, so no database write can begin after the shutdown deadline starts.
+pub struct AdmissionGate {
+    inner: Arc<HarnessCore>,
+    closed: AtomicBool,
+    in_flight: AtomicUsize,
+    pause: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+impl AdmissionGate {
+    /// Wraps the core served by [`serve_core_on_socket`]; hosts that drive the serving
+    /// future themselves construct the same gate so tests can exercise admission.
+    pub fn new(inner: Arc<HarnessCore>) -> Self {
+        Self {
+            inner,
+            closed: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
+            pause: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+/// Decrements the in-flight counter on drop, so every admitted mutation is counted
+/// exactly until its future returns.
+struct InFlightGuard<'a> {
+    counter: &'a AtomicUsize,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl AdmissionGate {
+    async fn admit(&self) -> Result<InFlightGuard<'_>, HarnessError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(HarnessError::Unavailable(
+                "the daemon is shutting down".into(),
+            ));
+        }
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        // The gate is one-shot: re-check after registering so a mutation that raced the
+        // close is refused instead of being waited for. The guard unregisters on drop,
+        // so the in-flight count always returns to zero.
+        if self.closed.load(Ordering::Acquire) {
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+            return Err(HarnessError::Unavailable(
+                "the daemon is shutting down".into(),
+            ));
+        }
+        Ok(InFlightGuard {
+            counter: &self.in_flight,
+        })
+    }
+
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    /// Resolves once no admitted mutation is in flight.
+    pub async fn wait_quiet(&self) {
+        while self.in_flight.load(Ordering::Acquire) > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl HarnessService for AdmissionGate {
+    async fn create_run(
+        &self,
+        user: &UserId,
+        request: CreateRunRequest,
+    ) -> Result<(RunSummary, bool), HarnessError> {
+        let _guard = self.admit().await?;
+        let pause = self.pause.lock().unwrap().take();
+        if let Some(pause) = pause {
+            let _ = pause.await;
+        }
+        self.inner.create_run(user, request).await
+    }
+
+    async fn list_runs(&self, user: &UserId) -> Result<RunList, HarnessError> {
+        self.inner.list_runs(user).await
+    }
+
+    async fn get_run(&self, user: &UserId, run_id: &RunId) -> Result<RunSummary, HarnessError> {
+        self.inner.get_run(user, run_id).await
+    }
+
+    async fn events_after(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+        after: Option<u64>,
+    ) -> Result<EventsPage, HarnessError> {
+        self.inner.events_after(user, run_id, after).await
+    }
+
+    async fn post_message(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+        request: PostMessageRequest,
+    ) -> Result<RunSummary, HarnessError> {
+        let _guard = self.admit().await?;
+        self.inner.post_message(user, run_id, request).await
+    }
+
+    async fn stop_run(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+        request: StopRunRequest,
+    ) -> Result<RunSummary, HarnessError> {
+        let _guard = self.admit().await?;
+        self.inner.stop_run(user, run_id, request).await
+    }
+
+    async fn respond_approval(
+        &self,
+        user: &UserId,
+        approval_id: &ApprovalId,
+        request: ApprovalRespondRequest,
+    ) -> Result<ApprovalSummary, HarnessError> {
+        let _guard = self.admit().await?;
+        self.inner
+            .respond_approval(user, approval_id, request)
+            .await
+    }
+
+    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<EventCommitted> {
+        self.inner.subscribe()
+    }
+}
+
 /// Binds the per-user socket, starts the delivery worker, and serves the local router
 /// with the service identity until the shutdown signal resolves. The serving future owns
 /// the shutdown path and the database lock: it is awaited to completion, never dropped.
@@ -227,7 +374,15 @@ pub async fn serve_core_on_socket(
         "arca-harnessd listening on {}",
         config.socket_path.display()
     );
-    let service: Arc<dyn HarnessService> = core.clone();
+    // The router sees the admission gate, not the raw core: reads pass through, and a
+    // mutation admitted before the gate closed is waited for at shutdown.
+    let gate = Arc::new(AdmissionGate {
+        inner: core.clone(),
+        closed: AtomicBool::new(false),
+        in_flight: AtomicUsize::new(0),
+        pause: std::sync::Mutex::new(None),
+    });
+    let service: Arc<dyn HarnessService> = gate.clone();
     let identity = ServiceIdentity {
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
@@ -256,7 +411,7 @@ pub async fn serve_core_on_socket(
         }
     };
     eprintln!("arca-harnessd shutting down");
-    match stop_delivery(&core, adapter.as_ref(), worker, deadline).await {
+    match stop_delivery(&core, adapter.as_ref(), worker, Some(&gate), deadline).await {
         Ok(()) => {
             database_lock.release();
             serve_result
