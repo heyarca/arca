@@ -87,6 +87,17 @@ TeamIdentifier=not set
 Sealed Resources=none
 Internal requirements count=1 size=8
 `;
+// A bundle signed ad hoc WITHOUT --options runtime.
+const adhocNoRuntime = `Executable=/tmp/Arca.app/Contents/MacOS/Arca
+Identifier=com.thezone.arca.desktop
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=48185 flags=0x2(adhoc) hashes=1495+7 location=embedded
+Signature=adhoc
+Info.plist entries=16
+TeamIdentifier=not set
+Sealed Resources version=2 rules=13 files=1
+Internal requirements count=0 size=12
+`;
 // Verbatim `codesign -dvv` stderr of the real release bundle (integration
 // log 662, GATE-P2 on 79e807b7).
 const bundleSignedAdhoc = `Executable=/Users/junhoyeo/arca-app-worktrees/desk-integrate/desktop/target/release/bundle/macos/Arca.app/Contents/MacOS/arca-desktop
@@ -103,7 +114,7 @@ Internal requirements count=0 size=12
 const developerId = `Executable=/tmp/Arca.app/Contents/MacOS/Arca
 Identifier=com.thezone.arca.desktop
 Format=app bundle with Mach-O universal (x86_64 arm64)
-CodeDirectory v=20500 size=76000 flags=0x20000(hardened)
+CodeDirectory v=20500 size=76000 flags=0x10000(runtime)
 Authority=Developer ID Application: Arca Labs (TEAMIDXX)
 Authority=Developer ID Certification Authority
 Authority=Apple Root CA
@@ -118,6 +129,7 @@ test("codesign display parses the three signature kinds", () => {
   assert.deepEqual(parseCodesignDisplay(linkerSigned), {
     adhoc: true,
     linkerSigned: true,
+    runtime: false,
     infoPlistBound: false,
     sealedResources: false,
     developerId: false,
@@ -126,12 +138,33 @@ test("codesign display parses the three signature kinds", () => {
   const adhoc = parseCodesignDisplay(bundleSignedAdhoc);
   assert.equal(adhoc.linkerSigned, false);
   assert.equal(adhoc.adhoc, true);
+  assert.equal(adhoc.runtime, true);
   assert.equal(adhoc.infoPlistBound, true);
   assert.equal(adhoc.sealedResources, true);
+  const noRuntime = parseCodesignDisplay(adhocNoRuntime);
+  assert.equal(noRuntime.adhoc, true);
+  assert.equal(noRuntime.runtime, false);
   const dist = parseCodesignDisplay(developerId);
   assert.equal(dist.adhoc, false);
+  assert.equal(dist.runtime, true);
   assert.equal(dist.developerId, true);
   assert.equal(dist.teamIdentifier, "TEAMIDXX");
+});
+
+test("a signature without the hardened runtime fails in every mode", () => {
+  const parsed = parseCodesignDisplay(adhocNoRuntime);
+  assert.throws(
+    () => checkBundleSignature(parsed, expectedSignature("release")),
+    /hardened runtime is not enabled/,
+  );
+  assert.throws(
+    () => checkBundleSignature(parsed, expectedSignature("e2e")),
+    /hardened runtime is not enabled/,
+  );
+  assert.throws(
+    () => checkBundleSignature(parsed, "distribution"),
+    /hardened runtime is not enabled/,
+  );
 });
 
 test("the entitlements payload skips the Executable line", () => {

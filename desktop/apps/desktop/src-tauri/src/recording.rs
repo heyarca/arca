@@ -44,7 +44,16 @@ pub(crate) struct OwnerLease {
     pub(crate) generation: u64,
 }
 
-type OwnerGate = Arc<dyn Fn() -> Option<OwnerLease> + Send + Sync>;
+/// A sample of the sign-in owner fence: the linked lease, if any, and the
+/// current owner generation. The generation advances at sign-out and stays
+/// readable while unlinked, so masked replies carry a comparable value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GateView {
+    pub(crate) lease: Option<OwnerLease>,
+    pub(crate) generation: u64,
+}
+
+type OwnerGate = Arc<dyn Fn() -> GateView + Send + Sync>;
 
 pub(crate) type PermissionFuture = Pin<Box<dyn Future<Output = Result<(), RecordingError>> + Send>>;
 
@@ -302,7 +311,7 @@ impl RecordingService {
         if self.shutdown.load(Ordering::SeqCst) {
             return None;
         }
-        let lease = (self.owner_gate)();
+        let view = (self.owner_gate)();
         let event = {
             let mut state = self.state.lock().ok()?;
             if self.shutdown.load(Ordering::SeqCst) {
@@ -323,21 +332,25 @@ impl RecordingService {
                 state.recoverable_dirty = true;
             }
             let idle_or_finished = state.active.is_none() && state.reserved.is_none();
-            let key = Self::lease_key(lease.as_ref());
+            let key = Self::lease_key(view.lease.as_ref());
             let stale_cache = state
                 .recoverable_cache
                 .as_ref()
                 .is_none_or(|(cached, _)| *cached != key);
             if idle_or_finished && (state.recoverable_dirty || stale_cache) {
-                let value = lease
+                let value = view
+                    .lease
                     .as_ref()
                     .map(|lease| self.has_recoverable(&state, lease))
                     .unwrap_or(false);
                 state.recoverable_cache = Some((key.clone(), value));
                 state.recoverable_dirty = false;
             }
-            let event = RecordingStateChanged::from(&Self::status_of(&state, lease.as_ref()));
-            let fresh = (self.owner_gate)() == lease;
+            let event = RecordingStateChanged::from(&Self::status_of(&state, &view));
+            // The generation is the delivery fence: it advances at sign-out,
+            // so an event computed under a stale lease is dropped here and
+            // masked state computed while unlinked still delivers.
+            let fresh = (self.owner_gate)().generation == view.generation;
             if !fresh || state.last_emitted.as_ref() == Some(&event) {
                 None
             } else {
@@ -363,26 +376,30 @@ impl RecordingService {
     /// Whether an event queued under its own generation may still be
     /// delivered to the webview.
     fn event_is_current(&self, event: &RecordingStateChanged) -> bool {
-        (self.owner_gate)().map_or(0, |lease| lease.generation) == event.generation
+        (self.owner_gate)().generation == event.generation
     }
 
     pub(crate) fn status(&self) -> RecordingStatus {
-        let lease = (self.owner_gate)();
-        match self.state.lock() {
-            Ok(state) => Self::status_of(&state, lease.as_ref()),
-            Err(_) => RecordingStatus {
+        // The lease is sampled after acquiring the capture lock: a sign-out
+        // that completed while this caller waited must not leak the old id.
+        let state = self.state.lock().ok();
+        let view = (self.owner_gate)();
+        match state {
+            Some(state) => Self::status_of(&state, &view),
+            None => RecordingStatus {
                 phase: RecordingPhase::Failed,
                 elapsed_ms: 0,
                 session_id: None,
                 recoverable: false,
-                generation: 0,
+                generation: view.generation,
             },
         }
     }
 
-    fn status_of(state: &ServiceState, lease: Option<&OwnerLease>) -> RecordingStatus {
+    fn status_of(state: &ServiceState, view: &GateView) -> RecordingStatus {
+        let lease = view.lease.as_ref();
         let visible = |owner: &str| lease.is_some_and(|lease| lease.owner == owner);
-        let generation = lease.map_or(0, |lease| lease.generation);
+        let generation = view.generation;
         let idle_or_finished = state.active.is_none() && state.reserved.is_none();
         let cached = idle_or_finished.then(|| {
             state
@@ -478,7 +495,7 @@ impl RecordingService {
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(RecordingError::StartFailed);
         }
-        let lease = (self.owner_gate)().ok_or(RecordingError::NotLinked)?;
+        let lease = (self.owner_gate)().lease.ok_or(RecordingError::NotLinked)?;
         let mut state = self.state.lock().map_err(locked)?;
         if state.active.is_some() || state.reserved.is_some() {
             return Err(RecordingError::AlreadyRecording);
@@ -493,7 +510,7 @@ impl RecordingService {
     }
 
     fn lease_holds(&self, reservation: &Reservation) -> bool {
-        (self.owner_gate)().is_some_and(|lease| {
+        (self.owner_gate)().lease.is_some_and(|lease| {
             lease.owner == reservation.owner && lease.generation == reservation.generation
         })
     }
@@ -652,7 +669,8 @@ impl RecordingService {
             recording,
         });
         drop(admission);
-        Ok(Self::status_of(&state, (self.owner_gate)().as_ref()))
+        let view = (self.owner_gate)();
+        Ok(Self::status_of(&state, &view))
     }
 }
 
@@ -668,7 +686,8 @@ impl RecordingService {
                 .recording
                 .pause()
                 .map_err(|error| capture_failed("pause", error))?;
-            Ok(Self::status_of(&state, (service.owner_gate)().as_ref()))
+            let view = (service.owner_gate)();
+            Ok(Self::status_of(&state, &view))
         })
         .await
         .map_err(|_| RecordingError::OperationFailed)??;
@@ -679,13 +698,24 @@ impl RecordingService {
     /// owner generation. Pause and stop below are anonymous safety operations.
     pub(crate) async fn resume(self: &Arc<Self>) -> Result<RecordingStatus, RecordingError> {
         let service = Arc::clone(self);
+        // Device admission: resume re-opens devices, so it is serialized
+        // against shutdown and refused once shutdown has begun.
+        let admission = self.device_gate.lock().await;
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err(RecordingError::OperationFailed);
+        }
+        // The admission guard stays with this async call: the blocking task's
+        // device open is serialized against shutdown through it.
         let resumed = tokio::task::spawn_blocking(move || {
             let mut state = service.state.lock().map_err(locked)?;
+            if service.shutdown.load(Ordering::SeqCst) {
+                return Err(RecordingError::OperationFailed);
+            }
             let Some(active) = state.active.as_mut() else {
                 return Err(RecordingError::NoRecording);
             };
             let current = (service.owner_gate)();
-            let held = current.as_ref().is_some_and(|lease| {
+            let held = current.lease.as_ref().is_some_and(|lease| {
                 lease.owner == active.owner && lease.generation == active.generation
             });
             if !held {
@@ -695,10 +725,11 @@ impl RecordingService {
                 .recording
                 .resume()
                 .map_err(|error| capture_failed("resume", error))?;
-            Ok(Self::status_of(&state, current.as_ref()))
+            Ok(Self::status_of(&state, &current))
         })
         .await
         .map_err(|_| RecordingError::OperationFailed)??;
+        drop(admission);
         Ok(resumed)
     }
 
@@ -727,7 +758,9 @@ impl RecordingService {
                     state.recoverable_dirty = true;
                     // The reply is scoped after finalization: the account may
                     // have changed during the stop's IO.
-                    let visible = (service.owner_gate)().is_some_and(|lease| lease.owner == owner);
+                    let visible = (service.owner_gate)()
+                        .lease
+                        .is_some_and(|lease| lease.owner == owner);
                     Ok(visible.then_some(session_id))
                 }
                 Err(error) => {
@@ -749,7 +782,7 @@ impl RecordingService {
     /// contents verify as empty app-created artifacts; any other failure keeps
     /// the session and skips it for the rest of this app run.
     pub(crate) async fn recover(self: &Arc<Self>) -> Result<String, RecordingError> {
-        let lease = (self.owner_gate)().ok_or(RecordingError::NotLinked)?;
+        let lease = (self.owner_gate)().lease.ok_or(RecordingError::NotLinked)?;
         let service = Arc::clone(self);
         let recovered = tokio::task::spawn_blocking(move || service.recover_sync(&lease))
             .await
@@ -814,7 +847,7 @@ impl RecordingService {
                 });
                 // A reply computed under a stale lease is dropped: the owner
                 // changed while the recovery was running.
-                if (self.owner_gate)().as_ref() != Some(lease) {
+                if (self.owner_gate)().lease.as_ref() != Some(lease) {
                     return Err(RecordingError::NotLinked);
                 }
                 Ok(candidate.session_id)
@@ -865,14 +898,19 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
     let app_data = app.path().app_data_dir()?;
     let gate: OwnerGate = {
         let handle = app.clone();
-        Arc::new(move || {
-            handle
-                .try_state::<sign_in::ProfileSignIn>()
-                .and_then(|sign_in| sign_in.owner_fence())
-                .map(|fence| OwnerLease {
+        Arc::new(move || match handle.try_state::<sign_in::ProfileSignIn>() {
+            Some(sign_in) => {
+                let generation = *sign_in.owner_changes().borrow();
+                let lease = sign_in.owner_fence().map(|fence| OwnerLease {
                     owner: owner_key(&fence),
                     generation: fence.generation,
-                })
+                });
+                GateView { lease, generation }
+            }
+            None => GateView {
+                lease: None,
+                generation: 0,
+            },
         })
     };
     let (events, mut event_rx) = mpsc::unbounded_channel::<RecordingStateChanged>();
@@ -916,21 +954,16 @@ fn owner_key(fence: &sign_in::OwnerFence) -> String {
     key
 }
 
-/// App exit: stop the poll worker, drain and finalize an active session, and
-/// end the event stream. Bounded so a stuck device cannot block the exit; a
-/// session that could not be finalized stays recoverable on disk.
 /// App exit: signal shutdown through an atomic flag without taking the
-/// capture lock, then run the final drain off the UI thread under one
-/// bounded deadline. A second call returns at once. A session that could not
-/// be finalized stays recoverable on disk.
-pub(crate) fn shutdown_bounded(service: &Arc<RecordingService>) {
+/// capture lock, then run the final drain under one bounded deadline. The
+/// first caller drives the drain and requests the final exit; later callers
+/// return at once without driving anything. A session that could not be
+/// finalized stays recoverable on disk.
+pub(crate) async fn shutdown_bounded(service: Arc<RecordingService>, budget: Duration) {
     if !service.begin_shutdown() {
         return;
     }
-    let service = Arc::clone(service);
-    let _ = tauri::async_runtime::block_on(async {
-        tokio::time::timeout(SHUTDOWN_BUDGET, service.shutdown()).await
-    });
+    let _ = tokio::time::timeout(budget, service.shutdown()).await;
 }
 
 impl RecordingService {
