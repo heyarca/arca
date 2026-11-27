@@ -38,7 +38,7 @@ pub fn map_event(
 ) -> Vec<OrchestratorUpdate> {
     let payload = &event.payload;
     match event.event_type.as_str() {
-        "run.updated" => map_run_updated(payload, turn),
+        "run.updated" => map_run_updated(event, payload, turn),
         "message.updated" => map_message(payload),
         "turn-item.updated" => map_turn_item(payload, test_commands, worktree_root),
         _ => Vec::new(),
@@ -226,8 +226,11 @@ pub fn reconcile_snapshot(
             });
         snapshot = state.map(|state| OrchestratorSnapshot {
             state,
+            backend_turn_id: run_id.clone(),
             agent_message,
-            diff,
+            // `Some(files)` REPLACES the run's diff; `None` carries no diff
+            // information. An empty projection diff clears the summary.
+            diff: Some(diff),
             test_result,
             failure: (status == "failed")
                 .then(|| (FAILED_RUN_CODE.to_owned(), FAILED_RUN_MESSAGE.to_owned())),
@@ -278,7 +281,17 @@ pub fn reconcile_snapshot(
     }
 }
 
-fn map_run_updated(payload: &Value, turn: Option<(String, String)>) -> Vec<OrchestratorUpdate> {
+fn map_run_updated(
+    event: &DomainEvent,
+    payload: &Value,
+    turn: Option<(String, String)>,
+) -> Vec<OrchestratorUpdate> {
+    let run_ref = || {
+        event
+            .run_id
+            .clone()
+            .or_else(|| payload.get("id").and_then(Value::as_str).map(str::to_owned))
+    };
     match payload.get("status").and_then(Value::as_str) {
         Some("running") => vec![match turn {
             Some((message_command_id, backend_turn_id)) => OrchestratorUpdate::TurnStarted {
@@ -287,8 +300,10 @@ fn map_run_updated(payload: &Value, turn: Option<(String, String)>) -> Vec<Orche
             },
             None => OrchestratorUpdate::Started,
         }],
-        Some("completed") => vec![OrchestratorUpdate::Completed],
-        Some("failed") => vec![failed_run()],
+        Some("completed") => vec![OrchestratorUpdate::Completed {
+            backend_turn_id: run_ref(),
+        }],
+        Some("failed") => vec![failed_run(run_ref())],
         // T3 itself cancelled or interrupted the thread: terminal stop
         // evidence for the core (which maps it against any stop intent).
         Some("interrupted") | Some("cancelled") => vec![OrchestratorUpdate::Stopped],
@@ -335,10 +350,11 @@ fn map_turn_item(
     }
 }
 
-fn failed_run() -> OrchestratorUpdate {
+fn failed_run(backend_turn_id: Option<String>) -> OrchestratorUpdate {
     OrchestratorUpdate::Failed {
         code: FAILED_RUN_CODE.to_owned(),
         message: FAILED_RUN_MESSAGE.to_owned(),
+        backend_turn_id,
     }
 }
 
@@ -490,7 +506,7 @@ mod tests {
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "running"})),
             &[],
-            Some(Path::new(ROOT)),
+            None,
             None,
         );
         assert_eq!(updates, vec![OrchestratorUpdate::Started]);
@@ -498,15 +514,20 @@ mod tests {
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "completed"})),
             &[],
-            Some(Path::new(ROOT)),
+            None,
             None,
         );
-        assert_eq!(updates, vec![OrchestratorUpdate::Completed]);
+        assert_eq!(
+            updates,
+            vec![OrchestratorUpdate::Completed {
+                backend_turn_id: Some("run-1".to_owned())
+            }]
+        );
 
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "failed"})),
             &[],
-            Some(Path::new(ROOT)),
+            None,
             None,
         );
         assert_eq!(
@@ -514,6 +535,7 @@ mod tests {
             vec![OrchestratorUpdate::Failed {
                 code: FAILED_RUN_CODE.to_owned(),
                 message: FAILED_RUN_MESSAGE.to_owned(),
+                backend_turn_id: Some("run-1".to_owned()),
             }]
         );
 
@@ -521,7 +543,7 @@ mod tests {
             let updates = map_event(
                 &event("run.updated", json!({"id": "run-1", "status": status})),
                 &[],
-                Some(Path::new(ROOT)),
+                None,
                 None,
             );
             assert_eq!(
@@ -538,7 +560,7 @@ mod tests {
             let updates = map_event(
                 &event("run.updated", json!({"id": "run-1", "status": status})),
                 &[],
-                Some(Path::new(ROOT)),
+                None,
                 None,
             );
             assert!(updates.is_empty(), "status {status} must not map");
@@ -553,7 +575,7 @@ mod tests {
                 json!({"id": "msg-1", "role": "assistant", "text": "done", "streaming": false}),
             ),
             &[],
-            Some(Path::new(ROOT)),
+            None,
             None,
         );
         assert_eq!(
@@ -571,15 +593,7 @@ mod tests {
             json!({"id": "m", "role": "user", "text": "go", "streaming": false}),
             json!({"id": "m", "role": "system", "text": "note", "streaming": false}),
         ] {
-            assert!(
-                map_event(
-                    &event("message.updated", payload),
-                    &[],
-                    Some(Path::new(ROOT)),
-                    None
-                )
-                .is_empty()
-            );
+            assert!(map_event(&event("message.updated", payload), &[], None, None).is_empty());
         }
     }
 
@@ -595,7 +609,7 @@ mod tests {
                 }),
             ),
             &[],
-            Some(Path::new(ROOT)),
+            Some(Path::new("/repo")),
             None,
         );
         let OrchestratorUpdate::Diff { files } = small.into_iter().next().unwrap() else {
@@ -616,7 +630,7 @@ mod tests {
                 }),
             ),
             &[],
-            Some(Path::new(ROOT)),
+            Some(Path::new("/repo")),
             None,
         );
         let OrchestratorUpdate::Diff { files } = large.into_iter().next().unwrap() else {
@@ -641,7 +655,7 @@ mod tests {
                 }),
             ),
             &[],
-            Some(Path::new(ROOT)),
+            Some(Path::new("/repo")),
             None,
         );
         let OrchestratorUpdate::Diff { files } = updates.into_iter().next().unwrap() else {
@@ -751,15 +765,7 @@ mod tests {
             json!({"type": "approval_request", "status": "pending"}),
             json!({"type": "reasoning", "status": "completed", "text": "hmm"}),
         ] {
-            assert!(
-                map_event(
-                    &event("turn-item.updated", payload),
-                    &[],
-                    Some(Path::new(ROOT)),
-                    None
-                )
-                .is_empty()
-            );
+            assert!(map_event(&event("turn-item.updated", payload), &[], None, None).is_empty());
         }
     }
 
@@ -768,7 +774,7 @@ mod tests {
         let updates = map_event(
             &event("thread.settled", json!({"id": "thread-1", "settled": true})),
             &[],
-            Some(Path::new(ROOT)),
+            None,
             None,
         );
         assert!(updates.is_empty());

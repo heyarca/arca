@@ -409,7 +409,8 @@ impl T3Orchestrator {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
-            let Some(entry) = self.ledger.get(&run_id.0) else {
+            let entry = self.ledger.get(&run_id.0);
+            let Some(entry) = entry else {
                 return;
             };
             if entry.quarantined || (entry.terminal && entry.outstanding_followups.is_empty()) {
@@ -479,6 +480,7 @@ impl T3Orchestrator {
                                 let Some(core) = core_weak.upgrade() else {
                                     return;
                                 };
+                                let entry_now = self.ledger.get(&run_id.0);
                                 let flow = self
                                     .process_item(
                                         &core,
@@ -488,6 +490,7 @@ impl T3Orchestrator {
                                         &mut reconciled,
                                         &mut live_requests,
                                         &mut live_authoritative,
+                                        entry_now,
                                     )
                                     .await;
                                 drop(core);
@@ -586,6 +589,7 @@ impl T3Orchestrator {
         reconciled: &mut bool,
         live_requests: &mut HashMap<String, Option<String>>,
         live_authoritative: &mut bool,
+        entry: Option<crate::ledger::FollowEntry>,
     ) -> Flow {
         match item {
             ThreadItem::Synchronized => {
@@ -627,6 +631,7 @@ impl T3Orchestrator {
                     event,
                     live_requests,
                     live_authoritative,
+                    entry,
                 )
                 .await
             }
@@ -643,6 +648,7 @@ impl T3Orchestrator {
         event: arca_t3::DomainEvent,
         live_requests: &mut HashMap<String, Option<String>>,
         live_authoritative: &mut bool,
+        entry: Option<crate::ledger::FollowEntry>,
     ) -> Flow {
         // The stream is bound to one thread; an event naming another thread
         // means the backend identity cannot be trusted for this mapping.
@@ -682,9 +688,8 @@ impl T3Orchestrator {
             return Flow::Reconcile;
         }
         let position = self.position(thread_id, sequence);
-        let (test_commands, worktree, message_command_id) = self
-            .ledger
-            .get(&run_id.0)
+        let (test_commands, worktree, message_command_id) = entry
+            .as_ref()
             .map(|entry| {
                 let project = arca_harness_api::ProjectId(entry.project_id.clone());
                 (
@@ -692,12 +697,21 @@ impl T3Orchestrator {
                         .get(&project)
                         .map(|project| project.test_commands.clone())
                         .unwrap_or_default(),
-                    entry.worktree,
-                    entry.message_command_id,
+                    entry.worktree.clone(),
+                    entry.message_command_id.clone(),
                 )
             })
             .unwrap_or_default();
-        let turn = message_command_id.zip(t3_run_id.clone());
+        // A follow-up run's start is TurnStarted (binding the queued message
+        // command id); the intake run's own start is plain Started — the
+        // intake was never an admitted follow-up message.
+        let turn = message_command_id
+            .zip(t3_run_id.clone())
+            .filter(|(message_command_id, _)| {
+                entry
+                    .as_ref()
+                    .is_some_and(|e| e.message_command_id.as_deref() == Some(message_command_id))
+            });
         let updates = events::map_event(&event, &test_commands, worktree.as_deref(), turn);
         self.apply(core, run_id, position, updates).await
     }
@@ -1311,6 +1325,7 @@ impl T3Orchestrator {
             project_id: String::new(),
             t3_project_id: t3_project_id.to_owned(),
             backend_instance: self.backend_instance.clone(),
+            intake_command_id: None,
             repo_root: PathBuf::new(),
             worktree: None,
             runs: Vec::new(),
@@ -1401,6 +1416,7 @@ impl OrchestratorPort for T3Orchestrator {
                 project_id: project_id.0.clone(),
                 t3_project_id: entry.t3_project_id.0.clone(),
                 backend_instance: self.backend_instance.clone(),
+                intake_command_id: Some(command_id.to_owned()),
                 repo_root: execution.project.repo_path.clone(),
                 worktree: None,
                 runs: Vec::new(),

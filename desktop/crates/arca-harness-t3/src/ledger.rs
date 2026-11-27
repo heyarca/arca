@@ -69,9 +69,16 @@ pub struct FollowEntry {
     #[serde(default)]
     pub outstanding_followups: Vec<OutstandingFollowup>,
     /// The stable Arca message command id of the thread's latest admitted
-    /// message: TurnStarted lineage binds backend turns to it.
+    /// message: TurnStarted lineage binds backend turns to it. At dispatch
+    /// this is the INTAKE dispatch command id; the intake turn is started
+    /// with `Started`, follow-up turns with `TurnStarted` once a follow-up
+    /// message re-records this id.
     #[serde(default)]
     pub message_command_id: Option<String>,
+    /// The intake dispatch command id, recorded at launch staging: a
+    /// TurnStarted naming THIS id is the intake's own turn.
+    #[serde(default)]
+    pub intake_command_id: Option<String>,
     /// The backend instance that performed the launch. A ledger entry only
     /// authorizes work against this instance; a changed instance quarantines
     /// the entry instead of reusing it.
