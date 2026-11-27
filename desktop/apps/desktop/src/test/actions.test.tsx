@@ -54,22 +54,24 @@ function harnessFixture(options: {
   postMessage?: HarnessData["postMessage"];
   stopRun?: HarnessData["stopRun"];
   respondApproval?: HarnessData["respondApproval"];
+  subscribe?: HarnessData["subscribe"];
 } = {}) {
   const subscribers = new Map<string, Array<(page: EventsPage) => void>>();
   const runState = options.runState ?? "running";
   const unused = { code: "internal", message: "unused" };
+  const defaultSubscribe: HarnessData["subscribe"] = async (id, lastEventId, onItem) => {
+    subscribers.set(id, [...(subscribers.get(id) ?? []), onItem]);
+    const events = options.events ?? [];
+    onItem(lastEventId === null
+      ? { type: "snapshot", run: summary(runState, id), events }
+      : { type: "events", events: events.filter((item) => item.sequence > (lastEventId ?? 0)) });
+    return () => { subscribers.set(id, (subscribers.get(id) ?? []).filter((entry) => entry !== onItem)); };
+  };
   const data: HarnessData = {
     listRuns: options.listRuns ?? (async () => options.runs ?? []),
     createRun: options.createRun ?? (async () => { throw unused; }),
     getRun: options.getRun ?? (async () => summary(runState)),
-    subscribe: async (id, lastEventId, onItem) => {
-      subscribers.set(id, [...(subscribers.get(id) ?? []), onItem]);
-      const events = options.events ?? [];
-      onItem(lastEventId === null
-        ? { type: "snapshot", run: summary(runState, id), events }
-        : { type: "events", events: events.filter((item) => item.sequence > (lastEventId ?? 0)) });
-      return () => { subscribers.set(id, (subscribers.get(id) ?? []).filter((entry) => entry !== onItem)); };
-    },
+    subscribe: options.subscribe ?? defaultSubscribe,
     postMessage: options.postMessage ?? (async () => { throw unused; }),
     stopRun: options.stopRun ?? (async () => { throw unused; }),
     respondApproval: options.respondApproval ?? (async () => { throw unused; }),
@@ -175,6 +177,75 @@ describe("Run detail", () => {
     await act(async () => { finish(summary("failed")); });
     await waitFor(() => expect(fx.subscriberCount(runId)).toBe(0));
     expect(screen.getByRole("heading", { name: labels.newRun })).toBeTruthy();
+  });
+
+  it("retires run data on a fatal denial and never restores it when the retry fails", async () => {
+    const getRunDenials: Array<(cause: unknown) => void> = [];
+    const subscribeDenials: Array<(cause: unknown) => void> = [];
+    let subscribeRound = 0;
+    const fx = harnessFixture({
+      runs: [{ run: summary(), title }],
+      events: baseEvents(),
+      getRun: async () => new Promise<RunSummary>((_resolve, reject) => { getRunDenials.push(reject); }),
+      subscribe: (id, _lastEventId, onItem) => {
+        subscribeRound += 1;
+        if (subscribeRound === 1) {
+          onItem({ type: "snapshot", run: summary("running", id), events: baseEvents() });
+          return Promise.resolve(() => {});
+        }
+        return new Promise((_resolve, reject) => { subscribeDenials.push(reject); });
+      },
+    });
+    const article = await openRun(fx);
+    expect(within(article).getByRole("list", { name: labels.activity })).toBeTruthy();
+    await act(async () => { getRunDenials[0]!({ code: "forbidden", message: "denied" }); });
+    expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
+    expect(within(article).queryByRole("list", { name: labels.activity })).toBeNull();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    expect(within(article).queryByRole("button", { name: labels.approve })).toBeNull();
+    expect(within(article).queryByRole("textbox", { name: labels.talkToArca })).toBeNull();
+    expect(within(article).queryByRole("heading", { name: title })).toBeNull();
+    fireEvent.click(within(article).getByRole("button", { name: labels.tryAgain }));
+    expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
+    expect(within(article).queryByRole("list", { name: labels.activity })).toBeNull();
+    expect(screen.queryByText("Starting on it.")).toBeNull();
+    await act(async () => {
+      subscribeDenials[0]?.({ code: "forbidden", message: "denied" });
+      getRunDenials[1]?.({ code: "forbidden", message: "denied" });
+    });
+    expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
+    expect(within(article).queryByRole("list", { name: labels.activity })).toBeNull();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    expect(within(article).queryByRole("button", { name: labels.send })).toBeNull();
+    expect(within(article).queryByRole("heading", { name: title })).toBeNull();
+  });
+
+  it("applies a terminal state change live and ignores an older getRun reply", async () => {
+    let finish!: (value: RunSummary) => void;
+    let deliver: ((page: EventsPage) => void) | null = null;
+    const fx = harnessFixture({
+      runs: [{ run: summary("running"), title }],
+      getRun: async () => new Promise<RunSummary>((resolve) => { finish = resolve; }),
+      subscribe: (id, _lastEventId, onItem) => {
+        deliver = onItem;
+        onItem({ type: "snapshot", run: { ...summary("running", id), lastEventSequence: 3 }, events: baseEvents() });
+        return Promise.resolve(() => {});
+      },
+    });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+    expect(within(article).getByText(labels.stateRunning)).toBeTruthy();
+    await act(async () => {
+      deliver?.({ type: "events", events: [event(4, { type: "stateChanged", from: "running", to: "succeeded" })] });
+    });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca });
+    expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
+    await act(async () => { finish(summary("running")); });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
   });
 });
 
