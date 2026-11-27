@@ -85,6 +85,8 @@ async fn main() -> ExitCode {
             std::process::exit(1);
         }
         Err(error) => {
+            // Serve leaked the lock guard on the fail-closed shutdown path, so the
+            // flock stays held until this process is gone regardless of the exit code.
             eprintln!("arca-harnessd: {error}");
             ExitCode::FAILURE
         }
