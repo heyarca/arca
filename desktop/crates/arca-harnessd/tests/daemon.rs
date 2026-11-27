@@ -2712,16 +2712,23 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
     busy_responder.abort();
 }
 
-/// The Final 7 regression: an ordinary outbox drain error used to return from the
-/// shutdown block before the delivery worker was joined, and serve released the
-/// database lock while the worker was still parked in a paused launch RPC; the old
-/// worker then committed its receipt under the new owner. The ordered stop now joins
-/// the worker and checks the followers after a drain error, and serve keeps the lock on
-/// every failure: the released RPC's receipt commits while the lock is still held, and
-/// the lock cannot be acquired while the old daemon state is alive.
-#[tokio::test]
-async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
-    let dir = tempfile::tempdir().unwrap();
+/// Shared setup of the drain-error shutdown tests: the daemon serves the real socket
+/// against the fake T3, run A's launch RPC is held by the fake while run B absorbs 252
+/// queued messages, and the shutdown signal has fired. The fake signals when the 250th
+/// message reply is out (the drain errors on that pass) and holds run A's reply until
+/// the test releases it, keeping the delivery worker parked past the drain error.
+struct DrainErrorShutdown {
+    server: tokio::task::JoinHandle<Result<(), Error>>,
+    core: Arc<HarnessCore>,
+    run_a: RunSummary,
+    database_path: std::path::PathBuf,
+    db_path: std::path::PathBuf,
+    drain_done_rx: tokio::sync::oneshot::Receiver<()>,
+    release_tx: tokio::sync::oneshot::Sender<()>,
+    responder: tokio::task::JoinHandle<()>,
+}
+
+async fn drain_error_shutdown(dir: &tempfile::TempDir, deadline: Duration) -> DrainErrorShutdown {
     let fake = std::sync::Arc::new(support::start_fake_server().await);
     let socket_path = dir
         .path()
@@ -2750,20 +2757,51 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
     let config = DaemonConfig::from_json(&raw).unwrap();
 
     // One connection carries every RPC. Run A's launch is held; run B launches and
-    // stays running, and every queued message is answered with a receipt. The held
-    // launch is answered after the 250th message receipt, so the worker's in-flight RPC
-    // resolves only after the drain already failed: the drain errors on its 250th
-    // productive pass, one message per pass behind run B's head-of-line intent.
+    // stays running, and every queued message is answered with a receipt. The drain
+    // errors on its 250th productive pass, one message per pass behind run B's
+    // head-of-line intent; only after the test releases the gate does the held launch
+    // resolve, so the delivery worker stays parked past the drain error.
     const MESSAGES_BEFORE_RELEASE: usize = 250;
     let (launch_arrived_tx, launch_arrived_rx) = tokio::sync::oneshot::channel();
+    let (drain_done_tx, drain_done_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let fake_for_responder = Arc::clone(&fake);
     let responder = tokio::spawn(async move {
         let connection = fake_for_responder.next_connection().await;
         let mut held_launch: Option<String> = None;
         let mut launch_arrived_tx = Some(launch_arrived_tx);
+        let mut drain_done_tx = Some(drain_done_tx);
+        let mut release_rx = Some(release_rx);
         let mut messages = 0u64;
+        let mut parked = false;
         loop {
-            let request = connection.next_request().await;
+            // While parked past the drain error, keep servicing the connection frames:
+            // an unread connection would drop the client's held RPC, which is exactly
+            // the write the join is waiting for.
+            let request = if parked {
+                tokio::select! {
+                    _ = async {
+                        if let Some(rx) = release_rx.as_mut() {
+                            let _ = rx.await;
+                        }
+                    } => {
+                        release_rx = None;
+                        if let Some(launch) = held_launch.take() {
+                            connection
+                                .send_exit(
+                                    &launch,
+                                    support::launch_result("thread-t3-1", &worktree_a),
+                                )
+                                .await;
+                        }
+                        parked = false;
+                        continue;
+                    }
+                    request = connection.next_request() => request,
+                }
+            } else {
+                connection.next_request().await
+            };
             let tag = request["tag"].as_str().unwrap_or_default().to_owned();
             let id = request["id"].as_str().unwrap_or_default().to_owned();
             if tag == "orchestration.launchThread" {
@@ -2801,11 +2839,10 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
                     .send_exit(&id, json!({"sequence": messages}))
                     .await;
                 if messages == MESSAGES_BEFORE_RELEASE as u64
-                    && let Some(launch) = held_launch.take()
+                    && let Some(sender) = drain_done_tx.take()
                 {
-                    connection
-                        .send_exit(&launch, support::launch_result("thread-t3-1", &worktree_a))
-                        .await;
+                    let _ = sender.send(());
+                    parked = true;
                 }
             }
         }
@@ -2840,8 +2877,6 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
     prepare_socket_path(&config.socket_path).unwrap();
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
-    // The deadline only bounds a wedged stop: the drain of 252 messages takes seconds
-    // under load, and the scenario under test is the drain error, not the timing.
     let server = tokio::spawn(serve_core_on_socket(
         config,
         core.clone(),
@@ -2850,7 +2885,7 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
         Box::pin(async move {
             shutdown_rx.await.ok();
         }),
-        Duration::from_secs(120),
+        deadline,
     ));
     wait_for_socket(&socket_path).await;
     let client = local_client(&socket_path);
@@ -2899,41 +2934,116 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
     }
 
     shutdown_tx.send(()).unwrap();
-    let error = server.await.unwrap().unwrap_err();
+    DrainErrorShutdown {
+        server,
+        core,
+        run_a,
+        database_path,
+        db_path,
+        drain_done_rx,
+        release_tx,
+        responder,
+    }
+}
+
+/// A drain error does not return before the delivery worker is joined: the worker stays
+/// parked in its held launch past the drain error, serve is still pending there, and
+/// only the released RPC lets the receipt commit and the shutdown return the drain
+/// error with the database lock still held.
+#[tokio::test]
+async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
+    let dir = tempfile::tempdir().unwrap();
+    // The deadline only bounds a wedged stop: the drain of 252 messages takes seconds
+    // under load, and the scenario under test is the drain error, not the timing.
+    let race = drain_error_shutdown(&dir, Duration::from_secs(120)).await;
+
+    // The 250th message reply is out: the drain fails on this pass and the ordered
+    // stop parks joining the worker, whose launch RPC is still held.
+    race.drain_done_rx.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !race.server.is_finished(),
+        "serve returned while the delivery worker was still parked past the drain error"
+    );
+
+    race.release_tx.send(()).unwrap();
+    let error = race.server.await.unwrap().unwrap_err();
     let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle"));
     assert!(is_drain_error, "{error}");
 
-    // The lock is still held while the old daemon state is alive: no new owner can
-    // acquire it, so no write can land after a hand-off.
-    assert!(
-        DatabaseLock::acquire(&database_path).is_err(),
-        "the lock was released on the drain error path"
-    );
-
     // The released RPC's receipt committed during the join, before serve returned.
-    let receipted = core
-        .get_run(&UserId("user-1".into()), &run_a.run_id)
+    let receipted = race
+        .core
+        .get_run(&UserId("user-1".into()), &race.run_a.run_id)
         .await
         .unwrap();
     assert_eq!(receipted.thread_id, Some(ThreadId("thread-t3-1".into())));
 
+    // The lock is still held while the old daemon state is alive: no new owner can
+    // acquire it, so no write can land after a hand-off.
+    assert!(
+        DatabaseLock::acquire(&race.database_path).is_err(),
+        "the lock was released on the drain error path"
+    );
+
     // The worker was joined: no delivery pass runs after serve returned, so nothing
     // writes, and the messages still queued at the error stay queued.
-    let digest_at_return = database_digest(&db_path);
+    let digest_at_return = database_digest(&race.db_path);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
-        database_digest(&db_path),
+        database_digest(&race.db_path),
         digest_at_return,
         "a write landed after serve returned"
     );
     // Two messages are still queued when the drain errors (252 minus the 250 delivered
     // passes), and one pass delivers the single head-of-line message per run.
-    let leftover = core.deliver_pending().await.unwrap();
+    let leftover = race.core.deliver_pending().await.unwrap();
     assert_eq!(
         leftover, 1,
         "the drain must stop with messages still queued"
     );
-    responder.abort();
+    race.responder.abort();
+}
+
+/// A delivery worker parked in its RPC past the drain error never released: the parked
+/// join runs out the deadline, the shutdown reports the deadline (not the drain error,
+/// and never Ok), the lock stays held, and the worker's write never lands.
+#[tokio::test]
+async fn shutdown_reports_the_deadline_when_the_drained_worker_is_never_released() {
+    let dir = tempfile::tempdir().unwrap();
+    // Longer than a loaded drain so the deadline expires while the join is parked on
+    // the worker's RPC, not while the drain is still running.
+    let race = drain_error_shutdown(&dir, Duration::from_secs(20)).await;
+    race.drain_done_rx.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !race.server.is_finished(),
+        "serve returned while the delivery worker was still parked past the drain error"
+    );
+
+    let result = race.server.await.unwrap();
+    assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
+
+    assert!(
+        DatabaseLock::acquire(&race.database_path).is_err(),
+        "the lock was released on the deadline path"
+    );
+
+    // The parked worker never committed anything.
+    let parked = race
+        .core
+        .get_run(&UserId("user-1".into()), &race.run_a.run_id)
+        .await
+        .unwrap();
+    assert_eq!(parked.thread_id, None);
+    let digest_at_return = database_digest(&race.db_path);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        database_digest(&race.db_path),
+        digest_at_return,
+        "a write landed after serve returned"
+    );
+    race.responder.abort();
 }
 
 /// A clock that works until the test breaks it: the shutdown drain then fails on its
@@ -3039,4 +3149,80 @@ async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() 
         digest_at_return,
         "a write landed after serve returned"
     );
+}
+
+/// The gate's admission and close race from concurrent tasks, many iterations: once
+/// wait_quiet returned, every admitted mutation has committed. An admission that
+/// slipped past the close without being counted would commit its run row after quiet
+/// was reported, and the count at quiet time would not match.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admission_gate_reports_quiet_only_after_every_admitted_mutation_committed() {
+    let dir = tempfile::tempdir().unwrap();
+    const ITERATIONS: usize = 300;
+    const ADMISSIONS: usize = 8;
+    for iteration in 0..ITERATIONS {
+        let db_path = dir.path().join(format!("gate-race-{iteration}.db"));
+        let core = HarnessCore::open(
+            &db_path,
+            Arc::new(FakeOrchestrator::new()),
+            Arc::new(DisabledExecutor),
+            Arc::new(SystemClock),
+            Arc::new(ConfigProjectPolicy::new(
+                UserId("user-1".into()),
+                DaemonConfig::from_json(&config_json(dir.path(), json!({})))
+                    .unwrap()
+                    .projects
+                    .clone(),
+            )),
+        )
+        .await
+        .unwrap();
+        let gate = Arc::new(AdmissionGate::new(core.clone()));
+        let mut handlers = Vec::new();
+        for k in 0..ADMISSIONS {
+            handlers.push(tokio::spawn({
+                let gate = Arc::clone(&gate);
+                async move {
+                    gate.create_run(
+                        &UserId("user-1".into()),
+                        CreateRunRequest {
+                            project_id: ProjectId("p1".into()),
+                            text: "gate race".into(),
+                            idempotency_key: IdempotencyKey(format!("gate-race-{iteration}-{k}")),
+                        },
+                    )
+                    .await
+                }
+            }));
+        }
+        let closer = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            async move {
+                gate.close();
+                gate.wait_quiet().await;
+            }
+        });
+        // Quiet is the synchronization point: the run rows of every admitted mutation
+        // must be committed when it returns. A mutation admitted after the close is
+        // refused and leaves no row.
+        closer.await.unwrap();
+        let quiet_rows = core
+            .list_runs(&UserId("user-1".into()))
+            .await
+            .unwrap()
+            .runs
+            .len();
+        let mut admitted = 0;
+        for handler in handlers {
+            match handler.await.unwrap() {
+                Ok(_) => admitted += 1,
+                Err(HarnessError::Unavailable(_)) => {}
+                Err(other) => panic!("unexpected gate error: {other}"),
+            }
+        }
+        assert_eq!(
+            quiet_rows, admitted,
+            "quiet was reported while an admitted mutation was still running"
+        );
+    }
 }
