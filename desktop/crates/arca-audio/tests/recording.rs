@@ -1,14 +1,22 @@
 use arca_audio::SourceEvent::{self, Pcm};
 use arca_audio::fake::{FixtureSource, ManualClock};
 use arca_audio::{
-    AudioSource, CaptureGate, Channel, LabeledUtterance, MicrophoneSource, PcmPacket, Phase,
-    Recording, RecordingArtifacts, Speaker, label_utterance,
+    AudioSource, CaptureGate, Channel, LabeledUtterance, MicrophoneSource, OwnerSessions, PcmPacket,
+    Phase, Recording, RecordingArtifacts, SessionDir, Speaker, label_utterance,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 use tempfile::tempdir;
+
+/// Prepares a manifest-bearing session directory under `parent`.
+fn prepared(parent: &Path, index: u32) -> SessionDir {
+    let sessions = OwnerSessions::open(parent, "tests").unwrap();
+    sessions
+        .create(&format!("00000000-0000-4000-8000-{index:012}"))
+        .unwrap()
+}
 
 fn mono(samples: &[f32]) -> SourceEvent {
     packet(16_000, 1, samples)
@@ -37,7 +45,7 @@ fn contents(path: &Path) -> Vec<i16> {
 #[test]
 fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     let parent = tempdir().unwrap();
-    let directory = parent.path().join("recording");
+    let directory = prepared(parent.path(), 1);
     let mic = FixtureSource::new([
         vec![mono(&[0.25, 0.5])],
         vec![mono(&[-0.25])],
@@ -78,7 +86,7 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     assert_eq!(recording.snapshot().elapsed, Duration::from_micros(250));
     assert_eq!(recording.snapshot().elapsed, artifacts.elapsed());
     assert_eq!(
-        RecordingArtifacts::open_finished(&directory).unwrap(),
+        RecordingArtifacts::open_finished(directory.path()).unwrap(),
         artifacts
     );
     assert_eq!(
@@ -117,22 +125,24 @@ fn replay(events: Vec<SourceEvent>) -> Recording {
 #[test]
 fn recover_retains_complete_frames_and_never_appends_into_the_crashed_part() {
     let parent = tempdir().unwrap();
-    let directory = parent.path().join("recording");
+    let directory = prepared(parent.path(), 6);
     let mut crashed = replay(vec![mono(&[0.25, 0.5])]);
     crashed.start(&directory).unwrap();
     crashed.poll().unwrap();
     drop(crashed); // no stop or finalization
-    let original = directory.join("microphone.caf");
+    let original = directory.path().join("microphone.caf");
     OpenOptions::new()
         .append(true)
         .open(&original)
         .unwrap()
         .write_all(&[0x7f])
         .unwrap();
-    fs::create_dir(directory.join("part-1")).unwrap();
-    fs::write(directory.join("part-1/microphone.caf"), b"caff").unwrap(); // crash before any PCM
-    assert!(RecordingArtifacts::open_finished(&directory).is_err());
+    fs::create_dir(directory.path().join("part-1")).unwrap();
+    fs::write(directory.path().join("part-1/microphone.caf"), b"caff").unwrap(); // crash before any PCM
+    assert!(RecordingArtifacts::open_finished(directory.path()).is_err());
 
+    let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+    let directory = sessions.open_prepared("00000000-0000-4000-8000-000000000006").unwrap();
     let mut recovered = replay(vec![mono(&[-0.5])]);
     assert_eq!(recovered.recover(&directory).unwrap().files[0].frames, 2);
     assert_eq!(recovered.snapshot().phase, Phase::Recovering);
@@ -145,7 +155,10 @@ fn recover_retains_complete_frames_and_never_appends_into_the_crashed_part() {
     assert_eq!(contents(&artifacts.files[0].path), [8192, 16384]);
     assert_eq!(contents(&artifacts.files[1].path), [-16384]);
     assert_eq!(
-        replay(vec![]).recover(&directory).unwrap_err().kind(),
+        replay(vec![])
+            .recover(&sessions.open_prepared("00000000-0000-4000-8000-000000000006").unwrap())
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::AlreadyExists
     );
 }
@@ -171,7 +184,7 @@ impl MicrophoneSource for MissingMicrophone {}
 #[test]
 fn recover_can_finalize_without_an_available_device() {
     let parent = tempdir().unwrap();
-    let directory = parent.path().join("recording");
+    let directory = prepared(parent.path(), 2);
     let mut crashed = replay(vec![mono(&[0.25])]);
     crashed.start(&directory).unwrap();
     crashed.poll().unwrap();
@@ -191,7 +204,7 @@ fn recover_can_finalize_without_an_available_device() {
 #[test]
 fn write_failure_leaves_an_unfinished_recoverable_recording() {
     let parent = tempdir().unwrap();
-    let directory = parent.path().join("recording");
+    let directory = prepared(parent.path(), 3);
     let mut recording = replay(vec![mono(&[0.25]), packet(16_000, 2, &[0.5])]);
     recording.start(&directory).unwrap();
     assert_eq!(

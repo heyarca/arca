@@ -1,10 +1,10 @@
 use crate::lifecycle::{Event, Lifecycle, Phase, Snapshot};
 use crate::parts::{Channel, Part, PartStore, RecordingArtifacts, duration};
+use crate::session_fs::SessionDir;
 use crate::source::{
     AudioSource, CaptureGate, Clock, MicrophoneSource, SourceEvent, SystemAudioSource,
 };
 use std::io;
-use std::path::Path;
 use std::time::Duration;
 
 const POLL_PACKETS_PER_CHANNEL: usize = 32;
@@ -58,7 +58,11 @@ impl Recording {
         }
     }
 
-    pub fn start(&mut self, directory: &Path) -> io::Result<()> {
+    /// Starts capture in a prepared, held session directory. Writes go
+    /// through the directory's verified descriptors, never by re-opening an
+    /// ambient path, so a parent renamed after validation cannot redirect
+    /// them and finished artifacts refuse capture.
+    pub fn start(&mut self, directory: &SessionDir) -> io::Result<()> {
         self.require_idle()?;
         self.transition(Event::Start)?;
         let result = PartStore::create(directory);
@@ -66,9 +70,10 @@ impl Recording {
         self.open_part()
     }
 
-    /// Repairs an unfinished recording without opening devices. The caller may
-    /// resume into a new part or stop to finalize only the recovered audio.
-    pub fn recover(&mut self, directory: &Path) -> io::Result<RecordingArtifacts> {
+    /// Repairs an unfinished recording without opening devices, writing
+    /// through the held session directory. The caller may resume into a new
+    /// part or stop to finalize only the recovered audio.
+    pub fn recover(&mut self, directory: &SessionDir) -> io::Result<RecordingArtifacts> {
         self.require_idle()?;
         self.transition(Event::Recover)?;
         let result = PartStore::recover(directory);

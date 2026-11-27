@@ -13,6 +13,7 @@ pub mod transcribe;
 pub mod macos;
 
 pub use lifecycle::{Phase, Snapshot};
+pub use session_fs::SessionDir;
 pub use parts::{
     Channel, LabeledUtterance, OwnerSessions, PartFile, RecordingArtifacts, SessionCandidate,
     Speaker, label_utterance,

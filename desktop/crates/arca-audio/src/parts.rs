@@ -210,14 +210,17 @@ impl OwnerSessions {
         }
     }
 
-    /// The sessions directory path, for `Recording::start` and `Recording::recover`.
+    /// The sessions directory path.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Creates a session directory and its manifest. The name must be a
-    /// canonical UUID, so a discovered directory is never a guessed path.
-    pub fn create(&self, session_id: &str) -> io::Result<()> {
+    /// Creates a session directory with its manifest and returns it held
+    /// open, so capture writes through verified descriptors instead of
+    /// re-walking a path. The name must be a canonical UUID, so a discovered
+    /// directory is never a guessed path.
+    pub fn create(&self, session_id: &str) -> io::Result<SessionDir> {
+        self.verify_held()?;
         if !is_canonical_uuid(session_id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -230,6 +233,57 @@ impl OwnerSessions {
         file.sync_all()?;
         session_fs::sync_dir(&dir)?;
         session_fs::sync_dir(&self.dir)?;
+        Ok(SessionDir::from_parts(
+            self.path.join(session_id),
+            self.dir.try_clone()?,
+            dir,
+        ))
+    }
+
+    /// Opens an already prepared session from the held parent: no symlinks,
+    /// privacy and ownership rechecked, and this owner's manifest required.
+    /// Returns it held open for capture or recovery.
+    pub fn open_prepared(&self, session_id: &str) -> io::Result<SessionDir> {
+        self.verify_held()?;
+        if !is_canonical_uuid(session_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Recording sessions are named by canonical UUIDs",
+            ));
+        }
+        let dir = session_fs::open_private_dir(&self.dir, session_id)?;
+        if !self.manifest_matches(&dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Recording session has no manifest of this owner",
+            ));
+        }
+        Ok(SessionDir::from_parts(
+            self.path.join(session_id),
+            self.dir.try_clone()?,
+            dir,
+        ))
+    }
+
+    /// A held handle whose directory was renamed or substituted on disk is
+    /// refused: the descriptors must still match the validated path.
+    fn verify_held(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use cap_std::fs::MetadataExt as _;
+            use std::os::unix::fs::MetadataExt as _;
+            let held = self.dir.dir_metadata()?;
+            let on_disk = match std::fs::symlink_metadata(&self.path) {
+                Ok(metadata) => metadata,
+                Err(error) => return Err(error),
+            };
+            if (held.dev(), held.ino()) != (on_disk.dev(), on_disk.ino()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Recording sessions directory no longer matches the validated path",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -422,12 +476,21 @@ fn read_marker(dir: &Dir) -> io::Result<bool> {
 pub(crate) struct PartStore(SessionDir);
 
 impl PartStore {
-    pub(crate) fn create(directory: &Path) -> io::Result<Self> {
-        SessionDir::open(directory, true).map(Self)
+    /// Starts capture in a prepared, held session directory. Finalized
+    /// artifacts refuse capture: a session with a completion marker is never
+    /// reopened for writing.
+    pub(crate) fn create(directory: &SessionDir) -> io::Result<Self> {
+        if read_marker(&directory.root)? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Recording is already finalized",
+            ));
+        }
+        Ok(Self(directory.try_clone()?))
     }
 
-    pub(crate) fn recover(directory: &Path) -> io::Result<(Self, RecordingArtifacts)> {
-        let store = Self(SessionDir::open(directory, false)?);
+    pub(crate) fn recover(directory: &SessionDir) -> io::Result<(Self, RecordingArtifacts)> {
+        let store = Self(directory.try_clone()?);
         if store.is_finished()? {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -686,7 +749,8 @@ mod tests {
         let order = [Audio, Audio, Part, Session, Parent, Marker, Published];
         let parent = tempdir().unwrap();
         for fail_at in 0..=order.len() {
-            let path = parent.path().join(fail_at.to_string());
+            let session_id = format!("00000000-0000-4000-8000-{fail_at:012}");
+            let path = prepared(parent.path(), &session_id);
             let store = PartStore::create(&path).unwrap();
             for _ in 0..2 {
                 let mut part = store.new_part(false).unwrap();
@@ -714,7 +778,7 @@ mod tests {
             if fail_at == order.len() {
                 assert_eq!(points, order);
                 assert_eq!(
-                    RecordingArtifacts::open_finished(&path).unwrap(),
+                    RecordingArtifacts::open_finished(path.path()).unwrap(),
                     result.unwrap()
                 );
             } else {
@@ -725,6 +789,12 @@ mod tests {
                 assert_eq!(recovered.finish().unwrap().files.len(), 2);
             }
         }
+    }
+
+    /// Prepares a manifest-bearing session via the owner's held directory.
+    fn prepared(parent: &Path, session_id: &str) -> SessionDir {
+        let sessions = OwnerSessions::open(parent, "tests").unwrap();
+        sessions.create(session_id).unwrap()
     }
 
     fn packet(samples: usize) -> PcmPacket {
@@ -836,7 +906,7 @@ mod tests {
     #[test]
     fn repair_sets_a_corrupt_track_aside_and_keeps_its_bytes() {
         let parent = tempdir().unwrap();
-        let path = parent.path().join("session");
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
         let store = PartStore::create(&path).unwrap();
         let mut part = store.new_part(true).unwrap();
         part.write(Channel::Microphone, packet(2)).unwrap();
@@ -845,16 +915,47 @@ mod tests {
         drop(store);
 
         let corrupt = vec![0x11; 100];
-        fs::write(path.join("systemAudio.caf"), &corrupt).unwrap();
+        fs::write(path.path().join("systemAudio.caf"), &corrupt).unwrap();
         let (store, _) = PartStore::recover(&path).unwrap();
         let artifacts = store.finish().unwrap();
         assert_eq!(artifacts.files.len(), 1);
         assert_eq!(artifacts.files[0].channel, Channel::Microphone);
-        assert!(!path.join("systemAudio.caf").exists());
+        assert!(!path.path().join("systemAudio.caf").exists());
         assert_eq!(
-            fs::read(path.join("systemAudio.caf.damaged")).unwrap(),
+            fs::read(path.path().join("systemAudio.caf.damaged")).unwrap(),
             corrupt
         );
-        assert!(path.join("finished").is_file());
+        assert!(path.path().join("finished").is_file());
+    }
+
+    #[test]
+    fn start_refuses_finished_artifacts() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000002");
+        fs::write(path.path().join("finished"), COMPLETION).unwrap();
+        let error = PartStore::create(&path).err().expect("Finished artifacts refuse capture");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn an_open_prepared_session_refuses_a_renamed_parent() {
+        let parent = tempdir().unwrap();
+        let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+        let session_id = "00000000-0000-4000-8000-000000000003";
+        let path = sessions.create(session_id).unwrap();
+        let renamed = parent.path().join("renamed");
+        fs::rename(sessions.path(), &renamed).unwrap();
+        let error = sessions
+            .open_prepared(session_id)
+            .err()
+            .expect("A renamed parent refuses to open a prepared session");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("A renamed parent refuses to create a session");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        drop(path);
+        assert!(renamed.join(session_id).is_dir(), "nothing was recreated");
     }
 }
