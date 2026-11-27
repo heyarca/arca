@@ -537,28 +537,51 @@ impl HarnessCore {
             }
             // Outcomes are mapped as observed; only cancellation or interruption evidence
             // proves a stop.
-            OrchestratorUpdate::Completed => {
-                self.transition(
-                    run_id,
-                    RunState::Running,
-                    RunState::Succeeded,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+            OrchestratorUpdate::Completed { backend_turn_id } => {
+                let store_run_id = run_id.clone();
+                let store_source = source.clone();
+                match self
+                    .store_call(move |store| {
+                        store.turn_finished(
+                            &store_run_id,
+                            &store_source,
+                            backend_turn_id,
+                            "succeeded",
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
-            OrchestratorUpdate::Failed { code, message } => {
+            OrchestratorUpdate::Failed {
+                code,
+                message,
+                backend_turn_id,
+            } => {
+                let store_run_id = run_id.clone();
+                let store_source = source.clone();
                 let error = RunEventKind::Error { code, message };
-                self.transition(
-                    run_id,
-                    RunState::Running,
-                    RunState::Failed,
-                    Some(error),
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                match self
+                    .store_call(move |store| {
+                        store.turn_finished_with_error(
+                            &store_run_id,
+                            &store_source,
+                            backend_turn_id,
+                            error,
+                            "failed",
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
             OrchestratorUpdate::TurnStarted {
                 message_command_id,
@@ -569,6 +592,7 @@ impl HarnessCore {
                     .store_call(move |store| {
                         store.turn_started(
                             &store_run_id,
+                            &source,
                             &message_command_id,
                             &backend_turn_id,
                             &now,

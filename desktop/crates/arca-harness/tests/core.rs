@@ -773,7 +773,9 @@ async fn update_sequence_reaches_succeeded_with_contiguous_sequences() {
         &user_a(),
         &run_id,
         3,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
@@ -828,7 +830,9 @@ async fn completed_on_a_queued_run_is_rejected_without_change() {
         &user_a(),
         &summary.run_id,
         1,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     assert!(matches!(
@@ -1200,7 +1204,9 @@ async fn replayed_source_positions_are_deduplicated() {
         &user_a(),
         &run_id,
         2,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let watermark = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
@@ -2410,7 +2416,9 @@ async fn completed_with_stop_intent_maps_to_succeeded() {
         &user_a(),
         &run_id,
         2,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
@@ -3860,14 +3868,15 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
             source.clone(),
             OrchestratorSnapshot {
                 state: arca_harness::orchestrator::OrchestratorSnapshotState::Completed,
+                backend_turn_id: None,
                 agent_message: Some("snapshot replacement text".into()),
-                diff: vec![arca_harness_api::DiffFile {
+                diff: Some(vec![arca_harness_api::DiffFile {
                     path: "src/lib.rs".into(),
                     old_path: Some("src/old.rs".into()),
                     additions: Some(12),
                     deletions: None,
                     patch: None,
-                }],
+                }]),
                 test_result: Some((7, 0, "7 passed".into())),
                 failure: None,
             },
@@ -3933,8 +3942,9 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
             source,
             OrchestratorSnapshot {
                 state: arca_harness::orchestrator::OrchestratorSnapshotState::Completed,
+                backend_turn_id: None,
                 agent_message: None,
-                diff: Vec::new(),
+                diff: None,
                 test_result: None,
                 failure: None,
             },
@@ -3959,8 +3969,9 @@ async fn snapshot_applies_edges_atomically_and_supports_rolled_back() {
             rb_source,
             OrchestratorSnapshot {
                 state: arca_harness::orchestrator::OrchestratorSnapshotState::RolledBack,
+                backend_turn_id: None,
                 agent_message: None,
-                diff: Vec::new(),
+                diff: None,
                 test_result: None,
                 failure: Some((
                     "backendRolledBack".into(),
@@ -4047,7 +4058,7 @@ async fn adapter_hold_blocks_effects_but_keeps_reads() {
 async fn turn_lineage_records_and_keeps_followup_non_terminal() {
     let ctx = setup().await;
     let run_id = running_run(&ctx).await;
-    let message_a = command_id("message", &["user-a", &run_id.0, "turn-a"]);
+    let message_a = command_id("message", &["user-a", &run_id.0, "turn-a-key"]);
     ctx.core
         .post_message(
             &user_a(),
@@ -4077,7 +4088,7 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
     assert_eq!(turns[0].message_command_id, message_a);
     assert_eq!(turns[0].backend_turn_id, "backend-turn-1");
     // A follow-up turn starts while the run stays non-terminal.
-    let message_b = command_id("message", &["user-a", &run_id.0, "turn-b"]);
+    let message_b = command_id("message", &["user-a", &run_id.0, "turn-b-key"]);
     ctx.core
         .post_message(
             &user_a(),
@@ -4117,7 +4128,9 @@ async fn turn_lineage_records_and_keeps_followup_non_terminal() {
         &user_a(),
         &run_id,
         6,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();

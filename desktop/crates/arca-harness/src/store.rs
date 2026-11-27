@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use arca_harness_api::{
-    ApprovalAction, ApprovalDecision, ApprovalId, ApprovalState, ApprovalSummary, EventsPage,
-    HarnessError, IdempotencyKey, ProjectId, RUN_LIST_LIMIT, RUN_TITLE_MAX_CHARS, RunEvent,
-    RunEventKind, RunId, RunListItem, RunState, RunSummary, ThreadId, UserId,
+    ApprovalAction, ApprovalDecision, ApprovalId, ApprovalState, ApprovalSummary, DiffFile,
+    EventsPage, HarnessError, IdempotencyKey, ProjectId, RUN_LIST_LIMIT, RUN_TITLE_MAX_CHARS,
+    RunEvent, RunEventKind, RunId, RunListItem, RunState, RunSummary, ThreadId, UserId,
 };
 
 use crate::clock;
@@ -24,7 +24,7 @@ use crate::policy::AuthorizedProject;
 
 /// Ordered schema steps. The target version is the last entry and `SCHEMA` creates that
 /// shape directly; every earlier step has an idempotent migration below.
-const MIGRATION_TARGETS: [i64; 6] = [2, 3, 4, 5, 6, 7];
+const MIGRATION_TARGETS: [i64; 7] = [2, 3, 4, 5, 6, 7, 8];
 const SCHEMA_VERSION: i64 = MIGRATION_TARGETS[MIGRATION_TARGETS.len() - 1];
 
 const SCHEMA: &str = r#"
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS runs (
     stop_requested INTEGER NOT NULL DEFAULT 0,
     reconciliation_hold INTEGER NOT NULL DEFAULT 0,
     hold_kind TEXT,
+    held_outcome TEXT,
     backend_instance TEXT,
     backend_thread_id TEXT,
     backend_sequence INTEGER NOT NULL DEFAULT 0
@@ -97,10 +98,28 @@ CREATE TABLE IF NOT EXISTS turns (
     message_command_id TEXT NOT NULL,
     backend_turn_id TEXT NOT NULL,
     started_at TEXT NOT NULL,
+    finished_at TEXT,
+    outcome TEXT,
     PRIMARY KEY (run_id, message_command_id)
 );
 
 CREATE INDEX idx_turns_run ON turns(run_id);
+
+CREATE TABLE IF NOT EXISTS admitted_messages (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    message_command_id TEXT NOT NULL,
+    admitted_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, message_command_id)
+);
+
+CREATE TABLE IF NOT EXISTS snapshot_audit (
+    audit_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    backend_instance TEXT NOT NULL,
+    backend_sequence INTEGER NOT NULL,
+    recorded_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS outbox (
     intent_id TEXT PRIMARY KEY,
@@ -303,6 +322,12 @@ fn events_push_tx(
     Ok(())
 }
 
+type SnapshotContent = (
+    Option<String>,
+    Option<Vec<DiffFile>>,
+    Option<(u32, u32, String)>,
+);
+
 fn run_summary_minimal(run_id: &RunId, now: &str) -> RunSummary {
     RunSummary {
         run_id: run_id.clone(),
@@ -353,6 +378,7 @@ pub struct RunRow {
     pub stop_requested: bool,
     pub reconciliation_hold: bool,
     pub hold_kind: Option<String>,
+    pub held_outcome: Option<String>,
     pub backend_instance: Option<String>,
     pub backend_thread_id: Option<ThreadId>,
     pub backend_sequence: u64,
@@ -590,6 +616,7 @@ fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRow> {
         stop_requested: row.get::<_, i64>("stop_requested")? != 0,
         reconciliation_hold: row.get::<_, i64>("reconciliation_hold")? != 0,
         hold_kind: row.get("hold_kind")?,
+        held_outcome: row.get("held_outcome")?,
         backend_instance: row.get("backend_instance")?,
         backend_thread_id: row
             .get::<_, Option<String>>("backend_thread_id")?
@@ -630,7 +657,7 @@ struct StoredRequest {
 fn read_run_tx(tx: &Transaction<'_>, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
     tx.query_row(
         "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
+                repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, held_outcome, backend_instance, backend_thread_id, backend_sequence
          FROM runs WHERE run_id = ?1",
         params![run_id.0],
         run_from_row,
@@ -766,7 +793,8 @@ fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> 
     tx.execute(
         "UPDATE runs SET state = ?2, thread_id = ?3, last_event_sequence = ?4, updated_at = ?5,
          repo_path = ?6, base_ref = ?7, stop_requested = ?8, reconciliation_hold = ?9,
-         hold_kind = ?10, backend_instance = ?11, backend_thread_id = ?12, backend_sequence = ?13
+         hold_kind = ?10, held_outcome = ?11, backend_instance = ?12, backend_thread_id = ?13,
+         backend_sequence = ?14
          WHERE run_id = ?1",
         params![
             run.run_id.0,
@@ -779,6 +807,7 @@ fn write_run_tx(tx: &Transaction<'_>, run: &RunRow) -> Result<(), HarnessError> 
             run.stop_requested as i64,
             run.reconciliation_hold as i64,
             run.hold_kind,
+            run.held_outcome,
             run.backend_instance,
             run.backend_thread_id
                 .as_ref()
@@ -922,6 +951,41 @@ impl Store {
                         )
                         .map_err(db)?;
                     }
+                    if target == 8 {
+                        for (table, column, kind) in [
+                            ("turns", "finished_at", "TEXT"),
+                            ("turns", "outcome", "TEXT"),
+                        ] {
+                            if !column_exists(&tx, table, column)? {
+                                tx.execute(
+                                    &format!("ALTER TABLE {table} ADD COLUMN {column} {kind};"),
+                                    [],
+                                )
+                                .map_err(db)?;
+                            }
+                        }
+                        if !column_exists(&tx, "runs", "held_outcome")? {
+                            tx.execute("ALTER TABLE runs ADD COLUMN held_outcome TEXT;", [])
+                                .map_err(db)?;
+                        }
+                        tx.execute_batch(
+                            "CREATE TABLE IF NOT EXISTS admitted_messages (
+                                run_id TEXT NOT NULL REFERENCES runs(run_id),
+                                message_command_id TEXT NOT NULL,
+                                admitted_at TEXT NOT NULL,
+                                PRIMARY KEY (run_id, message_command_id)
+                             );
+                             CREATE TABLE IF NOT EXISTS snapshot_audit (
+                                audit_id TEXT PRIMARY KEY,
+                                run_id TEXT NOT NULL,
+                                kind TEXT NOT NULL,
+                                backend_instance TEXT NOT NULL,
+                                backend_sequence INTEGER NOT NULL,
+                                recorded_at TEXT NOT NULL
+                             );",
+                        )
+                        .map_err(db)?;
+                    }
                     if target == 5 {
                         // Held rows from schema 4 predate hold_kind; classify them by
                         // durable evidence: no mapped thread plus a live dispatch intent
@@ -1024,15 +1088,49 @@ impl Store {
         now: &str,
         lease_cutoff: &str,
     ) -> Result<Option<String>, HarnessError> {
-        let conn = self.lock_conn();
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        // Run eligibility (state and hold) is checked in the SAME transaction as the
+        // claim, so a batch selected before a hold cannot claim after it.
+        let eligible: bool = tx
+            .query_row(
+                "SELECT CASE
+                   WHEN o.domain = 'stop' OR o.domain = 'approval-resolution' THEN 1
+                   WHEN o.domain = 'dispatch' THEN
+                     r.reconciliation_hold = 0
+                     AND r.state = ?2
+                   ELSE
+                     r.reconciliation_hold = 0
+                     AND r.stop_requested = 0
+                     AND r.thread_id IS NOT NULL
+                     AND r.state NOT IN (?3, ?4, ?5, ?6)
+                 END
+                 FROM outbox o JOIN runs r ON r.run_id = o.run_id
+                 WHERE o.intent_id = ?1",
+                params![
+                    intent_id,
+                    encode_state(&RunState::Accepted)?,
+                    encode_state(&RunState::NeedsReconciliation)?,
+                    encode_state(&RunState::Succeeded)?,
+                    encode_state(&RunState::Failed)?,
+                    encode_state(&RunState::Stopped)?,
+                ],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        if !eligible {
+            tx.commit().map_err(db)?;
+            return Ok(None);
+        }
         let token = uuid::Uuid::new_v4().to_string();
-        let claimed = conn
+        let claimed = tx
             .execute(
                 "UPDATE outbox SET claimed_at = ?2, claim_token = ?4
                  WHERE intent_id = ?1 AND (claimed_at IS NULL OR claimed_at <= ?3)",
                 params![intent_id, now, lease_cutoff, token],
             )
             .map_err(db)?;
+        tx.commit().map_err(db)?;
         if claimed == 1 {
             Ok(Some(token))
         } else {
@@ -1109,8 +1207,11 @@ impl Store {
         match completion {
             OutboxCompletion::Receipt => {}
             OutboxCompletion::DispatchReceipt { thread_id } => {
-                if run.state == RunState::Accepted {
-                    run.thread_id = Some(thread_id);
+                // The outcome of an RPC already in flight when a hold committed is still
+                // recorded: the thread mapping is durable evidence. The hold (and the run's
+                // reconciliation state) stays.
+                run.thread_id = Some(thread_id);
+                if run.state == RunState::Accepted && !run.reconciliation_hold {
                     run.state = RunState::Queued;
                     events.push(append_event_tx(
                         &tx,
@@ -1424,7 +1525,7 @@ impl Store {
         let mut statement = conn
             .prepare(
                 "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                        repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
+                        repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, held_outcome, backend_instance, backend_thread_id, backend_sequence
                  FROM runs",
             )
             .map_err(db)?;
@@ -1443,7 +1544,7 @@ impl Store {
         let mut statement = conn
             .prepare(
                 "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                        repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
+                        repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, held_outcome, backend_instance, backend_thread_id, backend_sequence
                  FROM runs WHERE user_id = ?1
                  ORDER BY updated_at DESC, created_at DESC, run_id DESC
                  LIMIT ?2",
@@ -1506,14 +1607,15 @@ impl Store {
             stop_requested: false,
             reconciliation_hold: false,
             hold_kind: None,
+            held_outcome: None,
             backend_instance: None,
             backend_thread_id: None,
             backend_sequence: 0,
         };
         tx.execute(
             "INSERT INTO runs (run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                               repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                               repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, held_outcome, backend_instance, backend_thread_id, backend_sequence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 run.run_id.0,
                 run.user_id.0,
@@ -1528,6 +1630,7 @@ impl Store {
                 run.stop_requested as i64,
                 run.reconciliation_hold as i64,
                 run.hold_kind,
+                run.held_outcome,
                 run.backend_instance,
                 run.backend_thread_id.as_ref().map(|thread| thread.0.clone()),
                 run.backend_sequence as i64,
@@ -1819,7 +1922,7 @@ fn cut_to_char_limit(text: &str, max_chars: usize) -> String {
 fn read_run_tx_txless(conn: &Connection, run_id: &RunId) -> Result<Option<RunRow>, HarnessError> {
     conn.query_row(
         "SELECT run_id, user_id, project_id, thread_id, state, last_event_sequence, created_at, updated_at,
-                repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, backend_instance, backend_thread_id, backend_sequence
+                repo_path, base_ref, stop_requested, reconciliation_hold, hold_kind, held_outcome, backend_instance, backend_thread_id, backend_sequence
          FROM runs WHERE run_id = ?1",
         params![run_id.0],
         run_from_row,
@@ -1924,6 +2027,12 @@ impl Store {
             },
             now,
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO admitted_messages (run_id, message_command_id, admitted_at)
+             VALUES (?1, ?2, ?3)",
+            params![run_id.0, message_command_id, now],
+        )
+        .map_err(db)?;
         tx.commit().map_err(db)?;
         Ok(MessageOutcome::Appended(StoreMutation {
             run: summary,
@@ -2523,11 +2632,13 @@ impl Store {
 }
 
 impl Store {
-    /// Records (or refreshes) the backend turn for a message and moves a queued run to
-    /// running. Returns `None` when the run is missing.
+    /// Records the backend turn for an ADMITTED message of this run and moves a queued run
+    /// to running. Honors the source watermark; refuses a conflicting backend binding
+    /// (audited, run held). Returns `None` when the run is missing.
     pub(crate) fn turn_started(
         &self,
         run_id: &RunId,
+        source: &crate::orchestrator::SourcePosition,
         message_command_id: &str,
         backend_turn_id: &str,
         now: &str,
@@ -2537,16 +2648,91 @@ impl Store {
         let Some(mut run) = read_run_tx(&tx, run_id)? else {
             return Ok(None);
         };
+        match check_source_tx(&tx, &mut run, Some(source), now)? {
+            SourceCheck::Duplicate => return Ok(None),
+            SourceCheck::ForeignInstance(foreign) => {
+                tx.commit().map_err(db)?;
+                return Err(foreign_instance_error(&foreign));
+            }
+            SourceCheck::NotDuplicate => {}
+        }
+        // Only a message the core admitted for this run can start a turn.
+        let admitted: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM admitted_messages
+                 WHERE run_id = ?1 AND message_command_id = ?2)",
+                params![run.run_id.0, message_command_id],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        if !admitted {
+            run.reconciliation_hold = true;
+            run.hold_kind = Some("unknownTurn".into());
+            run.updated_at = now.to_owned();
+            append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::Error {
+                    code: "unknownMessageCommand".into(),
+                    message: format!(
+                        "turn start names message {message_command_id} which this run never admitted; the run is held"
+                    ),
+                },
+                now,
+            )?;
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Err(internal(format!(
+                "turn start names unadmitted message {message_command_id}; the run is held"
+            )));
+        }
+        // Never overwrite an existing binding.
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT backend_turn_id FROM turns
+                 WHERE run_id = ?1 AND message_command_id = ?2",
+                params![run.run_id.0, message_command_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        if let Some(previous) = &existing {
+            if previous != backend_turn_id {
+                run.reconciliation_hold = true;
+                run.hold_kind = Some("conflictingTurn".into());
+                run.updated_at = now.to_owned();
+                append_event_tx(
+                    &tx,
+                    &mut run,
+                    &RunEventKind::Error {
+                        code: "conflictingTurnStart".into(),
+                        message: format!(
+                            "message {message_command_id} already started as {previous}; refusing rebinding to {backend_turn_id}; the run is held"
+                        ),
+                    },
+                    now,
+                )?;
+                write_run_tx(&tx, &run)?;
+                tx.commit().map_err(db)?;
+                return Err(internal(format!(
+                    "conflicting turn start for message {message_command_id}; the run is held"
+                )));
+            }
+            tx.commit().map_err(db)?;
+            // Identical replay: no-op beyond the watermark.
+            return Ok(Some(StoreMutation {
+                run: run.summary(),
+                events: Vec::new(),
+            }));
+        }
         tx.execute(
             "INSERT INTO turns (run_id, message_command_id, backend_turn_id, started_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (run_id, message_command_id)
-             DO UPDATE SET backend_turn_id = excluded.backend_turn_id",
+             VALUES (?1, ?2, ?3, ?4)",
             params![run.run_id.0, message_command_id, backend_turn_id, now],
         )
         .map_err(db)?;
         let mut events = Vec::new();
-        if run.state == RunState::Queued {
+        if run.state == RunState::Queued && !run.reconciliation_hold {
             run.state = RunState::Running;
             run.updated_at = now.to_owned();
             events.push(append_event_tx(
@@ -2619,8 +2805,13 @@ impl Store {
         if run.state.is_terminal() {
             return Ok(None);
         }
-        if run.reconciliation_hold && run.hold_kind.as_deref() == Some("adapterRequest") {
-            return Ok(None);
+        // Already held: return the existing summary with no second event and keep the
+        // original reason and resume classification.
+        if run.reconciliation_hold {
+            return Ok(Some(StoreMutation {
+                run: run.summary(),
+                events: Vec::new(),
+            }));
         }
         run.reconciliation_hold = true;
         run.hold_kind = Some("adapterRequest".into());
@@ -2666,6 +2857,224 @@ impl Store {
         }))
     }
 
+    /// The last recorded replacement content of each kind, for last-value-wins snapshot
+    /// comparisons.
+    fn last_content_tx(
+        tx: &Transaction<'_>,
+        run_id: &RunId,
+    ) -> Result<SnapshotContent, HarnessError> {
+        let mut statement = tx
+            .prepare(
+                "SELECT kind_json FROM events WHERE run_id = ?1
+                 AND (kind_json LIKE '%agentMessage%' OR kind_json LIKE '%diffAvailable%'
+                      OR kind_json LIKE '%testResult%')
+                 ORDER BY sequence DESC",
+            )
+            .map_err(db)?;
+        let rows = statement
+            .query_map(params![run_id.0], |row| row.get::<_, String>(0))
+            .map_err(db)?;
+        let mut agent = None;
+        let mut diff = None;
+        let mut tests = None;
+        for row in rows {
+            let kind_json: String = row.map_err(db)?;
+            let kind: RunEventKind = match serde_json::from_str(&kind_json) {
+                Ok(kind) => kind,
+                Err(_) => continue,
+            };
+            match kind {
+                RunEventKind::AgentMessage { text } if agent.is_none() => {
+                    agent = Some(text);
+                }
+                RunEventKind::DiffAvailable { files } if diff.is_none() => {
+                    diff = Some(files);
+                }
+                RunEventKind::TestResult {
+                    passed,
+                    failed,
+                    summary,
+                } if tests.is_none() => {
+                    tests = Some((passed, failed, summary));
+                }
+                _ => {}
+            }
+            if agent.is_some() && diff.is_some() && tests.is_some() {
+                break;
+            }
+        }
+        Ok((agent, diff, tests))
+    }
+
+    /// Marks one admitted turn finished. A run seals only when its last admitted turn is
+    /// finished; otherwise it stays non-terminal with the outcome recorded on the turn.
+    pub(crate) fn turn_finished(
+        &self,
+        run_id: &RunId,
+        source: &SourcePosition,
+        backend_turn_id: Option<String>,
+        outcome: &str,
+        now: &str,
+    ) -> Result<RunOutcome, HarnessError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(RunOutcome::Missing);
+        };
+        // A run that never started cannot complete.
+        if run.state != RunState::Running && run.state != RunState::NeedsReconciliation {
+            return Err(HarnessError::InvalidTransition {
+                from: run.state,
+                to: match outcome {
+                    "failed" => RunState::Failed,
+                    _ => RunState::Succeeded,
+                },
+            });
+        }
+        // Finish the named turn (or the latest unfinished one when unnamed).
+        let finish_target: Option<String> = match &backend_turn_id {
+            Some(turn) => Some(turn.clone()),
+            None => tx
+                .query_row(
+                    "SELECT backend_turn_id FROM turns
+                     WHERE run_id = ?1 AND finished_at IS NULL
+                     ORDER BY started_at DESC LIMIT 1",
+                    params![run_id.0],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(db)?,
+        };
+        if let Some(turn) = &finish_target {
+            tx.execute(
+                "UPDATE turns SET finished_at = ?3, outcome = ?4
+                 WHERE run_id = ?1 AND backend_turn_id = ?2 AND finished_at IS NULL",
+                params![run_id.0, turn, now, outcome],
+            )
+            .map_err(db)?;
+        }
+        // Seal only when every admitted message has a finished turn.
+        let unfinished: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM admitted_messages m
+                 WHERE m.run_id = ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM turns t
+                     WHERE t.run_id = m.run_id
+                       AND t.message_command_id = m.message_command_id
+                       AND t.finished_at IS NOT NULL
+                   )",
+                params![run_id.0],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        let mut events = Vec::new();
+        run.updated_at = now.to_owned();
+        if run.state == RunState::Running && (unfinished == 0 || finish_target.is_some()) {
+            let sealed = match outcome {
+                "failed" => RunState::Failed,
+                _ => RunState::Succeeded,
+            };
+            run.state = sealed;
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::StateChanged {
+                    from: RunState::Running,
+                    to: sealed,
+                },
+                now,
+            )?);
+        }
+        advance_source(&mut run, Some(source));
+        write_run_tx(&tx, &run)?;
+        tx.commit().map_err(db)?;
+        Ok(RunOutcome::Applied(StoreMutation {
+            run: run.summary(),
+            events,
+        }))
+    }
+
+    /// Failed variant: the failure diagnostic precedes the terminal state change.
+    pub(crate) fn turn_finished_with_error(
+        &self,
+        run_id: &RunId,
+        source: &SourcePosition,
+        backend_turn_id: Option<String>,
+        error: RunEventKind,
+        outcome: &str,
+        now: &str,
+    ) -> Result<RunOutcome, HarnessError> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction().map_err(db)?;
+        let Some(mut run) = read_run_tx(&tx, run_id)? else {
+            return Ok(RunOutcome::Missing);
+        };
+        if run.state != RunState::Running && run.state != RunState::NeedsReconciliation {
+            return Err(HarnessError::InvalidTransition {
+                from: run.state,
+                to: RunState::Failed,
+            });
+        }
+        let finish_target: Option<String> = match &backend_turn_id {
+            Some(turn) => Some(turn.clone()),
+            None => tx
+                .query_row(
+                    "SELECT backend_turn_id FROM turns
+                     WHERE run_id = ?1 AND finished_at IS NULL
+                     ORDER BY started_at DESC LIMIT 1",
+                    params![run_id.0],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(db)?,
+        };
+        if let Some(turn) = &finish_target {
+            tx.execute(
+                "UPDATE turns SET finished_at = ?3, outcome = ?4
+                 WHERE run_id = ?1 AND backend_turn_id = ?2 AND finished_at IS NULL",
+                params![run_id.0, turn, now, outcome],
+            )
+            .map_err(db)?;
+        }
+        let unfinished: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM admitted_messages m
+                 WHERE m.run_id = ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM turns t
+                     WHERE t.run_id = m.run_id
+                       AND t.message_command_id = m.message_command_id
+                       AND t.finished_at IS NOT NULL
+                   )",
+                params![run_id.0],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        let mut events = Vec::new();
+        run.updated_at = now.to_owned();
+        if run.state == RunState::Running && (unfinished == 0 || finish_target.is_some()) {
+            events.push(append_event_tx(&tx, &mut run, &error, now)?);
+            run.state = RunState::Failed;
+            events.push(append_event_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::StateChanged {
+                    from: RunState::Running,
+                    to: RunState::Failed,
+                },
+                now,
+            )?);
+        }
+        advance_source(&mut run, Some(source));
+        write_run_tx(&tx, &run)?;
+        tx.commit().map_err(db)?;
+        Ok(RunOutcome::Applied(StoreMutation {
+            run: run.summary(),
+            events,
+        }))
+    }
+
     /// Applies a thread snapshot atomically: watermark dedupe, queued -> running -> terminal
     /// edges in order with their events, replacement content recorded before the terminal
     /// event, rolled back mapped to a held reconciliation state (never a false terminal),
@@ -2690,6 +3099,43 @@ impl Store {
             }
             SourceCheck::NotDuplicate => {}
         }
+        // Terminal disposition BEFORE any write: a terminal run is a historical record. A
+        // newer snapshot of any kind appends no events and changes no state; it is recorded
+        // in the durable snapshot audit and the watermark advances.
+        if run.state.is_terminal() {
+            tx.execute(
+                "INSERT INTO snapshot_audit (audit_id, run_id, kind, backend_instance, backend_sequence, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    run.run_id.0,
+                    format!("{:?}", snapshot.state),
+                    source.backend_instance,
+                    source.sequence as i64,
+                    now,
+                ],
+            )
+            .map_err(db)?;
+            advance_source(&mut run, Some(source));
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Ok(RunOutcome::Applied(StoreMutation {
+                run: run.summary(),
+                events: Vec::new(),
+            }));
+        }
+        // Backend projection stays separate from local hold and approval state: a backend
+        // Running never flips a held or approval-pending run; Completed/Failed outcomes for
+        // held runs are recorded (content events + held_outcome) and the run stays held.
+        let pending_approval: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM approvals WHERE run_id = ?1 AND state = ?2)",
+                params![run.run_id.0, encode_state(&ApprovalState::Pending)?],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        let run_held = run.reconciliation_hold;
+        let blocked_from_flipping = run_held || pending_approval;
         let mut events = Vec::new();
         run.updated_at = now.to_owned();
         let edge = |run: &mut RunRow,
@@ -2712,15 +3158,21 @@ impl Store {
                 now,
             )?);
         }
-        if !snapshot.diff.is_empty() {
-            events.push(append_event_tx(
-                &tx,
-                &mut run,
-                &RunEventKind::DiffAvailable {
-                    files: snapshot.diff.clone(),
-                },
-                now,
-            )?);
+        // Last-value-wins: an explicit empty diff clears the previous one; identical
+        // content at a higher position adds nothing.
+        if let Some(files) = &snapshot.diff {
+            let last_diff = Self::last_content_tx(&tx, run_id)?.1;
+            let superseded = last_diff.as_deref() != Some(files.as_slice());
+            if superseded || files.is_empty() {
+                events.push(append_event_tx(
+                    &tx,
+                    &mut run,
+                    &RunEventKind::DiffAvailable {
+                        files: files.clone(),
+                    },
+                    now,
+                )?);
+            }
         }
         if let Some((passed, failed, summary)) = &snapshot.test_result {
             events.push(append_event_tx(
@@ -2738,53 +3190,70 @@ impl Store {
         match snapshot.state {
             OrchestratorSnapshotState::Running => match run.state {
                 RunState::Accepted => {
-                    edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
-                    edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    if !blocked_from_flipping {
+                        edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                        edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    }
                 }
-                RunState::Queued | RunState::AwaitingApproval | RunState::NeedsReconciliation => {
-                    let from = run.state;
-                    edge(&mut run, from, RunState::Running, &mut events)?;
+                RunState::Queued => {
+                    if !blocked_from_flipping {
+                        edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    }
                 }
                 RunState::Running => {}
-                other => {
-                    return Err(HarnessError::InvalidTransition {
-                        from: other,
-                        to: RunState::Running,
-                    });
-                }
+                // Backend Running never flips a held or approval-pending run.
+                _ => {}
             },
             OrchestratorSnapshotState::Completed => match run.state {
                 RunState::Succeeded => {}
-                RunState::Accepted => {
-                    edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
-                    edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
-                    edge(
-                        &mut run,
-                        RunState::Running,
-                        RunState::Succeeded,
-                        &mut events,
-                    )?;
-                }
-                RunState::Queued => {
-                    edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
-                    edge(
-                        &mut run,
-                        RunState::Running,
-                        RunState::Succeeded,
-                        &mut events,
-                    )?;
-                }
-                RunState::Running | RunState::AwaitingApproval => {
-                    let from = run.state;
-                    if from == RunState::AwaitingApproval {
-                        edge(&mut run, from, RunState::Running, &mut events)?;
+                RunState::Accepted
+                | RunState::Queued
+                | RunState::Running
+                | RunState::AwaitingApproval => {
+                    if let Some(turn) = &snapshot.backend_turn_id {
+                        tx.execute(
+                            "UPDATE turns SET finished_at = ?3, outcome = 'succeeded'
+                             WHERE run_id = ?1 AND backend_turn_id = ?2 AND finished_at IS NULL",
+                            params![run.run_id.0, turn, now],
+                        )
+                        .map_err(db)?;
                     }
-                    edge(
-                        &mut run,
-                        RunState::Running,
-                        RunState::Succeeded,
-                        &mut events,
-                    )?;
+                    // Seal only when every admitted message has a finished turn.
+                    let unfinished: i64 = tx
+                        .query_row(
+                            "SELECT COUNT(*) FROM admitted_messages m
+                             WHERE m.run_id = ?1
+                               AND NOT EXISTS (
+                                 SELECT 1 FROM turns t
+                                 WHERE t.run_id = m.run_id
+                                   AND t.message_command_id = m.message_command_id
+                                   AND t.finished_at IS NOT NULL
+                               )",
+                            params![run.run_id.0],
+                            |row| row.get(0),
+                        )
+                        .map_err(db)?;
+                    if blocked_from_flipping {
+                        // Outcome recorded and available to the lift; the run stays held.
+                        run.held_outcome = Some("completed".into());
+                    } else {
+                        if run.state == RunState::Accepted {
+                            edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                        }
+                        if run.state == RunState::Queued || run.state == RunState::AwaitingApproval
+                        {
+                            let from = run.state;
+                            edge(&mut run, from, RunState::Running, &mut events)?;
+                        }
+                        if unfinished == 0 {
+                            edge(
+                                &mut run,
+                                RunState::Running,
+                                RunState::Succeeded,
+                                &mut events,
+                            )?;
+                        }
+                    }
                 }
                 other => {
                     return Err(HarnessError::InvalidTransition {
@@ -2814,21 +3283,47 @@ impl Store {
                         },
                         now,
                     )?);
-                    if run.state == RunState::Accepted {
-                        edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                    if let Some(turn) = &snapshot.backend_turn_id {
+                        tx.execute(
+                            "UPDATE turns SET finished_at = ?3, outcome = 'failed'
+                             WHERE run_id = ?1 AND backend_turn_id = ?2 AND finished_at IS NULL",
+                            params![run.run_id.0, turn, now],
+                        )
+                        .map_err(db)?;
                     }
-                    if run.state == RunState::Queued {
-                        edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                    let unfinished: i64 = tx
+                        .query_row(
+                            "SELECT COUNT(*) FROM admitted_messages m
+                             WHERE m.run_id = ?1
+                               AND NOT EXISTS (
+                                 SELECT 1 FROM turns t
+                                 WHERE t.run_id = m.run_id
+                                   AND t.message_command_id = m.message_command_id
+                                   AND t.finished_at IS NOT NULL
+                               )",
+                            params![run.run_id.0],
+                            |row| row.get(0),
+                        )
+                        .map_err(db)?;
+                    if blocked_from_flipping {
+                        run.held_outcome = Some("failed".into());
+                    } else {
+                        if run.state == RunState::Accepted {
+                            edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
+                        }
+                        if run.state == RunState::Queued || run.state == RunState::AwaitingApproval
+                        {
+                            let from = run.state;
+                            edge(&mut run, from, RunState::Running, &mut events)?;
+                        }
+                        if unfinished == 0 {
+                            edge(&mut run, RunState::Running, RunState::Failed, &mut events)?;
+                        }
                     }
-                    if run.state == RunState::AwaitingApproval {
-                        let from = run.state;
-                        edge(&mut run, from, RunState::Running, &mut events)?;
-                    }
-                    edge(&mut run, RunState::Running, RunState::Failed, &mut events)?;
                 }
-                other => {
+                _ => {
                     return Err(HarnessError::InvalidTransition {
-                        from: other,
+                        from: run.state,
                         to: RunState::Failed,
                     });
                 }
@@ -2859,32 +3354,34 @@ impl Store {
                 | RunState::Running
                 | RunState::AwaitingApproval => {
                     // Walk to running first so the reconciliation edge is legal; each walk
-                    // step is an explicit event appended in order.
+                    // step is an explicit event appended in order. Held runs stay held.
                     let mut from = run.state;
-                    if from == RunState::Accepted {
-                        let accepted_event = append_event_tx(
-                            &tx,
-                            &mut run,
-                            &RunEventKind::StateChanged {
-                                from: RunState::Accepted,
-                                to: RunState::Queued,
-                            },
-                            now,
-                        )?;
-                        events.push(accepted_event);
-                        from = RunState::Queued;
-                    }
-                    if from == RunState::Queued || from == RunState::AwaitingApproval {
-                        let running_event = append_event_tx(
-                            &tx,
-                            &mut run,
-                            &RunEventKind::StateChanged {
-                                from,
-                                to: RunState::Running,
-                            },
-                            now,
-                        )?;
-                        events.push(running_event);
+                    if !run_held {
+                        if from == RunState::Accepted {
+                            let accepted_event = append_event_tx(
+                                &tx,
+                                &mut run,
+                                &RunEventKind::StateChanged {
+                                    from: RunState::Accepted,
+                                    to: RunState::Queued,
+                                },
+                                now,
+                            )?;
+                            events.push(accepted_event);
+                            from = RunState::Queued;
+                        }
+                        if from == RunState::Queued || from == RunState::AwaitingApproval {
+                            let running_event = append_event_tx(
+                                &tx,
+                                &mut run,
+                                &RunEventKind::StateChanged {
+                                    from,
+                                    to: RunState::Running,
+                                },
+                                now,
+                            )?;
+                            events.push(running_event);
+                        }
                     }
                     let failure = snapshot.failure.clone().unwrap_or_else(|| {
                         (
