@@ -19,6 +19,7 @@ pub use parts::{
 };
 pub use pcm::SAMPLE_RATE;
 pub use recording::Recording;
+pub use session_fs::SessionDir;
 pub use source::{
     AudioSource, CaptureGate, Clock, MicrophoneSource, MonotonicClock, PcmPacket, SourceEvent,
     SystemAudioSource, fake,

@@ -4,7 +4,10 @@ use std::{
     io,
     path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -101,6 +104,9 @@ pub(crate) struct RecordingStatus {
     elapsed_ms: u32,
     session_id: Option<String>,
     recoverable: bool,
+    /// The owner generation this state was produced under; 0 while unlinked.
+    /// A reply older than the current generation is stale.
+    generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type, Event)]
@@ -110,6 +116,7 @@ pub(crate) struct RecordingStateChanged {
     elapsed_ms: u32,
     session_id: Option<String>,
     recoverable: bool,
+    generation: u64,
 }
 
 impl From<&RecordingStatus> for RecordingStateChanged {
@@ -119,6 +126,7 @@ impl From<&RecordingStatus> for RecordingStateChanged {
             elapsed_ms: status.elapsed_ms,
             session_id: status.session_id.clone(),
             recoverable: status.recoverable,
+            generation: status.generation,
         }
     }
 }
@@ -193,7 +201,10 @@ struct ServiceState {
     /// Sessions whose recovery failed; skipped until the app restarts.
     failed: HashSet<String>,
     last_emitted: Option<RecordingStateChanged>,
-    shutting_down: bool,
+    /// Recovery availability cached per owner and generation, refreshed on
+    /// idle and finished transitions, after recovery, and on owner changes.
+    recoverable_cache: Option<((String, u64), bool)>,
+    recoverable_dirty: bool,
 }
 
 #[derive(Clone)]
@@ -223,6 +234,10 @@ pub(crate) struct RecordingService {
     owner_gate: OwnerGate,
     app_data: PathBuf,
     worker: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// Set once for app exit; read without taking the capture lock.
+    shutdown: AtomicBool,
+    /// Guards the bounded shutdown so a second call returns at once.
+    shutdown_started: AtomicBool,
 }
 
 impl RecordingService {
@@ -239,13 +254,16 @@ impl RecordingService {
                 finished: None,
                 failed: HashSet::new(),
                 last_emitted: None,
-                shutting_down: false,
+                recoverable_cache: None,
+                recoverable_dirty: true,
             }),
             events: Mutex::new(Some(events)),
             factories,
             owner_gate,
             app_data,
             worker: Mutex::new(None),
+            shutdown: AtomicBool::new(false),
+            shutdown_started: AtomicBool::new(false),
         }
     }
 
@@ -271,12 +289,18 @@ impl RecordingService {
     /// One worker step: poll capture and publish a changed state. A failed
     /// poll leaves the prior audio recoverable: a timed-out source keeps the
     /// session in `recovering`, while a failed part store keeps the session on
-    /// disk as a recoverable candidate for `recording_recover`.
+    /// disk as a recoverable candidate for `recording_recover`. Recovery
+    /// availability is refreshed only on transitions, after recovery, and on
+    /// owner changes, never on every tick. An event whose lease is no longer
+    /// current at delivery is dropped.
     async fn poll_tick(&self) -> Option<()> {
+        if self.shutdown.load(Ordering::SeqCst) {
+            return None;
+        }
         let lease = (self.owner_gate)();
         let event = {
             let mut state = self.state.lock().ok()?;
-            if state.shutting_down {
+            if self.shutdown.load(Ordering::SeqCst) {
                 return None;
             }
             let failed_session = if let Some(active) = state.active.as_mut()
@@ -291,9 +315,25 @@ impl RecordingService {
             };
             if failed_session {
                 state.active = None;
+                state.recoverable_dirty = true;
+            }
+            let idle_or_finished = state.active.is_none() && state.reserved.is_none();
+            let key = Self::lease_key(lease.as_ref());
+            let stale_cache = state
+                .recoverable_cache
+                .as_ref()
+                .is_none_or(|(cached, _)| *cached != key);
+            if idle_or_finished && (state.recoverable_dirty || stale_cache) {
+                let value = lease
+                    .as_ref()
+                    .map(|lease| self.has_recoverable(&state, lease))
+                    .unwrap_or(false);
+                state.recoverable_cache = Some((key.clone(), value));
+                state.recoverable_dirty = false;
             }
             let event = RecordingStateChanged::from(&Self::status_of(&state, lease.as_ref()));
-            if state.last_emitted.as_ref() == Some(&event) {
+            let fresh = (self.owner_gate)() == lease;
+            if !fresh || state.last_emitted.as_ref() == Some(&event) {
                 None
             } else {
                 state.last_emitted = Some(event.clone());
@@ -308,29 +348,39 @@ impl RecordingService {
         Some(())
     }
 
+    fn lease_key(lease: Option<&OwnerLease>) -> (String, u64) {
+        lease.map_or_else(
+            || (String::new(), 0),
+            |lease| (lease.owner.clone(), lease.generation),
+        )
+    }
+
     pub(crate) fn status(&self) -> RecordingStatus {
         let lease = (self.owner_gate)();
-        let mut status = match self.state.lock() {
+        match self.state.lock() {
             Ok(state) => Self::status_of(&state, lease.as_ref()),
             Err(_) => RecordingStatus {
                 phase: RecordingPhase::Failed,
                 elapsed_ms: 0,
                 session_id: None,
                 recoverable: false,
+                generation: 0,
             },
-        };
-        if matches!(
-            status.phase,
-            RecordingPhase::Idle | RecordingPhase::Finished
-        ) && let Some(lease) = lease
-        {
-            status.recoverable = self.has_recoverable(&lease);
         }
-        status
     }
 
     fn status_of(state: &ServiceState, lease: Option<&OwnerLease>) -> RecordingStatus {
         let visible = |owner: &str| lease.is_some_and(|lease| lease.owner == owner);
+        let generation = lease.map_or(0, |lease| lease.generation);
+        let idle_or_finished = state.active.is_none() && state.reserved.is_none();
+        let cached = idle_or_finished.then(|| {
+            state
+                .recoverable_cache
+                .as_ref()
+                .and_then(|(cached, value)| (*cached == Self::lease_key(lease)).then_some(*value))
+                .unwrap_or(false)
+        });
+        let recoverable = cached.unwrap_or(false);
         if let Some(active) = &state.active {
             let snapshot = active.recording.snapshot();
             RecordingStatus {
@@ -338,6 +388,7 @@ impl RecordingService {
                 elapsed_ms: elapsed_ms(snapshot.elapsed),
                 session_id: visible(&active.owner).then(|| active.session_id.clone()),
                 recoverable: false,
+                generation,
             }
         } else if state.reserved.is_some() {
             RecordingStatus {
@@ -345,31 +396,32 @@ impl RecordingService {
                 elapsed_ms: 0,
                 session_id: None,
                 recoverable: false,
+                generation,
             }
         } else if let Some(finished) = &state.finished {
             RecordingStatus {
                 phase: RecordingPhase::Finished,
                 elapsed_ms: finished.elapsed_ms,
                 session_id: visible(&finished.owner).then(|| finished.session_id.clone()),
-                recoverable: false,
+                recoverable,
+                generation,
             }
         } else {
             RecordingStatus {
                 phase: RecordingPhase::Idle,
                 elapsed_ms: 0,
                 session_id: None,
-                recoverable: false,
+                recoverable,
+                generation,
             }
         }
     }
 
     /// Whether the linked owner holds a recoverable session, ignoring ones
-    /// whose recovery already failed in this app run.
-    fn has_recoverable(&self, lease: &OwnerLease) -> bool {
-        let Ok(state) = self.state.lock() else {
-            return false;
-        };
-        if state.shutting_down || state.active.is_some() || state.reserved.is_some() {
+    /// whose recovery already failed in this app run. Called with the state
+    /// lock held, only from the refresh points.
+    fn has_recoverable(&self, state: &ServiceState, lease: &OwnerLease) -> bool {
+        if state.active.is_some() || state.reserved.is_some() {
             return false;
         }
         let failed = &state.failed;
@@ -412,11 +464,11 @@ impl RecordingService {
     /// a second start is refused before devices open and a sign-out during the
     /// permission answer can cancel the start.
     fn reserve(&self) -> Result<Reservation, RecordingError> {
-        let lease = (self.owner_gate)().ok_or(RecordingError::NotLinked)?;
-        let mut state = self.state.lock().map_err(locked)?;
-        if state.shutting_down {
+        if self.shutdown.load(Ordering::SeqCst) {
             return Err(RecordingError::StartFailed);
         }
+        let lease = (self.owner_gate)().ok_or(RecordingError::NotLinked)?;
+        let mut state = self.state.lock().map_err(locked)?;
         if state.active.is_some() || state.reserved.is_some() {
             return Err(RecordingError::AlreadyRecording);
         }
@@ -438,13 +490,15 @@ impl RecordingService {
     /// Clears a reservation and removes the session it created, keeping any
     /// content that is not a verified empty app-created artifact.
     fn abandon(&self, reservation: &Reservation) {
-        if let Ok(mut state) = self.state.lock()
-            && state
+        if let Ok(mut state) = self.state.lock() {
+            if state
                 .reserved
                 .as_ref()
                 .is_some_and(|reserved| reserved.session_id == reservation.session_id)
-        {
-            state.reserved = None;
+            {
+                state.reserved = None;
+            }
+            state.recoverable_dirty = true;
         }
         if let Ok(sessions) = OwnerSessions::open_existing(&self.app_data, &reservation.owner)
             && let Err(error) = sessions.remove_empty_session(&reservation.session_id)
@@ -487,7 +541,14 @@ impl RecordingService {
                     if !include_system_audio {
                         return Err(RecordingError::StartFailed);
                     }
-                    if !(self.owner_gate)().is_some_and(|lease| lease.owner == reservation.owner) {
+                    // One immutable lease covers both capture attempts: the
+                    // retry is authorized only under the reservation's own
+                    // owner and generation.
+                    let lease = OwnerLease {
+                        owner: reservation.owner.clone(),
+                        generation: reservation.generation,
+                    };
+                    if (self.owner_gate)().as_ref() != Some(&lease) {
                         return Err(RecordingError::NotLinked);
                     }
                     include_system_audio = false;
@@ -502,6 +563,9 @@ impl RecordingService {
         reservation: &Reservation,
         include_system_audio: bool,
     ) -> Result<RecordingStatus, ArmError> {
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err(ArmError::Shutdown);
+        }
         if !self.lease_holds(reservation) {
             return Err(ArmError::SignedOut);
         }
@@ -513,10 +577,15 @@ impl RecordingService {
         }
         let sessions =
             OwnerSessions::open(&self.app_data, &reservation.owner).map_err(ArmError::capture)?;
-        sessions
+        // The session directory is created and held open through verified
+        // descriptors; capture never re-opens it by path.
+        let directory = sessions
             .create(&reservation.session_id)
             .map_err(ArmError::capture)?;
-        let directory = sessions.path().join(&reservation.session_id);
+        // The reservation is cancelled here, before any device opens.
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err(ArmError::Shutdown);
+        }
         if !self.lease_holds(reservation) {
             return Err(ArmError::SignedOut);
         }
@@ -531,12 +600,14 @@ impl RecordingService {
             armed.map_err(|error| ArmError::Capture(io::Error::other(error)))?;
         result.map_err(ArmError::Capture)?;
         let mut state = self.state.lock().map_err(|_| ArmError::Shutdown)?;
-        if state.shutting_down {
+        if self.shutdown.load(Ordering::SeqCst) {
             return Err(ArmError::Shutdown);
         }
+        // The final authorization happens under the lock: the reservation is
+        // the one immutable lease for this start. Devices are already open by
+        // now, so a stale lease stops them and keeps whatever was captured
+        // recoverable inside the owner's own sessions directory.
         if !self.lease_holds(reservation) {
-            // Devices are already open: stop them and keep whatever was
-            // captured recoverable inside the owner's own sessions directory.
             drop(state);
             drop(recording);
             return Err(ArmError::SignedOut);
@@ -598,11 +669,12 @@ impl RecordingService {
         Ok(resumed)
     }
 
-    /// Returns the session id of the finished recording. A failed stop leaves
-    /// the audio on disk without the marker, where discovery offers it to
-    /// `recording_recover`. Stop works without a linked owner: it is a safety
-    /// operation.
-    pub(crate) async fn stop(self: &Arc<Self>) -> Result<String, RecordingError> {
+    /// Finishes the active recording. Stop works without a linked owner: it
+    /// is a safety operation. The session id is only returned to the owner it
+    /// belongs to; a signed-out stop reports none. A failed stop leaves the
+    /// audio on disk without the marker, where discovery offers it to
+    /// `recording_recover`.
+    pub(crate) async fn stop(self: &Arc<Self>) -> Result<Option<String>, RecordingError> {
         let service = Arc::clone(self);
         let stopped = tokio::task::spawn_blocking(move || {
             let mut state = service.state.lock().map_err(locked)?;
@@ -611,6 +683,8 @@ impl RecordingService {
             };
             let session_id = active.session_id.clone();
             let owner = active.owner.clone();
+            let lease = (service.owner_gate)();
+            let visible = lease.is_some_and(|lease| lease.owner == owner);
             match active.recording.stop() {
                 Ok(artifacts) => {
                     state.active = None;
@@ -619,10 +693,12 @@ impl RecordingService {
                         owner,
                         elapsed_ms: elapsed_ms(artifacts.elapsed()),
                     });
-                    Ok(session_id)
+                    state.recoverable_dirty = true;
+                    Ok(visible.then_some(session_id))
                 }
                 Err(error) => {
                     state.active = None;
+                    state.recoverable_dirty = true;
                     eprintln!("Recording stop failed: {error}");
                     Err(RecordingError::OperationFailed)
                 }
@@ -649,7 +725,7 @@ impl RecordingService {
 
     fn recover_sync(&self, lease: &OwnerLease) -> Result<String, RecordingError> {
         let mut state = self.state.lock().map_err(locked)?;
-        if state.shutting_down {
+        if self.shutdown.load(Ordering::SeqCst) {
             return Err(RecordingError::StartFailed);
         }
         if state.active.is_some() || state.reserved.is_some() {
@@ -678,11 +754,17 @@ impl RecordingService {
         let Some(candidate) = candidates.into_iter().next() else {
             return Err(RecordingError::NothingToRecover);
         };
-        let directory = sessions.path().join(&candidate.session_id);
+        // Recovery opens the prepared session through the owner's held parent
+        // and writes through its verified descriptors.
+        let directory = match sessions.open_prepared(&candidate.session_id) {
+            Ok(directory) => directory,
+            Err(error) => return Err(capture_failed_scan(error)),
+        };
         let mut recording = self.build_recording(false);
         let finished = recording
             .recover(&directory)
             .and_then(|_| recording.stop().map(|artifacts| artifacts.elapsed()));
+        state.recoverable_dirty = true;
         match finished {
             Ok(elapsed) => {
                 state.finished = Some(FinishedRecording {
@@ -690,6 +772,11 @@ impl RecordingService {
                     owner: lease.owner.clone(),
                     elapsed_ms: elapsed_ms(elapsed),
                 });
+                // A reply computed under a stale lease is dropped: the owner
+                // changed while the recovery was running.
+                if (self.owner_gate)().as_ref() != Some(lease) {
+                    return Err(RecordingError::NotLinked);
+                }
                 Ok(candidate.session_id)
             }
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
@@ -786,9 +873,13 @@ fn owner_key(fence: &sign_in::OwnerFence) -> String {
 /// App exit: stop the poll worker, drain and finalize an active session, and
 /// end the event stream. Bounded so a stuck device cannot block the exit; a
 /// session that could not be finalized stays recoverable on disk.
+/// App exit: signal shutdown through an atomic flag without taking the
+/// capture lock, then run the final drain off the UI thread under one
+/// bounded deadline. A second call returns at once. A session that could not
+/// be finalized stays recoverable on disk.
 pub(crate) fn shutdown_bounded(service: &Arc<RecordingService>) {
-    if let Ok(mut state) = service.state.lock() {
-        state.shutting_down = true;
+    if !service.begin_shutdown() {
+        return;
     }
     let service = Arc::clone(service);
     let _ = tauri::async_runtime::block_on(async {
@@ -797,10 +888,18 @@ pub(crate) fn shutdown_bounded(service: &Arc<RecordingService>) {
 }
 
 impl RecordingService {
-    pub(crate) async fn shutdown(self: Arc<Self>) {
-        if let Ok(mut state) = self.state.lock() {
-            state.shutting_down = true;
+    /// Signals shutdown once: the first caller drives the drain, any later
+    /// caller returns at once.
+    fn begin_shutdown(&self) -> bool {
+        if self.shutdown_started.swap(true, Ordering::SeqCst) {
+            return false;
         }
+        self.shutdown.store(true, Ordering::SeqCst);
+        true
+    }
+
+    pub(crate) async fn shutdown(self: Arc<Self>) {
+        self.shutdown.store(true, Ordering::SeqCst);
         let worker = self.worker.lock().ok().and_then(|mut slot| slot.take());
         if let Some(worker) = worker {
             let _ = worker.await;
@@ -849,7 +948,7 @@ pub(crate) async fn recording_resume(
 #[specta::specta]
 pub(crate) async fn recording_stop(
     service: State<'_, Arc<RecordingService>>,
-) -> Result<String, RecordingError> {
+) -> Result<Option<String>, RecordingError> {
     service.stop().await
 }
 

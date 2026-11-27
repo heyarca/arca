@@ -9,19 +9,33 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use cap_std::fs::{DirBuilderExt, OpenOptionsExt};
 
-pub(crate) struct SessionDir {
+/// A session directory held open after verification. Capture and recovery
+/// write through its descriptors, never by re-walking an ambient path, so a
+/// parent renamed or substituted after validation cannot redirect them.
+pub struct SessionDir {
     pub(crate) path: PathBuf,
     pub(crate) parent: Dir,
     pub(crate) root: Dir,
 }
 
 impl SessionDir {
-    /// Opens the session child of `path`. Parent and child must be owned by
-    /// the current user, the child never follows a symlink, and an existing
-    /// directory is accepted when `create` is set, so a prepared session with
-    /// its manifest can be opened again. Symlinked components under the
-    /// trusted app data anchor are refused earlier, when the owner's sessions
-    /// directory is opened through `OwnerSessions`.
+    /// The session directory's full path, for reporting artifacts.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            path: self.path.clone(),
+            parent: self.parent.try_clone()?,
+            root: self.root.try_clone()?,
+        })
+    }
+
+    /// Exclusively creates the session child of `path`. Parent and child must
+    /// be owned by the current user and the child never follows a symlink; an
+    /// existing directory is refused. Prepared sessions are opened through
+    /// `OwnerSessions::open_prepared` instead.
     pub(crate) fn open(path: &Path, create: bool) -> io::Result<Self> {
         let name = path
             .file_name()
@@ -32,11 +46,7 @@ impl SessionDir {
             .unwrap_or_else(|| Path::new("."));
         let parent = open_trusted(parent)?;
         if create {
-            match create_dir(&parent, Path::new(name)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
+            create_dir(&parent, Path::new(name))?;
         }
         let root = open_dir(&parent, Path::new(name))?;
         Ok(Self {
@@ -44,6 +54,10 @@ impl SessionDir {
             parent,
             root,
         })
+    }
+
+    pub(crate) fn from_parts(path: PathBuf, parent: Dir, root: Dir) -> Self {
+        Self { path, parent, root }
     }
 }
 

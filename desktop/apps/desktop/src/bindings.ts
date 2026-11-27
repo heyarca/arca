@@ -36,7 +36,7 @@ export const commands = {
 	recordingStart: (includeSystemAudio: boolean, options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_start", { includeSystemAudio }, options)),
 	recordingPause: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_pause", undefined, options)),
 	recordingResume: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_resume", undefined, options)),
-	recordingStop: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
+	recordingStop: (options?: InvokeOptions) => typedError<string | null, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
 	recordingRecover: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_recover", undefined, options)),
 };
 
@@ -300,6 +300,7 @@ export type RecordingStateChanged_Deserialize = {
 	elapsedMs: number,
 	sessionId?: string | null,
 	recoverable: boolean,
+	generation: number,
 };
 
 export type RecordingStateChanged_Serialize = {
@@ -307,6 +308,7 @@ export type RecordingStateChanged_Serialize = {
 	elapsedMs: number,
 	sessionId: string | null,
 	recoverable: boolean,
+	generation: number,
 };
 
 export type RecordingStatus = RecordingStatus_Serialize | RecordingStatus_Deserialize;
@@ -316,6 +318,11 @@ export type RecordingStatus_Deserialize = {
 	elapsedMs: number,
 	sessionId?: string | null,
 	recoverable: boolean,
+	/**
+	 *  The owner generation this state was produced under; 0 while unlinked.
+	 *  A reply older than the current generation is stale.
+	 */
+	generation: number,
 };
 
 export type RecordingStatus_Serialize = {
@@ -323,6 +330,11 @@ export type RecordingStatus_Serialize = {
 	elapsedMs: number,
 	sessionId: string | null,
 	recoverable: boolean,
+	/**
+	 *  The owner generation this state was produced under; 0 while unlinked.
+	 *  A reply older than the current generation is stale.
+	 */
+	generation: number,
 };
 
 export type RelayConnection = {

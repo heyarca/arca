@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Composer } from "../../components/Composer";
 import { Icon } from "../../components/Icon";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
-import { asErrorBody, isTerminal, mergeEvents, newIdempotencyKey } from "../../data/harness";
+import { approvalRank, asErrorBody, isTerminal, mergeEvents, newIdempotencyKey } from "../../data/harness";
 import type {
   ApprovalDecision, ApprovalState, ApprovalSummary, DiffFile, ErrorBody, EventsPage, HarnessData,
-  RunEvent, RunSummary, StepStatus, WorkflowStep,
+  LiveRun, RunEvent, RunSummary, StepStatus, WorkflowStep,
 } from "../../data/harness";
 import type { StringKey } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
@@ -18,19 +18,126 @@ import { errorKey, runStateKey } from "../../components/runs/labels";
 
 type Desktop = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
 
+// One reducer owns the whole run view. Its rules: events from the current
+// epoch always merge by sequence with dedupe; a snapshot older than the
+// applied sequence only contributes its events and never lowers the watermark;
+// replies only move the run forward; a pending approval decision belongs to
+// its request id and only that id's reply settles it.
+type RunViewState = {
+  run: LiveRun | null;
+  events: RunEvent[];
+  sequence: number;
+  error: ErrorBody | null;
+  notice: StringKey | null;
+  approvalNotice: StringKey | null;
+  pending: { decision: ApprovalDecision; requestId: string } | null;
+  outcomes: Record<string, ApprovalState>;
+};
+
+type RunViewAction =
+  | { type: "snapshot"; page: Extract<EventsPage, { type: "snapshot" }> }
+  | { type: "events"; page: Extract<EventsPage, { type: "events" }> }
+  | { type: "retire"; cause: ErrorBody }
+  | { type: "retry" }
+  | { type: "runReply"; summary: RunSummary }
+  | { type: "actionReply"; summary: RunSummary }
+  | { type: "notice"; notice: StringKey | null }
+  | { type: "decisionPending"; decision: ApprovalDecision; requestId: string }
+  | { type: "decisionCompleted"; requestId: string; updated: ApprovalSummary }
+  | { type: "decisionFailed"; requestId: string; notice: StringKey };
+
+function emptyRunView(): RunViewState {
+  return { run: null, events: [], sequence: 0, error: null, outcomes: {}, notice: null, approvalNotice: null, pending: null };
+}
+
+// Any source may only move an approval to a higher lifecycle rank; it never
+// lowers or moves sideways between final states (pending 0, approved 1,
+// executing 2, final 3).
+function advanceOutcome(state: RunViewState, approvalId: string, nextState: ApprovalState): RunViewState {
+  const current = state.outcomes[approvalId];
+  if (current !== undefined && approvalRank(nextState) <= approvalRank(current)) return state;
+  return { ...state, outcomes: { ...state.outcomes, [approvalId]: nextState } };
+}
+
+function sequencedOutcomes(state: RunViewState, incoming: RunEvent[]): RunViewState {
+  let next = state;
+  for (const event of incoming) {
+    if (event.kind.type === "approvalResolved") next = advanceOutcome(next, event.kind.approvalId, event.kind.state);
+  }
+  return next;
+}
+
+function applyEvents(state: RunViewState): RunViewState {
+  let { sequence, run } = state;
+  for (const event of state.events) {
+    if (event.sequence <= sequence) continue;
+    if (event.sequence > sequence + 1) break;
+    if (event.kind.type === "stateChanged" && run !== null) run = { ...run, state: event.kind.to };
+    sequence = event.sequence;
+  }
+  return { ...state, sequence, run };
+}
+
+function runViewReducer(state: RunViewState, action: RunViewAction): RunViewState {
+  switch (action.type) {
+    case "snapshot": {
+      if (action.page.run.lastEventSequence < state.sequence) {
+        return sequencedOutcomes({ ...state, events: mergeEvents(state.events, action.page.events) }, action.page.events);
+      }
+      return sequencedOutcomes(applyEvents({
+        ...state,
+        events: action.page.events,
+        run: { summary: action.page.run, state: action.page.run.state },
+        sequence: action.page.run.lastEventSequence,
+        error: null,
+      }), action.page.events);
+    }
+    case "events":
+      return sequencedOutcomes(applyEvents({ ...state, events: mergeEvents(state.events, action.page.events) }), action.page.events);
+    case "retire":
+      return { ...emptyRunView(), error: action.cause };
+    case "retry":
+      return { ...emptyRunView(), error: state.error };
+    case "runReply": {
+      if (action.summary.lastEventSequence < state.sequence) {
+        return { ...state, error: null };
+      }
+      return {
+        ...state,
+        error: null,
+        sequence: Math.max(state.sequence, action.summary.lastEventSequence),
+        run: { summary: action.summary, state: action.summary.state },
+      };
+    }
+    case "actionReply": {
+      if (state.run === null || action.summary.lastEventSequence < state.sequence) return state;
+      return {
+        ...state,
+        sequence: Math.max(state.sequence, action.summary.lastEventSequence),
+        run: { summary: action.summary, state: action.summary.state },
+      };
+    }
+    case "notice":
+      return { ...state, notice: action.notice };
+    case "decisionPending":
+      return { ...state, pending: { decision: action.decision, requestId: action.requestId }, approvalNotice: null };
+    case "decisionCompleted": {
+      if (state.pending?.requestId !== action.requestId) return state;
+      return { ...advanceOutcome(state, action.updated.approvalId, action.updated.state), pending: null };
+    }
+    case "decisionFailed":
+      if (state.pending?.requestId !== action.requestId) return state;
+      return { ...state, pending: null, approvalNotice: action.notice };
+  }
+}
+
 export function RunDetail({ data, desktop, runId, onBack }: {
   data: HarnessData; desktop: Desktop; runId: string; onBack: () => void;
 }) {
   const { t } = useLanguage();
-  const [summary, setSummary] = useState<RunSummary | null>(null);
-  const [events, setEvents] = useState<RunEvent[]>([]);
-  const [error, setError] = useState<ErrorBody | null>(null);
-  const [streamError, setStreamError] = useState<ErrorBody | null>(null);
-  const [notice, setNotice] = useState<StringKey | null>(null);
-  const [approvalNotice, setApprovalNotice] = useState<StringKey | null>(null);
-  const [approvalOverride, setApprovalOverride] = useState<ApprovalSummary | null>(null);
-  const [pendingDecision, setPendingDecision] = useState<ApprovalDecision | null>(null);
+  const [view, dispatch] = useReducer(runViewReducer, null, emptyRunView);
   const [attempt, setAttempt] = useState(0);
+  const epoch = useRef(0);
   const keys = useRef(new Map<string, string>());
   const keyFor = (action: string) => {
     const existing = keys.current.get(action);
@@ -43,22 +150,33 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   useEffect(() => {
     let current = true;
     let unsubscribe: (() => void) | null = null;
+    const atIssue = epoch.current;
+    const stale = () => !current || atIssue !== epoch.current;
+    // A fatal denial retires the whole live view, detaches the stream and
+    // starts a new view epoch; replies issued earlier are dropped.
+    const retire = (cause: ErrorBody) => {
+      if (stale()) return;
+      epoch.current += 1;
+      unsubscribe?.();
+      unsubscribe = null;
+      dispatch({ type: "retire", cause });
+    };
     const onItem = (page: EventsPage) => {
-      if (!current) return;
-      if (page.type === "snapshot") {
-        setSummary(page.run);
-        setEvents(page.events);
-      } else if (page.type === "error") {
-        setStreamError({ code: page.code, message: "" });
-      } else {
-        setEvents((existing) => mergeEvents(existing, page.events));
-      }
+      if (stale()) return;
+      if (page.type === "error") retire({ code: page.code, message: "" });
+      else dispatch(page.type === "snapshot" ? { type: "snapshot", page } : { type: "events", page });
     };
     void data.subscribe(runId, null, onItem).then((off) => {
-      if (!current) off();
-      else unsubscribe = off;
-    }, (cause) => { if (current) setError(asErrorBody(cause)); });
-    void data.getRun(runId).then((run) => { if (current) setSummary(run); }, (cause) => { if (current) setError(asErrorBody(cause)); });
+      if (stale()) {
+        off();
+        return;
+      }
+      unsubscribe = off;
+    }, (cause) => retire(asErrorBody(cause)));
+    void data.getRun(runId).then((reply) => {
+      if (stale()) return;
+      dispatch({ type: "runReply", summary: reply });
+    }, (cause) => retire(asErrorBody(cause)));
     return () => {
       current = false;
       unsubscribe?.();
@@ -71,7 +189,7 @@ export function RunDetail({ data, desktop, runId, onBack }: {
     let approval: ApprovalSummary | null = null;
     let title: string | null = null;
     const resolutions = new Map<string, ApprovalState>();
-    for (const event of events) {
+    for (const event of view.events) {
       const kind = event.kind;
       switch (kind.type) {
         case "workflowStep": steps.set(kind.step, kind.status); break;
@@ -87,87 +205,91 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       if (resolved !== undefined) approval = { ...approval, state: resolved };
     }
     return { steps, files, approval, title };
-  }, [events]);
-  const approval = derived.approval && approvalOverride?.approvalId === derived.approval.approvalId
-    ? approvalOverride
-    : derived.approval;
+  }, [view.events]);
+  const approval = useMemo(() => {
+    if (!derived.approval) return null;
+    const outcome = view.outcomes[derived.approval.approvalId];
+    if (outcome !== undefined && approvalRank(outcome) > approvalRank(derived.approval.state)) {
+      return { ...derived.approval, state: outcome };
+    }
+    return derived.approval;
+  }, [derived.approval, view.outcomes]);
 
   async function respond(decision: ApprovalDecision) {
-    if (!approval || pendingDecision !== null) return;
-    setPendingDecision(decision);
-    setApprovalNotice(null);
+    if (!approval || view.pending !== null) return;
+    const atIssue = epoch.current;
+    const requestId = newIdempotencyKey();
+    dispatch({ type: "decisionPending", decision, requestId });
     try {
       const updated = await data.respondApproval(approval.approvalId, {
         decision,
         idempotencyKey: keyFor(`approval:${approval.approvalId}:${decision}`),
       });
-      setApprovalOverride(updated);
+      if (atIssue !== epoch.current) return;
+      dispatch({ type: "decisionCompleted", requestId, updated });
     } catch (cause) {
-      setApprovalNotice(errorKey(asErrorBody(cause).code));
-    } finally {
-      setPendingDecision(null);
+      if (atIssue !== epoch.current) return;
+      dispatch({ type: "decisionFailed", requestId, notice: errorKey(asErrorBody(cause).code) });
     }
   }
 
   async function stop() {
-    if (!summary || isTerminal(summary.state)) return;
-    setNotice(null);
+    if (!view.run || isTerminal(view.run.state)) return;
+    const atIssue = epoch.current;
+    dispatch({ type: "notice", notice: null });
     try {
-      setSummary(await data.stopRun(runId, { idempotencyKey: keyFor(`stop:${runId}`) }));
+      const updated = await data.stopRun(runId, { idempotencyKey: keyFor(`stop:${runId}`) });
+      if (atIssue !== epoch.current) return;
+      dispatch({ type: "actionReply", summary: updated });
     } catch (cause) {
-      setNotice(errorKey(asErrorBody(cause).code));
+      if (atIssue !== epoch.current) return;
+      dispatch({ type: "notice", notice: errorKey(asErrorBody(cause).code) });
     }
   }
 
   async function send(text: string) {
-    setNotice(null);
+    const atIssue = epoch.current;
+    dispatch({ type: "notice", notice: null });
     try {
-      setSummary(await data.postMessage(runId, { text, idempotencyKey: newIdempotencyKey() }));
+      const updated = await data.postMessage(runId, { text, idempotencyKey: newIdempotencyKey() });
+      if (atIssue !== epoch.current) return;
+      dispatch({ type: "actionReply", summary: updated });
     } catch (cause) {
-      setNotice(errorKey(asErrorBody(cause).code));
+      if (atIssue !== epoch.current) return;
+      dispatch({ type: "notice", notice: errorKey(asErrorBody(cause).code) });
     }
   }
 
-  if (streamError) {
-    // A fatal stream failure retires the stale live view; retry rebuilds it from scratch.
+  if (view.error && view.run === null && view.events.length === 0) {
     return (
       <article className="run-detail">
         <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
-        <StatusPanel title={t(errorKey(streamError.code))} icon="check">
+        <StatusPanel title={t(errorKey(view.error.code))} icon="check">
           <button type="button" className="button" onClick={() => {
-            setStreamError(null);
+            epoch.current += 1;
+            dispatch({ type: "retry" });
             setAttempt((value) => value + 1);
           }}>{t("tryAgain")}</button>
         </StatusPanel>
       </article>
     );
   }
-  if (error && summary === null && events.length === 0) {
-    return (
-      <article className="run-detail">
-        <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
-        <StatusPanel title={t(errorKey(error.code))} icon="check">
-          <button type="button" className="button" onClick={() => setAttempt((value) => value + 1)}>{t("tryAgain")}</button>
-        </StatusPanel>
-      </article>
-    );
-  }
-  const terminal = summary !== null && isTerminal(summary.state);
+  const terminal = view.run !== null && isTerminal(view.run.state);
   return (
     <article className="run-detail">
       <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
       <header className="run-header">
         <div className="run-title">
           <h2>{derived.title ?? t("untitledRun")}</h2>
-          {summary && <span className="badge state-badge" data-state={summary.state}>{t(runStateKey[summary.state])}</span>}
+          {view.run && <span className="badge state-badge" data-state={view.run.state}>{t(runStateKey[view.run.state])}</span>}
         </div>
-        {summary && !terminal && <button type="button" className="button" onClick={stop}>{t("stopRun")}</button>}
+        {view.run && !terminal && <button type="button" className="button" onClick={stop}>{t("stopRun")}</button>}
       </header>
-      {notice && <p className="run-notice" role="alert">{t(notice)}</p>}
+      {view.notice && <p className="run-notice" role="alert">{t(view.notice)}</p>}
       <WorkflowGraph steps={derived.steps} />
-      <RunTimeline events={events} desktop={desktop} />
+      <RunTimeline events={view.events} desktop={desktop} />
       {derived.files && <DiffViewer files={derived.files} />}
-      {approval && <ApprovalCard approval={approval} onDecide={respond} pendingDecision={pendingDecision} notice={approvalNotice} />}
+      {approval && <ApprovalCard approval={approval} onDecide={respond} pendingDecision={view.pending?.decision ?? null} notice={view.approvalNotice} />}
       <fieldset className="composer-locked" disabled={terminal}>
         <Composer onSend={send} />
       </fieldset>

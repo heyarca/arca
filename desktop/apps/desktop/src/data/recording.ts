@@ -12,7 +12,7 @@ export interface RecordingData {
   start(includeSystemAudio: boolean): Promise<RecordingStatus>;
   pause(): Promise<RecordingStatus>;
   resume(): Promise<RecordingStatus>;
-  stop(): Promise<string>;
+  stop(): Promise<string | null>;
   recover(): Promise<string>;
   subscribe(onChange: (state: RecordingStatus) => void): Promise<() => void>;
 }
@@ -48,7 +48,7 @@ export function recordingIssue(error: unknown): StringKey | null {
 }
 
 export function useRecording(data: RecordingData = recordingData) {
-  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false });
+  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 });
   const [issue, setIssue] = useState<StringKey | null>(null);
   const [busy, setBusy] = useState(false);
   const command = useRef(0);

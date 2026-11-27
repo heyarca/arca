@@ -85,7 +85,10 @@ fn seed_session(app_data: &Path, owner: &str, session_id: &str) -> PathBuf {
 /// Seeds a crashed session that really holds audio, without a completion marker.
 fn seed_crashed_audio(app_data: &Path, owner: &str, session_id: &str) {
     use arca_audio::Recording as AudioRecording;
-    let directory = seed_session(app_data, owner, session_id);
+    let directory = arca_audio::OwnerSessions::open(app_data, owner)
+        .unwrap()
+        .create(session_id)
+        .unwrap();
     let mut recording = AudioRecording::new(
         Box::new(FixtureSource::new([packets(32)])),
         None,
@@ -246,6 +249,47 @@ fn drain_events(
     received
 }
 
+fn service_with_gate(
+    app_data: &Path,
+    factories: SourceFactories,
+    gate: OwnerGate,
+) -> (
+    Arc<RecordingService>,
+    mpsc::UnboundedReceiver<RecordingStateChanged>,
+) {
+    let (events, receiver) = mpsc::unbounded_channel();
+    (
+        Arc::new(RecordingService::new(
+            app_data.to_path_buf(),
+            factories,
+            gate,
+            events,
+        )),
+        receiver,
+    )
+}
+
+/// A gate that answers `first` for the first `flip_at` reads and `then`
+/// afterwards, so tests can flip the account between two internal reads.
+fn flipping_gate(first: OwnerLease, then: OwnerLease, flip_at: usize) -> OwnerGate {
+    let calls = Arc::new(AtomicUsize::new(0));
+    Arc::new(move || {
+        let n = calls.fetch_add(1, Ordering::SeqCst);
+        Some(if n < flip_at {
+            first.clone()
+        } else {
+            then.clone()
+        })
+    })
+}
+
+fn lease(owner: &str, generation: u64) -> OwnerLease {
+    OwnerLease {
+        owner: owner.to_owned(),
+        generation,
+    }
+}
+
 /// Waits until a spawned start has reserved its session.
 async fn until_starting(service: &RecordingService) {
     for _ in 0..200 {
@@ -340,8 +384,12 @@ async fn stop_returns_the_session_and_writes_the_finished_marker() {
     clock.advance(Duration::from_millis(100));
     service.poll_tick().await;
 
-    let session = service.stop().await.unwrap();
-    assert_eq!(session, started.session_id.unwrap());
+    let session = service
+        .stop()
+        .await
+        .unwrap()
+        .expect("The linked owner sees the finished session id");
+    assert_eq!(Some(&session), started.session_id.as_ref());
     let directory = sessions_dir(root.path()).join(&session);
     assert!(directory.join("finished").is_file());
     let status = service.status();
@@ -477,16 +525,29 @@ async fn recover_finalizes_a_crashed_session() {
 
     let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
     let (recovery, mut events) = service(root.path(), factories, &gate);
+    recovery.poll_tick().await;
     assert!(recovery.status().recoverable);
     assert_eq!(recovery.recover().await.unwrap(), session);
     assert!(directory.join("finished").is_file());
+    recovery.poll_tick().await;
     let status = recovery.status();
     assert_eq!(status.phase, RecordingPhase::Finished);
     assert_eq!(status.session_id.as_deref(), Some(session.as_str()));
     assert_eq!(status.elapsed_ms, 3_200);
+    assert_eq!(status.generation, 11);
     assert!(!status.recoverable);
     assert!(recovery.recover().await.unwrap_err() == RecordingError::NothingToRecover);
-    assert_eq!(drain_events(&mut events), Vec::new());
+    // Availability is published as events: offered before the recovery, and
+    // cleared after it, without a scan per tick.
+    let published = drain_events(&mut events);
+    assert_eq!(
+        published
+            .iter()
+            .map(|event| event.recoverable)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert!(published.iter().all(|event| event.generation == 11));
 }
 
 #[tokio::test]
@@ -590,6 +651,7 @@ async fn unrelated_files_in_a_candidate_directory_survive_recovery() {
     let gate = GateCell::default();
     gate.link(OWNER);
     let (service, _events) = service(root.path(), factories, &gate);
+    service.poll_tick().await;
     assert!(service.status().recoverable);
     let outcome = service.recover().await;
     assert!(
@@ -606,6 +668,7 @@ async fn unrelated_files_in_a_candidate_directory_survive_recovery() {
     );
     // The failed candidate is hidden for the rest of this app run; the audio
     // candidate of the remaining tests stays reachable behind it.
+    service.poll_tick().await;
     assert!(!service.status().recoverable);
 }
 
@@ -736,6 +799,7 @@ async fn a_second_owner_sees_none_of_the_first_owners_sessions() {
     let again_gate = GateCell::default();
     again_gate.link(OWNER);
     let (again, _events) = service(root.path(), factories, &again_gate);
+    again.poll_tick().await;
     assert!(again.status().recoverable);
     assert_eq!(
         again.recover().await.unwrap(),
@@ -809,7 +873,8 @@ async fn recovery_picks_one_candidate_per_action() {
     let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
     let gate = GateCell::default();
     gate.link(OWNER);
-    let (service, _events) = service(root.path(), factories, &gate);
+    let (service, mut events) = service(root.path(), factories, &gate);
+    service.poll_tick().await;
     assert!(service.status().recoverable);
 
     let first = service.recover().await.unwrap();
@@ -822,7 +887,16 @@ async fn recovery_picks_one_candidate_per_action() {
             .join("finished")
             .is_file()
     );
-    assert!(service.status().recoverable, "the second candidate remains");
+    // The refreshed availability reaches the UI as an event, without scanning
+    // on every tick and without remounting.
+    service.poll_tick().await;
+    let refreshed = drain_events(&mut events).last().cloned();
+    assert!(
+        refreshed
+            .as_ref()
+            .is_some_and(|event| event.recoverable && event.generation == 11),
+        "availability stays published after the first recovery: {refreshed:?}"
+    );
 
     let second = service.recover().await.unwrap();
     assert_eq!(second, if expected_first == ID_1 { ID_2 } else { ID_1 });
@@ -831,6 +905,12 @@ async fn recovery_picks_one_candidate_per_action() {
             .join(second)
             .join("finished")
             .is_file()
+    );
+    service.poll_tick().await;
+    let drained = drain_events(&mut events);
+    assert!(
+        drained.last().is_some_and(|event| !event.recoverable),
+        "availability is cleared after the second recovery: {drained:?}"
     );
     assert!(!service.status().recoverable);
     assert!(service.recover().await.unwrap_err() == RecordingError::NothingToRecover);
@@ -865,6 +945,7 @@ async fn a_failed_recovery_keeps_the_remaining_audio() {
     let gate = GateCell::default();
     gate.link(OWNER);
     let (service, _events) = service(root.path(), factories, &gate);
+    service.poll_tick().await;
     assert_eq!(older_candidate(root.path(), ID_1, ID_2), ID_1);
 
     let failed = service.recover().await;
@@ -876,6 +957,7 @@ async fn a_failed_recovery_keeps_the_remaining_audio() {
         stuck.join("notes.txt").is_file(),
         "the stuck session survives"
     );
+    service.poll_tick().await;
     assert!(service.status().recoverable, "the audio candidate remains");
 
     // The failed candidate is skipped, so the audio still recovers.
@@ -955,4 +1037,228 @@ async fn a_start_is_refused_once_shutdown_begins() {
         "no new start after shutdown: {started:?}"
     );
     assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn a_signed_out_stop_returns_no_session_id() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+
+    gate.unlink();
+    let stopped = service.stop().await.unwrap();
+    assert_eq!(stopped, None, "a signed-out stop reports no session id");
+    assert_eq!(service.status().session_id, None);
+
+    gate.link(OWNER);
+    service.poll_tick().await;
+    assert!(service.status().session_id.is_some());
+}
+
+#[tokio::test]
+async fn an_account_change_during_the_fallback_refuses_the_retry() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    // The account changes the moment the tap factory runs, before the tap
+    // fails and the microphone-only retry re-authorizes.
+    let flipped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&flipped);
+    let gate: OwnerGate = Arc::new(move || {
+        if flag.load(Ordering::SeqCst) {
+            Some(lease(OTHER_OWNER, 12))
+        } else {
+            Some(lease(OWNER, 11))
+        }
+    });
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let flip = Arc::clone(&flipped);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        move || {
+            flip.store(true, Ordering::SeqCst);
+            Box::new(BrokenSystemAudio) as Box<dyn SystemAudioSource>
+        },
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service_with_gate(root.path(), factories, gate);
+    let started = service.start(true).await;
+    assert!(
+        matches!(started, Err(RecordingError::NotLinked)),
+        "the microphone-only retry must run under the original lease: {started:?}"
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        1,
+        "only the first attempt opened the microphone"
+    );
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+}
+
+#[tokio::test]
+async fn an_account_change_during_event_delivery_drops_stale_events() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(96)]);
+    let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 7);
+    let (service, mut events) = service_with_gate(root.path(), factories, gate);
+    let started = service.start(false).await.unwrap();
+    assert_eq!(
+        started.generation, 11,
+        "the start ran under the first lease"
+    );
+    let session = started.session_id.unwrap();
+
+    // The account changes between the two lease samples of this tick: the
+    // event computed under the stale lease is dropped, never delivered.
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert_eq!(
+        drain_events(&mut events),
+        Vec::new(),
+        "a stale event never reaches the webview"
+    );
+
+    // The next tick publishes the masked state under the new generation.
+    service.poll_tick().await;
+    let delivered = drain_events(&mut events);
+    assert_eq!(delivered.len(), 1, "exactly the fresh event is delivered");
+    let event = &delivered[0];
+    assert_eq!(event.generation, 12);
+    assert_eq!(event.session_id, None);
+    assert_eq!(event.phase, RecordingPhase::Recording);
+    // The delivered event is the fresh masked state, not the dropped one.
+    assert_eq!(event.elapsed_ms, 6_400);
+    drop(session);
+}
+
+#[tokio::test]
+async fn a_stale_recovery_reply_is_dropped() {
+    let root = tempdir().unwrap();
+    seed_crashed_audio(root.path(), OWNER, ID_1);
+    let flipped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&flipped);
+    let gate: OwnerGate = Arc::new(move || {
+        if flag.load(Ordering::SeqCst) {
+            Some(lease(OTHER_OWNER, 12))
+        } else {
+            Some(lease(OWNER, 11))
+        }
+    });
+    let flip = Arc::clone(&flipped);
+    let factories = factories(
+        move || {
+            flip.store(true, Ordering::SeqCst);
+            Box::new(FixtureSource::new([] as [Vec<SourceEvent>; 0]))
+        },
+        || Box::new(FixtureSource::new([] as [Vec<SourceEvent>; 0])),
+        &ManualClock::default(),
+        fixed_permission(true),
+    );
+    let (service, _events) = service_with_gate(root.path(), factories, gate);
+    service.poll_tick().await;
+    assert!(service.status().recoverable);
+
+    // Recovery flips the account while it runs; the reply is dropped.
+    let outcome = service.recover().await;
+    assert!(
+        matches!(outcome, Err(RecordingError::NotLinked)),
+        "a reply from a stale lease must be dropped: {outcome:?}"
+    );
+    assert_eq!(service.status().session_id, None);
+    assert!(!service.status().recoverable);
+    // The audio was still finalized, inside the original owner's directory.
+    assert!(
+        sessions_dir(root.path())
+            .join(ID_1)
+            .join("finished")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn shutdown_bounded_bounds_the_drain_with_a_held_capture_lock() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+
+    // The guard is deliberately held across the await: the bound must hold
+    // while the drain waits for the capture lock.
+    let held = service.state.lock().unwrap();
+    service.shutdown.store(true, Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    let outcome =
+        tokio::time::timeout(Duration::from_millis(200), Arc::clone(&service).shutdown()).await;
+    assert!(
+        outcome.is_err(),
+        "the drain waits for the held capture lock"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the drain stayed inside its bound: {:?}",
+        started.elapsed()
+    );
+    drop(held);
+    Arc::clone(&service).shutdown().await;
+    assert_eq!(service.status().phase, RecordingPhase::Finished);
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_pending_reservation_before_devices_open() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let hook = PermissionHook::default();
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        hook.check(),
+    );
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let starter = Arc::clone(&service);
+    let pending = tokio::spawn(async move { starter.start(false).await });
+    until_starting(&service).await;
+
+    Arc::clone(&service).shutdown().await;
+    hook.answer_with(Ok(()));
+    let started = pending.await.unwrap();
+    assert!(
+        matches!(started, Err(RecordingError::StartFailed)),
+        "shutdown cancels the reservation: {started:?}"
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no device may open");
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+}
+
+#[tokio::test]
+async fn a_second_shutdown_signal_returns_at_once() {
+    let root = tempdir().unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    assert!(
+        service.begin_shutdown(),
+        "the first signal drives the drain"
+    );
+    let started = std::time::Instant::now();
+    assert!(
+        !service.begin_shutdown(),
+        "the second signal returns at once"
+    );
+    assert!(started.elapsed() < Duration::from_millis(50));
 }
