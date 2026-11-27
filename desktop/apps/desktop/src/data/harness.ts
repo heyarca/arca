@@ -111,15 +111,9 @@ export function mergeEvents(existing: RunEvent[], incoming: RunEvent[]): RunEven
   return [...bySequence.values()].sort((first, second) => first.sequence - second.sequence);
 }
 
-// The run view model: the last authoritative summary plus state applied from
-// contiguous events at their sequence.
-export type LiveRun = { summary: RunSummary; state: RunState; sequence: number };
-
-// Applies a summary reply unless it is older than the applied view.
-export function newerSummary(run: LiveRun | null, reply: RunSummary): LiveRun {
-  if (run && reply.lastEventSequence < run.sequence) return run;
-  return { summary: reply, state: reply.state, sequence: reply.lastEventSequence };
-}
+// The run view model: the last accepted summary plus the state advanced by
+// events. The applied sequence lives once, in the view state, not here.
+export type LiveRun = { summary: RunSummary; state: RunState };
 
 export function errorBodyOf(error: unknown): ErrorBody | null {
   if (typeof error !== "object" || error === null) return null;
