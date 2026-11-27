@@ -65,6 +65,42 @@ fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Tracks in-flight background mutation tasks (approval claim/execute/finish and any
+/// other service-owned write). A task holds a guard from its spawn until its final
+/// transaction commits, independent of the caller's lifetime, so a host can drain them
+/// before handing the database to another owner.
+#[derive(Default)]
+struct MutationTracker {
+    open: std::sync::atomic::AtomicUsize,
+    done: tokio::sync::Notify,
+}
+
+impl MutationTracker {
+    fn begin(self: &std::sync::Arc<Self>) -> MutationTaskGuard {
+        self.open.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        MutationTaskGuard {
+            tracker: std::sync::Arc::clone(self),
+        }
+    }
+
+    fn finish(&self) {
+        self.open.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.done.notify_waiters();
+    }
+}
+
+/// Held by a spawned mutation task for its whole lifetime; dropping it releases the
+/// tracker slot.
+pub struct MutationTaskGuard {
+    tracker: std::sync::Arc<MutationTracker>,
+}
+
+impl Drop for MutationTaskGuard {
+    fn drop(&mut self) {
+        self.tracker.finish();
+    }
+}
+
 pub struct HarnessCore {
     store: Store,
     orchestrator: Arc<dyn OrchestratorPort>,
@@ -75,6 +111,8 @@ pub struct HarnessCore {
     delivery_notify: Notify,
     /// Set once by `open`; lets service-owned tasks (approval execution) hold the core.
     self_arc: std::sync::Mutex<std::sync::Weak<HarnessCore>>,
+    /// Tracks service-owned mutation tasks that outlive the HTTP caller.
+    mutation_tasks: std::sync::Arc<MutationTracker>,
 }
 
 impl HarnessCore {
@@ -96,12 +134,37 @@ impl HarnessCore {
             events_tx: broadcast::channel(1024).0,
             delivery_notify: Notify::new(),
             self_arc: std::sync::Mutex::new(std::sync::Weak::new()),
+            mutation_tasks: std::sync::Arc::new(MutationTracker::default()),
         });
         if let Ok(mut guard) = core.self_arc.lock() {
             *guard = Arc::downgrade(&core);
         }
         core.recover().await?;
         Ok(core)
+    }
+
+    /// Marks the start of a service-owned mutation task. The returned guard tracks the
+    /// task until it is dropped — the task must hold it across its final transaction,
+    /// even when the HTTP caller is gone.
+    pub fn begin_mutation_task(self: &Arc<Self>) -> MutationTaskGuard {
+        self.mutation_tasks.begin()
+    }
+
+    /// Resolves once no tracked mutation task remains: every spawned write has committed
+    /// its final transaction, so the database can safely change owners.
+    pub async fn wait_for_tasks(&self) {
+        loop {
+            let notified = self.mutation_tasks.done.notified();
+            if self
+                .mutation_tasks
+                .open
+                .load(std::sync::atomic::Ordering::SeqCst)
+                == 0
+            {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// Spawns the delivery worker: it drains the outbox in per-run order, retries pending
@@ -448,15 +511,23 @@ impl HarnessCore {
         let (_, now) = self.now_parts().await?;
         match update {
             OrchestratorUpdate::Started => {
-                self.transition(
-                    run_id,
-                    RunState::Queued,
-                    RunState::Running,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                let store_run_id = run_id.clone();
+                let outcome = self
+                    .store_call(move |store| {
+                        store.initial_turn_started(&store_run_id, Some(&source), &now)
+                    })
+                    .await?;
+                match outcome {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(
+                            "update refused; the run is held".into(),
+                        ));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
             OrchestratorUpdate::AgentMessage { text } => {
                 self.append(
@@ -723,36 +794,6 @@ impl HarnessCore {
         self.store_call(move |store| store.turns_for_user(&store_user, &store_run_id))
             .await?
             .ok_or(HarnessError::NotFound)
-    }
-
-    async fn transition(
-        &self,
-        run_id: &RunId,
-        expected: RunState,
-        next: RunState,
-        extra: Option<RunEventKind>,
-        source: Option<SourcePosition>,
-        now: String,
-    ) -> Result<(), HarnessError> {
-        let store_run_id = run_id.clone();
-        let outcome = self
-            .store_call(move |store| {
-                store.run_transition(&store_run_id, expected, next, extra, source.as_ref(), &now)
-            })
-            .await?;
-        match outcome {
-            RunOutcome::Applied(mutation) => self.broadcast(&mutation),
-            RunOutcome::Refused(mutation) => {
-                self.broadcast(&mutation);
-                return Err(HarnessError::Internal(format!(
-                    "update refused; the run is held ({:?})",
-                    mutation.run.state
-                )));
-            }
-            RunOutcome::Missing => return Err(HarnessError::NotFound),
-            RunOutcome::Duplicate => {}
-        }
-        Ok(())
     }
 
     async fn append(
@@ -1102,7 +1143,11 @@ impl HarnessService for HarnessCore {
         let task_hash = hash.clone();
         let task_resolution = resolution_command_id.clone();
         let (sender, receiver) = tokio::sync::oneshot::channel();
+        // The task owns its tracker guard: the mutation stays admitted until its final
+        // transaction commits, even if this caller (or the HTTP request) disappears.
+        let task_guard = core.begin_mutation_task();
         tokio::spawn(async move {
+            let _guard = task_guard;
             let outcome = core
                 .claim_and_apply(
                     task_user,
