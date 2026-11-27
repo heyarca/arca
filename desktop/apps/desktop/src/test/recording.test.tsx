@@ -136,6 +136,24 @@ it("offers an explicit recover action while a session is recoverable", async () 
   expect(screen.queryByRole("button", { name: labels.recordRecover })).toBeNull();
 });
 
+it("ignores payloads and seed reads from an older generation", async () => {
+  render(<RecordControl />);
+  // The newest generation fences delivery: a stale payload cannot rewind
+  // the visible state.
+  await act(async () => emit({ ...recording(3200), generation: 10 }));
+  expect(screen.getByRole("timer").textContent).toBe("0:03");
+  await act(async () => emit({ ...recording(), generation: 9 }));
+  expect(screen.getByRole("timer").textContent).toBe("0:03");
+  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
+  // A newer generation is adopted, and an older one after it is dropped.
+  await act(async () => emit({ ...idle, generation: 11 }));
+  expect(screen.getByRole("button", { name: labels.record })).toBeTruthy();
+  expect(screen.getByRole("timer").textContent).toBe("0:00");
+  await act(async () => emit({ ...recording(), generation: 10 }));
+  expect(screen.getByRole("button", { name: labels.record })).toBeTruthy();
+  expect(screen.getByRole("timer").textContent).toBe("0:00");
+});
+
 it("keeps the recover action for every session without remounting", async () => {
   render(<RecordControl />);
   await act(async () => emit({ ...idle, recoverable: true }));
