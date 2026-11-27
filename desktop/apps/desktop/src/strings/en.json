@@ -186,5 +186,8 @@
  "errInternal": "Something went wrong. Try again.",
  "errNotAvailable": "Runs are unavailable in this build.",
  "errUnsafeSocket": "The local Harness service is not safe to reach. Try again later.",
- "errIdentityMismatch": "The local Harness service belongs to a different account."
+ "errIdentityMismatch": "The local Harness service belongs to a different account.",
+ "countUnknown": "unknown",
+ "renamePath": "{old} → {new}",
+ "patchUnavailable": "Patch not available."
 }
