@@ -478,7 +478,7 @@ impl T3Orchestrator {
                             None => {
                                 break;
                             }
-                            Some(Err(error)) => {
+                            Some(Err(_)) => {
                                 transport_failed = true;
                                 break;
                             }

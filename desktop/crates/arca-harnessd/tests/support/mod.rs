@@ -173,7 +173,11 @@ pub fn launch_result(thread_id: &str, worktree_path: &std::path::Path) -> Value 
     serde_json::json!({
         "threadId": thread_id,
         "projection": {
-            "thread": {"id": thread_id, "worktreePath": worktree_path},
+            "thread": {
+                "id": thread_id,
+                "projectId": "t3-project-1",
+                "worktreePath": worktree_path,
+            },
             "runs": []
         },
         "resumed": false,

@@ -17,9 +17,9 @@ use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePos
 use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
-    CreateRunRequest, DEFAULT_SOCKET_PATH,
-    EventsPage, HarnessError, HarnessService, IdempotencyKey, ProjectId, RunEvent, RunEventKind,
-    RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
+    CreateRunRequest, DEFAULT_SOCKET_PATH, EventsPage, HarnessError, HarnessService,
+    IdempotencyKey, ProjectId, RunEvent, RunEventKind, RunId, RunState, RunSummary,
+    ServiceIdentity, ThreadId, UserId,
 };
 use arca_harnessd::Error;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
@@ -587,9 +587,15 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     )
     .await
     .unwrap();
-    core.apply_update(&run_id, position(3), OrchestratorUpdate::Completed { backend_turn_id: None })
-        .await
-        .unwrap();
+    core.apply_update(
+        &run_id,
+        position(3),
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await
+    .unwrap();
     let watermark = core.source_watermark(&run_id).await.unwrap();
     assert_eq!(watermark, Some(position(3)));
 
@@ -668,7 +674,16 @@ async fn wait_for_state(client: &HarnessClient, run_id: &RunId, target: RunState
         last = Some(run.state);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("the run did not reach {target:?} through the delivery worker; last state was {last:?}");
+    let mut detail = String::new();
+    let items = collect_stream_items(client.clone(), run_id.clone(), None).await;
+    for item in items {
+        if let StreamItem::Event(event) = item {
+            detail.push_str(&format!("\n  {}: {:?}", event.sequence, event.kind));
+        }
+    }
+    panic!(
+        "the run did not reach {target:?} through the delivery worker; last state was {last:?}; events:{detail}"
+    );
 }
 
 /// Collects every item of one events stream; the stream ends only on the final `end`
@@ -1882,7 +1897,10 @@ async fn core_with_pending_approval(
     )
     .await
     .unwrap();
-    let page = core.events_after(&user, &summary.run_id, None).await.unwrap();
+    let page = core
+        .events_after(&user, &summary.run_id, None)
+        .await
+        .unwrap();
     let events = match page {
         EventsPage::Events { events } => events,
         EventsPage::Snapshot { events, .. } => events,
@@ -1919,8 +1937,7 @@ async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock()
         entered: entered_tx,
         release: release.clone(),
     });
-    let (core, run_id, approval_id) =
-        core_with_pending_approval(&db_path, &repo, executor).await;
+    let (core, run_id, approval_id) = core_with_pending_approval(&db_path, &repo, executor).await;
 
     prepare_socket_path(&config.socket_path).unwrap();
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
