@@ -218,9 +218,11 @@ where
     fenced_session(guard, admission, connection.client, call).await
 }
 
-/// Runs one operation under the owner fence and the admission lock. The read side is held
-/// from the final fence check through the request, so once sign-out begins (write side) no
-/// further request is written; a mutation the service already received is not undone.
+/// Runs one operation under the owner fence and the admission lock. The session handshake
+/// completes outside the lock; the read side is taken right before the final fence check
+/// and held through the request, so once sign-out begins (write side) no further request is
+/// written; a mutation the service already received is not undone. The session API couples
+/// sending and awaiting the reply, so the read side also spans the reply wait.
 async fn fenced_session<T, F>(
     guard: OwnerGuard,
     admission: Arc<tokio::sync::RwLock<()>>,
@@ -230,11 +232,11 @@ async fn fenced_session<T, F>(
 where
     F: std::future::Future<Output = Result<T, HarnessCommandError>>,
 {
-    let _admitted = admission.read().await;
     if !guard.current() {
         return Err(HarnessCommandError::HarnessNotLinked);
     }
     let session = client.connect().await?;
+    let _admitted = admission.read().await;
     if !guard.current() {
         return Err(HarnessCommandError::HarnessNotLinked);
     }
@@ -393,11 +395,23 @@ async fn respond_approval(
     Ok(session.respond_approval(&approval_id, request).await?)
 }
 
-/// Probes reachability through the run list. Staleness is decided only after the probe
-/// settles, from the fence as it stands then.
-async fn status_probe(guard: OwnerGuard, client: HarnessClient) -> HarnessStatus {
+/// Probes reachability through the run list. The handshake completes outside the
+/// admission lock; the read side is taken before the run list, a generation change during
+/// the handshake drops the former owner's run list, and staleness is decided only after
+/// the probe settles.
+async fn status_probe(
+    guard: OwnerGuard,
+    admission: Arc<tokio::sync::RwLock<()>>,
+    client: HarnessClient,
+) -> HarnessStatus {
+    // The handshake completes outside the admission lock; the read side is taken only
+    // once the connection is verified.
     let probed = async {
         let session = client.connect().await?;
+        let _admitted = admission.read().await;
+        if !guard.current() {
+            return Err(HarnessCommandError::HarnessNotLinked);
+        }
         session
             .list_runs()
             .await
@@ -430,7 +444,8 @@ pub(crate) async fn harness_status(app: AppHandle) -> Result<HarnessStatus, Harn
     let socket = bridge(&app)?.socket.clone();
     let guard = owner_guard(&app)?;
     let (connection, _) = resolved_with(&socket, &app)?;
-    Ok(status_probe(guard, connection.client).await)
+    let admission = bridge(&app)?.admission.clone();
+    Ok(status_probe(guard, admission, connection.client).await)
 }
 
 #[tauri::command]
