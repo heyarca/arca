@@ -167,7 +167,8 @@ pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> DeliveryWorker {
 /// Stops delivery in order inside one deadline: the producers first (the outbox drains
 /// and the delivery worker finishes its current pass - an in-flight RPC and its receipt
 /// transaction always commit - and is joined), then the adapter followers. The worker is
-/// never aborted mid-RPC; if the deadline passes or the followers cannot confirm they
+/// never aborted mid-RPC, and core-spawned mutation tasks are waited out to their final
+/// commit; if the deadline passes or the followers cannot confirm they
 /// stopped, [`Error::ShutdownDeadlineExceeded`] is returned: the caller must exit the
 /// process without releasing the database lock (the kernel drops the flock only after
 /// every thread is gone), and the claim recovers by lease on the next start, where the
@@ -188,6 +189,10 @@ pub async fn stop_delivery(
             gate.close();
             gate.wait_quiet().await;
         }
+        // Mutations detached from their HTTP callers (approval claims and executions)
+        // keep a core-tracked slot until their final commit; none of them may survive
+        // the lock hand-over.
+        core.wait_for_tasks().await;
         core.wait_for_outbox().await?;
         handle.await.map_err(|error| {
             Error::Core(HarnessError::Internal(format!(
