@@ -7756,3 +7756,164 @@ async fn ctx_hold(core: &Arc<HarnessCore>, run_id: &RunId) {
         .await
         .unwrap();
 }
+
+// ---- Re-review 9 probe regressions -------------------------------------------------
+
+/// Probe: a LIVE Completed delta during AwaitingApproval is accepted — the turn's finish
+/// is recorded and the source position consumed; the approval barrier keeps the run
+/// non-terminal, and resolving the approval seals by the recorded finish.
+#[tokio::test]
+async fn live_delta_completion_during_awaiting_approval_is_recorded() {
+    let ctx = setup().await;
+    let approval = pending_approval(&ctx, "rr9").await;
+    let run_id = approval.run_id.clone();
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::AwaitingApproval);
+    // Bind the initial turn and finish it by a LIVE Completed delta.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-rr9".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-rr9".into()),
+        },
+    )
+    .await;
+    // The finish is recorded; the approval barrier keeps the run waiting.
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert_eq!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-rr9")
+            .unwrap()
+            .outcome
+            .as_deref(),
+        Some("succeeded")
+    );
+    let watermark = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
+    assert_eq!(watermark.sequence, 4);
+    // Rejecting the approval resolves it and seals by the recorded finish.
+    ctx.core
+        .respond_approval(&user_a(), &approval.approval_id, reject_request("rr9"))
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe: a LIVE Failed delta during AwaitingApproval is accepted the same way — the
+/// failure is recorded, a later same-position replay neither loses nor repeats it, and
+/// resolving the approval seals the run Failed.
+#[tokio::test]
+async fn live_delta_failure_during_awaiting_approval_is_recorded() {
+    let ctx = setup().await;
+    let approval = pending_approval(&ctx, "rr9f").await;
+    let run_id = approval.run_id.clone();
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::AwaitingApproval);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-rr9f".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Failed {
+            code: "initialExploded".into(),
+            message: "the initial turn failed".into(),
+            backend_turn_id: Some("bt-rr9f".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    assert_eq!(
+        turns
+            .iter()
+            .find(|turn| turn.backend_turn_id == "bt-rr9f")
+            .unwrap()
+            .outcome
+            .as_deref(),
+        Some("failed")
+    );
+    // Rejecting the approval resolves it and seals the run Failed.
+    ctx.core
+        .respond_approval(&user_a(), &approval.approval_id, reject_request("rr9f"))
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Failed);
+    // A later replay of the SAME position after the run sealed is quarantined by the
+    // sealed fence: the outcome neither changes nor duplicates.
+    let events_before = reopened_events_count(&ctx.core, &run_id).await;
+    let replay_error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Failed {
+            code: "initialExploded".into(),
+            message: "the initial turn failed".into(),
+            backend_turn_id: Some("bt-rr9f".into()),
+        },
+    )
+    .await;
+    assert!(matches!(
+        replay_error,
+        HarnessError::InvalidTransition { .. }
+    ));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Failed);
+    let events_after = reopened_events_count(&ctx.core, &run_id).await;
+    assert_eq!(events_after, events_before);
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let outcomes: Vec<&str> = turns
+        .iter()
+        .filter_map(|turn| turn.outcome.as_deref())
+        .collect();
+    assert_eq!(outcomes, vec!["failed"]);
+}
