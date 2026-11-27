@@ -18,11 +18,12 @@ it("subscribes before reading the snapshot and reacts to native polling without 
   const stop = vi.fn();
   const order: string[] = [];
   const checkSignIn = vi.fn(fixtureData().checkSignIn);
-  const app = render(<App data={fixtureData({
+  const data = fixtureData({
     signInState: async () => { order.push("read"); return currentSnapshot; },
     subscribeSignIn: async (callback) => { order.push("subscribe"); invalidate = callback; return stop; },
     checkSignIn,
-  })} />);
+  });
+  const app = render(<App data={data} />);
   openAccount();
   await screen.findByText(labels.signInWaiting);
   expect(order).toEqual(["subscribe", "read"]);
@@ -96,7 +97,9 @@ it("rejects an old account event and an old snapshot even at the same relay gene
   const olderSnapshot = { ...linked, revision: 7 };
   let notify!: (value: SignInSnapshot) => void;
   const read = vi.fn(async () => olderSnapshot);
-  render(<App data={fixtureData({ signInState: read, subscribeSignIn: async (callback) => { notify = callback; return () => {}; } })} />);
+  // A stable data identity keeps the hook's mount effect from re-reading on re-renders.
+  const data = fixtureData({ signInState: read, subscribeSignIn: async (callback) => { notify = callback; return () => {}; } });
+  render(<App data={data} />);
   openAccount();
   await screen.findByText(identity.email);
   const reads = read.mock.calls.length;
@@ -114,10 +117,11 @@ it("ignores a sign-in event from an older owner generation", async () => {
   let latest = snapshot({ status: "idle" }, { ownerGeneration: 5, revision: 10 });
   const read = vi.fn(async () => latest);
   let notify!: (event: SignInSnapshot) => void;
-  render(<App data={fixtureData({
+  const data = fixtureData({
     signInState: read,
     subscribeSignIn: async (callback) => { notify = callback; return () => {}; },
-  })} />);
+  });
+  render(<App data={data} />);
   openAccount();
 
   // The current owner 6 links and the read confirms it.
