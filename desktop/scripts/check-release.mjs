@@ -99,6 +99,7 @@ export function parseCodesignDisplay(output) {
   return {
     adhoc: names.includes("adhoc"),
     linkerSigned: names.includes("linker-signed"),
+    runtime: names.includes("runtime"),
     infoPlistBound: /^Info\.plist entries=\d+/.test(infoPlist),
     sealedResources: sealed !== "" && sealed !== "none" && sealed.includes("version="),
     developerId: (line("Authority=") ?? "").includes("Developer ID Application"),
@@ -116,6 +117,11 @@ export function checkBundleSignature(signature, expected = "adhoc") {
   if (signature.linkerSigned) {
     throw new Finding(
       "signature: the bundle is only linker-signed, so entitlements.plist was never embedded; set bundle.macOS.signingIdentity (\"-\" signs ad hoc with entitlements.plist and the hardened runtime)",
+    );
+  }
+  if (!signature.runtime) {
+    throw new Finding(
+      "signature: the hardened runtime is not enabled; sign with --options runtime (the ad hoc signingIdentity build applies it)",
     );
   }
   if (!signature.infoPlistBound) {

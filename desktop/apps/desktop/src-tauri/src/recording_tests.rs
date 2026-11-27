@@ -257,24 +257,59 @@ fn fixed_permission(permitted: bool) -> PermissionCheck {
 }
 
 /// The linked owner, switchable mid-test to model sign-out and switching.
+/// The generation advances on every link and unlink, exactly like the real
+/// owner fence, so masked state carries a comparable value while unlinked.
 #[derive(Clone, Default)]
-struct GateCell(Arc<Mutex<Option<OwnerLease>>>);
+struct GateCell(Arc<Mutex<GateState>>);
+
+#[derive(Clone)]
+struct GateState {
+    lease: Option<OwnerLease>,
+    generation: u64,
+    reads: Arc<AtomicUsize>,
+}
+
+impl Default for GateState {
+    fn default() -> Self {
+        // The first link lands on generation 11, matching the assertions.
+        Self {
+            lease: None,
+            generation: 10,
+            reads: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
 
 impl GateCell {
     fn link(&self, owner: &str) {
-        *self.0.lock().unwrap() = Some(OwnerLease {
+        let mut state = self.0.lock().unwrap();
+        state.generation += 1;
+        state.lease = Some(OwnerLease {
             owner: owner.to_owned(),
-            generation: 11,
+            generation: state.generation,
         });
     }
 
     fn unlink(&self) {
-        *self.0.lock().unwrap() = None;
+        let mut state = self.0.lock().unwrap();
+        state.generation += 1;
+        state.lease = None;
+    }
+
+    fn reads(&self) -> usize {
+        self.0.lock().unwrap().reads.load(Ordering::SeqCst)
     }
 
     fn gate(&self) -> OwnerGate {
         let cell = Arc::clone(&self.0);
-        Arc::new(move || cell.lock().unwrap().clone())
+        Arc::new(move || {
+            let state = cell.lock().unwrap();
+            state.reads.fetch_add(1, Ordering::SeqCst);
+            GateView {
+                lease: state.lease.clone(),
+                generation: state.generation,
+            }
+        })
     }
 }
 
@@ -364,11 +399,16 @@ fn flipping_gate(first: OwnerLease, then: OwnerLease, flip_at: usize) -> OwnerGa
     let calls = Arc::new(AtomicUsize::new(0));
     Arc::new(move || {
         let n = calls.fetch_add(1, Ordering::SeqCst);
-        Some(if n < flip_at {
+        let lease = if n < flip_at {
             first.clone()
         } else {
             then.clone()
-        })
+        };
+        let generation = lease.generation;
+        GateView {
+            lease: Some(lease),
+            generation,
+        }
     })
 }
 
@@ -1159,9 +1199,15 @@ async fn an_account_change_during_the_fallback_refuses_the_retry() {
     let flag = Arc::clone(&flipped);
     let gate: OwnerGate = Arc::new(move || {
         if flag.load(Ordering::SeqCst) {
-            Some(lease(OTHER_OWNER, 12))
+            GateView {
+                lease: Some(lease(OTHER_OWNER, 12)),
+                generation: 12,
+            }
         } else {
-            Some(lease(OWNER, 11))
+            GateView {
+                lease: Some(lease(OWNER, 11)),
+                generation: 11,
+            }
         }
     });
     let mic = CountingFixture::default();
@@ -1234,9 +1280,15 @@ async fn a_stale_recovery_reply_is_dropped() {
     let flag = Arc::clone(&flipped);
     let gate: OwnerGate = Arc::new(move || {
         if flag.load(Ordering::SeqCst) {
-            Some(lease(OTHER_OWNER, 12))
+            GateView {
+                lease: Some(lease(OTHER_OWNER, 12)),
+                generation: 12,
+            }
         } else {
-            Some(lease(OWNER, 11))
+            GateView {
+                lease: Some(lease(OWNER, 11)),
+                generation: 11,
+            }
         }
     });
     let flip = Arc::clone(&flipped);
@@ -1445,7 +1497,20 @@ async fn the_publisher_fence_drops_stale_deliveries() {
         !service.event_is_current(&current),
         "a stale generation is dropped at delivery"
     );
+    // The masked state carries the advanced owner-fence generation, so the
+    // UI's drop-only-older rule accepts it while unlinked.
     let masked = RecordingStateChanged {
+        phase: RecordingPhase::Idle,
+        elapsed_ms: 0,
+        session_id: None,
+        recoverable: false,
+        generation: 12,
+    };
+    assert!(
+        service.event_is_current(&masked),
+        "the unlinked mask delivers"
+    );
+    let stale = RecordingStateChanged {
         phase: RecordingPhase::Idle,
         elapsed_ms: 0,
         session_id: None,
@@ -1453,8 +1518,8 @@ async fn the_publisher_fence_drops_stale_deliveries() {
         generation: 0,
     };
     assert!(
-        service.event_is_current(&masked),
-        "the unlinked mask delivers"
+        !service.event_is_current(&stale),
+        "a zero generation is never current"
     );
 }
 
@@ -1594,4 +1659,156 @@ async fn a_discovery_blocked_candidate_does_not_block_recovery() {
             "the blocked candidate was never modified"
         );
     }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_status_reply_never_carries_a_stale_id_across_sign_out() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let mic = FlipThenSilence::new(gate.clone(), Vec::new());
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(FixtureSource::new([] as [Vec<SourceEvent>; 0])),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    let reads_before = gate.reads();
+
+    // Hold the capture lock; the reply task can only sample the fence after
+    // this guard drops. The sign-out completes while it waits.
+    let held = service.state.lock().unwrap();
+    let reader = Arc::clone(&service);
+    let reply = tokio::task::spawn_blocking(move || reader.status());
+    let sampled = async {
+        for _ in 0..500 {
+            if gate.reads() > reads_before {
+                return true;
+            }
+            tokio::task::yield_now().await;
+        }
+        false
+    };
+    let sampled_early = sampled.await;
+    gate.unlink();
+    drop(held);
+    let status = reply.await.unwrap();
+
+    if sampled_early {
+        // The pre-lock sample observed the old lease; the reply must still
+        // be rebuilt from the post-lock fence.
+    }
+    assert_eq!(
+        status.session_id, None,
+        "a stale session id must not cross a sign-out"
+    );
+    assert_eq!(
+        status.generation, 12,
+        "masked replies carry the advanced owner-fence generation"
+    );
+    assert!(!status.recoverable);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_status_reply_samples_the_fence_after_the_capture_lock() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let mic = CountingFixture::default();
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    let reads_before = gate.reads();
+
+    // Hold the capture lock; the reply task can only sample the fence after
+    // this guard drops. The sign-out completes while it waits.
+    let held = service.state.lock().unwrap();
+    let reader = Arc::clone(&service);
+    let reply = tokio::task::spawn_blocking(move || reader.status());
+    let settle = async {
+        for _ in 0..500 {
+            if gate.reads() > reads_before {
+                return true;
+            }
+            tokio::task::yield_now().await;
+        }
+        false
+    };
+    let sampled_early = settle.await;
+    gate.unlink();
+    drop(held);
+    let status = reply.await.unwrap();
+
+    // Whether or not the reply sampled the old lease while blocked, the
+    // post-lock fence wins: no stale id crosses, and the masked reply
+    // carries the advanced owner-fence generation.
+    assert_eq!(status.session_id, None);
+    assert_eq!(status.generation, 12);
+    assert!(!sampled_early, "the sample happens after the lock");
+}
+
+#[tokio::test]
+async fn resume_goes_through_device_admission_and_refuses_after_shutdown() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert_eq!(service.pause().await.unwrap().phase, RecordingPhase::Paused);
+    let opens_before = opens.load(Ordering::SeqCst);
+
+    service.begin_shutdown();
+    let resumed = service.resume().await;
+    assert!(
+        matches!(resumed, Err(RecordingError::OperationFailed)),
+        "resume is refused once shutdown has begun: {resumed:?}"
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        opens_before,
+        "resume re-opens no device after shutdown"
+    );
+    assert_eq!(service.status().phase, RecordingPhase::Paused);
+}
+
+#[tokio::test]
+async fn the_bounded_drain_entry_is_async_and_claims_one_coordinator() {
+    let root = tempdir().unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+
+    shutdown_bounded(Arc::clone(&service), Duration::from_secs(5)).await;
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+
+    let started = std::time::Instant::now();
+    shutdown_bounded(Arc::clone(&service), Duration::from_secs(5)).await;
+    assert!(
+        started.elapsed() < Duration::from_millis(50),
+        "the second coordinator returns at once: {:?}",
+        started.elapsed()
+    );
 }
