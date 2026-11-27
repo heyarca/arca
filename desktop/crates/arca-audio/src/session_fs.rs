@@ -65,6 +65,12 @@ pub(crate) fn ensure_private_dir(parent: &Dir, name: &str) -> io::Result<Dir> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
+    open_private_dir(parent, name)
+}
+
+/// Opens `name` under `parent` without following symlinks and requires its
+/// ownership and privacy.
+pub(crate) fn open_private_dir(parent: &Dir, name: &str) -> io::Result<Dir> {
     let dir = open_dir(parent, Path::new(name))?;
     require_private(&dir.dir_metadata()?)?;
     Ok(dir)

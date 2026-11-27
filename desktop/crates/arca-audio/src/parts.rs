@@ -171,15 +171,43 @@ impl OwnerSessions {
         let owners = session_fs::ensure_private_dir(&recordings, OWNERS)?;
         let owner = session_fs::ensure_private_dir(&owners, owner_key)?;
         let dir = session_fs::ensure_private_dir(&owner, SESSIONS)?;
-        Ok(Self {
+        Ok(Self::verified(
             dir,
-            path: app_data
+            app_data
                 .join(RECORDINGS)
                 .join(OWNERS)
                 .join(owner_key)
                 .join(SESSIONS),
+            owner_key,
+        ))
+    }
+
+    /// Opens the owner's existing sessions directory without creating it, so
+    /// reads never leave a trace under the app data directory.
+    pub fn open_existing(app_data: &Path, owner_key: &str) -> io::Result<Self> {
+        check_component(owner_key)?;
+        let root = session_fs::open_trusted(app_data)?;
+        let recordings = session_fs::open_private_dir(&root, RECORDINGS)?;
+        let owners = session_fs::open_private_dir(&recordings, OWNERS)?;
+        let owner = session_fs::open_private_dir(&owners, owner_key)?;
+        let dir = session_fs::open_private_dir(&owner, SESSIONS)?;
+        Ok(Self::verified(
+            dir,
+            app_data
+                .join(RECORDINGS)
+                .join(OWNERS)
+                .join(owner_key)
+                .join(SESSIONS),
+            owner_key,
+        ))
+    }
+
+    fn verified(dir: Dir, path: PathBuf, owner_key: &str) -> Self {
+        Self {
+            dir,
+            path,
             manifest: manifest_bytes(owner_key),
-        })
+        }
     }
 
     /// The sessions directory path, for `Recording::start` and `Recording::recover`.
