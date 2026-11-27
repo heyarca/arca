@@ -7599,3 +7599,160 @@ async fn cancelled_create_waits_in_the_drain() {
     assert!(!created, "the cancelled create must have committed a row");
     assert_eq!(existing.state, RunState::Accepted);
 }
+
+// ---- Re-review 8 probe regressions -------------------------------------------------
+
+/// Probe 1: lift with an approval pending and a turn unfinished restores the
+/// approval-waiting state; finishing the turn (seal blocked by the barrier) and then
+/// rejecting the approval resumes and seals — the run never sticks in Running.
+#[tokio::test]
+async fn lift_restores_awaiting_approval_and_rejection_seals() {
+    let ctx = setup().await;
+    let approval = pending_approval(&ctx, "rr8").await;
+    let run_id = approval.run_id.clone();
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    // Lift while the approval is pending and the initial turn is unfinished: the
+    // approval-waiting state is preserved (not Running).
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::AwaitingApproval);
+    // Bind the initial turn and finish it by a NAMED snapshot (snapshots accept the
+    // approval-waiting state); the approval barrier keeps the run non-terminal.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-rr8".into(),
+        },
+    )
+    .await;
+    let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: Some("bt-rr8".into()),
+                agent_message: Some("finished under approval".into()),
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    // Rejecting the approval resolves it and runs the seal decision.
+    ctx.core
+        .respond_approval(&user_a(), &approval.approval_id, reject_request("rr8"))
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe 2: after a queued lift, permanently rejecting the last follow-up settles every
+/// row, so the seal decision fires from QUEUED (intermediate edges applied in order).
+#[tokio::test]
+async fn rejection_after_queued_lift_seals_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    orchestrator.reject_messages_with_text("doomed follow-up");
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let run_id = running_run_on(&core, &user_a(), "key-rr8").await;
+    core.post_message(
+        &user_a(),
+        &run_id,
+        PostMessageRequest {
+            text: "doomed follow-up".into(),
+            idempotency_key: IdempotencyKey("key-rr8-doomed".into()),
+        },
+    )
+    .await
+    .unwrap();
+    ctx_hold(&core, &run_id).await;
+    // The initial turn completes while the follow-up is still admitted.
+    apply(
+        &core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    // The lift restores QUEUED (nothing has started).
+    let lifted = core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Queued);
+    // The backend permanently rejects the follow-up: every row settles and the run
+    // seals from Queued (Queued -> Running -> Succeeded edges in order).
+    core.wait_for_outbox().await.unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let dbg: String = conn
+        .query_row(
+            "SELECT group_concat(message_command_id || ':' || COALESCE(outcome, 'open') || ':' || COALESCE(finish_seq, -1)) FROM turns WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    println!("DBG turns = {dbg}");
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    println!("DBG state = {:?}", run.state);
+    assert_eq!(run.state, RunState::Succeeded);
+    let kinds_events = core.events_after(&user_a(), &run_id, None).await.unwrap();
+    let events = match kinds_events {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    let mut edge_pairs = Vec::new();
+    for event in &events {
+        if let RunEventKind::StateChanged { from, to } = &event.kind {
+            edge_pairs.push((*from, *to));
+        }
+    }
+    // The seal walked Queued -> Running -> Succeeded in order (the last two edges of
+    // the journal; earlier Queued -> Running edges belong to the original start).
+    let last = edge_pairs.len();
+    assert!(last >= 2);
+    assert_eq!(edge_pairs[last - 2], (RunState::Queued, RunState::Running));
+    assert_eq!(
+        edge_pairs[last - 1],
+        (RunState::Running, RunState::Succeeded)
+    );
+}
+
+async fn ctx_hold(core: &Arc<HarnessCore>, run_id: &RunId) {
+    core.hold_for_reconciliation(run_id, "adapter drain")
+        .await
+        .unwrap();
+}

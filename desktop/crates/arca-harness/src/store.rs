@@ -1515,6 +1515,26 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(db)?;
+        // The approval barrier is evaluated BEFORE any success is recorded: a lift that
+        // cannot seal journals one accurate refusal and stays held.
+        let approvals_pending = Self::approvals_blocking_tx(&tx, &run.run_id)?;
+        if unfinished_rows == 0 && turn_rows > 0 && approvals_pending {
+            run.reconciliation_hold = true;
+            run.hold_kind = Some("approvalBarrier".into());
+            run.updated_at = now.to_owned();
+            events_push_tx(
+                &tx,
+                &mut run,
+                &RunEventKind::Error {
+                    code: "approvalBarrier".into(),
+                    message: "an approval of the run is unresolved; the lift cannot seal".into(),
+                },
+                now,
+            )?;
+            write_run_tx(&tx, &run)?;
+            tx.commit().map_err(db)?;
+            return Err(HarnessError::Forbidden);
+        }
         run.reconciliation_hold = false;
         run.hold_kind = None;
         run.updated_at = now.to_owned();
@@ -1530,25 +1550,7 @@ impl Store {
         )?);
         let to = if unfinished_rows == 0 && turn_rows > 0 {
             // Every row finished: seal by the last NON-REJECTED finish (a rejected row
-            // records a message T3 refused and never decides the outcome). Approvals are
-            // a seal barrier: with one unresolved, the lift refuses and stays held.
-            if Self::approvals_blocking_tx(&tx, &run.run_id)? {
-                run.reconciliation_hold = true;
-                run.hold_kind = Some("approvalBarrier".into());
-                events.push(append_event_tx(
-                    &tx,
-                    &mut run,
-                    &RunEventKind::Error {
-                        code: "approvalBarrier".into(),
-                        message: "an approval of the run is unresolved; the lift cannot seal"
-                            .into(),
-                    },
-                    now,
-                )?);
-                write_run_tx(&tx, &run)?;
-                tx.commit().map_err(db)?;
-                return Err(HarnessError::Forbidden);
-            }
+            // records a message T3 refused and never decides the outcome).
             let last_outcome: Option<String> = tx
                 .query_row(
                     "SELECT outcome FROM turns
@@ -1581,23 +1583,28 @@ impl Store {
                 TurnOutcome::Failed | TurnOutcome::Rejected => RunState::Failed,
             }
         } else if unfinished_rows > 0 && mapped {
-            // Unfinished work on a mapped, reauthorized thread resumes delivery. If a
-            // turn already STARTED, execution was observed: resume running. If nothing
-            // has started yet, restore QUEUED so the later Started works naturally
-            // (delivery still happens for queued runs).
-            let started_unfinished: i64 = tx
-                .query_row(
-                    "SELECT COUNT(*) FROM turns
-                     WHERE run_id = ?1 AND start_seq IS NOT NULL AND finish_seq IS NULL",
-                    params![run.run_id.0],
-                    |row| row.get(0),
-                )
-                .map_err(db)?;
-            if started_unfinished > 0 {
-                Self::ensure_start_evidence_tx(&tx, &run.run_id)?;
-                RunState::Running
+            // Unfinished work on a mapped, reauthorized thread resumes delivery. A
+            // pending approval is the state the resolution path resumes from, so it is
+            // preserved (AwaitingApproval). Otherwise a started turn means execution
+            // was observed: resume running; nothing started yet restores QUEUED so the
+            // later Started works naturally (delivery still happens for queued runs).
+            if approvals_pending {
+                RunState::AwaitingApproval
             } else {
-                RunState::Queued
+                let started_unfinished: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM turns
+                         WHERE run_id = ?1 AND start_seq IS NOT NULL AND finish_seq IS NULL",
+                        params![run.run_id.0],
+                        |row| row.get(0),
+                    )
+                    .map_err(db)?;
+                if started_unfinished > 0 {
+                    Self::ensure_start_evidence_tx(&tx, &run.run_id)?;
+                    RunState::Running
+                } else {
+                    RunState::Queued
+                }
             }
         } else {
             // The initial row unstarted with a verified pending dispatch intent resumes
@@ -2597,23 +2604,28 @@ impl Store {
             },
             now,
         )?);
-        if resume_run && run.state == RunState::AwaitingApproval {
-            run.state = RunState::Running;
-            run.updated_at = now.to_owned();
-            events.push(append_event_tx(
-                tx,
-                run,
-                &RunEventKind::StateChanged {
-                    from: RunState::AwaitingApproval,
-                    to: RunState::Running,
-                },
-                now,
-            )?);
-            // Releasing the last approval barrier runs the common seal decision: if the
-            // snapshot that requested the approval already finished the last turn, no
-            // further T3 finish is required.
-            Self::ensure_start_evidence_tx(tx, &run.run_id)?;
-            Self::seal_if_resolved_tx(tx, run, &mut events, now)?;
+        if resume_run {
+            // Restore the resolution resume edge from the approval-waiting state...
+            if run.state == RunState::AwaitingApproval {
+                run.state = RunState::Running;
+                run.updated_at = now.to_owned();
+                events.push(append_event_tx(
+                    tx,
+                    run,
+                    &RunEventKind::StateChanged {
+                        from: RunState::AwaitingApproval,
+                        to: RunState::Running,
+                    },
+                    now,
+                )?);
+            }
+            // ...and releasing the last approval barrier ALWAYS runs the common seal
+            // decision, whatever live state the lift had restored: if every turn is
+            // finished, no further T3 finish is required.
+            if run.state == RunState::Running {
+                Self::ensure_start_evidence_tx(tx, &run.run_id)?;
+                Self::seal_if_resolved_tx(tx, run, &mut events, now)?;
+            }
         }
         write_run_tx(tx, run)?;
         Ok(events)
@@ -3371,7 +3383,12 @@ impl Store {
         events: &mut Vec<RunEvent>,
         now: &str,
     ) -> Result<bool, HarnessError> {
-        if run.state != RunState::Running || run.reconciliation_hold {
+        if run.reconciliation_hold
+            || !matches!(
+                run.state,
+                RunState::Queued | RunState::Running | RunState::AwaitingApproval
+            )
+        {
             return Ok(false);
         }
         // Approvals are a seal barrier everywhere: no terminal publication while an
@@ -3430,6 +3447,23 @@ impl Store {
                 return Ok(true);
             }
         };
+        // The transition table requires walking through running: apply the intermediate
+        // edges in order in this transaction (AwaitingApproval -> Running, Queued ->
+        // Running), then the terminal edge stays last.
+        while run.state != RunState::Running {
+            let from = run.state;
+            run.state = RunState::Running;
+            run.updated_at = now.to_owned();
+            events.push(append_event_tx(
+                tx,
+                run,
+                &RunEventKind::StateChanged {
+                    from,
+                    to: RunState::Running,
+                },
+                now,
+            )?);
+        }
         run.state = to;
         run.updated_at = now.to_owned();
         events.push(append_event_tx(
