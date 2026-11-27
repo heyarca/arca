@@ -838,8 +838,18 @@ impl HarnessCore {
         T: Send + 'static,
         F: FnOnce(&Store) -> Result<T, HarnessError> + Send + 'static,
     {
+        // Every database write registered here is tracked until its closure (and its
+        // commits) finish — a cancelled caller never fakes a clean drain.
+        let tracker = std::sync::Arc::clone(&self.mutation_tasks);
+        let guard = tracker.begin();
         let store = self.store.clone();
-        match tokio::task::spawn_blocking(move || operation(&store)).await {
+        match tokio::task::spawn_blocking(move || {
+            let outcome = operation(&store);
+            drop(guard);
+            outcome
+        })
+        .await
+        {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(error)) => Err(error),
             Err(error) => Err(HarnessError::Internal(format!(

@@ -7173,17 +7173,17 @@ async fn lift_resumes_queued_work_and_preserves_pins() {
         },
     )
     .await;
-    // The run has an unfinished admitted row (the queued follow-up) and a mapped thread.
+    // The run has an unfinished admitted row (the queued follow-up) and a mapped thread;
+    // nothing has started yet, so the lift restores QUEUED and delivery unblocks.
     let lifted = ctx
         .core
         .lift_reconciliation_hold(&user_a(), &run_id, "verified")
         .await
         .unwrap();
-    assert_eq!(lifted.state, RunState::Running);
-    // Delivery of the queued message works again after the lift.
+    assert_eq!(lifted.state, RunState::Queued);
     ctx.core.wait_for_outbox().await.unwrap();
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
-    assert_eq!(run.state, RunState::Running);
+    assert_eq!(run.state, RunState::Queued);
 
     // Pin preservation: a threadless accepted resume reauthorizes access but fills ONLY
     // bindings that were absent — an existing intake commit (pin and base ref) is never
@@ -7326,4 +7326,276 @@ async fn wait_for_tasks_covers_spawned_mutation_tasks() {
     let run = core.get_run(&user_a(), &approval.run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
     assert_eq!(executor.calls(), 1);
+}
+
+// ---- Re-review 7 probe regressions -------------------------------------------------
+
+/// Probe (blocker, lift): the only turn finished by snapshot while approval P is still
+/// pending — the lift must NOT seal over the unresolved approval; it refuses and stays
+/// held, and P remains rejectable.
+#[tokio::test]
+async fn lift_refuses_while_an_approval_is_unresolved() {
+    let ctx = setup().await;
+    let approval = pending_approval(&ctx, "rr7").await;
+    let run_id = approval.run_id.clone();
+    // Bind the initial turn (the approval's subject) and finish it by named snapshot.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-rr7".into(),
+        },
+    )
+    .await;
+    let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: Some("bt-rr7".into()),
+                agent_message: Some("finished under approval".into()),
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    // An independent reconciliation hold, then the lift: it must refuse (approval
+    // barrier), not seal Succeeded over the unanswered approval.
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    let error = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    // P is still alive and rejectable.
+    ctx.core
+        .respond_approval(&user_a(), &approval.approval_id, reject_request("rr7"))
+        .await
+        .unwrap();
+    // After the barrier settles, the lift seals by the last finish.
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Succeeded);
+}
+
+/// Probe (blocker, snapshot): a named finish while the executor is paused in Executing
+/// must NOT seal — the late NeedsReconciliation outcome must still hold the live run.
+#[tokio::test]
+async fn executing_approval_blocks_snapshot_sealing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(GatedExecutor::new(1));
+    executor.set_outcome(ExecutorBehavior::Unknown);
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let approval = pending_approval_on(&core, "exec-block").await;
+    let run_id = approval.run_id.clone();
+    // Bind the initial turn.
+    let turns = core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    apply(
+        &core,
+        &user_a(),
+        &run_id,
+        3,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-exec".into(),
+        },
+    )
+    .await;
+    // Approve: the claim commits (Executing) and the executor parks.
+    let caller = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-exec-block"))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    // A named snapshot finish arrives while Executing: no seal.
+    let source = source_for(&core, &user_a(), &run_id, 4).await;
+    core.apply_snapshot(
+        &run_id,
+        source,
+        OrchestratorSnapshot {
+            state: OrchestratorSnapshotState::Completed,
+            backend_turn_id: Some("bt-exec".into()),
+            agent_message: Some("finished while executing".into()),
+            diff: None,
+            test_result: None,
+            failure: None,
+        },
+    )
+    .await
+    .unwrap();
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    // Release the executor with Unknown: the late outcome holds the live run via the
+    // reconciliation flag WITHOUT resuming it — the run never sealed Succeeded.
+    executor.release();
+    for _ in 0..100 {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let held: i64 = conn
+            .query_row(
+                "SELECT reconciliation_hold FROM runs WHERE run_id = ?1",
+                [&run_id.0],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(conn);
+        if held == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let held: i64 = conn
+        .query_row(
+            "SELECT reconciliation_hold FROM runs WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 1);
+    caller.abort();
+}
+
+/// Probe (lift): a mapped run whose turns have NOT started resumes QUEUED, so the later
+/// Started and unnamed finish work naturally.
+#[tokio::test]
+async fn lift_resumes_queued_when_turns_have_not_started() {
+    let ctx = setup().await;
+    let (summary, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("queued resume", "key-rr7-q"))
+        .await
+        .unwrap();
+    ctx.core.deliver_pending().await.unwrap();
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    ctx.core
+        .hold_for_reconciliation(&summary.run_id, "adapter drain")
+        .await
+        .unwrap();
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &summary.run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Queued);
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    // The natural flow works after the lift: Started, then unnamed finish -> seal.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        1,
+        OrchestratorUpdate::Started,
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &summary.run_id,
+        2,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &summary.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe (drain): a cancelled create whose blocking write is queued behind saturated
+/// blocking workers keeps the tracker open until it commits — wait_for_tasks must not
+/// resolve before the run row exists.
+#[tokio::test]
+async fn cancelled_create_waits_in_the_drain() {
+    let ctx = setup().await;
+    // Saturate the blocking pool with parked closures so the create's write queues.
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut parkers = Vec::new();
+    for _ in 0..600 {
+        let release = Arc::clone(&release);
+        parkers.push(tokio::task::spawn_blocking(move || {
+            while !release.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }));
+    }
+    // Submit the create; its closure queues behind the parkers.
+    let caller = {
+        let core = Arc::clone(&ctx.core);
+        tokio::spawn(async move {
+            core.create_run(&user_a(), run_request("cancelled create", "key-rr7-create"))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    caller.abort();
+    println!("DBG caller aborted");
+    // The tracker still holds the queued write: wait_for_tasks must NOT resolve yet.
+    let bounded = tokio::time::timeout(
+        std::time::Duration::from_millis(150),
+        ctx.core.wait_for_tasks(),
+    )
+    .await;
+    assert!(
+        bounded.is_err(),
+        "wait_for_tasks resolved while a queued write was still pending"
+    );
+    // Release the parkers: the write commits, then the drain completes.
+    release.store(true, std::sync::atomic::Ordering::Relaxed);
+    for parker in parkers {
+        let _ = parker.await;
+    }
+    println!("DBG parkers drained");
+    ctx.core.wait_for_tasks().await;
+    println!("DBG final wait resolved");
+    // The committed run row exists: the same idempotency key now returns the EXISTING
+    // run instead of creating a new one.
+    let (existing, created) = ctx
+        .core
+        .create_run(&user_a(), run_request("cancelled create", "key-rr7-create"))
+        .await
+        .unwrap();
+    assert!(!created, "the cancelled create must have committed a row");
+    assert_eq!(existing.state, RunState::Accepted);
 }
