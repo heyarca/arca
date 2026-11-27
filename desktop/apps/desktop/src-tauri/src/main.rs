@@ -66,11 +66,21 @@ fn main() {
         .build(context)
         .expect("The desktop application failed to build")
         .run(|app, event| {
-            if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event
-                && let Some(service) =
-                    app.try_state::<std::sync::Arc<recording::RecordingService>>()
+            // The event thread never blocks: defer the exit, drain recording
+            // on a background task within its budget, and exit from that task.
+            if let RunEvent::ExitRequested { code, api, .. } = event
+                && code.is_none()
             {
-                recording::shutdown_bounded(&std::sync::Arc::clone(&*service));
+                api.prevent_exit();
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(service) =
+                        app.try_state::<std::sync::Arc<recording::RecordingService>>()
+                    {
+                        recording::shutdown_bounded(&std::sync::Arc::clone(&*service));
+                    }
+                    app.exit(0);
+                });
             }
         });
 }
