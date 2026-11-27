@@ -115,6 +115,18 @@ export function mergeEvents(existing: RunEvent[], incoming: RunEvent[]): RunEven
 // events. The applied sequence lives once, in the view state, not here.
 export type LiveRun = { summary: RunSummary; state: RunState };
 
+// Lifecycle rank per the PR #82 approval contract: pending -> approved ->
+// executing -> a final state; pending can also become rejected or expired.
+// Sources may only move an approval forward.
+export function approvalRank(state: ApprovalState): number {
+  switch (state) {
+    case "pending": return 0;
+    case "approved": return 1;
+    case "executing": return 2;
+    default: return 3;
+  }
+}
+
 export function errorBodyOf(error: unknown): ErrorBody | null {
   if (typeof error !== "object" || error === null) return null;
   const fields = error as Record<string, unknown>;

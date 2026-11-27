@@ -3,7 +3,7 @@ import { Composer } from "../../components/Composer";
 import { Icon } from "../../components/Icon";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
-import { asErrorBody, isTerminal, mergeEvents, newIdempotencyKey } from "../../data/harness";
+import { approvalRank, asErrorBody, isTerminal, mergeEvents, newIdempotencyKey } from "../../data/harness";
 import type {
   ApprovalDecision, ApprovalState, ApprovalSummary, DiffFile, ErrorBody, EventsPage, HarnessData,
   LiveRun, RunEvent, RunSummary, StepStatus, WorkflowStep,
@@ -28,11 +28,10 @@ type RunViewState = {
   events: RunEvent[];
   sequence: number;
   error: ErrorBody | null;
-  approvalOverride: ApprovalSummary | null;
   notice: StringKey | null;
   approvalNotice: StringKey | null;
   pending: { decision: ApprovalDecision; requestId: string } | null;
-  resolvedApprovals: string[];
+  outcomes: Record<string, ApprovalState>;
 };
 
 type RunViewAction =
@@ -48,21 +47,24 @@ type RunViewAction =
   | { type: "decisionFailed"; requestId: string; notice: StringKey };
 
 function emptyRunView(): RunViewState {
-  return { run: null, events: [], sequence: 0, error: null, approvalOverride: null, notice: null, approvalNotice: null, pending: null, resolvedApprovals: [] };
+  return { run: null, events: [], sequence: 0, error: null, outcomes: {}, notice: null, approvalNotice: null, pending: null };
 }
 
-// A sequenced approval outcome always wins over a reply-based override:
-// applying one records the id and drops that id's reply placeholder.
+// Any source may only move an approval to a higher lifecycle rank; it never
+// lowers or moves sideways between final states (pending 0, approved 1,
+// executing 2, final 3).
+function advanceOutcome(state: RunViewState, approvalId: string, nextState: ApprovalState): RunViewState {
+  const current = state.outcomes[approvalId];
+  if (current !== undefined && approvalRank(nextState) <= approvalRank(current)) return state;
+  return { ...state, outcomes: { ...state.outcomes, [approvalId]: nextState } };
+}
+
 function sequencedOutcomes(state: RunViewState, incoming: RunEvent[]): RunViewState {
-  let resolved = state.resolvedApprovals;
-  let override = state.approvalOverride;
+  let next = state;
   for (const event of incoming) {
-    if (event.kind.type !== "approvalResolved") continue;
-    if (!resolved.includes(event.kind.approvalId)) resolved = [...resolved, event.kind.approvalId];
-    if (override?.approvalId === event.kind.approvalId) override = null;
+    if (event.kind.type === "approvalResolved") next = advanceOutcome(next, event.kind.approvalId, event.kind.state);
   }
-  if (resolved === state.resolvedApprovals && override === state.approvalOverride) return state;
-  return { ...state, resolvedApprovals: resolved, approvalOverride: override };
+  return next;
 }
 
 function applyEvents(state: RunViewState): RunViewState {
@@ -121,8 +123,7 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
       return { ...state, pending: { decision: action.decision, requestId: action.requestId }, approvalNotice: null };
     case "decisionCompleted": {
       if (state.pending?.requestId !== action.requestId) return state;
-      if (state.resolvedApprovals.includes(action.updated.approvalId)) return { ...state, pending: null };
-      return { ...state, pending: null, approvalOverride: action.updated };
+      return { ...advanceOutcome(state, action.updated.approvalId, action.updated.state), pending: null };
     }
     case "decisionFailed":
       if (state.pending?.requestId !== action.requestId) return state;
@@ -205,9 +206,14 @@ export function RunDetail({ data, desktop, runId, onBack }: {
     }
     return { steps, files, approval, title };
   }, [view.events]);
-  const approval = derived.approval && view.approvalOverride?.approvalId === derived.approval.approvalId
-    ? view.approvalOverride
-    : derived.approval;
+  const approval = useMemo(() => {
+    if (!derived.approval) return null;
+    const outcome = view.outcomes[derived.approval.approvalId];
+    if (outcome !== undefined && approvalRank(outcome) > approvalRank(derived.approval.state)) {
+      return { ...derived.approval, state: outcome };
+    }
+    return derived.approval;
+  }, [derived.approval, view.outcomes]);
 
   async function respond(decision: ApprovalDecision) {
     if (!approval || view.pending !== null) return;
