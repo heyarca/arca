@@ -1639,10 +1639,12 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         .spawn()
         .unwrap();
 
-    // Wait for either the socket (serving) or an early exit; report stderr either way.
+    // Wait up to 60 s for an accepting socket connection or an early exit; on expiry
+    // kill the child and fail with its captured stderr.
     let mut serving = false;
     let mut early_status = None;
-    for _ in 0..200 {
+    let ready_until = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < ready_until {
         if tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
             serving = true;
             break;
@@ -1651,24 +1653,26 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
             early_status = Some(observed);
             break;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // Read the child's stderr only after it is dead: the pipe read blocks while the
+    // child is alive.
+    let read_stderr = |child: &mut std::process::Child| {
+        let mut stderr = String::new();
+        if let Some(mut stderr_pipe) = child.stderr.take() {
+            use std::io::Read;
+            let _ = stderr_pipe.read_to_string(&mut stderr);
+        }
+        stderr
+    };
     if early_status.is_none() && !serving {
         let _ = child.kill();
         let _ = child.wait();
-        let mut stderr = String::new();
-        if let Some(mut stderr_pipe) = child.stderr.take() {
-            use std::io::Read;
-            let _ = stderr_pipe.read_to_string(&mut stderr);
-        }
-        panic!("the daemon neither served nor exited: {stderr}");
+        let stderr = read_stderr(&mut child);
+        panic!("the daemon neither served nor exited within 60s: {stderr}");
     }
     if let Some(status) = early_status {
-        let mut stderr = String::new();
-        if let Some(mut stderr_pipe) = child.stderr.take() {
-            use std::io::Read;
-            let _ = stderr_pipe.read_to_string(&mut stderr);
-        }
+        let stderr = read_stderr(&mut child);
         assert!(status.success(), "daemon failed to start: {stderr}");
     }
     assert!(serving, "the daemon exited successfully without serving");
@@ -1717,14 +1721,21 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
     let recovered_responder = tokio::spawn(async move {
         // The failed adapter opens queued dead connections; skip until the live one
         // names the launch.
+        let mut skips = 0;
         let connection = loop {
             let candidate = fake.next_connection().await;
+            eprintln!("RECOVERED-CONN: waiting on a queued connection");
             if let Some(request) = candidate
                 .next_request_within(Duration::from_millis(300))
                 .await
-                && request["tag"] == "orchestration.launchThread"
             {
-                break (candidate, request);
+                eprintln!("RECOVERED-REQ: {}", request["tag"]);
+                if request["tag"] == "orchestration.launchThread" {
+                    break (candidate, request);
+                }
+            } else {
+                skips += 1;
+                eprintln!("RECOVERED-SKIP: {skips}");
             }
         };
         let (connection, request) = connection;

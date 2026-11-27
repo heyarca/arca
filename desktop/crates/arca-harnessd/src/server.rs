@@ -223,13 +223,26 @@ pub async fn serve_core_on_socket(
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
     };
+    // The serving future owns the accept loop; aborting it at shutdown stops accepting
+    // and drops the listener. The per-connection tasks die with the process on the
+    // fail-closed path, and close on their own once their runs go terminal otherwise.
+    let mut server =
+        tokio::spawn(async move { serve_unix(listener, local_router(service, identity)).await });
+
     let serve_result = tokio::select! {
-        served = serve_unix(listener, local_router(service, identity)) => {
-            // The accept loop failed on its own; shut down and report the error.
-            served.map_err(Error::from)
+        served = &mut server => {
+            // The accept loop failed on its own; shut down and report the error. A
+            // cancelled accept loop is not an error.
+            match served {
+                Ok(result) => result.map_err(Error::from),
+                Err(join_error) if join_error.is_cancelled() => Ok(()),
+                Err(error) => Err(Error::Io(std::io::Error::other(error.to_string()))),
+            }
         }
         _ = shutdown => {
-            eprintln!("arca-harnessd shutdown signal received");
+            eprintln!("arca-harnessd shutdown signal received; no longer accepting");
+            server.abort();
+            let _ = (&mut server).await;
             Ok(())
         }
     };
