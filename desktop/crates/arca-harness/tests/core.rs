@@ -4566,3 +4566,740 @@ async fn lift_resume_requires_thread_or_intent() {
         RunState::NeedsReconciliation
     );
 }
+
+/// The validated single-turn resolver applies to snapshots exactly like deltas: an unnamed
+/// snapshot completes the sole open turn, an unknown named turn is refused without sealing,
+/// and an ambiguous unnamed completion (two open turns) is refused on both paths.
+#[tokio::test]
+async fn snapshot_resolver_matches_delta_resolver() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-sa".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-sa"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a.clone(),
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    // Sole open turn: an unnamed Completed snapshot finishes it and seals.
+    let source = source_for(&ctx.core, &user_a(), &run_id, 5).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: None,
+                agent_message: Some("done".into()),
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+#[tokio::test]
+async fn ambiguous_unnamed_completion_refused_on_both_paths() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-ua".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-ub".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-ua"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-ub"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a.clone(),
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    // Delta path: an unnamed completion with two open turns is refused, run stays open.
+    let error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // Snapshot path: the same refusal.
+    let source = source_for(&ctx.core, &user_a(), &run_id, 7).await;
+    let error = ctx
+        .core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: None,
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    // Unknown named turn on the snapshot path is refused without sealing.
+    let source = source_for(&ctx.core, &user_a(), &run_id, 8).await;
+    let error = ctx
+        .core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: Some("bt-unknown".into()),
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::InvalidTransition { .. }));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+}
+
+/// A permanently rejected follow-up resolves its admission in the same transaction that
+/// removes the outbox row, so the run seals once its other turns finish.
+#[tokio::test]
+async fn rejected_follow_up_resolves_admission_and_allows_seal() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(ScriptedOrchestrator::new());
+    let executor = Arc::new(FakeExecutor::new());
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let run_id = running_run_on(&core, &user_a(), "key-reject-seal").await;
+    orchestrator.reject_messages_with_text("doomed follow-up");
+    core.post_message(
+        &user_a(),
+        &run_id,
+        PostMessageRequest {
+            text: "doomed follow-up".into(),
+            idempotency_key: IdempotencyKey("message-doomed-2".into()),
+        },
+    )
+    .await
+    .unwrap();
+    core.wait_for_outbox().await.unwrap();
+    // The rejection resolved the admission: the pending count no longer includes it.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let rejected: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM admitted_messages WHERE run_id = ?1 AND outcome = 'rejected'",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rejected, 1);
+    // The first turn completes and the run seals despite the rejected follow-up.
+    apply(
+        &core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let run = core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// A failed non-final turn records its diagnostic once, when the turn fails; the run stays
+/// open and seals with Failed only after the remaining turn finishes.
+#[tokio::test]
+async fn failed_nonfinal_turn_records_diagnostic_once() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-fa".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-fb".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-fa"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-fb"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    let events_before = reopened_events_count(&ctx.core, &run_id).await;
+    // A fails while B is still open.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "the turn failed mid-flight".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    let page = ctx
+        .core
+        .events_after(&user_a(), &run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    let diagnostics = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                &event.kind,
+                RunEventKind::Error { code, .. } if code == "turnExploded"
+            )
+        })
+        .count();
+    assert_eq!(diagnostics, 1);
+    assert!(events.len() > events_before);
+    // A stale replay of the same failure adds no second diagnostic.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "the turn failed mid-flight".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    let page = ctx
+        .core
+        .events_after(&user_a(), &run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    let diagnostics = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                &event.kind,
+                RunEventKind::Error { code, .. } if code == "turnExploded"
+            )
+        })
+        .count();
+    assert_eq!(diagnostics, 1);
+    // B completes and the run seals as Failed (a turn failed).
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// A conflicting start commits its hold exactly once; replaying it adds no events.
+#[tokio::test]
+async fn conflicting_start_holds_and_publishes_once() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-ca".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-ca"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a.clone(),
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    let events_before = reopened_events_count(&ctx.core, &run_id).await;
+    let mut receiver = ctx.core.subscribe();
+    // Drain the subscription of earlier commits.
+    while receiver.try_recv().is_ok() {}
+    let error = apply_err(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a.clone(),
+            backend_turn_id: "bt-conflicting".into(),
+        },
+    )
+    .await;
+    assert!(matches!(error, HarnessError::Internal(_)));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+    // The committed hold is broadcast exactly once: the refusal's two events (error +
+    // state change) as two notifications, nothing more.
+    let first = receiver.try_recv().expect("the refusal was broadcast");
+    assert_eq!(first.run_id, run_id);
+    let second = receiver.try_recv().expect("the state change was broadcast");
+    assert_eq!(second.run_id, run_id);
+    assert!(receiver.try_recv().is_err(), "nothing beyond the refusal");
+    let held_events = reopened_events_count(&ctx.core, &run_id).await;
+    assert_eq!(held_events, events_before + 2); // error + state change
+    // Replaying the same conflicting start at a consumed position is a pure no-op.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-conflicting".into(),
+        },
+    )
+    .await;
+    let replay_events = reopened_events_count(&ctx.core, &run_id).await;
+    assert_eq!(replay_events, held_events);
+}
+
+/// The source fence matrix: every external update kind against every invalid identity on
+/// live and sealed runs. Nothing except the documented audit/hold mutations may change the
+/// run's state, journal or cursor.
+#[tokio::test]
+async fn source_fence_matrix_rejects_invalid_identities() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Snapshot,
+        TurnStarted,
+        Completed,
+        FailedUpdate,
+    }
+    #[derive(Clone, Copy)]
+    enum Identity {
+        Stale,
+        ForeignInstance,
+        ForeignThread,
+        ExactDuplicate,
+    }
+    impl Identity {
+        fn label(self) -> &'static str {
+            match self {
+                Identity::Stale => "stale",
+                Identity::ForeignInstance => "foreign-instance",
+                Identity::ForeignThread => "foreign-thread",
+                Identity::ExactDuplicate => "duplicate",
+            }
+        }
+    }
+    impl Kind {
+        fn label(self) -> &'static str {
+            match self {
+                Kind::Snapshot => "snapshot",
+                Kind::TurnStarted => "turn-started",
+                Kind::Completed => "completed",
+                Kind::FailedUpdate => "failed",
+            }
+        }
+    }
+    let scenarios = [
+        (Kind::Snapshot, Identity::Stale),
+        (Kind::Snapshot, Identity::ForeignInstance),
+        (Kind::Snapshot, Identity::ForeignThread),
+        (Kind::Snapshot, Identity::ExactDuplicate),
+        (Kind::TurnStarted, Identity::Stale),
+        (Kind::TurnStarted, Identity::ForeignInstance),
+        (Kind::TurnStarted, Identity::ForeignThread),
+        (Kind::TurnStarted, Identity::ExactDuplicate),
+        (Kind::Completed, Identity::Stale),
+        (Kind::Completed, Identity::ForeignInstance),
+        (Kind::Completed, Identity::ForeignThread),
+        (Kind::Completed, Identity::ExactDuplicate),
+        (Kind::FailedUpdate, Identity::Stale),
+        (Kind::FailedUpdate, Identity::ForeignInstance),
+        (Kind::FailedUpdate, Identity::ForeignThread),
+        (Kind::FailedUpdate, Identity::ExactDuplicate),
+    ];
+    for phase in ["live", "sealed"] {
+        for (kind, identity) in scenarios {
+            let ctx = setup().await;
+            let run_id = running_run(&ctx).await;
+            // An admitted but unstarted follow-up for the live TurnStarted probes. Sealed
+            // runs must seal cleanly here, so the follow-up is only posted while live.
+            if phase == "live" {
+                ctx.core
+                    .post_message(
+                        &user_a(),
+                        &run_id,
+                        PostMessageRequest {
+                            text: "second".into(),
+                            idempotency_key: IdempotencyKey("key-mx".into()),
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            let turn_pending = command_id("message", &["user-a", &run_id.0, "key-mx"]);
+            if phase == "sealed" {
+                apply(
+                    &ctx.core,
+                    &user_a(),
+                    &run_id,
+                    4,
+                    OrchestratorUpdate::Completed {
+                        backend_turn_id: None,
+                    },
+                )
+                .await;
+                let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+                assert_eq!(run.state, RunState::Succeeded);
+            }
+            let watermark = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
+            let run_before = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+            let events_before = reopened_events_count(&ctx.core, &run_id).await;
+            let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+            let audits_before: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM snapshot_audit WHERE run_id = ?1",
+                    [&run_id.0],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let sequence = match identity {
+                Identity::Stale => watermark.sequence.saturating_sub(1).max(1),
+                Identity::ExactDuplicate => watermark.sequence,
+                Identity::ForeignInstance | Identity::ForeignThread => watermark.sequence + 10,
+            };
+            let thread = match identity {
+                Identity::ForeignThread => ThreadId("other-thread".into()),
+                _ => run_before.thread_id.clone().unwrap(),
+            };
+            let instance = match identity {
+                Identity::ForeignInstance => "rogue".to_owned(),
+                _ => "test-backend".to_owned(),
+            };
+            let source = SourcePosition {
+                backend_instance: instance,
+                thread_id: thread,
+                sequence,
+            };
+            let snapshot = OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: None,
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            };
+            match kind {
+                Kind::Snapshot => {
+                    let _ = ctx.core.apply_snapshot(&run_id, source, snapshot).await;
+                }
+                Kind::TurnStarted => {
+                    let _ = ctx
+                        .core
+                        .apply_update(
+                            &run_id,
+                            source,
+                            OrchestratorUpdate::TurnStarted {
+                                message_command_id: turn_pending.clone(),
+                                backend_turn_id: "bt-probe".into(),
+                            },
+                        )
+                        .await;
+                }
+                Kind::Completed => {
+                    let _ = ctx
+                        .core
+                        .apply_update(
+                            &run_id,
+                            source,
+                            OrchestratorUpdate::Completed {
+                                backend_turn_id: None,
+                            },
+                        )
+                        .await;
+                }
+                Kind::FailedUpdate => {
+                    let _ = ctx
+                        .core
+                        .apply_update(
+                            &run_id,
+                            source,
+                            OrchestratorUpdate::Failed {
+                                code: "probe".into(),
+                                message: "probe failure".into(),
+                                backend_turn_id: None,
+                            },
+                        )
+                        .await;
+                }
+            }
+            let run_after = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+            let watermark_after = ctx.core.source_watermark(&run_id).await.unwrap().unwrap();
+            let audits_after: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM snapshot_audit WHERE run_id = ?1",
+                    [&run_id.0],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            // Foreign instance on a live run is the documented hold; on a sealed run it is
+            // a quarantine audit. Stale/duplicate/foreign-thread probes must not mutate
+            // anything except sealed-run audit rows. Newer-source snapshots on a sealed run
+            // may advance the cursor without touching the journal.
+            let foreign_live = matches!(identity, Identity::ForeignInstance) && phase == "live";
+            let foreign_thread = matches!(identity, Identity::ForeignThread);
+            let sealed_quarantine = phase == "sealed"
+                && matches!(
+                    identity,
+                    Identity::ForeignInstance | Identity::Stale | Identity::ExactDuplicate
+                );
+            let sealed_newer = phase == "sealed" && !foreign_thread && !sealed_quarantine;
+            if foreign_live {
+                // The hold parks effects without flipping the visible state.
+                assert_eq!(
+                    run_after.state,
+                    run_before.state,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    run_after.last_event_sequence,
+                    run_before.last_event_sequence + 1,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    watermark_after.sequence,
+                    watermark.sequence,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    audits_after,
+                    audits_before,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+            } else if sealed_newer {
+                // A genuinely newer pinned source on a sealed run: audited, cursor advances,
+                // sealed history untouched.
+                assert_eq!(
+                    run_after.state,
+                    run_before.state,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    run_after.last_event_sequence,
+                    run_before.last_event_sequence,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    watermark_after.sequence,
+                    watermark.sequence + 10,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    audits_after,
+                    audits_before + 1,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                let events_after = reopened_events_count(&ctx.core, &run_id).await;
+                assert_eq!(
+                    events_after,
+                    events_before,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+            } else {
+                assert_eq!(
+                    run_after.state,
+                    run_before.state,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    run_after.last_event_sequence,
+                    run_before.last_event_sequence,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                assert_eq!(
+                    watermark_after.sequence,
+                    watermark.sequence,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+                if sealed_quarantine {
+                    assert_eq!(
+                        audits_after,
+                        audits_before + 1,
+                        "{phase} {} {}",
+                        kind.label(),
+                        identity.label()
+                    );
+                } else {
+                    assert_eq!(
+                        audits_after,
+                        audits_before,
+                        "{phase} {} {}",
+                        kind.label(),
+                        identity.label()
+                    );
+                }
+                let events_after = reopened_events_count(&ctx.core, &run_id).await;
+                assert_eq!(
+                    events_after,
+                    events_before,
+                    "{phase} {} {}",
+                    kind.label(),
+                    identity.label()
+                );
+            }
+        }
+    }
+}

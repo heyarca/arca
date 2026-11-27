@@ -431,6 +431,9 @@ impl HarnessCore {
             RunOutcome::Duplicate => Err(HarnessError::Internal(
                 "unexpected duplicate outcome while lifting a hold".into(),
             )),
+            RunOutcome::Refused(_) => Err(HarnessError::Internal(
+                "unexpected refused outcome while lifting a hold".into(),
+            )),
         }
     }
 
@@ -532,6 +535,13 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "turn start refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Duplicate | RunOutcome::Missing => {}
                 }
             }
@@ -553,6 +563,13 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "turn start refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Missing => return Err(HarnessError::NotFound),
                     RunOutcome::Duplicate => {}
                 }
@@ -579,6 +596,13 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "turn start refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Missing => return Err(HarnessError::NotFound),
                     RunOutcome::Duplicate => {}
                 }
@@ -601,6 +625,15 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        // The refusal committed (hold + audit + watermark): publish it once,
+                        // then surface the refusal to the caller.
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "turn start refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Missing => return Err(HarnessError::NotFound),
                     RunOutcome::Duplicate => {}
                 }
@@ -614,6 +647,13 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "turn start refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Missing => return Err(HarnessError::NotFound),
                     RunOutcome::Duplicate => {}
                 }
@@ -639,6 +679,13 @@ impl HarnessCore {
             .await?
         {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::InvalidTransition {
+                    from: mutation.run.state,
+                    to: RunState::Running,
+                });
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
@@ -695,6 +742,13 @@ impl HarnessCore {
             .await?;
         match outcome {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::InvalidTransition {
+                    from: mutation.run.state,
+                    to: RunState::Running,
+                });
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
@@ -716,6 +770,13 @@ impl HarnessCore {
             .await?;
         match outcome {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::InvalidTransition {
+                    from: mutation.run.state,
+                    to: RunState::Running,
+                });
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
