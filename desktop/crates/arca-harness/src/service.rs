@@ -600,8 +600,9 @@ impl HarnessCore {
                     })
                     .await?
                 {
-                    Some(mutation) => self.broadcast(&mutation),
-                    None => return Err(HarnessError::NotFound),
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
                 }
             }
             OrchestratorUpdate::Stopped => {
